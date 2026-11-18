@@ -8,6 +8,7 @@ import com.pva.bottleneck.BnUserDataScope;
 import com.pva.bottleneck.BnSplitMonthAsyncJob;
 import com.pva.bottleneck.BnSplitMonthMeta;
 import com.pva.bottleneck.BnSplitMonthService;
+import com.pva.bottleneck.BnImportTemplateBuilder;
 import com.pva.bottleneck.BottleneckDetailImporter;
 import com.pva.bottleneck.BottleneckStyledExporter;
 import com.pva.excel.PvaExcelBytes;
@@ -65,6 +66,11 @@ public class PvaBottleneckDetailService {
     public byte[] exportExcel(String viewer) throws Exception {
         String user = requireUser(viewer);
         return new BottleneckStyledExporter(jdbcTemplate).export(user);
+    }
+
+    /** 写死表头 + 示例行的上传模板；导入逻辑不变。 */
+    public byte[] importTemplate() throws Exception {
+        return BnImportTemplateBuilder.build();
     }
 
     public Map<String, Object> splitMonthMonths(String viewer) {

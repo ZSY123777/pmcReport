@@ -24,8 +24,8 @@ public class PvaServiceApplication {
 
     static {
         ZipSecureFile.setMinInflateRatio(0.001);
-        // 大 xlsx 内 sharedStrings / 二进制块等单条记录可超过 POI 默认 100MB
-        IOUtils.setByteArrayMaxOverride(512 * 1024 * 1024);
+        // 大 xlsx（如 RD 需求汇总）单条记录可超过 512MB；用 MAX_VALUE（勿写 2*1024^3，会 int 溢出成负数）
+        IOUtils.setByteArrayMaxOverride(Integer.MAX_VALUE);
     }
 
     public static void main(String[] args) {

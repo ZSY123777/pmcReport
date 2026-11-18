@@ -36,13 +36,13 @@ public class QuarterlyReportService {
     private static final int LOCK_BOARD_NETWORK_TIMEOUT_MS = 3_600_000;
 
     private final JdbcTemplate jdbcTemplate;
-    private final QuarterlyReportStockPageSync stockPageSync;
+    private final QuarterlyReportWorkbookSync workbookSync;
 
     public QuarterlyReportService(
             @Qualifier("jdbcTemplate") JdbcTemplate jdbcTemplate,
-            QuarterlyReportStockPageSync stockPageSync) {
+            QuarterlyReportWorkbookSync workbookSync) {
         this.jdbcTemplate = jdbcTemplate;
-        this.stockPageSync = stockPageSync;
+        this.workbookSync = workbookSync;
     }
 
     public void ensureSummaryTable() {
@@ -583,9 +583,8 @@ public class QuarterlyReportService {
                             + " 的数据（不用更早月份顶替）；请确认已执行最新 BuildProc.sql。"
                             + (procMeta.isEmpty() ? "" : " InvVersionUsed=" + procMeta.get("InvVersionUsed")));
         }
-        /* 原材料/成品&半成品：消耗规则与分类汇总、库存查询一致（enrich + 规则表） */
-        stockPageSync.syncRaw(month);
-        stockPageSync.syncFg(month);
+        /* 价值分布 / OPO / 原材料·成品：与分类汇总、库存查询同一套 Java 口径覆盖 SQL */
+        workbookSync.syncAll(month);
         Map<String, Object> out = new LinkedHashMap<>(check);
         out.put("summaryRowCount", rowCnt);
         out.put("procRowsInserted", inserted);

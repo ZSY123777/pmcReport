@@ -1867,6 +1867,11 @@ public class PvaImportService {
             if (sheet == null) {
                 continue;
             }
+            if (spec.isExcludedSheet(sheet.getSheetName())) {
+                log.info("{} sheet={} skipped (excluded)",
+                        spec.getTableName(), sheet.getSheetName());
+                continue;
+            }
             if (enforceSheetName && spec.hasSheetName() && sheetTotal > 1
                     && !spec.matchesSheet(sheet.getSheetName())) {
                 continue;

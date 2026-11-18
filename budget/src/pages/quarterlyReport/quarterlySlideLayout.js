@@ -57,11 +57,12 @@ export const OPO = {
   pieW: 4.05,
   rightX: 4.56,
   rightW: 8.54,
-  kpiH: 0.78,
+  kpiH: 0.64,
   /** KPI 框相对饼图再下移一点 */
   kpiShift: 0.12,
-  detailY: 1.74,
-  barY: 4.06,
+  /** 导出以 KPI 下沿为准计算主要分布 Y；此处仅页面参考 */
+  detailY: 1.58,
+  barY: 4.14,
   barH: H - 4.06 - PAD.b - 0.06,
   tableRowY: H - PAD.b - 0.42,
   tableRowH: 0.4

@@ -17,7 +17,87 @@ import java.util.Map;
 /** 投产明细导出：周列默认公式（良率 PO、Module 联动），样式处理后再刷一遍以免被覆盖。 */
 final class PpDetailExportFormulas {
 
+    private static int cycleOfProjectModPo(List<PpModuleInputFormulas.RowRef> placed,
+                                           PpModuleInputFormulas.RowRef self) {
+        for (PpModuleInputFormulas.RowRef r : placed) {
+            if (!self.projectKey.equals(r.projectKey) || !"MOD".equals(r.process) || !"PO".equals(r.item)) {
+                continue;
+            }
+            if (r.factory.equalsIgnoreCase(self.factory) && r.cycle != 0) {
+                return r.cycle;
+            }
+        }
+        return self.cycle;
+    }
+
     private PpDetailExportFormulas() {
+    }
+
+    /** 页面联动结果（用于公式格缓存值）：Module PI 取光学 Plan Output 的当前单元格值。 */
+    private static String pageValueFor(Sheet sheet, int excelRow1, int col,
+                                       List<PpModuleInputFormulas.RowRef> placed, List<Integer> weekCols) {
+        PpModuleInputFormulas.RowRef self = null;
+        for (PpModuleInputFormulas.RowRef r : placed) {
+            if (r.excelRow1 == excelRow1) {
+                self = r;
+                break;
+            }
+        }
+        if (self == null) {
+            return null;
+        }
+        java.math.BigDecimal v = cachedModuleValue(sheet, self, col, placed, weekCols);
+        return v == null ? null : v.stripTrailingZeros().toPlainString();
+    }
+
+    /** Module Plan Input 的缓存值：取同项目光学 Plan Output 同周（或按周期偏移）的值。 */
+    private static java.math.BigDecimal cachedModuleValue(Sheet sheet, PpModuleInputFormulas.RowRef self, int col,
+                                                          List<PpModuleInputFormulas.RowRef> placed,
+                                                          List<Integer> weekCols) {
+        PpModuleInputFormulas.RowRef optical = null;
+        for (PpModuleInputFormulas.RowRef r : placed) {
+            if (!self.projectKey.equals(r.projectKey)) {
+                continue;
+            }
+            if ("OPT".equals(r.process) && "PO".equals(r.item)
+                    && PpFactoryField.isBaselineFactory(r.factory)) {
+                optical = r;
+                break;
+            }
+        }
+        if (optical == null) {
+            return null;
+        }
+        int srcCol = col;
+        if (!self.factory.equalsIgnoreCase(optical.factory)) {
+            int cycle = cycleOfProjectModPo(placed, self);
+            int idx = weekCols.indexOf(col);
+            int target = idx + cycle;
+            if (idx < 0 || target < 0 || target >= weekCols.size()) {
+                return null;
+            }
+            srcCol = weekCols.get(target);
+        }
+        Row orow = sheet.getRow(optical.excelRow1 - 1);
+        if (orow == null) {
+            return null;
+        }
+        Cell ocell = orow.getCell(srcCol - 1);
+        if (ocell == null) {
+            return null;
+        }
+        try {
+            if (ocell.getCellType() == org.apache.poi.ss.usermodel.CellType.NUMERIC) {
+                return java.math.BigDecimal.valueOf(ocell.getNumericCellValue());
+            }
+            if (ocell.getCellType() == org.apache.poi.ss.usermodel.CellType.FORMULA
+                    && ocell.getCachedFormulaResultType() == org.apache.poi.ss.usermodel.CellType.NUMERIC) {
+                return java.math.BigDecimal.valueOf(ocell.getNumericCellValue());
+            }
+        } catch (RuntimeException ignored) {
+            // 读取失败返回 null
+        }
+        return null;
     }
 
     /**
@@ -53,9 +133,11 @@ final class PpDetailExportFormulas {
                 }
             }
             if (modPi <= 1) {
-                return false;
+                // 单厂区：库里有手填值就按手填值显示，没有走公式
+                return hasStoredQty;
             }
-            return PpFactoryField.isBaselineFactory(str(meta.get("BatchQty")));
+            // 双厂区：基准厂或库里有手填值都按数值显示，另一厂空则走公式
+            return hasStoredQty || PpFactoryField.isBaselineFactory(str(meta.get("BatchQty")));
         }
         return true;
     }
@@ -65,9 +147,9 @@ final class PpDetailExportFormulas {
         return t.contains("module") || t.contains("模块");
     }
 
+    /** 不看线别：项目名称 + 项目代码。 */
     private static String projectLineKey(Map<String, Object> row) {
-        return str(row.get("ProjectName")) + "|" + str(row.get("ProjectCode")) + "|"
-                + str(row.get("LineType")).trim().toLowerCase(Locale.ROOT);
+        return str(row.get("ProjectName")) + "|" + str(row.get("ProjectCode"));
     }
 
     private static String str(Object o) {
@@ -136,11 +218,17 @@ final class PpDetailExportFormulas {
 
     /** 全量导出 XML 填完后，按表上已有行补写 Plan Output / Module Plan Input 公式。 */
     static void applyFromSheet(Sheet sheet, PpSheetLayout layout, int headerRow1, int dataStart1, int dataEnd1) {
-        applyFromSheet(sheet, layout, headerRow1, dataStart1, dataEnd1, Map.of());
+        applyFromSheet(sheet, layout, headerRow1, dataStart1, dataEnd1, Map.of(), null);
     }
 
     static void applyFromSheet(Sheet sheet, PpSheetLayout layout, int headerRow1, int dataStart1, int dataEnd1,
                                Map<String, BigDecimal> yields) {
+        applyFromSheet(sheet, layout, headerRow1, dataStart1, dataEnd1, yields, null);
+    }
+
+    /** @param versionNo 历史边界按版本算（≤ 版本上传周周一所在周锚点都算历史，公式格保持值） */
+    static void applyFromSheet(Sheet sheet, PpSheetLayout layout, int headerRow1, int dataStart1, int dataEnd1,
+                               Map<String, BigDecimal> yields, String versionNo) {
         if (sheet == null || layout == null || dataEnd1 < dataStart1) {
             return;
         }
@@ -193,38 +281,30 @@ final class PpDetailExportFormulas {
             if (!item.isEmpty()) {
                 meta.put("Item", item);
             }
-            boolean formulaRow = isFormulaLogicItem(meta);
             HashSet<Integer> manual = new HashSet<>();
             for (int col1 : weekCols) {
                 Cell cell = row.getCell(col1 - 1);
                 if (cell == null) {
                     continue;
                 }
-                if (cell.getCellType() == CellType.NUMERIC && !formulaRow) {
+                // 数值格 = 库里的手填值（XML 阶段先清行再写），公式行也保留，不得被公式覆盖
+                if (cell.getCellType() == CellType.NUMERIC) {
                     manual.add(col1);
                 }
-                if (PpWeekWindow.isHistoricalWeek(colToDate.get(col1))) {
+                if (PpAchievementQuery.isHistoricalForVersion(colToDate.get(col1), versionNo)) {
                     manual.add(col1);
                 }
             }
             placed.add(new PpModuleInputFormulas.RowRef(r, meta, manual, layout.processSubCol + 1));
             placedMeta.add(meta);
         }
-        applyWeekFormulas(sheet, layout, placed, placedMeta, weekCols, colToDate);
+        applyWeekFormulas(sheet, layout, placed, placedMeta, weekCols, colToDate, versionNo);
     }
 
     private static void putIfPresent(Map<String, Object> meta, String key, String value) {
         if (value != null && !value.isEmpty()) {
             meta.put(key, value);
         }
-    }
-
-    private static boolean isFormulaLogicItem(Map<String, Object> meta) {
-        String item = str(meta.get("Item")).toLowerCase(Locale.ROOT);
-        if (item.contains("plan") && item.contains("output")) {
-            return true;
-        }
-        return item.contains("plan") && item.contains("input") && isModuleStage(meta.get("ProcessStage"));
     }
 
     private static String textAt(Row row, int col0) {
@@ -242,7 +322,7 @@ final class PpDetailExportFormulas {
                                   List<PpModuleInputFormulas.RowRef> placed,
                                   List<Map<String, Object>> placedMeta,
                                   List<Integer> weekCols) {
-        applyWeekFormulas(sheet, layout, placed, placedMeta, weekCols, null);
+        applyWeekFormulas(sheet, layout, placed, placedMeta, weekCols, null, null);
     }
 
     static void applyWeekFormulas(Sheet sheet, PpSheetLayout layout,
@@ -250,6 +330,26 @@ final class PpDetailExportFormulas {
                                   List<Map<String, Object>> placedMeta,
                                   List<Integer> weekCols,
                                   Map<Integer, java.time.LocalDate> colToDate) {
+        applyWeekFormulas(sheet, layout, placed, placedMeta, weekCols, colToDate, null);
+    }
+
+    /** @param versionNo 历史边界按版本算：历史周保持值，不写公式 */
+    static void applyWeekFormulas(Sheet sheet, PpSheetLayout layout,
+                                  List<PpModuleInputFormulas.RowRef> placed,
+                                  List<Map<String, Object>> placedMeta,
+                                  List<Integer> weekCols,
+                                  Map<Integer, java.time.LocalDate> colToDate,
+                                  String versionNo) {
+        applyWeekFormulas(sheet, layout, placed, placedMeta, weekCols, colToDate, versionNo, null);
+    }
+
+    static void applyWeekFormulas(Sheet sheet, PpSheetLayout layout,
+                                  List<PpModuleInputFormulas.RowRef> placed,
+                                  List<Map<String, Object>> placedMeta,
+                                  List<Integer> weekCols,
+                                  Map<Integer, java.time.LocalDate> colToDate,
+                                  String versionNo,
+                                  Map<Integer, Map<Integer, String>> pageValuesByRow) {
         if (sheet == null || layout == null || placed == null || weekCols == null || placed.isEmpty()) {
             return;
         }
@@ -258,7 +358,7 @@ final class PpDetailExportFormulas {
             Map<String, Object> meta = placedMeta != null && i < placedMeta.size()
                     ? placedMeta.get(i) : Map.of();
             PpDetailPeriodFormulas.writeMissingFormulas(sheet, layout, self.excelRow1, meta, weekCols,
-                    self.manualWeekCols, colToDate);
+                    self.manualWeekCols, colToDate, versionNo, placed);
         }
         for (PpModuleInputFormulas.RowRef self : placed) {
             for (int col : weekCols) {
@@ -266,11 +366,29 @@ final class PpDetailExportFormulas {
                     continue;
                 }
                 java.time.LocalDate wd = colToDate == null ? null : colToDate.get(col);
-                if (PpWeekWindow.isHistoricalWeek(wd)) {
+                if (PpAchievementQuery.isHistoricalForVersion(wd, versionNo)) {
                     continue;
                 }
                 String formula = PpModuleInputFormulas.formula(self, col, placed, weekCols);
                 if (formula == null || formula.isEmpty()) {
+                    continue;
+                }
+                // 页面这一格没有联动值时不写公式（避免导出比页面多出数）
+                java.math.BigDecimal pageVal = null;
+                if (pageValuesByRow != null) {
+                    Map<Integer, String> pc = pageValuesByRow.get(self.excelRow1);
+                    if (pc != null) {
+                        String pv = pc.get(col);
+                        if (pv != null && !pv.trim().isEmpty() && !"-".equals(pv.trim())) {
+                            try {
+                                pageVal = new java.math.BigDecimal(pv.trim().replace(",", ""));
+                            } catch (RuntimeException ignored) {
+                                pageVal = null;
+                            }
+                        }
+                    }
+                }
+                if (pageVal == null) {
                     continue;
                 }
                 Row row = sheet.getRow(self.excelRow1 - 1);
@@ -281,8 +399,29 @@ final class PpDetailExportFormulas {
                 if (cell == null) {
                     cell = row.createCell(col - 1);
                 }
+                // 有值 / 已是公式的格子都跳过：有值优先，不被后写公式覆盖。
+                if (cell.getCellType() == org.apache.poi.ss.usermodel.CellType.FORMULA
+                        || cell.getCellType() == org.apache.poi.ss.usermodel.CellType.NUMERIC) {
+                    continue;
+                }
+                if (cell.getCellType() == org.apache.poi.ss.usermodel.CellType.STRING
+                        && !cell.getStringCellValue().trim().isEmpty()) {
+                    continue;
+                }
                 String stored = formula.startsWith("=") ? formula.substring(1) : formula;
                 cell.setCellFormula(stored);
+                // 立即补缓存值（页面联动结果），避免公式格打开显示 0
+                String cachedText = pageValueFor(sheet, self.excelRow1, col, placed, weekCols);
+                if (cachedText != null && !cachedText.trim().isEmpty()
+                        && cell instanceof org.apache.poi.xssf.usermodel.XSSFCell) {
+                    try {
+                        java.math.BigDecimal dv = new java.math.BigDecimal(cachedText.trim().replace(",", ""));
+                        ((org.apache.poi.xssf.usermodel.XSSFCell) cell).getCTCell()
+                                .setV(dv.stripTrailingZeros().toPlainString());
+                    } catch (RuntimeException ignored) {
+                        // 非数值缓存跳过
+                    }
+                }
             }
         }
     }

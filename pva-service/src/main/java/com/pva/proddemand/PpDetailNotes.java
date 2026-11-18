@@ -28,8 +28,8 @@ import java.util.Set;
 final class PpDetailNotes {
 
     private static final Logger log = LoggerFactory.getLogger(PpDetailNotes.class);
-    private static final int DETAIL_HEADER_ROW = 3;
-    private static final int DETAIL_DATA_START = 4;
+    private static final int DETAIL_HEADER_ROW = PpPlanSheetRows.HEADER_ROW_1;
+    private static final int DETAIL_DATA_START = PpPlanSheetRows.DATA_START_ROW_1;
     /** 本次导出要写上的批注。key = excel 行(1-based) + tab + 列(1-based)。null 表示不是这次导出。 */
     private static final ThreadLocal<Map<String, String>> EXPORT_MARKS = new ThreadLocal<>();
 

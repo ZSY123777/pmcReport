@@ -54,6 +54,10 @@ public class PvaXlsxStreamParser {
             while (sheets.hasNext()) {
                 try (InputStream sheetStream = sheets.next()) {
                     String sheetName = sheets.getSheetName();
+                    if (spec.isExcludedSheet(sheetName)) {
+                        log.info("{} sheet={} skipped (excluded)", spec.getTableName(), sheetName);
+                        continue;
+                    }
                     if (enforceSheetName && spec.hasSheetName() && !spec.matchesSheet(sheetName)) {
                         continue;
                     }

@@ -160,7 +160,7 @@ public class BottleneckStyledExporter {
                 if (projectAuxSuffix.isEmpty()) {
                     BnExportCells.value(sheet, r, 1, null, textStyle, qtyStyle);
                 } else {
-                    BnExportCells.poiFormula(sheet, r, BnSheetLayout.ProdPlan.COL_PROJECT_AUX,
+                    BnExportCells.formula(sheet, r, BnSheetLayout.ProdPlan.COL_PROJECT_AUX,
                             projectAuxConcatFormula(r, projectAuxSuffix), formulaStyle);
                 }
             }
@@ -241,7 +241,7 @@ public class BottleneckStyledExporter {
         for (Map<String, Object> row : rows) {
             writeKeyedRow(sheet, r, BnSheetLayout.MaterialMaster.FIRST_COL, keys, row,
                     styles, styles.dengxianData, styles.qty, "MaterialNo", "MaterialRev", "EvalScope");
-            BnExportCells.poiFormula(sheet, r, ltCol,
+            BnExportCells.formula(sheet, r, ltCol,
                     BnExcelRef.addr(deliveryCol, r) + "+" + BnExcelRef.addr(receiptCol, r),
                     styles.dengxianData);
             r++;
@@ -315,9 +315,9 @@ public class BottleneckStyledExporter {
             int r = dataStart + rowNo - 1;
             writeKeyedRow(sheet, r, BnSheetLayout.RdDemand.FIRST_FIXED_COL, keys, base,
                     styles, styles.dengxianData, styles.qty, "ProjectCode", "BomMaterialNo", "ScrapRate");
-            BnExportCells.poiFormula(sheet, r, BnSheetLayout.RdDemand.COL_SIX_MONTH,
+            BnExportCells.formula(sheet, r, BnSheetLayout.RdDemand.COL_SIX_MONTH,
                     BnRdDemandSum.sixMonthFormula(r, sixStartCol, sixEndCol), styles.dengxianData);
-            BnExportCells.poiFormula(sheet, r, BnSheetLayout.RdDemand.COL_TOTAL_DEMAND,
+            BnExportCells.formula(sheet, r, BnSheetLayout.RdDemand.COL_TOTAL_DEMAND,
                     BnRdDemandSum.totalFormula(r, totalFirstCol, totalLastCol), styles.dengxianData);
             for (BnPeriodCol pc : periods) {
                 BnExportCells.value(sheet, r, pc.col, qtyMap.get(rowNo + "\t" + pc.label),
@@ -376,7 +376,7 @@ public class BottleneckStyledExporter {
                     "Plant", "StockInTime", "MaterialNo", "MaterialRev", "Barcode", "StorageLocation",
                     "VendorCode", "BatchNo", "IncomingDate", "StrLocation", "ValidityDate",
                     "OriginalFactory", "OriginalFactoryName", "MfrPn", "MaterialMpn", "IsBlocked");
-            BnExportCells.poiFormula(sheet, r, BnInventoryBlockFormulas.COL_LINE,
+            BnExportCells.formula(sheet, r, BnInventoryBlockFormulas.COL_LINE,
                     BnInventoryBlockFormulas.lineSide(r), styles.yaheiData10);
             r++;
         }
@@ -472,7 +472,7 @@ public class BottleneckStyledExporter {
             BnExportCells.textValue(sheet, r, 1, row.get("Plant"), styles, styles.yaheiData10);
             BnExportCells.textValue(sheet, r, 2, row.get("StorageLocation"), styles, styles.yaheiData10);
             BnExportCells.textValue(sheet, r, 3, row.get("StorageDesc"), styles, styles.yaheiData10);
-            BnExportCells.poiFormula(sheet, r, BnLocationOwnerFormulas.COL_AUX,
+            BnExportCells.formula(sheet, r, BnLocationOwnerFormulas.COL_AUX,
                     BnLocationOwnerFormulas.auxKey(r), styles.yaheiData10);
             BnExportCells.textValue(sheet, r, 5, row.get("Department"), styles, styles.yaheiData10);
             BnExportCells.textValue(sheet, r, 6, row.get("CampusOwnership"), styles, styles.yaheiData10);
@@ -513,13 +513,13 @@ public class BottleneckStyledExporter {
     }
 
     private static void writeInventoryDerivedFormulas(Sheet sheet, int row, CellStyle textStyle, CellStyle qtyStyle) {
-        BnExportCells.poiFormula(sheet, row, BnInventoryExportFormulas.COL_AUX,
+        BnExportCells.formula(sheet, row, BnInventoryExportFormulas.COL_AUX,
                 BnInventoryExportFormulas.auxKey(row), textStyle);
-        BnExportCells.poiFormula(sheet, row, BnInventoryExportFormulas.COL_LINE_SIDE,
+        BnExportCells.formula(sheet, row, BnInventoryExportFormulas.COL_LINE_SIDE,
                 BnInventoryExportFormulas.lineSide(row), textStyle);
-        BnExportCells.poiFormula(sheet, row, BnInventoryExportFormulas.COL_SITE,
+        BnExportCells.formula(sheet, row, BnInventoryExportFormulas.COL_SITE,
                 BnInventoryExportFormulas.site(row), textStyle);
-        BnExportCells.poiFormula(sheet, row, BnInventoryExportFormulas.COL_OPO,
+        BnExportCells.formula(sheet, row, BnInventoryExportFormulas.COL_OPO,
                 BnInventoryExportFormulas.opoTotal(row), qtyStyle);
     }
 

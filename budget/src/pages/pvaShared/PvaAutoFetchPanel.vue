@@ -1,6 +1,6 @@
 <template>
-  <section class="auto-fetch-panel">
-    <div class="section-heading">
+  <section class="auto-fetch-panel" :class="{ 'auto-fetch-panel--compact': compact }">
+    <div v-if="!compact" class="section-heading">
       <div>
         <div class="section-kicker">AUTO FETCH</div>
         <h2>共享目录自动抓取</h2>
@@ -11,6 +11,12 @@
       <el-tag :type="status.enabled ? 'success' : 'info'" effect="plain" size="small">
         {{ status.enabled ? '定时已开启' : '定时未开启' }}
       </el-tag>
+    </div>
+    <div v-else class="compact-bar">
+      <el-tag :type="status.enabled ? 'success' : 'info'" effect="plain" size="small">
+        {{ status.enabled ? '定时已开启' : '定时未开启' }}
+      </el-tag>
+      <span class="compact-tip">服务器读共享目录；加密包由固定解密机解密后导入。</span>
     </div>
 
     <div v-if="loadError" class="panel-error">{{ loadError }}</div>
@@ -67,6 +73,9 @@ import { formatBeijingDateTime } from './dateTime'
 
 export default {
   name: 'PvaAutoFetchPanel',
+  props: {
+    compact: { type: Boolean, default: false }
+  },
   data() {
     return {
       loading: false,
@@ -168,6 +177,25 @@ export default {
   border: 1px solid #93c5fd;
   border-radius: 14px;
   background: linear-gradient(180deg, #f8fbff 0%, #fff 70%);
+}
+.auto-fetch-panel--compact {
+  margin-bottom: 0;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+}
+.compact-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.compact-tip {
+  font-size: 12px;
+  color: #6b7280;
+  line-height: 1.45;
 }
 .section-heading {
   display: flex;

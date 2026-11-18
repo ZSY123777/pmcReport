@@ -68,6 +68,11 @@ final class BnCellWriter {
         }
     }
 
+    /**
+     * 公式一律登记到 {@link BnFormulaRegistry}，由 {@link BnZipXlsxFinisher} 注入 OOXML。
+     * 不走 POI {@code setCellFormula}：POI 不补 {@code _xlfn.}/{@code _xlpm.}，
+     * 会让 LET 等新函数成为非法公式，Excel 打开时删除整张 sheet 的公式。
+     */
     static void setFormula(Sheet sheet, int row1, int col1, String formula) {
         Row row = sheet.getRow(row1 - 1);
         if (row == null) {
@@ -77,7 +82,12 @@ final class BnCellWriter {
         if (cell == null) {
             cell = row.createCell(col1 - 1);
         }
-        cell.setCellFormula(formula);
+        BnFormulaRegistry registry = BnExportSession.registry();
+        if (registry != null) {
+            registry.add(sheet, row1, col1, formula, false);
+            return;
+        }
+        cell.setCellFormula(BnExcelFormula.forStorage(formula));
     }
 
     static void clearRange(Sheet sheet, int fromRow1, int toRow1, int fromCol1, int toCol1) {

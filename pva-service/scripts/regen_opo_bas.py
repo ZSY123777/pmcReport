@@ -6,7 +6,7 @@ inv = (ROOT / "PvaSubmitInventory.bas").read_text(encoding="utf-8")
 if inv.startswith("\ufeff"):
     inv = inv[1:]
 opo = inv
-opo = opo.replace("submit-v77", "submit-opo-v11")
+opo = opo.replace('Public Const PVA_MACRO_VERSION As String = "submit-v83"', 'Public Const PVA_MACRO_VERSION As String = "submit-opo-v14"')
 opo = opo.replace("PVA_Inventory", "PVA_Opo")
 opo = opo.replace("/inventory-export/", "/opo-export/")
 opo = opo.replace("SAP inventory page", "OPO maintenance page")
@@ -38,5 +38,10 @@ replacements = [
 ]
 for a, b in replacements:
     opo = opo.replace(a, b)
+# OPO 身份键：MaterialNo=cols(3)、ProjectName=cols(4)（库存为 1/3）
+opo = opo.replace(
+    "    matCol = cols(1)\n\n    projCol = cols(3)",
+    "    matCol = cols(3)\n\n    projCol = cols(4)",
+)
 (ROOT / "PvaSubmitOpo.bas").write_text(opo.replace("\n", "\r\n"), encoding="utf-8")
 print("OK", ROOT / "PvaSubmitOpo.bas")

@@ -164,7 +164,9 @@ public class PvaProdDemandPlanService {
         PpPlanScope.assertLatestVersion(jdbcTemplate, versionNo);
         List<Map<String, Object>> changes = body == null ? null
                 : (List<Map<String, Object>>) body.get("changes");
-        return new PpGridSubmit(jdbcTemplate).submit(user, restrictPc, versionNo, sheetKind, changes);
+        List<Map<String, Object>> newRows = body == null ? null
+                : (List<Map<String, Object>>) body.get("newRows");
+        return new PpGridSubmit(jdbcTemplate).submit(user, restrictPc, versionNo, sheetKind, changes, newRows);
     }
 
     /** 与导出 Excel 一致的 Sheet 标签列表。 */

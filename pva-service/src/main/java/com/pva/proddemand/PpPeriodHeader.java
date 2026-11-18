@@ -55,7 +55,7 @@ final class PpPeriodHeader {
     }
 
     static List<PpPeriodHeader> listImportWeeks(Row headerRow3, int startCol0) {
-        return listImportWeeks(null, 3, startCol0, headerRow3);
+        return listImportWeeks(null, PpPlanSheetRows.HEADER_ROW_1, startCol0, headerRow3);
     }
 
     /**
@@ -192,6 +192,24 @@ final class PpPeriodHeader {
         } catch (Exception ignored) {
             // fall through
         }
+        try {
+            org.apache.poi.ss.usermodel.CellType type = cell.getCellType();
+            if (type == org.apache.poi.ss.usermodel.CellType.FORMULA) {
+                type = cell.getCachedFormulaResultType();
+            }
+            if (type == org.apache.poi.ss.usermodel.CellType.NUMERIC) {
+                double v = cell.getNumericCellValue();
+                if (v >= 20000 && v <= 80000) {
+                    LocalDate d = LocalDate.of(1899, 12, 30).plusDays((long) v);
+                    int dom = d.getDayOfMonth();
+                    if (dom == 1 || dom == 8 || dom == 15 || dom == 22) {
+                        return d;
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+            // not a week serial
+        }
         return null;
     }
 
@@ -230,5 +248,23 @@ final class PpPeriodHeader {
 
     static String formatWeekLabel(LocalDate d) {
         return d.format(DateTimeFormatter.ofPattern("yyyy/M/d", Locale.ROOT));
+    }
+
+    /** 提交报错、导入提示：优先 yyyy/M/d。 */
+    static String weekLabel(PpPeriodHeader ph) {
+        if (ph == null) {
+            return "周列";
+        }
+        if (ph.periodDate != null) {
+            return formatWeekLabel(ph.periodDate);
+        }
+        if (ph.label != null && !ph.label.isBlank()) {
+            LocalDate d = parseWeekLabel(ph.label);
+            if (d != null) {
+                return formatWeekLabel(d);
+            }
+            return ph.label.trim();
+        }
+        return "周列" + ph.colNo;
     }
 }

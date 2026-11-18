@@ -2,6 +2,7 @@ package com.pva.service;
 
 import com.pva.bottleneck.DemandSummaryExporter;
 import com.pva.bottleneck.DemandSummaryImporter;
+import com.pva.bottleneck.DemandSummaryImportTemplateBuilder;
 import com.pva.excel.PvaExcelBytes;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -52,6 +53,11 @@ public class PvaDemandSummaryService {
 
     public byte[] exportExcel() throws Exception {
         return new DemandSummaryExporter(jdbcTemplate).export();
+    }
+
+    /** 写死表头 + 示例行的上传模板；导入逻辑不变。 */
+    public byte[] importTemplate() throws Exception {
+        return DemandSummaryImportTemplateBuilder.build();
     }
 
     public Map<String, Object> stats() {

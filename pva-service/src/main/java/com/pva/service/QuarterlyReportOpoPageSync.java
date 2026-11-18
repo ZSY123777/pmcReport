@@ -104,46 +104,61 @@ final class QuarterlyReportOpoPageSync {
 
         Map<String, List<Map.Entry<String, BigDecimal>>> byStratGroup =
                 byDist.entrySet().stream().collect(Collectors.groupingBy(e -> distStrat.get(e.getKey())));
+        int distSort = 2020;
         for (String strat : List.of("策略", "非策略")) {
             List<Map.Entry<String, BigDecimal>> part = byStratGroup.getOrDefault(strat, List.of());
             part = new ArrayList<>(part);
             part.sort(Comparator.comparing(Map.Entry<String, BigDecimal>::getValue).reversed());
+            long groupWan = QuarterlyReportSyncUtil.toWan("策略".equals(strat) ? stratYuan : nonStratYuan);
             int rn = 0;
             for (Map.Entry<String, BigDecimal> e : part) {
                 rn++;
                 long wan = QuarterlyReportSyncUtil.toWan(e.getValue());
-                String pct = rn == 1 ? pctText(wan, totalWan) : null;
-                inserts.add(row(2020 + inserts.size(), "主要分布", wan, pct, null, strat, e.getKey()));
-            }
-        }
-        // renumber 主要分布 sort 2020+
-        int distSort = 2020;
-        for (RowToInsert r : inserts) {
-            if ("主要分布".equals(r.title)) {
-                r.sortNo = distSort++;
+                String pct = rn == 1 ? pctText(groupWan, totalWan) : null;
+                inserts.add(row(distSort++, "主要分布", wan, pct, null, strat, e.getKey()));
             }
         }
 
-        List<ProjectAmt> top = classificationOpoRanking(ver);
+        PvaReportService.ReportData classData =
+                pvaReportService.queryForSystemSync("classificationSummary", ver);
+        List<Map<String, Object>> classLines =
+                classData == null || classData.rows == null ? List.of() : classData.rows;
+        QuarterlyReportClassificationBuckets.OpoTopBuckets opoBuckets =
+                QuarterlyReportClassificationBuckets.aggregateOpoForTop10(classLines);
         int rn = 0;
-        BigDecimal otherYuan = BigDecimal.ZERO;
-        BigDecimal coherentYuan = BigDecimal.ZERO;
-        for (ProjectAmt p : top) {
-            if (p.coherent) {
-                coherentYuan = coherentYuan.add(p.yuan);
-                continue;
-            }
-            if (++rn <= 8) {
-                inserts.add(row(2040 + rn, "OPOTOP10", QuarterlyReportSyncUtil.toWan(p.yuan), null, null, p.name, null));
-            } else {
-                otherYuan = otherYuan.add(p.yuan);
-            }
+        for (Map.Entry<String, BigDecimal> e :
+                QuarterlyReportClassificationBuckets.topNamedByOpo(opoBuckets, 8)) {
+            inserts.add(
+                    row(
+                            2040 + (++rn),
+                            "OPOTOP10",
+                            QuarterlyReportSyncUtil.toWan(e.getValue()),
+                            null,
+                            null,
+                            e.getKey(),
+                            null));
         }
-        if (otherYuan.compareTo(BigDecimal.ZERO) > 0) {
-            inserts.add(row(2049, "OPOTOP10", QuarterlyReportSyncUtil.toWan(otherYuan), null, null, "其他", null));
+        if (opoBuckets.otherYuan.compareTo(BigDecimal.ZERO) > 0) {
+            inserts.add(
+                    row(
+                            2049,
+                            "OPOTOP10",
+                            QuarterlyReportSyncUtil.toWan(opoBuckets.otherYuan),
+                            null,
+                            null,
+                            "其他",
+                            null));
         }
-        if (coherentYuan.compareTo(BigDecimal.ZERO) > 0) {
-            inserts.add(row(2050, "OPOTOP10", QuarterlyReportSyncUtil.toWan(coherentYuan), null, null, "相干", null));
+        if (opoBuckets.coherentYuan.compareTo(BigDecimal.ZERO) > 0) {
+            inserts.add(
+                    row(
+                            2050,
+                            "OPOTOP10",
+                            QuarterlyReportSyncUtil.toWan(opoBuckets.coherentYuan),
+                            null,
+                            null,
+                            "相干",
+                            null));
         }
         if (noteReason != null && !noteReason.isBlank()) {
             inserts.add(row(2099, "备注", 0, null, noteReason, null, null));
@@ -191,57 +206,12 @@ final class QuarterlyReportOpoPageSync {
             return 0L;
         }
         for (Map<String, Object> row : data.rows) {
-            if ("合计".equals(QuarterlyReportSyncUtil.text(row.get("项目清单"))) && level(row) == 1) {
+            if ("合计".equals(QuarterlyReportSyncUtil.text(row.get("项目清单")))
+                    && QuarterlyReportClassificationBuckets.outlineLevel(row) == 1) {
                 return QuarterlyReportSyncUtil.toWan(QuarterlyReportSyncUtil.num(row.get("OPO价值")));
             }
         }
         return 0L;
-    }
-
-    private List<ProjectAmt> classificationOpoRanking(String ver) {
-        PvaReportService.ReportData data =
-                pvaReportService.queryForSystemSync("classificationSummary", ver);
-        List<ProjectAmt> list = new ArrayList<>();
-        if (data == null || data.rows == null) {
-            return list;
-        }
-        for (Map<String, Object> row : data.rows) {
-            String proj = QuarterlyReportSyncUtil.text(row.get("项目清单"));
-            if (proj.isEmpty() || proj.contains("汇总") || isSectionTitle(proj)) {
-                continue;
-            }
-            String pg = QuarterlyReportSyncUtil.text(row.get("产品组"));
-            int lv = level(row);
-            if (QuarterlyReportSyncUtil.isCoherentProject(proj, pg)) {
-                if (lv != 2) {
-                    continue;
-                }
-            } else if (lv < 3) {
-                continue;
-            }
-            if ("未匹配".equals(proj)) {
-                continue;
-            }
-            BigDecimal opo = QuarterlyReportSyncUtil.num(row.get("OPO价值"));
-            if (opo.compareTo(BigDecimal.ZERO) == 0) {
-                continue;
-            }
-            list.add(new ProjectAmt(proj, opo, QuarterlyReportSyncUtil.isCoherentProject(proj, pg)));
-        }
-        list.sort(Comparator.comparing((ProjectAmt p) -> p.yuan).reversed());
-        return list;
-    }
-
-    private static boolean isSectionTitle(String proj) {
-        return "非相干".equals(proj) || "相干".equals(proj) || "合计".equals(proj);
-    }
-
-    private static int level(Map<String, Object> row) {
-        Object lv = row.get("_level");
-        if (lv instanceof Number) {
-            return ((Number) lv).intValue();
-        }
-        return 0;
     }
 
     private static String pieBucket(String distCat) {
@@ -315,18 +285,6 @@ final class QuarterlyReportOpoPageSync {
         DistPair(String distCat, String strat) {
             this.distCat = distCat;
             this.strat = strat;
-        }
-    }
-
-    private static final class ProjectAmt {
-        final String name;
-        final BigDecimal yuan;
-        final boolean coherent;
-
-        ProjectAmt(String name, BigDecimal yuan, boolean coherent) {
-            this.name = name;
-            this.yuan = yuan;
-            this.coherent = coherent;
         }
     }
 

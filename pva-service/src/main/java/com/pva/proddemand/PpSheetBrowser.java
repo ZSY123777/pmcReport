@@ -568,7 +568,6 @@ public class PpSheetBrowser {
         String sql = "SELECT PC, ProjectName, ProjectCode, BatchQty, ProcessStage, LineType, PeriodDate, "
                 + "YieldValue FROM dbo.PP_Yield WHERE UploadUser=? AND VersionNo=? AND PeriodKind='WEEK'";
         List<Map<String, Object>> hits = jdbc.queryForList(sql, uploadUser, versionNo);
-        Map<String, Integer> rank = new java.util.HashMap<>();
         for (Map<String, Object> row : hits) {
             if (restrictPc != null && !restrictPc.trim().isEmpty()) {
                 if (!PpPlanScope.yieldRowVisible(restrictPc, row.get("PC"), row.get("ProjectName"),
@@ -583,10 +582,11 @@ public class PpSheetBrowser {
             if (d == null || y == null) {
                 continue;
             }
-            putYieldRate(rates, rank, PpYieldMatch.rateKey(row, d), y, str(row.get("LineType")));
+            // 主键：项目名称+项目代码+制程+日期（不看线别）
+            putYieldRate(rates, PpYieldMatch.rateKey(row, d), y);
             String pn = str(row.get("ProjectName"));
             if (!pn.isEmpty()) {
-                putYieldRate(rates, rank, "B:" + pn + "|" + d, y, str(row.get("LineType")));
+                putYieldRate(rates, "B:" + pn + "|" + d, y);
             }
         }
     }
@@ -611,17 +611,12 @@ public class PpSheetBrowser {
         return false;
     }
 
-    private static void putYieldRate(Map<String, String> rates, Map<String, Integer> rank, String key,
-                                     BigDecimal y, String lineType) {
-        if (key.isEmpty()) {
+    /** 同 key 首次写入即可；不再按线别 Lab/MFG 抢占。 */
+    private static void putYieldRate(Map<String, String> rates, String key, BigDecimal y) {
+        if (key == null || key.isEmpty() || y == null || rates.containsKey(key)) {
             return;
         }
-        int score = yieldLineRank(lineType);
-        Integer prev = rank.get(key);
-        if (prev == null || score >= prev) {
-            rank.put(key, score);
-            rates.put(key, y.stripTrailingZeros().toPlainString());
-        }
+        rates.put(key, y.stripTrailingZeros().toPlainString());
     }
 
     private static String projectNameCodeKey(Map<String, Object> row) {
@@ -854,7 +849,9 @@ public class PpSheetBrowser {
         String label = str(r.get("PeriodLabel"));
         LocalDate week = weekDateOfRawPeriod(r);
         if (week != null) {
-            int canon = layout.resolveWeekColNo(week);
+            int canon = KIND_YIELD.equals(sheetKind)
+                    ? layout.resolveWeekColNoYield(week)
+                    : layout.resolveWeekColNo(week);
             if (canon > 0) {
                 return canon;
             }

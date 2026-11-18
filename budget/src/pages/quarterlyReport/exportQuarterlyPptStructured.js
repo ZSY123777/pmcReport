@@ -15,6 +15,7 @@ import {
   FONT,
   PAGE_BLUE,
   addFeeDistPanel,
+  addOpoDistFrame,
   addRoundedPanel,
   addSlideHeaderRule,
   addSlideTitle,
@@ -25,6 +26,7 @@ import { repairPptxBlob } from './quarterlyPptRepairShapeIds.js'
 import { sortStockKpis } from './applyReportPack.js'
 import { normalizeValueLine } from './valueLineOrder.js'
 import { loadPageBgDataUrl } from './quarterlyPageBg.js'
+import { buildOpoDistGroups } from './opoDistGroups.js'
 
 export { loadPageBgDataUrl }
 
@@ -38,34 +40,64 @@ const C_NOTE = 'C0392B'
 const C_STD_BG = '92D050'
 const C_TABLE_HEAD = PAGE_BLUE
 
+/** 表体框线：略深于页面浅灰，导出更易辨认 */
 const CELL_BORDER = [
-  { type: 'solid', color: 'E8EEF3', pt: 0.5 },
-  { type: 'solid', color: 'E8EEF3', pt: 0.5 },
-  { type: 'solid', color: 'E8EEF3', pt: 0.5 },
-  { type: 'solid', color: 'E8EEF3', pt: 0.5 }
+  { type: 'solid', color: 'C5CED8', pt: 0.75 },
+  { type: 'solid', color: 'C5CED8', pt: 0.75 },
+  { type: 'solid', color: 'C5CED8', pt: 0.75 },
+  { type: 'solid', color: 'C5CED8', pt: 0.75 }
 ]
 
 /** 表体：WIP 列右侧 — 金额组 / 数量组 分隔 */
 const CELL_BORDER_AMT_END = [
-  { type: 'solid', color: 'E8EEF3', pt: 0.5 },
-  { type: 'solid', color: 'B8C4CE', pt: 1.25 },
-  { type: 'solid', color: 'E8EEF3', pt: 0.5 },
-  { type: 'solid', color: 'E8EEF3', pt: 0.5 }
+  { type: 'solid', color: 'C5CED8', pt: 0.75 },
+  { type: 'solid', color: 'A8B4C0', pt: 1.25 },
+  { type: 'solid', color: 'C5CED8', pt: 0.75 },
+  { type: 'solid', color: 'C5CED8', pt: 0.75 }
 ]
 
 const HEAD_BORDER = [
+  { type: 'solid', color: 'B0BEC9', pt: 0.75 },
+  { type: 'solid', color: 'B0BEC9', pt: 0.75 },
+  { type: 'solid', color: 'B0BEC9', pt: 0.75 },
+  { type: 'solid', color: 'B0BEC9', pt: 0.75 }
+]
+
+const HEAD_BORDER_AMT_END = [
+  { type: 'solid', color: 'B0BEC9', pt: 0.75 },
+  { type: 'solid', color: 'FFFFFF', pt: 1.25 },
+  { type: 'solid', color: 'B0BEC9', pt: 0.75 },
+  { type: 'solid', color: 'B0BEC9', pt: 0.75 }
+]
+
+/** OPO 主要分布表：对齐页面 #c8d5e0 */
+const OPO_DIST_BORDER = [
   { type: 'solid', color: 'C8D5E0', pt: 0.5 },
   { type: 'solid', color: 'C8D5E0', pt: 0.5 },
   { type: 'solid', color: 'C8D5E0', pt: 0.5 },
   { type: 'solid', color: 'C8D5E0', pt: 0.5 }
 ]
 
-const HEAD_BORDER_AMT_END = [
-  { type: 'solid', color: 'C8D5E0', pt: 0.5 },
-  { type: 'solid', color: 'FFFFFF', pt: 1.25 },
-  { type: 'solid', color: 'C8D5E0', pt: 0.5 },
-  { type: 'solid', color: 'C8D5E0', pt: 0.5 }
-]
+function opoDistTh(text) {
+  return tc(text, {
+    bold: true,
+    fill: C_TABLE_HEAD,
+    color: 'FFFFFF',
+    fontSize: 10,
+    align: 'center',
+    border: OPO_DIST_BORDER
+  })
+}
+
+function opoDistTd(text, opt = {}) {
+  return tc(text, {
+    align: 'center',
+    fontSize: 10,
+    color: C_TEXT,
+    border: OPO_DIST_BORDER,
+    ...opt
+  })
+}
 
 function hexColor(c) {
   const h = String(c || '').replace('#', '').trim()
@@ -149,10 +181,10 @@ function addTable(slide, rows, x, y, w, colW, opts = {}) {
 }
 
 const STOCK_BORDER = [
-  { type: 'solid', color: 'DCE4EB', pt: 0.5 },
-  { type: 'solid', color: 'DCE4EB', pt: 0.5 },
-  { type: 'solid', color: 'DCE4EB', pt: 0.5 },
-  { type: 'solid', color: 'DCE4EB', pt: 0.5 }
+  { type: 'solid', color: 'C5CED8', pt: 0.75 },
+  { type: 'solid', color: 'C5CED8', pt: 0.75 },
+  { type: 'solid', color: 'C5CED8', pt: 0.75 },
+  { type: 'solid', color: 'C5CED8', pt: 0.75 }
 ]
 
 const SUM_FILL = PAGE_BLUE
@@ -337,6 +369,7 @@ function writeValue(slide, pptx, value, fmt, bg, noteLines) {
 
   const cats = line?.cats || []
   const series = line?.series || []
+  let miniBottom = V.topY + lineH + 0.03
   if (cats.length && series.length) {
     const thSmall = (text, align = 'center') =>
       tc(text, { bold: true, fill: 'E8EEF3', color: '646464', fontSize: 8, align, border: CELL_BORDER })
@@ -357,11 +390,15 @@ function writeValue(slide, pptx, value, fmt, bg, noteLines) {
     })
     const col0 = 0.5
     const rest = (chartW - col0) / Math.max(cats.length, 1)
-    addTable(slide, miniRows, chartX, V.topY + lineH + 0.03, chartW, [col0, ...cats.map(() => rest)], {
+    const miniY = V.topY + lineH + 0.03
+    const miniRowH = 0.15
+    const miniH = Math.min(0.66, miniRowH * miniRows.length)
+    addTable(slide, miniRows, chartX, miniY, chartW, [col0, ...cats.map(() => rest)], {
       fontSize: 8,
-      rowH: 0.15,
-      maxH: 0.66
+      rowH: miniRowH,
+      maxH: miniH
     })
+    miniBottom = miniY + miniH
   }
 
   if (noteLines?.length) {
@@ -430,18 +467,19 @@ function writeValue(slide, pptx, value, fmt, bg, noteLines) {
     const tableW = L.W - V.chartX - L.PAD.r
     const headRowH = 0.22
     const tableX = V.chartX
-    const miniCount = 1 + (value?.line?.series || []).length
-    const tableY0 = V.topY + lineH + 0.04 + 0.18 * Math.max(miniCount, 1) + 0.06
+    // 小表与明细表之间留出缝隙，避免 WIP 行贴住下方表头
+    const tableY0 = miniBottom + 0.2
     const tableInnerW = tableW
     /* 项目列收窄，避免长项目名挤压其他列 */
     const colW = [2.35, 0.98, 0.98, 0.98, 1.18, 1.28, 1.05, 2.7]
     const scale = tableInnerW / colW.reduce((a, b) => a + b, 0)
     const colWS = colW.map((c) => c * scale)
     const tableRowsH = headRowH * tRows.length
+    const availH = L.H - L.PAD.b - tableY0 - 0.02
     addTable(slide, tRows, tableX, tableY0, tableInnerW, colWS, {
       fontSize: 10,
       rowH: headRowH,
-      maxH: Math.min(V.tableH, tableRowsH + 0.02)
+      maxH: Math.min(Math.max(availH, 0.8), tableRowsH + 0.02)
     })
   }
 }
@@ -484,73 +522,117 @@ function writeOpo(slide, pptx, opo, fmt, bg, noteLines) {
     const kx = O.rightX + i * kpiW
     slide.addText(
       [
-        { text: k.b, options: { fontSize: 18, bold: true, color: C_KPI, breakLine: true, fontFace: FONT } },
-        { text: k.em, options: { fontSize: 10, color: k.emColor || C_MUTED, fontFace: FONT } }
+        { text: k.b, options: { fontSize: 16, bold: true, color: C_KPI, breakLine: true, fontFace: FONT } },
+        { text: k.em, options: { fontSize: 9, color: k.emColor || C_MUTED, fontFace: FONT } }
       ],
-      { x: kx, y: kpiY + 0.08, w: kpiW, h: O.kpiH - 0.14, align: 'center', valign: 'middle', fontFace: FONT }
+      { x: kx, y: kpiY + 0.06, w: kpiW, h: O.kpiH - 0.1, align: 'center', valign: 'middle', fontFace: FONT }
     )
   })
 
   const table = opo?.table || []
-  const tableW = O.rightW * 0.5
-  const notesX = O.rightX + tableW + 0.1
-  const notesW = O.rightW - tableW - 0.1
-  const distTop = O.detailY - 0.08
-  const blockH = O.upperY + O.upperH - distTop - 0.04
+  const stratAmt = Number(opo?.strategy) || 0
+  const nonAmt = Number(opo?.nonStrategy) || 0
+  const distGroups = buildOpoDistGroups(table, stratAmt, nonAmt)
+  /* 与页面 grid 1.05fr : 0.95fr 对齐 */
+  const detailGap = 0.09
+  const distColRatio = 1.05 / (1.05 + 0.95)
+  const frameW = O.rightW * distColRatio - detailGap / 2
+  const frameX = O.rightX
+  const notesX = frameX + frameW + detailGap
+  const notesW = Math.max(0.55, O.rightX + O.rightW - notesX)
+  const insetX = 0.09
+  const insetBottom = 0.08
+  const titleH = 0.22
+  const titleGap = 0.05
+  const kpiBottom = kpiY + O.kpiH
+  const distTop = kpiBottom + 0.14
+  const maxBottom = O.barY - 0.24
+  const frameH = Math.max(1.05, maxBottom - distTop)
+  const tableTop = distTop + titleH + titleGap
+  const tableH = frameH - (tableTop - distTop) - insetBottom
+  const tableX = frameX + insetX
+  const tableWInner = frameW - insetX * 2
+  const bodyRows = distGroups.reduce((n, g) => n + g.rows.length, 0)
+  const tableRows = distGroups.length ? 1 + bodyRows : 0
+  const rowH = tableRows ? Math.max(0.27, tableH / tableRows) : 0.28
 
+  addOpoDistFrame(slide, pptx, frameX, distTop, frameW, frameH)
   slide.addText('主要分布：', {
-    x: O.rightX + 0.04,
-    y: distTop,
-    w: 1.6,
-    h: 0.2,
-    fontSize: 12,
+    x: frameX + insetX,
+    y: distTop + 0.05,
+    w: frameW - insetX * 2,
+    h: titleH,
+    fontSize: 13,
     bold: true,
     color: C_TEXT,
     fontFace: FONT
   })
 
-  /* 主要分布表：微软雅黑 11，与「主要分布」标题同一上沿区域 */
-  if (table.length) {
-    addRoundedPanel(slide, pptx, O.rightX, distTop + 0.14, tableW, blockH - 0.14)
+  /* 表格外框与页面 .opo-dist-table 一致，铺满内框 */
+  if (distGroups.length) {
     const tRows = [[
-      tc('是否策略', { align: 'center', bold: true, fill: C_TABLE_HEAD, color: 'FFFFFF', fontSize: 10 }),
-      tc('品类', { align: 'center', bold: true, fill: C_TABLE_HEAD, color: 'FFFFFF', fontSize: 10 }),
-      tc('金额（万元）', { align: 'center', bold: true, fill: C_TABLE_HEAD, color: 'FFFFFF', fontSize: 10 })
+      opoDistTh('是否策略'),
+      opoDistTh('品类'),
+      opoDistTh('金额（万元）')
     ]]
-    table.forEach((r) => {
-      tRows.push([
-        tc(r.strategy ? String(r.strategy) : ' ', { align: 'center', fontSize: 10 }),
-        tc(r.category, { align: 'center', fontSize: 10 }),
-        tc(fmt(r.amount), { align: 'center', fontSize: 10 })
-      ])
+    distGroups.forEach((group) => {
+      group.rows.forEach((r, ri) => {
+        const cat = opoDistTd(r.category)
+        const amt = opoDistTd(fmt(r.amount), { bold: true })
+        if (ri === 0) {
+          tRows.push([
+            opoDistTd(group.label, {
+              bold: true,
+              valign: 'middle',
+              rowspan: group.rows.length,
+              fill: 'E8EEF3'
+            }),
+            cat,
+            amt
+          ])
+        } else {
+          tRows.push([cat, amt])
+        }
+      })
     })
-    addTable(slide, tRows, O.rightX, distTop + 0.18, tableW, [1.2, 1.75, 1.25], {
+    const colRatios = [0.24, 0.46, 0.30]
+    const colWS = colRatios.map((r) => r * tableWInner)
+    addTable(slide, tRows, tableX, tableTop, tableWInner, colWS, {
       fontSize: 10,
-      rowH: 0.22,
-      maxH: blockH - 0.22
+      rowH,
+      maxH: tableH,
+      fillH: true,
+      margin: 0
     })
   }
 
   if (noteLines?.length) {
-    addRoundedPanel(slide, pptx, notesX, distTop + 0.18, notesW, blockH - 0.18, { transparency: 55 })
-    slide.addText(
-      noteLines.map((l) => ({
-        text: l,
-        options: { bullet: false, breakLine: true, fontSize: 11, fontFace: FONT, color: C_TEXT }
-      })),
-      {
-        x: notesX + 0.1,
-        y: distTop + 0.26,
-        w: notesW - 0.18,
-        h: blockH - 0.36,
-        fontSize: 11,
-        color: C_TEXT,
-        fontFace: FONT,
-        valign: 'top',
-        lineSpacing: 28
-      }
-    )
+    addRoundedPanel(slide, pptx, notesX, distTop, notesW, frameH, {
+      transparency: 8,
+      lineColor: 'D7DFE7',
+      lineWidth: 0.75,
+      radius: 0.05
+    })
   }
+  noteLines?.forEach((line, idx) => {
+    const n = noteLines.length
+    const padT = 0.1
+    const padB = 0.1
+    const gap = n > 1 ? 0.06 : 0
+    const lineH = (frameH - padT - padB - gap * Math.max(n - 1, 0)) / Math.max(n, 1)
+    slide.addText(line, {
+      x: notesX + 0.12,
+      y: distTop + padT + idx * (lineH + gap),
+      w: notesW - 0.22,
+      h: lineH,
+      fontSize: 10,
+      color: C_TEXT,
+      fontFace: FONT,
+      valign: 'top',
+      margin: 0,
+      wrap: true
+    })
+  })
 
   /* TOP10：柱图 + 品类/金额表同一面板，列宽对齐，品类 8 号居中 */
   const cats = opo?.topBar?.cats || []

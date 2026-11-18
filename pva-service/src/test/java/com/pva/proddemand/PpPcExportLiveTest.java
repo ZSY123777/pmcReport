@@ -86,6 +86,13 @@ class PpPcExportLiveTest {
             assertFalse(hasPivotParts(bytes), "PC export must not contain pivot tables");
         }
 
+        PpExportMergeAssert.assertNoDegenerateMerges(bytes);
+        PpExportMergeAssert.assertPcExportHeadersAndData(bytes);
+        assertFalse(detailXml.contains("spans=\""), "detail row spans must not clip cells");
+        assertFalse(yieldXml.contains("spans=\""), "yield row spans must not clip cells");
+        assertFalse(detailXml.contains("<ignoredErrors"), "stale ignoredErrors");
+        assertFalse(yieldXml.contains("<ignoredErrors"), "stale ignoredErrors");
+
         System.out.println("=== PP PC export live ===");
         System.out.println("uploadUser=" + uploadUser);
         System.out.println("versionNo=" + versionNo);

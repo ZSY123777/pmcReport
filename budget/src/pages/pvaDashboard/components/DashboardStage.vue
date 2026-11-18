@@ -1089,7 +1089,7 @@ export default {
               const name = params[0] && params[0].name
               const item = items.find((x) => x.name === name)
               if (!item) return ''
-              return `${item.name}<br/>预算 ${this.formatYi(item.budget)} ${VALUE_UNIT}<br/>已用 ${this.formatYi(item.used)} ${VALUE_UNIT}<br/>使用率 ${item.rate.toFixed(1)}%`
+              return `${item.name}<br/>预算 ${this.formatYi(item.budget)} ${VALUE_UNIT}<br/>已用 ${this.formatYi(item.used)} ${VALUE_UNIT}<br/>使用率 ${Math.round(item.rate)}%`
             }
           },
           grid: {
@@ -1113,7 +1113,7 @@ export default {
             }
           }),
           series: hBar3DSeries(
-            items.map((x) => Number(x.rate.toFixed(1))),
+            items.map((x) => Math.round(x.rate)),
             () => [THEME.rateFrom, THEME.rateTo]
           ).map((s, idx) => ({
             ...s,
@@ -1140,7 +1140,7 @@ export default {
             const name = params[0] && params[0].name
             const item = items.find((x) => x.name === name)
             if (!item) return ''
-            return `${item.name}<br/>预算 ${this.formatYi(item.budget)} ${VALUE_UNIT}<br/>已用 ${this.formatYi(item.used)} ${VALUE_UNIT}<br/>使用率 ${item.rate.toFixed(1)}%`
+            return `${item.name}<br/>预算 ${this.formatYi(item.budget)} ${VALUE_UNIT}<br/>已用 ${this.formatYi(item.used)} ${VALUE_UNIT}<br/>使用率 ${Math.round(item.rate)}%`
           }
         },
         grid: {
@@ -1164,7 +1164,7 @@ export default {
           }
         }),
         series: hBar3DSeries(
-          items.map((x) => Number(x.rate.toFixed(1))),
+          items.map((x) => Math.round(x.rate)),
           () => [THEME.rateFrom, THEME.rateTo]
         ).map((s, idx) => ({
           ...s,

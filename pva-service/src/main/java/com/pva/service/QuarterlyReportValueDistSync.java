@@ -54,28 +54,25 @@ final class QuarterlyReportValueDistSync {
             if (proj.contains("汇总")) {
                 continue;
             }
-            if (isSectionTitle(proj)) {
-                if ("合计".equals(proj) && level(row) == 1) {
+            if (QuarterlyReportClassificationBuckets.isSectionTitle(proj)) {
+                if ("合计".equals(proj) && QuarterlyReportClassificationBuckets.outlineLevel(row) == 1) {
                     grand = amountsFromRow(row);
                 }
                 continue;
             }
-            int lv = level(row);
+            int lv = QuarterlyReportClassificationBuckets.outlineLevel(row);
             String pg = text(row.get("产品组"));
-            if (bucketCoherent(pg, proj)) {
+            if (QuarterlyReportClassificationBuckets.bucketCoherent(pg, proj)) {
                 if (lv != 2) {
                     continue;
                 }
             } else if (lv < 3) {
                 continue;
             }
-            if ("未匹配".equals(proj)) {
-                continue;
-            }
             Amounts a = amountsFromRow(row);
-            if (bucketCoherent(pg, proj)) {
+            if (QuarterlyReportClassificationBuckets.bucketCoherent(pg, proj)) {
                 coherent.add(a);
-            } else if (bucketOther(pg, proj)) {
+            } else if (QuarterlyReportClassificationBuckets.bucketOther(pg, proj)) {
                 other.add(a);
             } else {
                 named.computeIfAbsent(proj, k -> new Amounts()).add(a);
@@ -130,35 +127,6 @@ final class QuarterlyReportValueDistSync {
 
     private static RowToInsert row(int sortNo, String title, long wan, String projectName) {
         return new RowToInsert(sortNo, title, wan, projectName);
-    }
-
-    private static boolean isSectionTitle(String proj) {
-        return "非相干".equals(proj) || "相干".equals(proj) || "合计".equals(proj);
-    }
-
-    private static boolean bucketCoherent(String productGroup, String projectName) {
-        return "相干".equals(productGroup) || "相干".equals(projectName);
-    }
-
-    private static boolean bucketOther(String productGroup, String projectName) {
-        if (projectName.startsWith("成研")) {
-            return true;
-        }
-        if ("研发公用项目".equals(projectName) || "I-TS预研".equals(projectName)) {
-            return true;
-        }
-        if (productGroup.contains("其他") || productGroup.startsWith("成研") || "预研&其他".equals(productGroup)) {
-            return true;
-        }
-        return false;
-    }
-
-    private static int level(Map<String, Object> row) {
-        Object lv = row.get("_level");
-        if (lv instanceof Number) {
-            return ((Number) lv).intValue();
-        }
-        return 0;
     }
 
     private static Amounts amountsFromRow(Map<String, Object> row) {

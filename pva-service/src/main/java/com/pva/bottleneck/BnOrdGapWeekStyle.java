@@ -9,10 +9,15 @@ import java.util.List;
  */
 public final class BnOrdGapWeekStyle {
 
-    /** RGB(198, 239, 206) */
-    public static final int LT_GREEN_R = 198;
-    public static final int LT_GREEN_G = 239;
-    public static final int LT_GREEN_B = 206;
+    /** 订单缺口（RGB 173,216,141 / #ADD88D） */
+    public static final int LT_GREEN_R = 173;
+    public static final int LT_GREEN_G = 216;
+    public static final int LT_GREEN_B = 141;
+
+    /** 投产缺口（RGB 255,243,202 / #FFF3CA） */
+    public static final int PROD_GAP_LT_R = 255;
+    public static final int PROD_GAP_LT_G = 243;
+    public static final int PROD_GAP_LT_B = 202;
 
     /** RGB(217, 217, 217) */
     public static final int BEYOND_LT_GRAY = 217;

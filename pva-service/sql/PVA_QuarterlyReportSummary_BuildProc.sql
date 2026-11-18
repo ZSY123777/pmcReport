@@ -19,7 +19,7 @@
 
   物耗（与「分析汇总-PDM」一致，见 PvaWorkbookLogic.rdConsumeMonths / isDetailPivotRow / groupOf）：
     PVA_RdConsume.VersionNo=@ConsumeVer，PeriodMonth 1..@MonthEnd；
-    SpecialAdj、WoYear2025 须为空或「(空白)/(blank)」（透视明细行）；
+    SpecialAdj=Y 不参与物耗；SpecialAdj=CD 计入（与空白同等）；其余非空 SpecialAdj/WoYear2025 非透视明细；
     分组键 = groupOf(ProductGroup4)（仅项目清单，与 Java 的 indexProjects「group」一致，不用预算表 ProductGroup 覆盖）；
     剔除「相干」= ListGroup<>相干（非 ProjectTeam）。
   四组 BucketLabel（ProductGroup）仍为 PPT 用名 1.6T&0.8T 等；源 ListGroup 可为 1.6T/0.8T，
@@ -39,7 +39,8 @@
 
   与汇总查询对齐（锁板纯 SQL，看板只读汇总表）：
     价值分布 = #ClassLine 项目清单归并；OPO 品类/物料组描述 = 主数据 CategoryL3 + PVA_MaterialCategory；
-    研发价值原材料/成品页：锁板后 Java 按「分类汇总」项目清单 + 库存无法/缓慢列写 Top 明细；汇总 KPI 仍按物料分类+明细 enrich。
+    研发价值原材料/成品页：锁板后 Java 按库存明细 enrich 分项目归集（含成品/半成品消耗规则）；
+    无法/缓慢/正常仅计明确规则行；空规则不默认正常。分类汇总「库存 无法/缓慢/正常」含全部物料分类。
     SQL 仅落明细占位，勿用账龄&gt;541 推断缓慢。&lt;1年 = 各账龄桶金额之和。
   禁止向汇总表写死样例数字：全程 #Out 由源表聚合算出，最后 INSERT … SELECT @VersionNo, … FROM #Out。
 
@@ -478,11 +479,13 @@ BEGIN
     WHERE @ConsumeVer IS NOT NULL
       AND LTRIM(RTRIM(CONVERT(VARCHAR(6), c.VersionNo))) = @ConsumeVer
       AND TRY_CONVERT(INT, LTRIM(RTRIM(c.PeriodMonth))) BETWEEN 1 AND @MonthEnd
+      AND UPPER(LTRIM(RTRIM(CONVERT(NVARCHAR(200), ISNULL(c.SpecialAdj, N''))))) <> N'Y'
       AND (
           c.SpecialAdj IS NULL
           OR LTRIM(RTRIM(CONVERT(NVARCHAR(200), c.SpecialAdj))) = N''
           OR LTRIM(RTRIM(CONVERT(NVARCHAR(200), c.SpecialAdj))) = N'(空白)'
           OR LOWER(LTRIM(RTRIM(CONVERT(NVARCHAR(200), c.SpecialAdj)))) = N'(blank)'
+          OR UPPER(LTRIM(RTRIM(CONVERT(NVARCHAR(200), c.SpecialAdj)))) = N'CD'
       )
       AND (
           c.WoYear2025 IS NULL
@@ -644,13 +647,15 @@ BEGIN
     FROM #Inv AS i
     WHERE i.StockKind IN (N'半成品', N'成品');
 
+    /* 空规则保持空白，不默认「正常消耗」——与分类汇总 / 明细 Excel 筛选一致；成品半成品按行项目归集后照常进无法/缓慢/正常 */
     UPDATE i
     SET ConsumeRule = CASE
+            WHEN NULLIF(LTRIM(RTRIM(ConsumeRule)), N'') IS NULL THEN N''
             WHEN ConsumeRule LIKE N'%无法%' THEN N'无法消耗'
             WHEN ConsumeRule LIKE N'%缓慢%' THEN N'缓慢消耗'
             WHEN ConsumeRule LIKE N'%正常%' THEN N'正常消耗'
             WHEN ConsumeRule IN (N'无法消耗', N'缓慢消耗', N'正常消耗') THEN ConsumeRule
-            ELSE N'正常消耗'
+            ELSE N''
         END
     FROM #Inv AS i;
 
@@ -1177,7 +1182,8 @@ BEGIN
 
     /*======================================================================
       页2 研发价值分布 — 近四季折线 + Top8+其他+相干 金额
-      折线：当季 OPO/库存/WIP = 本月 @VersionNo；前 3 季沿用上版锁板同 Label
+      折线：当季（Ord=0）= 当月源表；前 3 季 库存/OPO/WIP 均优先上版锁板折线同 Label，
+            其次该季末月 VersionNo 已锁板的 合计-库存|OPO|WIP，再 fallback 源表按季 VersionNo
     ======================================================================*/
     IF OBJECT_ID(N'tempdb..#ValDistQ', N'U') IS NOT NULL DROP TABLE #ValDistQ;
     CREATE TABLE #ValDistQ (
@@ -1306,19 +1312,47 @@ BEGIN
     INSERT INTO #ValDistLine (Ord, Label, InvWan, OpoWan, WipWan)
     SELECT f.Ord,
            f.Label,
-           f.InvWan,
+           CASE
+               WHEN f.Ord = 0 THEN f.InvWan
+               ELSE COALESCE(pInv.Wan, snapInv.Wan, f.InvWan)
+           END,
            CASE
                WHEN f.Ord = 0 THEN f.OpoWan
-               ELSE COALESCE(pOpo.Wan, f.OpoWan)
+               ELSE COALESCE(pOpo.Wan, snapOpo.Wan, f.OpoWan)
            END,
            CASE
                WHEN f.Ord = 0 THEN f.WipWan
-               ELSE COALESCE(pWip.Wan, f.WipWan)
+               ELSE COALESCE(pWip.Wan, snapWip.Wan, f.WipWan)
            END
     FROM #ValDistFresh f
+    INNER JOIN #ValDistQ q ON q.Ord = f.Ord
     LEFT JOIN #ValDistPrevPts pInv ON pInv.Series = N'库存' AND pInv.Label = f.Label
     LEFT JOIN #ValDistPrevPts pOpo ON pOpo.Series = N'OPO' AND pOpo.Label = f.Label
-    LEFT JOIN #ValDistPrevPts pWip ON pWip.Series = N'WIP' AND pWip.Label = f.Label;
+    LEFT JOIN #ValDistPrevPts pWip ON pWip.Series = N'WIP' AND pWip.Label = f.Label
+    OUTER APPLY (
+        SELECT TOP (1) CAST(ROUND(ValueAmt, 0) AS BIGINT) AS Wan
+        FROM dbo.PVA_QuarterlyReportSummary s WITH (NOLOCK)
+        WHERE LTRIM(RTRIM(CONVERT(VARCHAR(6), s.VersionNo))) = LTRIM(RTRIM(q.Ver))
+          AND s.PageTitle = N'研发价值分布'
+          AND s.Title = N'合计-库存'
+          AND s.ValueAmt IS NOT NULL
+    ) snapInv
+    OUTER APPLY (
+        SELECT TOP (1) CAST(ROUND(ValueAmt, 0) AS BIGINT) AS Wan
+        FROM dbo.PVA_QuarterlyReportSummary s WITH (NOLOCK)
+        WHERE LTRIM(RTRIM(CONVERT(VARCHAR(6), s.VersionNo))) = LTRIM(RTRIM(q.Ver))
+          AND s.PageTitle = N'研发价值分布'
+          AND s.Title = N'合计-OPO'
+          AND s.ValueAmt IS NOT NULL
+    ) snapOpo
+    OUTER APPLY (
+        SELECT TOP (1) CAST(ROUND(ValueAmt, 0) AS BIGINT) AS Wan
+        FROM dbo.PVA_QuarterlyReportSummary s WITH (NOLOCK)
+        WHERE LTRIM(RTRIM(CONVERT(VARCHAR(6), s.VersionNo))) = LTRIM(RTRIM(q.Ver))
+          AND s.PageTitle = N'研发价值分布'
+          AND s.Title = N'合计-WIP'
+          AND s.ValueAmt IS NOT NULL
+    ) snapWip;
 
     DECLARE @CurOpoWan BIGINT = (
         SELECT CAST(ROUND(ISNULL(AmtYuan, 0) / 10000.0, 0) AS BIGINT)
@@ -1627,10 +1661,12 @@ BEGIN
             (2012, N'研发价值-OPO', N'总金额', NULL, ROUND(@NonStratWan, 0), NULL, N'非策略金额', NULL);
 
         INSERT INTO #Out (SortNo, PageTitle, Title, ValueText, ValueAmt, Reason, ProjectName, ProductGroup)
-        SELECT 2020 + ROW_NUMBER() OVER (PARTITION BY Strat ORDER BY Wan DESC),
+        SELECT 2020 + ROW_NUMBER() OVER (
+                   ORDER BY CASE WHEN Strat = N'策略' THEN 0 ELSE 1 END, Wan DESC),
                N'研发价值-OPO', N'主要分布',
                CASE WHEN ROW_NUMBER() OVER (PARTITION BY Strat ORDER BY Wan DESC) = 1
-                    THEN CONVERT(NVARCHAR(10), CAST(ROUND(Wan * 100.0 / NULLIF(@OpoTotWan, 0), 0) AS INT)) + N'%'
+                    THEN CONVERT(NVARCHAR(10), CAST(ROUND(
+                        SUM(Wan) OVER (PARTITION BY Strat) * 100.0 / NULLIF(@OpoTotWan, 0), 0) AS INT)) + N'%'
                     ELSE NULL END,
                ROUND(Wan, 0), NULL, Strat, DistCat
         FROM (
@@ -1664,8 +1700,9 @@ BEGIN
     /*======================================================================
       页4 研发价值-原材料（#Raw）
     ======================================================================*/
-    DECLARE @RawTotWan DECIMAL(18, 4) = (SELECT ISNULL(SUM(AmtYuan), 0) / 10000.0 FROM #Raw WHERE IsCoherent = 0);
-    DECLARE @RawLt1yWan DECIMAL(18, 4) = (SELECT ISNULL(SUM(AmtLt1y), 0) / 10000.0 FROM #Raw WHERE IsCoherent = 0);
+    /* 总金额/三规则/账龄：与库存明细 Excel 筛选同口径，含相干（锁板 Java 会再覆盖） */
+    DECLARE @RawTotWan DECIMAL(18, 4) = (SELECT ISNULL(SUM(AmtYuan), 0) / 10000.0 FROM #Raw);
+    DECLARE @RawLt1yWan DECIMAL(18, 4) = (SELECT ISNULL(SUM(AmtLt1y), 0) / 10000.0 FROM #Raw);
     DECLARE @RawTotRounded BIGINT = CAST(ROUND(@RawTotWan, 0) AS BIGINT);
     DECLARE @RawLt1yPct INT = CASE WHEN @RawTotWan > 0 THEN CAST(ROUND(@RawLt1yWan * 100.0 / @RawTotWan, 0) AS INT) ELSE 0 END;
 
@@ -1682,7 +1719,7 @@ BEGIN
     FROM (
         SELECT ConsumeRule, SUM(AmtYuan) / 10000.0 AS Wan
         FROM #Raw
-        WHERE IsCoherent = 0
+        WHERE ConsumeRule IN (N'无法消耗', N'缓慢消耗', N'正常消耗')
         GROUP BY ConsumeRule
     ) AS RawRule;
 
@@ -1800,8 +1837,9 @@ BEGIN
     /*======================================================================
       页5 研发价值-成品&半成品（#Fg）
     ======================================================================*/
-    DECLARE @FgTotWan DECIMAL(18, 4) = (SELECT ISNULL(SUM(AmtYuan), 0) / 10000.0 FROM #Fg WHERE IsCoherent = 0);
-    DECLARE @FgLt1yWan DECIMAL(18, 4) = (SELECT ISNULL(SUM(AmtLt1y), 0) / 10000.0 FROM #Fg WHERE IsCoherent = 0);
+    /* 总金额/三规则/账龄：含相干，与库存明细 Excel 筛选一致（锁板 Java 会再覆盖） */
+    DECLARE @FgTotWan DECIMAL(18, 4) = (SELECT ISNULL(SUM(AmtYuan), 0) / 10000.0 FROM #Fg);
+    DECLARE @FgLt1yWan DECIMAL(18, 4) = (SELECT ISNULL(SUM(AmtLt1y), 0) / 10000.0 FROM #Fg);
     DECLARE @FgTotRounded BIGINT = CAST(ROUND(@FgTotWan, 0) AS BIGINT);
     DECLARE @FgLt1yPct INT = CASE WHEN @FgTotWan > 0 THEN CAST(ROUND(@FgLt1yWan * 100.0 / @FgTotWan, 0) AS INT) ELSE 0 END;
 
@@ -1818,7 +1856,7 @@ BEGIN
     FROM (
         SELECT ConsumeRule, SUM(AmtYuan) / 10000.0 AS Wan
         FROM #Fg
-        WHERE IsCoherent = 0
+        WHERE ConsumeRule IN (N'无法消耗', N'缓慢消耗', N'正常消耗')
         GROUP BY ConsumeRule
     ) AS FgRule;
 

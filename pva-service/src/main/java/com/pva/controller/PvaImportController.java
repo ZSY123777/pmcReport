@@ -529,14 +529,28 @@ public class PvaImportController {
             @PathVariable String reportKey,
             @RequestParam(value = "versionNo", required = false) String versionNo,
             @RequestParam(value = "limit", defaultValue = "20000") int limit,
-            @RequestParam(value = "mc", required = false) String mc
+            @RequestParam(value = "mc", required = false) String mc,
+            @RequestParam(value = "refresh", defaultValue = "false") boolean refresh
     ) {
+        if (refresh) {
+            // 清分析汇总内存缓存 + 项目清单索引；日常查询仍走缓存
+            reportService.clearFactsCache();
+        }
         return Result.success(reportService.query(
                 reportKey,
                 versionNo == null || versionNo.trim().isEmpty()
                         ? importService.currentMonthVersion() : versionNo.trim(),
                 limit,
                 mc));
+    }
+
+    /** 仅清缓存，不查数。改完项目清单/预算后可用，再点查询即可。 */
+    @PostMapping("/reports/clear-cache")
+    public Result<Map<String, Object>> clearReportCache() {
+        reportService.clearFactsCache();
+        Map<String, Object> body = new LinkedHashMap<String, Object>();
+        body.put("cleared", Boolean.TRUE);
+        return Result.success(body);
     }
 
     @GetMapping("/reports/{reportKey}/export")

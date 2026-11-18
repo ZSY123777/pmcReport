@@ -420,7 +420,8 @@ export function watchAuthExpired(client) {
   client.interceptors.response.use(
     (response) => response,
     (error) => {
-      if (error?.response?.status === 401) {
+      // 首页项目清单等探测请求带 skipAuthExpire，401 不能把刚登录的会话清掉
+      if (error?.response?.status === 401 && !error?.config?.skipAuthExpire) {
         notifyAuthExpired()
         const msg = error?.response?.data?.message || error?.response?.data?.msg
         if (msg) error.message = msg

@@ -85,10 +85,17 @@ public final class PpSheetLayout {
         int lineTypeCol = findAnyColumn(header, new String[]{"线别", "组织", "LineType"}, batchQtyCol + 1);
         int processStageCol = findAnyColumn(header, new String[]{"制程", "ProcessStage"}, lineTypeCol + 1);
         int processSubCol = findAnyColumn(header, new String[]{"制程细分", "制程周期", "ProcessSub"}, processStageCol + 1);
-        int priorityCol = withPriority ? findAnyColumn(header, new String[]{"优先级", "PriorityLevel"}, processSubCol + 1)
-                : -1;
+        // 优先级：先按表头名找，找不到时用 Item 前的那一列（页面固定顺序：制程周期 → 优先级 → Item）
+        int priorityCol = -1;
+        if (withPriority) {
+            priorityCol = findAnyColumn(header, new String[]{"优先级", "PriorityLevel"}, processSubCol + 1);
+            if (priorityCol <= processSubCol && itemCol > processSubCol + 1) {
+                priorityCol = itemCol - 1;
+            }
+        }
         int joinColStart = 0;
-        int joinColEnd = Math.max(0, pcCol - 1);
+        // PC 已在 A 列（Join 列已物理删除）时不能再把 A 当 Join 列，否则 PC 会被清空/隐藏。
+        int joinColEnd = pcCol > 0 ? pcCol - 1 : -1;
         return new PpSheetLayout(joinColStart, joinColEnd, pcCol, productFamilyCol, pmCol, projectNameCol,
                 projectCodeCol, batchQtyCol, lineTypeCol, processStageCol, processSubCol, priorityCol, itemCol);
     }
@@ -106,7 +113,7 @@ public final class PpSheetLayout {
         int processStageCol = nameOf(cols, new String[]{"制程", "ProcessStage"}, lineTypeCol + 1);
         int processSubCol = nameOf(cols, new String[]{"制程细分", "制程周期", "ProcessSub"}, processStageCol + 1);
         int priorityCol = withPriority ? nameOf(cols, new String[]{"优先级", "PriorityLevel"}, processSubCol + 1) : -1;
-        int joinColEnd = Math.max(0, pcCol - 1);
+        int joinColEnd = pcCol > 0 ? pcCol - 1 : -1;
         return new PpSheetLayout(0, joinColEnd, pcCol, productFamilyCol, pmCol, projectNameCol, projectCodeCol,
                 batchQtyCol, lineTypeCol, processStageCol, processSubCol, priorityCol, itemCol);
     }

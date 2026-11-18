@@ -4,6 +4,8 @@ import com.pva.config.PpWeeklySnapshotProperties;
 import com.pva.proddemand.PpPlanScope;
 import com.pva.proddemand.PpUploadTemplateStore;
 import com.pva.proddemand.PpVersionCloner;
+import com.pva.proddemand.PpWeekFreeze;
+import com.pva.proddemand.PpWeekWindow;
 import com.pva.proddemand.PpWeeklySnapshotPlanner;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -64,10 +66,18 @@ public class PpWeeklySnapshotService {
         try {
             PpVersionCloner.cloneVersion(jdbcTemplate, uploadUser, source, target, batchId, touch);
             copyTemplateIfPresent(uploadUser, source, target);
+            // 冻结已关闭周的公式值（Plan Output / Module Plan Input）：这些周已不可编辑，
+            // 不落库就会永久丢失。
+            java.time.LocalDate frozenThrough = PpWeekWindow.editableFrom(at.toLocalDate());
+            int frozen = 0;
+            if (frozenThrough != null) {
+                frozen = PpWeekFreeze.freezeClosedWeeks(jdbcTemplate, uploadUser, target, frozenThrough);
+            }
             plan.put("uploadUser", uploadUser);
             plan.put("importBatchId", batchId);
             plan.put("cloned", Boolean.TRUE);
-            log.info("pp weekly snapshot cloned {} -> {} user={}", source, target, uploadUser);
+            plan.put("frozenCells", frozen);
+            log.info("pp weekly snapshot cloned {} -> {} user={} frozenCells={}", source, target, uploadUser, frozen);
         } catch (Exception e) {
             plan.put("action", "error");
             plan.put("error", e.getMessage());

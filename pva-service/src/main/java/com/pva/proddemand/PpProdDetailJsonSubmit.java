@@ -74,7 +74,10 @@ public class PpProdDetailJsonSubmit {
             String note = touchNote ? PpDetailNotes.dbValue(str(ch.get("note"))) : null;
             BigDecimal excelQty = formula ? null : PpQtyTexts.parseQty(ch.get("value"));
             if (excelQty != null && excelQty.signum() < 0) {
-                errors.add("RowNo=" + rowNo + " 周列 " + periodColNo + " 数量不能为负（" + excelQty + "），请改后再提交");
+                java.time.LocalDate wd = weekDates.get(periodColNo);
+                String week = wd != null ? PpPeriodHeader.formatWeekLabel(wd) : ("周列" + periodColNo);
+                errors.add("第 " + rowNo + " 行 · " + week + " · " + scope.item + "：数量不能为负（"
+                        + excelQty.stripTrailingZeros().toPlainString() + "），请改后再提交");
                 continue;
             }
             if (formula && !touchNote) {

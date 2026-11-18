@@ -89,8 +89,10 @@ final class QuarterlyReportStockPageSync {
                 cannotTop,
                 keptReasons,
                 rawLayout,
-                false,
-                p -> p.cannot);
+                true,
+                p -> p.cannot,
+                p -> p.cannotSemi,
+                p -> p.cannotFin);
         appendClassRuleDetails(
                 inserts,
                 projects,
@@ -100,7 +102,9 @@ final class QuarterlyReportStockPageSync {
                 keptReasons,
                 rawLayout,
                 true,
-                p -> p.slow);
+                p -> p.slow,
+                p -> p.slowSemi,
+                p -> p.slowFin);
 
         jdbcTemplate.update(
                 "DELETE FROM dbo.PVA_QuarterlyReportSummary WHERE VersionNo = ? AND PageTitle = ?",
@@ -111,8 +115,9 @@ final class QuarterlyReportStockPageSync {
     }
 
     /**
-     * 与查询页「SAP库存值明细」一致：全量 enrich（含消耗规则），再按页内物料分类汇总；
-     * 未判定规则按 BuildProc 归入正常消耗。
+     * 与查询页库存明细 Excel 筛选同口径：
+     * 原材料页 / 成品&半成品页按物料分类过滤；无法/缓慢/正常只计明确规则（空不默认正常）；
+     * 总金额与三规则 KPI 含相干（与明细筛「消耗规则」求和一致；相干仍可在明细里单独一行展示）。
      */
     private PageSnapshot buildInventoryPageSnapshot(String ver, boolean rawLayout) {
         PageSnapshot snap = new PageSnapshot();
@@ -136,38 +141,59 @@ final class QuarterlyReportStockPageSync {
             }
             String project = inventoryProjectName(row);
             String pg = text(row.get("项目组"));
-            if (QuarterlyReportSyncUtil.isCoherentProject(project, pg)) {
-                continue;
-            }
-            snap.totalYuan = snap.totalYuan.add(amt);
+            boolean coherent = QuarterlyReportClassificationBuckets.bucketCoherent(pg, project);
             String rule = resolveConsumeRule(row);
-            snap.byRule.merge(rule, amt, BigDecimal::add);
+            snap.totalYuan = snap.totalYuan.add(amt);
+            if (!rule.isEmpty()) {
+                snap.byRule.merge(rule, amt, BigDecimal::add);
+            }
 
             ClassProj p = byName.get(project);
             if (p == null) {
                 p = new ClassProj();
                 p.name = project;
                 p.pg = pg;
-                p.coherent = bucketCoherent(pg, project);
+                p.coherent = coherent;
+                p.bucketOther = QuarterlyReportClassificationBuckets.bucketOther(pg, project);
                 byName.put(project, p);
-            }
-            if ("原材料".equals(kind)) {
-                p.raw = p.raw.add(amt);
-            } else if ("半成品".equals(kind)) {
-                p.semi = p.semi.add(amt);
-            } else if ("成品".equals(kind)) {
-                p.fin = p.fin.add(amt);
-            }
-            if ("无法消耗".equals(rule)) {
-                p.cannot = p.cannot.add(amt);
-            } else if ("缓慢消耗".equals(rule)) {
-                p.slow = p.slow.add(amt);
             } else {
-                p.normal = p.normal.add(amt);
+                if (coherent) {
+                    p.coherent = true;
+                }
+                if (QuarterlyReportClassificationBuckets.bucketOther(pg, project)) {
+                    p.bucketOther = true;
+                }
             }
+            addRuleKind(p, rule, kind, amt);
         }
         snap.projects = new ArrayList<>(byName.values());
         return snap;
+    }
+
+    /** 按消耗规则 × 物料分类累加（成品页 TOP 半成品/成品列必须用规则口径，不能用项目总库存）。 */
+    private static void addRuleKind(ClassProj p, String rule, String kind, BigDecimal amt) {
+        if ("无法消耗".equals(rule)) {
+            p.cannot = p.cannot.add(amt);
+            if ("半成品".equals(kind)) {
+                p.cannotSemi = p.cannotSemi.add(amt);
+            } else if ("成品".equals(kind)) {
+                p.cannotFin = p.cannotFin.add(amt);
+            }
+        } else if ("缓慢消耗".equals(rule)) {
+            p.slow = p.slow.add(amt);
+            if ("半成品".equals(kind)) {
+                p.slowSemi = p.slowSemi.add(amt);
+            } else if ("成品".equals(kind)) {
+                p.slowFin = p.slowFin.add(amt);
+            }
+        } else if ("正常消耗".equals(rule)) {
+            p.normal = p.normal.add(amt);
+            if ("半成品".equals(kind)) {
+                p.normalSemi = p.normalSemi.add(amt);
+            } else if ("成品".equals(kind)) {
+                p.normalFin = p.normalFin.add(amt);
+            }
+        }
     }
 
     private static String inventoryProjectName(Map<String, Object> row) {
@@ -186,9 +212,6 @@ final class QuarterlyReportStockPageSync {
         if (rule.isEmpty()) {
             rule = normalizeConsumeRule(text(row.get("ConsumeRule")));
         }
-        if (rule.isEmpty()) {
-            return "正常消耗";
-        }
         return rule;
     }
 
@@ -201,31 +224,43 @@ final class QuarterlyReportStockPageSync {
             Map<String, String> keptReasons,
             boolean rawLayout,
             boolean includeCoherentRow,
-            java.util.function.Function<ClassProj, BigDecimal> amountFn) {
+            java.util.function.Function<ClassProj, BigDecimal> amountFn,
+            java.util.function.Function<ClassProj, BigDecimal> semiFn,
+            java.util.function.Function<ClassProj, BigDecimal> finFn) {
         List<ClassProj> ranked = new ArrayList<>();
         BigDecimal coherentYuan = BigDecimal.ZERO;
-        BigDecimal placeholderYuan = BigDecimal.ZERO;
+        BigDecimal coherentSemi = BigDecimal.ZERO;
+        BigDecimal coherentFin = BigDecimal.ZERO;
+        BigDecimal otherYuan = BigDecimal.ZERO;
+        BigDecimal otherSemi = BigDecimal.ZERO;
+        BigDecimal otherFin = BigDecimal.ZERO;
 
         for (ClassProj p : projects) {
             BigDecimal amt = amountFn.apply(p);
             if (amt.compareTo(BigDecimal.ZERO) <= 0) {
                 continue;
             }
+            BigDecimal semi = semiFn.apply(p);
+            BigDecimal fin = finFn.apply(p);
             if (p.coherent) {
                 if (includeCoherentRow) {
                     coherentYuan = coherentYuan.add(amt);
+                    coherentSemi = coherentSemi.add(semi);
+                    coherentFin = coherentFin.add(fin);
                 }
                 continue;
             }
-            if (isPlaceholderProject(p.name)) {
-                placeholderYuan = placeholderYuan.add(amt);
+            // 与价值分布/OPO TOP 同一「其他」桶：成研/公用/未匹配等不占名项目 TOP
+            if (p.bucketOther) {
+                otherYuan = otherYuan.add(amt);
+                otherSemi = otherSemi.add(semi);
+                otherFin = otherFin.add(fin);
                 continue;
             }
             ranked.add(p);
         }
         ranked.sort(Comparator.comparing(amountFn).reversed());
 
-        BigDecimal otherYuan = placeholderYuan;
         int rn = 0;
         for (ClassProj p : ranked) {
             BigDecimal amt = amountFn.apply(p);
@@ -235,69 +270,41 @@ final class QuarterlyReportStockPageSync {
                     inserts.add(
                             row(sortStart + rn, ruleTitle, QuarterlyReportSyncUtil.toWan(amt), null, reason, p.name, null));
                 } else {
-                    inserts.add(row(sortStart + rn, ruleTitle, QuarterlyReportSyncUtil.toWan(amt), fgValueText(p, amt), reason, p.name, null));
+                    inserts.add(row(
+                            sortStart + rn,
+                            ruleTitle,
+                            QuarterlyReportSyncUtil.toWan(amt),
+                            fgValueText(semiFn.apply(p), finFn.apply(p), amt),
+                            reason,
+                            p.name,
+                            null));
                 }
             } else {
                 otherYuan = otherYuan.add(amt);
+                otherSemi = otherSemi.add(semiFn.apply(p));
+                otherFin = otherFin.add(finFn.apply(p));
             }
         }
         if (otherYuan.compareTo(BigDecimal.ZERO) > 0) {
             String reason = keptReasons.get(detailKey(ruleTitle, "其他"));
-            inserts.add(row(sortStart + topN + 1, ruleTitle, QuarterlyReportSyncUtil.toWan(otherYuan), null, reason, "其他", null));
+            String vt = rawLayout ? null : fgValueText(otherSemi, otherFin, otherYuan);
+            inserts.add(row(sortStart + topN + 1, ruleTitle, QuarterlyReportSyncUtil.toWan(otherYuan), vt, reason, "其他", null));
         }
         if (includeCoherentRow && coherentYuan.compareTo(BigDecimal.ZERO) > 0) {
+            // 无法/缓慢各自独立 SortNo，避免成品页两行都写死 4033 互相覆盖
             int coherentSort = sortStart + 35;
-            if (rawLayout) {
-                inserts.add(
-                        row(coherentSort, ruleTitle, QuarterlyReportSyncUtil.toWan(coherentYuan), null, null, "相干", null));
-            } else {
-                inserts.add(
-                        row(4033, ruleTitle, QuarterlyReportSyncUtil.toWan(coherentYuan), fgCoherentValueText(projects, amountFn), null, "相干", null));
-            }
+            String vt = rawLayout ? null : fgValueText(coherentSemi, coherentFin, coherentYuan);
+            inserts.add(row(coherentSort, ruleTitle, QuarterlyReportSyncUtil.toWan(coherentYuan), vt, null, "相干", null));
         }
     }
 
-    private static String fgValueText(ClassProj p, BigDecimal ruleAmt) {
-        long semi = QuarterlyReportSyncUtil.toWan(p.semi);
-        long fin = QuarterlyReportSyncUtil.toWan(p.fin);
-        long tot = QuarterlyReportSyncUtil.toWan(ruleAmt);
-        return "半成品:" + semi + ";成品:" + fin + ";合计:" + tot;
-    }
-
-    private static String fgCoherentValueText(
-            List<ClassProj> projects, java.util.function.Function<ClassProj, BigDecimal> amountFn) {
-        BigDecimal cSemi = BigDecimal.ZERO;
-        BigDecimal cFin = BigDecimal.ZERO;
-        BigDecimal tot = BigDecimal.ZERO;
-        for (ClassProj p : projects) {
-            if (!p.coherent) {
-                continue;
-            }
-            BigDecimal amt = amountFn.apply(p);
-            if (amt.compareTo(BigDecimal.ZERO) <= 0) {
-                continue;
-            }
-            tot = tot.add(amt);
-            cSemi = cSemi.add(p.semi);
-            cFin = cFin.add(p.fin);
-        }
+    private static String fgValueText(BigDecimal semiYuan, BigDecimal finYuan, BigDecimal totYuan) {
         return "半成品:"
-                + QuarterlyReportSyncUtil.toWan(cSemi)
+                + QuarterlyReportSyncUtil.toWan(semiYuan)
                 + ";成品:"
-                + QuarterlyReportSyncUtil.toWan(cFin)
+                + QuarterlyReportSyncUtil.toWan(finYuan)
                 + ";合计:"
-                + QuarterlyReportSyncUtil.toWan(tot);
-    }
-
-    private static boolean isPlaceholderProject(String name) {
-        if (name == null || name.isEmpty()) {
-            return true;
-        }
-        String t = name.trim();
-        return "未匹配".equals(t)
-                || "其他".equals(t)
-                || "NA".equalsIgnoreCase(t)
-                || "N/A".equalsIgnoreCase(t);
+                + QuarterlyReportSyncUtil.toWan(totYuan);
     }
 
     private static String normalizeConsumeRule(String rule) {
@@ -325,11 +332,6 @@ final class QuarterlyReportStockPageSync {
             if (QuarterlyReportSyncUtil.num(row.get("价值-本月")).compareTo(BigDecimal.ZERO) == 0) {
                 continue;
             }
-            String project = QuarterlyReportSyncUtil.text(row.get("项目"));
-            String pg = QuarterlyReportSyncUtil.text(row.get("项目组"));
-            if (QuarterlyReportSyncUtil.isCoherentProject(project, pg)) {
-                continue;
-            }
             lt1 = lt1.add(QuarterlyReportSyncUtil.num(row.get("<1年金额")));
         }
         return lt1;
@@ -337,10 +339,6 @@ final class QuarterlyReportStockPageSync {
 
     private static boolean isSectionTitle(String proj) {
         return "非相干".equals(proj) || "相干".equals(proj) || "合计".equals(proj);
-    }
-
-    private static boolean bucketCoherent(String productGroup, String projectName) {
-        return "相干".equals(productGroup) || "相干".equals(projectName);
     }
 
     private Map<String, String> loadDetailReasons(String ver, String page) {
@@ -412,12 +410,16 @@ final class QuarterlyReportStockPageSync {
         String name;
         String pg;
         boolean coherent;
-        BigDecimal raw = BigDecimal.ZERO;
-        BigDecimal semi = BigDecimal.ZERO;
-        BigDecimal fin = BigDecimal.ZERO;
+        boolean bucketOther;
         BigDecimal cannot = BigDecimal.ZERO;
+        BigDecimal cannotSemi = BigDecimal.ZERO;
+        BigDecimal cannotFin = BigDecimal.ZERO;
         BigDecimal slow = BigDecimal.ZERO;
+        BigDecimal slowSemi = BigDecimal.ZERO;
+        BigDecimal slowFin = BigDecimal.ZERO;
         BigDecimal normal = BigDecimal.ZERO;
+        BigDecimal normalSemi = BigDecimal.ZERO;
+        BigDecimal normalFin = BigDecimal.ZERO;
     }
 
     private static final class RowToInsert {

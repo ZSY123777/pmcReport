@@ -14,13 +14,16 @@ export function withMc(params = {}) {
   return { ...params, mc: currentMc() }
 }
 
-export async function loadMcScope() {
+export async function loadMcScope(options = {}) {
   const mc = currentMc()
   if (!mc) {
     return { mc: '', viewAll: false, canEdit: false, label: '未登录，看不到项目数据' }
   }
   try {
-    const res = await request.get('/mc-scope', { params: { mc } })
+    const res = await request.get('/mc-scope', {
+      params: { mc },
+      skipAuthExpire: !!options.skipAuthExpire
+    })
     const data = res.data?.data || {}
     return {
       mc: data.mc || mc,

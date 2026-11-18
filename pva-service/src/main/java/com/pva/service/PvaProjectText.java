@@ -66,6 +66,20 @@ public final class PvaProjectText {
         return clean(projectCode);
     }
 
+    /** 分析报表：500491-1-OB → 500491-1（仅尾缀 -OB，大小写不敏感）。 */
+    public static String stripObProjectNoSuffix(String projectNo) {
+        String no = clean(projectNo);
+        if (no.length() > 3 && no.regionMatches(true, no.length() - 3, "-OB", 0, 3)) {
+            return no.substring(0, no.length() - 3).trim();
+        }
+        return no;
+    }
+
+    public static boolean hasObProjectNoSuffix(String projectNo) {
+        String no = clean(projectNo);
+        return no.length() > 3 && no.regionMatches(true, no.length() - 3, "-OB", 0, 3);
+    }
+
     private static boolean looksBracketProject(String text) {
         if (text == null || text.isEmpty() || text.charAt(0) != '[') {
             return false;

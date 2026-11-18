@@ -113,3 +113,18 @@ export function addFeeDistPanel(slide, pptx, x, y, w, h) {
     line: { color: 'B4C6D6', width: 0.75 }
   })
 }
+
+/** 对齐 Home.vue .opo-dist-frame：白底细灰框 */
+export function addOpoDistFrame(slide, pptx, x, y, w, h) {
+  const Shapes = pptx?.shapes || pptx?.ShapeType
+  const shape = Shapes?.ROUNDED_RECTANGLE || 'roundRect'
+  slide.addShape(shape, {
+    x,
+    y,
+    w,
+    h,
+    rectRadius: 0.04,
+    fill: { color: 'FFFFFF', transparency: 4 },
+    line: { color: 'B4C6D6', width: 1 }
+  })
+}

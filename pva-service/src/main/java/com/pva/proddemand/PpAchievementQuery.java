@@ -59,9 +59,8 @@ public final class PpAchievementQuery {
         if (jdbc == null || uploadUser == null || uploadUser.isEmpty() || versionNo == null || versionNo.isEmpty()) {
             return List.of();
         }
-        // 达成率周 = 版本日的下一周锚点（本版本规划周）的前一格。
-        // 例：202611W1 版本日 11.5 → 规划周 11.8 → 达成率看 11.1；202611W2 版本日 11.12 → 规划周 11.15 → 看 11.8。
-        // 之前用 editableFrom 算周四日期（如 10-29），与 PeriodDate 的 1/8/15/22 网格永远对不上，结果恒为空。
+        // 达成率周（历史边界）= 版本周周一所在的 1/8/15/22 周锚点。
+        // 例：202611W1 版本日 11.5 → 周一 11.2 → 11.1；202610W1 版本日 10.1 → 周一 9.28 → 9.22。
         LocalDate target = targetWeek(versionNo);
         if (target == null) {
             return List.of();
@@ -172,28 +171,30 @@ public final class PpAchievementQuery {
         return day.withDayOfMonth(anchorDom);
     }
 
-    /** 下一周锚点：该日期之后（不含当天）的第一个 1/8/15/22 格。 */
-    static LocalDate nextWeekAnchor(LocalDate day) {
-        if (day == null) {
-            return null;
-        }
-        for (int dom : new int[]{1, 8, 15, 22}) {
-            LocalDate cand = day.withDayOfMonth(dom);
-            if (cand.isAfter(day)) {
-                return cand;
-            }
-        }
-        return day.plusMonths(1).withDayOfMonth(1);
-    }
-
-    /** 达成率周：版本日 → 本版本规划周（版本日后第一个周锚点）→ 它的前一格。 */
+    /** 达成率周（历史边界）：版本周周一（版本周四-3 天）所在的 1/8/15/22 周锚点。 */
     public static LocalDate targetWeek(String versionNo) {
         LocalDate versionDay = PpUploadVersion.weekPeriodStart(versionNo);
         if (versionDay == null) {
             return null;
         }
-        LocalDate versionWeek = nextWeekAnchor(versionDay);
-        return weekAnchorOf(versionWeek.minusDays(1));
+        // 例：202611W1 版本日 11.5 → 周一 11.2 → 11.1；202611W2 11.12 → 11.9 → 11.8；
+        //     202610W1 10.1 → 9.28 → 9.22；202610W5 10.29 → 10.26 → 10.22。
+        return weekAnchorOf(versionDay.minusDays(3));
+    }
+
+    /**
+     * 版本相对历史周：≤ 该版本上传周周一所在周锚点（含）。
+     * 例：上传 202611W2（本周四 11.12）时 11.8 及之前都是历史；上传 202611W1 时 11.1 及之前是历史。
+     */
+    public static boolean isHistoricalForVersion(LocalDate weekDate, String versionNo) {
+        if (weekDate == null) {
+            return false;
+        }
+        LocalDate boundary = targetWeek(versionNo);
+        if (boundary == null) {
+            return PpWeekWindow.isHistoricalWeek(weekDate);
+        }
+        return !weekDate.isAfter(boundary);
     }
 
     /** 上一周锚点：当前周锚点前一个 1/8/15/22 格（跨月正确回退）。 */

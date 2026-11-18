@@ -17,6 +17,7 @@ public final class BnSheetNames {
     public static final String INVENTORY_BLOCK = "库存禁用";
     public static final String ARRIVAL_PLAN = "到料计划";
     public static final String LOCATION_OWNER = "库位归属";
+    public static final String RULES_DEFINITION = "规则定义";
 
     private static final List<String> RAW_SHEETS = Collections.unmodifiableList(Arrays.asList(
             ALT_GROUP, PROD_PLAN, BOM_LIST, MATERIAL_MASTER, RD_DEMAND,

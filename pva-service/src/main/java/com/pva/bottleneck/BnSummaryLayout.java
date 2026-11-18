@@ -87,7 +87,7 @@ public final class BnSummaryLayout {
 
     public static final String ARRIVAL_PREFIX = "到料计划-";
 
-    public static final String TOTAL_GAP = "总缺口";
+    public static final String TOTAL_GAP = "投产缺口";
 
     public static final String ORDER_GAP = "订单缺口";
 

@@ -611,7 +611,8 @@ public final class PvaTableRegistry {
     }
 
     private static TableSpec rdWorkOrder() {
-        return TableSpec.of("rdWorkOrder", "PVA_RdWorkOrder", "新研发工单明细", true,
+        return TableSpec.ofExcludingSheets("rdWorkOrder", "PVA_RdWorkOrder", "新研发工单明细", true,
+                Collections.singletonList("已结工单"),
                 col("工厂", "Plant", STRING),
                 col("生产订单", "ProductionOrder", STRING),
                 col("项目号", "ProjectNo", STRING),

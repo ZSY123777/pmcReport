@@ -23,6 +23,21 @@ class PpFixedPeriodLayoutTest {
     }
 
     @Test
+    void yieldWeekColNumbersStartAtP14WithoutYearTotalColumn() {
+        int y = 2026;
+        assertEquals(14, PpFixedPeriodLayout.colNoForWeekDate(LocalDate.of(2026, 1, 1), y, false, true));
+        assertEquals(15, PpFixedPeriodLayout.colNoForWeekDate(LocalDate.of(2026, 1, 8), y, false, true));
+        assertEquals(14, PpVersionPeriodLayout.fromVersion("202612W4").resolveWeekColNoYield(
+                LocalDate.of(2026, 1, 1)));
+        List<Map<String, Object>> yieldCols = PpVersionPeriodLayout.fromVersion("202612W4").yieldPeriodColumns();
+        Map<String, String> byKey = yieldCols.stream().collect(Collectors.toMap(
+                c -> String.valueOf(c.get("key")),
+                c -> String.valueOf(c.get("labelFull")).trim(),
+                (a, b) -> a));
+        assertEquals("2026/1/1", byKey.get("p14"));
+    }
+
+    @Test
     void jan2027VersionPrependsDec22AndMaps2027Weeks() {
         PpVersionPeriodLayout.Context ctx = PpVersionPeriodLayout.fromVersion("202701W1");
         assertTrue(ctx.prependPriorDec22);

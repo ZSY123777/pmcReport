@@ -25,6 +25,12 @@ public class PpGridSubmit {
     @SuppressWarnings("unchecked")
     public Map<String, Object> submit(String submitter, String restrictPc, String versionNo, String sheetKind,
                                       List<Map<String, Object>> changes) {
+        return submit(submitter, restrictPc, versionNo, sheetKind, changes, null);
+    }
+
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> submit(String submitter, String restrictPc, String versionNo, String sheetKind,
+                                      List<Map<String, Object>> changes, List<Map<String, Object>> newRows) {
         if (restrictPc == null || restrictPc.isEmpty()) {
             throw new IllegalArgumentException("看全部/上传账号请用全量上传，不能网页提交");
         }
@@ -35,8 +41,11 @@ public class PpGridSubmit {
         if (!PpSheetRowIdentity.KIND_YIELD.equals(kind) && !PpSheetRowIdentity.KIND_DETAIL.equals(kind)) {
             throw new IllegalArgumentException("仅支持提交良率或投产明细");
         }
-        if (changes == null || changes.isEmpty()) {
+        if ((changes == null || changes.isEmpty()) && (newRows == null || newRows.isEmpty())) {
             throw new IllegalArgumentException("没有可提交的修改");
+        }
+        if (changes == null) {
+            changes = List.of();
         }
         String ver = versionNo.trim();
         String uploadUser = PpPlanScope.uploadUserForVersion(jdbc, ver);
@@ -89,7 +98,10 @@ public class PpGridSubmit {
             if (!PpSheetRowIdentity.KIND_YIELD.equals(kind) && !formula) {
                 BigDecimal probe = parseQtyValue(ch.get("value"));
                 if (probe != null && probe.signum() < 0) {
-                    errors.add(proj + " / " + hit.item + " 数量不能为负（" + probe + "），请改后再提交");
+                    String week = ph.periodDate != null
+                            ? PpPeriodHeader.formatWeekLabel(ph.periodDate) : ("周列" + colNo);
+                    errors.add(proj + " / " + hit.item + " / " + week + "：数量不能为负（"
+                            + probe.stripTrailingZeros().toPlainString() + "），请改后再提交");
                     continue;
                 }
             }
@@ -103,12 +115,14 @@ public class PpGridSubmit {
             accepted.add(ok);
         }
 
-        if (accepted.isEmpty()) {
+        Timestamp touch = Timestamp.from(Instant.now());
+        int inserted = insertAppendedRows(uploadUser, ver, kind, restrictPc, submitter, newRows, rowIndex, errors,
+                touch);
+        if (accepted.isEmpty() && inserted == 0) {
             String msg = errors.isEmpty() ? "没有可提交的修改" : String.join("；", errors.subList(0, Math.min(6, errors.size())));
             throw new IllegalArgumentException(msg);
         }
 
-        Timestamp touch = Timestamp.from(Instant.now());
         int cells = 0;
         int rowsTouched = 0;
         for (Map<String, Object> ok : accepted) {
@@ -142,6 +156,7 @@ public class PpGridSubmit {
         out.put("submitter", submitter);
         out.put("cellsPatched", cells);
         out.put("rowsTouched", rowsTouched);
+        out.put("inserted", inserted);
         if (!errors.isEmpty()) {
             out.put("skipped", errors.subList(0, Math.min(6, errors.size())));
         }
@@ -263,6 +278,183 @@ public class PpGridSubmit {
                         + "WHERE UploadUser=? AND VersionNo=? AND RowNo=? AND Item=? AND PeriodColNo=? "
                         + "AND PeriodKind='WEEK'",
                 q, submitter, touch, touch, uploadUser, versionNo, rowNo, item, colNo);
+    }
+
+    /** 在线表数据区下方粘贴的新行：主键不在库里则新增，已存在则按周格更新。 */
+    @SuppressWarnings("unchecked")
+    private int insertAppendedRows(String uploadUser, String versionNo, String kind, String restrictPc,
+                                   String submitter, List<Map<String, Object>> newRows, Map<String, RowHit> rowIndex,
+                                   List<String> errors, Timestamp touch) {
+        if (newRows == null || newRows.isEmpty()) {
+            return 0;
+        }
+        String table = PpSheetRowIdentity.KIND_YIELD.equals(kind) ? "PP_Yield" : "PP_ProdDetail";
+        int next = nextRowNo(table, uploadUser, versionNo);
+        int inserted = 0;
+        for (Map<String, Object> row : newRows) {
+            Map<String, Object> rowKeyRaw = (Map<String, Object>) row.get("rowKey");
+            if (rowKeyRaw == null) {
+                continue;
+            }
+            Map<String, String> rowKey = toStringMap(rowKeyRaw, kind);
+            if (rowKey.getOrDefault("PC", "").isEmpty()) {
+                rowKey.put("PC", restrictPc);
+            }
+            String item = rowKey.getOrDefault("Item", "").trim();
+            String project = rowKey.getOrDefault("ProjectName", "").trim();
+            String code = rowKey.getOrDefault("ProjectCode", "").trim();
+            if (item.isEmpty() || (project.isEmpty() && code.isEmpty())) {
+                continue;
+            }
+            if (!PpPlanScope.pcMatches(restrictPc, rowKey.get("PC"))) {
+                errors.add("新增行 PC 只能为本人「" + restrictPc + "」");
+                continue;
+            }
+            String canon = PpSheetRowIdentity.canonicalKey(rowKey, kind);
+            RowHit hit = rowIndex.get(canon);
+            if (hit == null) {
+                hit = matchRowLoose(rowIndex, rowKey);
+            }
+            List<Map<String, Object>> cells = (List<Map<String, Object>>) row.get("cells");
+            if (hit != null) {
+                applyAppendedCells(uploadUser, versionNo, kind, hit, cells, submitter, touch, errors);
+                continue;
+            }
+            int rowNo = next++;
+            Map<String, Object> meta = new LinkedHashMap<>(rowKey);
+            meta.put("PC", restrictPc);
+            boolean any = false;
+            if (cells != null) {
+                for (Map<String, Object> cell : cells) {
+                    int colNo = PpSheetRowIdentity.periodColNoFromKey(str(cell.get("periodKey")));
+                    if (writeAppendedCell(uploadUser, versionNo, kind, meta, rowNo, item, colNo, cell.get("value"),
+                            submitter, touch, errors, project)) {
+                        any = true;
+                    }
+                }
+            }
+            if (!any) {
+                PeriodCol anchor = firstOpenWeek(table, uploadUser, versionNo);
+                if (anchor != null) {
+                    writeAppendedCell(uploadUser, versionNo, kind, meta, rowNo, item, anchor.colNo, null,
+                            submitter, touch, errors, project);
+                }
+            }
+            rowIndex.put(canon, new RowHit(rowNo, restrictPc, item, meta));
+            inserted++;
+        }
+        return inserted;
+    }
+
+    private void applyAppendedCells(String uploadUser, String versionNo, String kind, RowHit hit,
+                                    List<Map<String, Object>> cells, String submitter, Timestamp touch,
+                                    List<String> errors) {
+        if (cells == null) {
+            return;
+        }
+        for (Map<String, Object> cell : cells) {
+            int colNo = PpSheetRowIdentity.periodColNoFromKey(str(cell.get("periodKey")));
+            if (colNo <= 0) {
+                continue;
+            }
+            String table = PpSheetRowIdentity.KIND_YIELD.equals(kind) ? "PP_Yield" : "PP_ProdDetail";
+            PeriodCol ph = periodHeader(table, uploadUser, versionNo, colNo);
+            if (ph == null || !"WEEK".equalsIgnoreCase(ph.kind)
+                    || !PpWeekWindow.openForEdit(ph.periodDate, PpWeekWindow.today())) {
+                continue;
+            }
+            if (PpSheetRowIdentity.KIND_YIELD.equals(kind)) {
+                BigDecimal y = parseYieldValue(cell.get("value"));
+                int n = updateYield(uploadUser, versionNo, hit.rowNo, hit.item, colNo, y, submitter, touch);
+                if (n == 0 && y != null) {
+                    insertYieldCell(uploadUser, versionNo, hit.rowNo, colNo, y, submitter, touch);
+                }
+            } else {
+                BigDecimal q = parseQtyValue(cell.get("value"));
+                if (q != null && q.signum() < 0) {
+                    errors.add(hit.item + "：数量不能为负");
+                    continue;
+                }
+                int n = updateDetail(uploadUser, versionNo, hit.rowNo, hit.item, colNo, q, null, false,
+                        submitter, touch);
+                if (n == 0 && q != null) {
+                    insertDetailCell(uploadUser, versionNo, hit, colNo, q, null, submitter, touch);
+                }
+            }
+        }
+    }
+
+    private boolean writeAppendedCell(String uploadUser, String versionNo, String kind, Map<String, Object> meta,
+                                      int rowNo, String item, int colNo, Object raw, String submitter, Timestamp touch,
+                                      List<String> errors, String project) {
+        if (colNo <= 0) {
+            return false;
+        }
+        String table = PpSheetRowIdentity.KIND_YIELD.equals(kind) ? "PP_Yield" : "PP_ProdDetail";
+        PeriodCol ph = periodHeader(table, uploadUser, versionNo, colNo);
+        if (ph == null && PpSheetRowIdentity.KIND_YIELD.equals(kind)) {
+            ph = periodHeader("PP_ProdDetail", uploadUser, versionNo, colNo);
+        }
+        if (ph == null || !"WEEK".equalsIgnoreCase(ph.kind)
+                || !PpWeekWindow.openForEdit(ph.periodDate, PpWeekWindow.today())) {
+            return false;
+        }
+        if (PpSheetRowIdentity.KIND_YIELD.equals(kind)) {
+            BigDecimal y = raw == null ? null : parseYieldValue(raw);
+            insertYieldFromMeta(uploadUser, versionNo, meta, rowNo, colNo, y, ph, submitter, touch);
+            return true;
+        }
+        BigDecimal q = raw == null ? null : parseQtyValue(raw);
+        if (q != null && q.signum() < 0) {
+            errors.add(project + " / " + item + "：数量不能为负");
+            return false;
+        }
+        RowHit hit = new RowHit(rowNo, str(meta.get("PC")), item, meta);
+        insertDetailCell(uploadUser, versionNo, hit, colNo, q, null, submitter, touch);
+        return true;
+    }
+
+    private int nextRowNo(String table, String uploadUser, String versionNo) {
+        Integer max = jdbc.queryForObject(
+                "SELECT ISNULL(MAX(RowNo), 0) FROM dbo." + table + " WHERE UploadUser=? AND VersionNo=?",
+                Integer.class, uploadUser, versionNo);
+        return (max == null ? 0 : max) + 1;
+    }
+
+    private PeriodCol firstOpenWeek(String table, String uploadUser, String versionNo) {
+        java.sql.Date openFrom = java.sql.Date.valueOf(PpWeekWindow.editableFrom(PpWeekWindow.today()));
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT TOP 1 PeriodColNo, PeriodKind, PeriodLabel, PeriodDate FROM dbo." + table
+                        + " WHERE UploadUser=? AND VersionNo=? AND PeriodKind='WEEK' AND PeriodDate>=? "
+                        + "ORDER BY PeriodDate",
+                uploadUser, versionNo, openFrom);
+        if (rows.isEmpty() && "PP_Yield".equals(table)) {
+            return firstOpenWeek("PP_ProdDetail", uploadUser, versionNo);
+        }
+        if (rows.isEmpty()) {
+            return null;
+        }
+        return periodHeader(table, uploadUser, versionNo, intVal(rows.get(0).get("PeriodColNo")));
+    }
+
+    private void insertYieldFromMeta(String uploadUser, String versionNo, Map<String, Object> meta, int rowNo,
+                                     int colNo, BigDecimal y, PeriodCol ph, String submitter, Timestamp touch) {
+        if (meta == null || ph == null) {
+            return;
+        }
+        long batchId = lastBatchId("PP_Yield", uploadUser, versionNo);
+        jdbc.update(
+                "INSERT INTO dbo.PP_Yield (VersionNo, UploadUser, UploadTime, ImportBatchId, RowNo, "
+                        + "JoinColA, JoinColB, JoinColC, JoinColD, PC, ProductFamily, PM, ProjectName, ProjectCode, "
+                        + "BatchQty, LineType, ProcessStage, ProcessSub, Item, PeriodColNo, PeriodKind, "
+                        + "PeriodLabel, PeriodDate, YieldValue, SubmitBy, SubmitTime) "
+                        + "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                versionNo, uploadUser, touch, batchId, rowNo,
+                meta.get("JoinColA"), meta.get("JoinColB"), meta.get("JoinColC"), meta.get("JoinColD"),
+                meta.get("PC"), meta.get("ProductFamily"), meta.get("PM"), meta.get("ProjectName"),
+                meta.get("ProjectCode"), meta.get("BatchQty"), meta.get("LineType"), meta.get("ProcessStage"),
+                meta.get("ProcessSub"), meta.get("Item"), colNo, ph.kind, ph.label,
+                ph.periodDate == null ? null : java.sql.Date.valueOf(ph.periodDate), y, submitter, touch);
     }
 
     private void insertYieldCell(String uploadUser, String versionNo, int rowNo, int colNo, BigDecimal y,

@@ -22,10 +22,8 @@ import org.apache.poi.xssf.usermodel.XSSFSheet;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.openxmlformats.schemas.spreadsheetml.x2006.main.CTMergeCells;
-import org.openxmlformats.schemas.spreadsheetml.x2006.main.CTPane;
 import org.openxmlformats.schemas.spreadsheetml.x2006.main.CTRow;
 import org.openxmlformats.schemas.spreadsheetml.x2006.main.CTSheetData;
-import org.openxmlformats.schemas.spreadsheetml.x2006.main.CTSheetView;
 import org.openxmlformats.schemas.spreadsheetml.x2006.main.CTWorksheet;
 import org.openxmlformats.schemas.spreadsheetml.x2006.main.CTCellFormula;
 import org.openxmlformats.schemas.spreadsheetml.x2006.main.STCellFormulaType;
@@ -63,9 +61,9 @@ public class PpTemplateExporter {
 
     private static final int BETA_HEADER_ROW = 1;
     private static final int BETA_DATA_START = 2;
-    private static final int YIELD_HEADER_ROW = 3;
-    private static final int YIELD_DATA_START = 4;
-    private static final int DETAIL_DATA_START = 4;
+    private static final int YIELD_HEADER_ROW = PpPlanSheetRows.HEADER_ROW_1;
+    private static final int YIELD_DATA_START = PpPlanSheetRows.DATA_START_ROW_1;
+    private static final int DETAIL_DATA_START = PpPlanSheetRows.DATA_START_ROW_1;
 
     private static final int COL_PC = 5;
     private static final int COL_ITEM_BETA = 14;
@@ -148,6 +146,26 @@ public class PpTemplateExporter {
             if (detail == null) {
                 throw new IllegalArgumentException("模版中未找到「投产明细（填写）」");
             }
+            if (PpTemplateSlimRows.workbookNeedsSlim(wb)) {
+                PpTemplateSlimRows.slimWorkbookPcSheets(wb);
+                detail = findSheet(wb, "投产明细", "填写");
+                yield = findSheet(wb, "良率", null);
+            }
+            flattenSharedFormulas(detail);
+            if (yield != null) {
+                flattenSharedFormulas(yield);
+            }
+            if (versionNo != null && !versionNo.isBlank()) {
+                PpExportWeekHeaders.applyDetail(detail, versionNo);
+                if (yield != null) {
+                    PpExportWeekHeaders.applyYield(yield, versionNo);
+                }
+            }
+            // 页面没有 A~D「联结列」：写数前物理删掉，表头从 A 列（PC）开始，列序与页面一致。
+            PpExportSheetStyles.removeJoinColumns(detail);
+            if (yield != null) {
+                PpExportSheetStyles.removeJoinColumns(yield);
+            }
             long tPatch = System.currentTimeMillis();
             DetailPatchResult patched = patchDetailPc(detail, uploadUser, versionNo, restrictPc, exportStamp);
             int hiddenRowNoCol1 = patched.hiddenBase;
@@ -187,19 +205,46 @@ public class PpTemplateExporter {
             } else if (yield != null && lastYieldRow >= YIELD_DATA_START) {
                 PpSheetLayout yLayout = layoutFromSheet(yield, YIELD_HEADER_ROW);
                 int yieldWeekEnd = lastWeekCol1(yield, YIELD_HEADER_ROW, yLayout.itemCol + 1);
-                applyPcYieldStylesOnly(yield, foldFrom, lastYieldRow, yieldWeekEnd);
+                List<Integer> yieldWeeks = weekColumns(yield, YIELD_HEADER_ROW,
+                        layoutFromSheet(yield, YIELD_HEADER_ROW).itemCol + 1);
+                applyPcYieldStylesOnly(yield, versionNo, foldFrom, lastYieldRow, yieldWeekEnd, yieldWeeks);
             }
             applyPersonalExportChrome(detail, yield, detailLayout,
                     yield != null ? layoutFromSheet(yield, YIELD_HEADER_ROW) : null);
+            PpExportSheetStyles.ensureDetailAndYieldAutoFilters(detail, detailLayout, YIELD_HEADER_ROW,
+                    Math.max(lastDetailRow, DETAIL_DATA_START),
+                    yield, YIELD_HEADER_ROW, Math.max(lastYieldRow, YIELD_DATA_START));
             long styleMs = System.currentTimeMillis() - tStyle;
             if (lastDetailRow >= DETAIL_DATA_START) {
                 PpDetailNotes.apply(detail, jdbc, uploadUser, versionNo, restrictPc, lastDetailRow);
             }
-            wb.setForceFormulaRecalculation(false);
+            wb.setForceFormulaRecalculation(true);
             long tWrite0 = System.currentTimeMillis();
             wb.write(out);
             long writeMs = System.currentTimeMillis() - tWrite0;
             byte[] bytes = dropRowsAfterInZip(out.toByteArray(), detailSheetName, lastDetailRow);
+            // 公式格补缓存值（POI 的 <f> 会吞掉 <v>，这里在 zip 层补回来）
+            java.util.Map<String, String> cacheRefs = new java.util.LinkedHashMap<>();
+            if (patched.linkedCells != null) {
+                for (java.util.Map.Entry<Integer, java.util.Map<Integer, String>> e : patched.linkedCells.entrySet()) {
+                    for (java.util.Map.Entry<Integer, String> c : e.getValue().entrySet()) {
+                        String v = c.getValue();
+                        if (v == null || v.trim().isEmpty() || isZeroText(v)) {
+                            continue;
+                        }
+                        cacheRefs.put(PpExportTemplateTrim.columnName(c.getKey()) + e.getKey(),
+                                v.trim().replace(",", ""));
+                    }
+                }
+            }
+            // 兜底：Module Plan Input 在页面联动里可能没值，但同项目光学的 Plan Output 有，
+            // 用它的缓存值填上（只是显示值，公式仍然在）。
+            fillModuleCacheFromOptical(patched, cacheRefs);
+            // L 列「当年 Total」= SUM(周列)：用同一份联动值求和作为缓存
+            fillYearTotalCache(patched, cacheRefs);
+            if (!cacheRefs.isEmpty()) {
+                bytes = patchFormulaCache(bytes, detailSheetName, cacheRefs);
+            }
             if (yield != null && lastYieldRow >= YIELD_DATA_START) {
                 bytes = dropRowsAfterInZip(bytes, yield.getSheetName(), lastYieldRow);
             }
@@ -266,6 +311,10 @@ public class PpTemplateExporter {
             removeAllAutoFilters(wb);
             Sheet detail = findSheet(wb, "投产明细", "填写");
             Sheet yield = findSheet(wb, "良率", null);
+            if (versionNo != null && !versionNo.isBlank()) {
+                PpExportWeekHeaders.applyDetail(detail, versionNo);
+                PpExportWeekHeaders.applyYield(yield, versionNo);
+            }
             long style0 = System.currentTimeMillis();
             if (detail != null) {
                 PpSheetLayout layout = layoutFromSheet(detail, YIELD_HEADER_ROW);
@@ -279,11 +328,11 @@ public class PpTemplateExporter {
                             System.currentTimeMillis() - t);
                     t = System.currentTimeMillis();
                     PpDetailExportFormulas.applyFromSheet(detail, layout, YIELD_HEADER_ROW, DETAIL_DATA_START,
-                            lastRow, PpModulePlanInputCalc.yields(jdbc, uploadUser, versionNo));
+                            lastRow, PpModulePlanInputCalc.yields(jdbc, uploadUser, versionNo), versionNo);
                     log.info("pp perf detailFormulas ms={}", System.currentTimeMillis() - t);
                     t = System.currentTimeMillis();
                     PpDetailHistoryPlain.coerceWeekCells(detail, layout, YIELD_HEADER_ROW, DETAIL_DATA_START,
-                            lastRow);
+                            lastRow, versionNo);
                     log.info("pp perf coerceWeeks ms={}", System.currentTimeMillis() - t);
                     t = System.currentTimeMillis();
                     PpExportSheetStyles.applyPeriodQtyIntegerFormat(detail, layout, DETAIL_DATA_START, lastRow,
@@ -293,10 +342,6 @@ public class PpTemplateExporter {
                     PpExportSheetStyles.scrubDetailColumnsAfterRollup(detail, YIELD_HEADER_ROW, DETAIL_DATA_START,
                             lastRow, versionNo);
                     log.info("pp perf scrubRollup ms={}", System.currentTimeMillis() - t);
-                    t = System.currentTimeMillis();
-                    PpExportSheetStyles.collapseWeeksBefore(detail, YIELD_HEADER_ROW, layout.itemCol + 1,
-                            PpWeekWindow.editableFrom(PpWeekWindow.today()));
-                    log.info("pp perf collapseWeeks ms={}", System.currentTimeMillis() - t);
                 }
             }
             if (yield != null) {
@@ -327,10 +372,38 @@ public class PpTemplateExporter {
             if (summary != null && detail != null) {
                 PpSheetLayout detailLayout = layoutFromSheet(detail, YIELD_HEADER_ROW);
                 int detailLast = Math.max(detail.getLastRowNum() + 1, DETAIL_DATA_START);
+                long sync0 = System.currentTimeMillis();
+                java.util.List<java.time.LocalDate> syncWeeks =
+                        PpExportSummarySheets.listDetailWeekDates(detail, YIELD_HEADER_ROW);
                 PpExportSummarySheets.syncWeekHeadersFromDetail(summary, detail, YIELD_HEADER_ROW, YIELD_HEADER_ROW);
-                PpExportSummarySheets.applySummarySheet(summary);
+                org.apache.poi.ss.usermodel.Row syncedHead = summary.getRow(YIELD_HEADER_ROW - 1);
+                int syncedFrom = syncedHead == null ? -1
+                        : PpExportSummarySheets.detectWeekFromCol(syncedHead, summary, YIELD_HEADER_ROW);
+                String syncedFirst = (syncedHead == null || syncedFrom < 0) ? ""
+                        : com.pva.excel.CellValues.rawCellText(syncedHead.getCell(syncedFrom));
+                java.util.List<Integer> syncedHeaderRows =
+                        PpExportSummarySheets.findWeekHeaderRows1(summary, YIELD_HEADER_ROW, syncedFrom);
+                log.info("pp export summarySync weeks={} first={} last={} headerRows={} cell0={} ms={}",
+                        syncWeeks.size(),
+                        syncWeeks.isEmpty() ? null : syncWeeks.get(0),
+                        syncWeeks.isEmpty() ? null : syncWeeks.get(syncWeeks.size() - 1),
+                        syncedHeaderRows,
+                        syncedFirst,
+                        System.currentTimeMillis() - sync0);
                 PpSummaryFormulas.apply(summary, detail, detailLayout, YIELD_HEADER_ROW, DETAIL_DATA_START,
                         detailLast);
+                PpExportSummarySheets.applySummarySheet(summary);
+                // 公式/样式之后再刷一次表头，避免中间步骤把相干/非相干周列写回模版短日期
+                PpExportSummarySheets.syncWeekHeadersFromDetail(summary, detail, YIELD_HEADER_ROW, YIELD_HEADER_ROW);
+                PpExportSummarySheets.applySummarySheet(summary);
+            }
+            // 折叠/清列之后再挂筛选，避免导出丢 AutoFilter
+            if (detail != null) {
+                int detailLast = Math.max(detail.getLastRowNum() + 1, DETAIL_DATA_START);
+                int yieldLast = yield == null ? 0 : Math.max(yield.getLastRowNum() + 1, YIELD_DATA_START);
+                PpExportSheetStyles.ensureDetailAndYieldAutoFilters(detail,
+                        layoutFromSheet(detail, YIELD_HEADER_ROW), YIELD_HEADER_ROW, detailLast,
+                        yield, YIELD_HEADER_ROW, yieldLast);
             }
             long diff0 = System.currentTimeMillis();
             String prevVer = PpVersionCompare.resolve(jdbc, uploadUser, versionNo, compareVersionNo);
@@ -464,25 +537,36 @@ public class PpTemplateExporter {
         }
     }
 
-    /** 良率「填写规则」E1:N2 横合并（与 2026 模版一致）。 */
+    /**
+     * 旧模版第 2 行「填写规则」E:N 横合并。瘦模版第 1 行已是列名（PC、PM…），禁止再合并成一格。
+     */
     private static void ensureYieldInstructionMerge(Sheet sheet) {
-        if (!(sheet instanceof XSSFSheet)) {
+        if (sheet == null) {
             return;
         }
-        int r0 = 0;
-        int r1 = 1;
+        int r0 = PpPlanSheetRows.HEADER_ROW_0;
         int c0 = 4;
         int c1 = 13;
-        CellRangeAddress want = new CellRangeAddress(r0, r1, c0, c1);
         for (int i = sheet.getNumMergedRegions() - 1; i >= 0; i--) {
             CellRangeAddress region = sheet.getMergedRegion(i);
             if (region.getFirstColumn() == c0 && region.getLastColumn() == c1
-                    && region.getFirstRow() <= r1 && region.getLastRow() >= r0) {
-                return;
+                    && region.getFirstRow() == r0 && region.getLastRow() == r0) {
+                sheet.removeMergedRegion(i);
             }
         }
+        if (!PpPlanSheetRows.hasLegacyMonthBandRow(YIELD_HEADER_ROW)) {
+            return;
+        }
+        if (!(sheet instanceof XSSFSheet)) {
+            return;
+        }
+        CellRangeAddress want = new CellRangeAddress(r0, r0, c0, c1);
         sheet.addMergedRegion(want);
         applyRegionBorder(sheet, want);
+        Row row = sheet.getRow(r0);
+        if (row != null && row.getHeightInPoints() < 36f) {
+            row.setHeightInPoints(48f);
+        }
     }
 
     /** 全量投产明细：按 PC 排序重写数据区，保留模版单元格样式。 */
@@ -1336,16 +1420,32 @@ public class PpTemplateExporter {
         final List<PpModuleInputFormulas.RowRef> placed;
         final List<Map<String, Object>> placedMeta;
         final List<Integer> weekCols;
+        final Map<Integer, LocalDate> colToDate;
+        /** 页面联动结果：Excel 行号 → Excel 列号 → 文本值。 */
+        final Map<Integer, Map<Integer, String>> linkedCells;
+        final int rollupStart0;
 
         DetailPatchResult(int hiddenBase, int paintLastCol1, int lastExcelRow,
                           List<PpModuleInputFormulas.RowRef> placed,
-                          List<Map<String, Object>> placedMeta, List<Integer> weekCols) {
+                          List<Map<String, Object>> placedMeta, List<Integer> weekCols,
+                          Map<Integer, LocalDate> colToDate) {
+            this(hiddenBase, paintLastCol1, lastExcelRow, placed, placedMeta, weekCols, colToDate, Map.of(), -1);
+        }
+
+        DetailPatchResult(int hiddenBase, int paintLastCol1, int lastExcelRow,
+                          List<PpModuleInputFormulas.RowRef> placed,
+                          List<Map<String, Object>> placedMeta, List<Integer> weekCols,
+                          Map<Integer, LocalDate> colToDate,
+                          Map<Integer, Map<Integer, String>> linkedCells, int rollupStart0) {
             this.hiddenBase = hiddenBase;
             this.paintLastCol1 = paintLastCol1;
             this.lastExcelRow = lastExcelRow;
             this.placed = placed;
             this.placedMeta = placedMeta;
             this.weekCols = weekCols;
+            this.colToDate = colToDate == null ? Map.of() : colToDate;
+            this.linkedCells = linkedCells == null ? Map.of() : linkedCells;
+            this.rollupStart0 = rollupStart0;
         }
     }
 
@@ -1365,31 +1465,61 @@ public class PpTemplateExporter {
         detailSql.append(" ORDER BY RowNo, PeriodColNo");
         List<Map<String, Object>> rows = jdbc.queryForList(detailSql.toString(), detailArgs.toArray());
         if (rows.isEmpty()) {
-            return new DetailPatchResult(0, 0, DETAIL_DATA_START, List.of(), List.of(), List.of());
+            return new DetailPatchResult(0, 0, DETAIL_DATA_START, List.of(), List.of(), List.of(), Map.of());
         }
         Map<Integer, Map<String, Object>> meta = new LinkedHashMap<>();
-        Map<Integer, Map<LocalDate, BigDecimal>> weeks = new LinkedHashMap<>();
+        Map<Integer, Map<Integer, BigDecimal>> weeksByStoredCol = new LinkedHashMap<>();
+        Map<Integer, Map<Integer, String>> notesByStoredCol = new LinkedHashMap<>();
         Map<Integer, Map<LocalDate, String>> notesByDate = new LinkedHashMap<>();
+        // 页面联动用：rowNo|Item → periodKey → 值
+        Map<String, Map<String, Object>> pageRows = new LinkedHashMap<>();
         for (Map<String, Object> r : rows) {
             if (!PpPlanScope.pcMatches(restrictPc, r.get("PC"))) {
                 continue;
             }
             int rowNo = intVal(r.get("RowNo"));
             meta.putIfAbsent(rowNo, r);
+            int storedCol = intVal(r.get("PeriodColNo"));
             LocalDate d = toLocalDate(r.get("PeriodDate"));
             if (d == null) {
                 d = PpPeriodHeader.parseWeekLabel(str(r.get("PeriodLabel")));
+            }
+            String pageKey = rowNo + "|" + str(r.get("Item"));
+            Map<String, Object> pageRow = pageRows.get(pageKey);
+            if (pageRow == null && PpPeriodHeader.KIND_WEEK.equals(str(r.get("PeriodKind")))) {
+                pageRow = new LinkedHashMap<>();
+                pageRow.put("rowNo", rowNo);
+                pageRow.put("PC", str(r.get("PC")));
+                pageRow.put("ProductFamily", str(r.get("ProductFamily")));
+                pageRow.put("PM", str(r.get("PM")));
+                pageRow.put("ProjectName", str(r.get("ProjectName")));
+                pageRow.put("ProjectCode", str(r.get("ProjectCode")));
+                pageRow.put("BatchQty", PpFactoryField.excelText(r.get("BatchQty")));
+                pageRow.put("LineType", str(r.get("LineType")));
+                pageRow.put("ProcessStage", str(r.get("ProcessStage")));
+                pageRow.put("ProcessSub", str(r.get("ProcessSub")));
+                pageRow.put("Item", str(r.get("Item")));
+                pageRows.put(pageKey, pageRow);
+            }
+            if (pageRow != null && d != null) {
+                BigDecimal qv = dec(r.get("QtyValue"));
+                if (qv != null) {
+                    pageRow.put("p" + storedCol, qv.stripTrailingZeros().toPlainString());
+                }
             }
             String note = str(r.get("NoteText"));
             if (!note.isEmpty() && d != null) {
                 notesByDate.computeIfAbsent(rowNo, k -> new HashMap<>()).put(d, note);
             }
-            if (!PpPeriodHeader.KIND_WEEK.equals(str(r.get("PeriodKind"))) || d == null) {
+            if (!note.isEmpty() && storedCol > 0) {
+                notesByStoredCol.computeIfAbsent(rowNo, k -> new HashMap<>()).put(storedCol, note);
+            }
+            if (!PpPeriodHeader.KIND_WEEK.equals(str(r.get("PeriodKind"))) || storedCol <= 0) {
                 continue;
             }
             BigDecimal qty = dec(r.get("QtyValue"));
             if (qty != null) {
-                weeks.computeIfAbsent(rowNo, k -> new HashMap<>()).put(d, qty);
+                weeksByStoredCol.computeIfAbsent(rowNo, k -> new HashMap<>()).put(storedCol, qty);
             }
         }
         if (meta.isEmpty()) {
@@ -1398,18 +1528,23 @@ public class PpTemplateExporter {
         PpSheetLayout layout = layoutFromSheet(sheet, YIELD_HEADER_ROW);
         List<Integer> weekCols = weekColumns(sheet, YIELD_HEADER_ROW, layout.itemCol + 1);
         Map<LocalDate, Integer> dateToCol = weekDateToCol(sheet, YIELD_HEADER_ROW, weekCols);
+        Map<Integer, Integer> storedColToExcel = storedColToExcel(weekCols, versionNo, dateToCol);
+        log.info("pp export map weekCols={} dateToCol={} storedToExcel={}", weekCols.size(), dateToCol.size(),
+                storedColToExcel);
+        Map<Integer, LocalDate> excelColToDate = new LinkedHashMap<>();
+        for (Map.Entry<LocalDate, Integer> e : dateToCol.entrySet()) {
+            excelColToDate.put(e.getValue(), e.getKey());
+        }
+        // 与页面同一套联动（PpDetailDisplayLink）：导出优先写联动结果，保证两边数值一致。
+        Map<String, Map<Integer, String>> linked = computedLinkedValues(pageRows, weekCols, excelColToDate,
+                user, versionNo, restrictPc, dateToCol);
         int lastWeekCol1 = weekCols.isEmpty() ? detailExportLastCol(sheet, YIELD_HEADER_ROW, versionNo)
                 : weekCols.get(weekCols.size() - 1);
         int rollupEnd0 = PpExportSheetStyles.detailRollupEndCol0(sheet, YIELD_HEADER_ROW);
         int paintLastCol1 = rollupEnd0 >= 0 ? rollupEnd0 + 1 : lastWeekCol1;
-        int hiddenBase = rollupEnd0 >= 0 ? rollupEnd0 + 2 : lastWeekCol1 + 1;
-        Row header = sheet.getRow(YIELD_HEADER_ROW - 1);
-        if (header != null) {
-            PpCellWriter.set(sheet, YIELD_HEADER_ROW, hiddenBase, PpPlanScope.HIDDEN_ROW_NO);
-            PpCellWriter.set(sheet, YIELD_HEADER_ROW, hiddenBase + 1, PpPlanScope.HIDDEN_VERSION);
-            PpCellWriter.set(sheet, YIELD_HEADER_ROW, hiddenBase + 2, PpPlanScope.HIDDEN_STAMP);
-        }
-        int lastCol = hiddenBase + 2;
+        // 不再写 _PpRowNo/_PpVersion/_PpExportStamp 隐藏列（页面无此列，导出也不依赖）。
+        int hiddenBase = paintLastCol1 + 1;
+        int lastCol = paintLastCol1;
         int clearEnd = Math.min(DETAIL_DATA_START + meta.size() + 120, DETAIL_DATA_START + 4000);
         PpCellWriter.clearRange(sheet, DETAIL_DATA_START, clearEnd, 1, lastCol);
         Map<String, Map<String, Object>> lineCanon = PpProjectLineCanon.index(meta.values());
@@ -1425,7 +1560,6 @@ public class PpTemplateExporter {
                 scopeMeta.add(PpProjectLineCanon.exportMeta(m0, lineCanon));
             }
         }
-        CellStyle hiddenText = null;
         for (int rowNo : orderedRowNos) {
             Map<String, Object> m = meta.get(rowNo);
             if (m == null || str(m.get("PC")).isEmpty()) {
@@ -1436,53 +1570,386 @@ public class PpTemplateExporter {
             int excelRow = DETAIL_DATA_START + seq - 1;
             writeProjectFields(sheet, excelRow, layout, exportM, true);
             mergeMeta.add(PpExportProjectMerge.metaFromDbRow(exportM));
-            Map<LocalDate, BigDecimal> qtyByDate = weeks.getOrDefault(rowNo, Collections.emptyMap());
-            Map<LocalDate, String> rowNotes = notesByDate.getOrDefault(rowNo, Collections.emptyMap());
-            PpDetailNotes.markWeekNotes(excelRow, dateToCol, rowNotes);
+            // 先登记行引用（Module Plan Input 的公式要引用同组光学行，必须两遍式：先全建、再写格）。
+            placed.add(new PpModuleInputFormulas.RowRef(excelRow, exportM, new java.util.HashSet<>(),
+                    layout.processSubCol + 1, rowNo));
+            placedMeta.add(exportM);
+        }
+        int rowCount = seq;
+        seq = 0;
+        for (int rowNo : orderedRowNos) {
+            Map<String, Object> m = meta.get(rowNo);
+            if (m == null || str(m.get("PC")).isEmpty()) {
+                continue;
+            }
+            Map<String, Object> exportM = PpProjectLineCanon.exportMeta(m, lineCanon);
+            seq++;
+            int excelRow = DETAIL_DATA_START + seq - 1;
+            Map<Integer, BigDecimal> qtyByStored = weeksByStoredCol.getOrDefault(rowNo, Collections.emptyMap());
+            Map<Integer, String> notesByStored = notesByStoredCol.getOrDefault(rowNo, Collections.emptyMap());
+            PpDetailNotes.markWeekNotes(excelRow, dateToCol, notesByDate.getOrDefault(rowNo, Collections.emptyMap()));
             java.util.Set<Integer> manual = new java.util.HashSet<>();
-            for (Map.Entry<LocalDate, BigDecimal> pe : qtyByDate.entrySet()) {
-                Integer colNo = dateToCol.get(pe.getKey());
+            for (Map.Entry<Integer, BigDecimal> pe : qtyByStored.entrySet()) {
+                Integer colNo = storedColToExcel.get(pe.getKey());
                 if (pe.getValue() == null || colNo == null || colNo >= hiddenBase || !weekCols.contains(colNo)) {
                     continue;
                 }
-                String note = rowNotes.getOrDefault(pe.getKey(), "");
-                LocalDate wd = pe.getKey();
-                boolean past = PpWeekWindow.isHistoricalWeek(wd);
-                if (!past && !PpDetailExportFormulas.writeDbWeekQty(exportM, scopeMeta, note, true)) {
+                // 0 与空等价：不写入，避免覆盖公式、也与页面空白显示一致。
+                if (pe.getValue().signum() == 0) {
                     continue;
+                }
+                LocalDate wd = excelColToDate.get(colNo);
+                if (wd != null && log.isDebugEnabled()) {
+                    log.debug("pp export cell map row={} storedCol={} excelCol={} date={}", rowNo, pe.getKey(), colNo, wd);
+                }
+                String note = notesByStored.getOrDefault(pe.getKey(), "");
+                boolean past = PpAchievementQuery.isHistoricalForVersion(wd, versionNo);
+                // 库里有值就写值（页面同样以库值优先），不要再让联动公式覆盖它。
+                if (!past && note.isEmpty()) {
+                    String itemKey = str(exportM.get("Item")).toLowerCase(java.util.Locale.ROOT);
+                    boolean formulaRow = itemKey.contains("plan") && itemKey.contains("output");
+                    if (formulaRow && PpDetailExportFormulas.writeDbWeekQty(exportM, scopeMeta, note, true)) {
+                        manual.add(colNo);
+                        PpCellWriter.set(sheet, excelRow, colNo, pe.getValue());
+                        continue;
+                    }
                 }
                 manual.add(colNo);
                 PpCellWriter.set(sheet, excelRow, colNo, pe.getValue());
             }
-            placed.add(new PpModuleInputFormulas.RowRef(excelRow, exportM, manual, layout.processSubCol + 1));
-            placedMeta.add(exportM);
-            if (hiddenText == null) {
-                hiddenText = sheet.getWorkbook().createCellStyle();
-                hiddenText.setDataFormat(sheet.getWorkbook().createDataFormat().getFormat("@"));
+            // 页面联动值（Plan Output 的 RI/PI×良率）覆盖到对应格子，保证两边一致。
+            Map<Integer, String> linkCells = linked.get(rowNo + "|" + str(exportM.get("Item")));
+            if (linkCells != null) {
+                for (Map.Entry<Integer, String> lc : linkCells.entrySet()) {
+                    int colNo = lc.getKey();
+                    if (!weekCols.contains(colNo)) {
+                        continue;
+                    }
+                    String raw = lc.getValue();
+                    if (raw == null || raw.trim().isEmpty()) {
+                        continue;
+                    }
+                    // 0 与空等价：不写给公式格（页面显示为空白/“-”）
+                    if (isZeroText(raw)) {
+                        continue;
+                    }
+                    LocalDate wd = excelColToDate.get(colNo);
+                    boolean pastWeek = wd != null && PpAchievementQuery.isHistoricalForVersion(wd, versionNo);
+                    // 历史周（且库里有值）：写数值，绝不覆盖成公式。
+                    if (pastWeek) {
+                        BigDecimal histStored = null;
+                        for (Map.Entry<Integer, Integer> se : storedColToExcel.entrySet()) {
+                            if (se.getValue() != null && se.getValue() == colNo) {
+                                histStored = qtyByStored.get(se.getKey());
+                                break;
+                            }
+                        }
+                        if (histStored != null && histStored.signum() != 0) {
+                            PpCellWriter.set(sheet, excelRow, colNo, histStored);
+                            manual.add(colNo);
+                            continue;
+                        }
+                        String histFormula = PpDetailPeriodFormulas.defaultFormula(layout,
+                                PpDetailPeriodFormulas.yieldLayoutFor(sheet), excelRow, colNo, exportM, weekCols,
+                                placed);
+                        // 页面这一格没有值时不写公式（避免导出比页面多出数）
+                        if (histFormula != null && !histFormula.isEmpty()) {
+                            PpCellWriter.setFormulaWithCachedValue(sheet, excelRow, colNo, histFormula, raw.trim());
+                        }
+                        continue;
+                    }
+                    // 有实际值（手填/导入）优先：直接写数值，不被公式覆盖。
+                    // 用「Excel 列 → 日期 → 库列号」反查，避免把 Excel 列号当库列号（会把别周的值写进来）。
+                    BigDecimal storedQty = null;
+                    LocalDate colDate = excelColToDate.get(colNo);
+                    if (colDate != null) {
+                        for (Map.Entry<Integer, Integer> se : storedColToExcel.entrySet()) {
+                            if (se.getValue() == null || se.getValue() != colNo) {
+                                continue;
+                            }
+                            storedQty = qtyByStored.get(se.getKey());
+                            break;
+                        }
+                    }
+                    if (storedQty != null && storedQty.signum() != 0) {
+                        PpCellWriter.set(sheet, excelRow, colNo, storedQty);
+                        manual.add(colNo);
+                        continue;
+                    }
+                    String formula = PpDetailPeriodFormulas.defaultFormula(layout,
+                            PpDetailPeriodFormulas.yieldLayoutFor(sheet), excelRow, colNo, exportM, weekCols, placed);
+                    if (formula != null && !formula.isEmpty()) {
+                        // 写公式 + 缓存值（页面联动结果），Excel 打开即见数
+                        PpCellWriter.setFormulaWithCachedValue(sheet, excelRow, colNo, formula, raw.trim());
+                    } else {
+                        PpCellWriter.set(sheet, excelRow, colNo, raw.trim());
+                    }
+                    // 公式格不能进 manual，否则后续 applyWeekFormulas 会跳过它。
+                    if (formula == null || formula.isEmpty()) {
+                        manual.add(colNo);
+                    }
+                }
             }
-            setHiddenText(sheet, excelRow, hiddenBase, rowNo, hiddenText);
-            setHiddenText(sheet, excelRow, hiddenBase + 1, versionNo, hiddenText);
-            setHiddenText(sheet, excelRow, hiddenBase + 2, exportStamp == null ? "" : exportStamp, hiddenText);
+            // 回填手工格集合到已登记的行引用（公式格保持可写公式）
+            for (PpModuleInputFormulas.RowRef ref : placed) {
+                if (ref.excelRow1 == excelRow) {
+                    ref.manualWeekCols.addAll(manual);
+                    break;
+                }
+            }
         }
-        PpDetailExportFormulas.applyWeekFormulas(sheet, layout, placed, placedMeta, weekCols);
+        Map<Integer, LocalDate> colToDate = new LinkedHashMap<>();
+        for (Map.Entry<LocalDate, Integer> e : dateToCol.entrySet()) {
+            colToDate.put(e.getValue(), e.getKey());
+        }
+        // 周列按页面联动结果回写（与页面完全一致），月/年 Total 按周列范围确定性求和。
+        // 用 placed 的真实 Excel 行号，避免 orderedRowNos 与 seq 错位。
+        Map<Integer, Map<Integer, String>> byExcelRow = new LinkedHashMap<>();
+        for (int rowNo : orderedRowNos) {
+            Map<Integer, String> cells = linked.get(rowNo + "|" + str(meta.get(rowNo).get("Item")));
+            if (cells == null) {
+                continue;
+            }
+            int excelRow1 = 0;
+            for (PpModuleInputFormulas.RowRef r : placed) {
+                if (r.exportRowNo == rowNo) {
+                    excelRow1 = r.excelRow1;
+                    break;
+                }
+            }
+            if (excelRow1 > 0) {
+                // 只保留有值的格子（空/0 不写缓存，避免页面空而导出有值）
+                java.util.Map<Integer, String> cleaned = new LinkedHashMap<>();
+                for (java.util.Map.Entry<Integer, String> ce : cells.entrySet()) {
+                    String cv = ce.getValue();
+                    if (cv != null && !cv.trim().isEmpty() && !"-".equals(cv.trim()) && !isZeroText(cv)) {
+                        cleaned.put(ce.getKey(), cv);
+                    }
+                }
+                if (!cleaned.isEmpty()) {
+                    byExcelRow.put(excelRow1, cleaned);
+                }
+            }
+        }
+        PpDetailExportFormulas.applyWeekFormulas(sheet, layout, placed, placedMeta, weekCols, colToDate, versionNo,
+                byExcelRow);
+        // 公式格补缓存值：必须在所有公式写完之后（applyWeekFormulas 会重建 <c>）。
+        // 同时清掉「页面没有值」却写了公式的格子，保证两边一致。
+        for (PpModuleInputFormulas.RowRef r : placed) {
+            Map<Integer, String> pageCells = byExcelRow.get(r.excelRow1);
+            Row rrow = sheet.getRow(r.excelRow1 - 1);
+            if (rrow == null) {
+                continue;
+            }
+            for (int col1 : weekCols) {
+                String pv = pageCells == null ? null : pageCells.get(col1);
+                boolean pageEmpty = pv == null || pv.trim().isEmpty() || "-".equals(pv.trim())
+                        || isZeroText(pv);
+                Cell cell = rrow.getCell(col1 - 1);
+                if (cell == null || cell.getCellType() != org.apache.poi.ss.usermodel.CellType.FORMULA) {
+                    continue;
+                }
+                if (pageEmpty) {
+                    cell.setBlank();
+                }
+            }
+        }
+        for (Map.Entry<Integer, Map<Integer, String>> e : byExcelRow.entrySet()) {
+            int excelRow1 = e.getKey();
+            Row srow = sheet.getRow(excelRow1 - 1);
+            if (srow == null) {
+                continue;
+            }
+            for (Map.Entry<Integer, String> c : e.getValue().entrySet()) {
+                int col1 = c.getKey();
+                String vs = c.getValue();
+                if (vs == null || vs.trim().isEmpty() || isZeroText(vs)) {
+                    continue;
+                }
+                Cell cell = srow.getCell(col1 - 1);
+                if (cell == null || cell.getCellType() != org.apache.poi.ss.usermodel.CellType.FORMULA
+                        || !(cell instanceof org.apache.poi.xssf.usermodel.XSSFCell)) {
+                    continue;
+                }
+                try {
+                    BigDecimal dv = new BigDecimal(vs.trim().replace(",", ""));
+                    org.openxmlformats.schemas.spreadsheetml.x2006.main.CTCell ct =
+                            ((org.apache.poi.xssf.usermodel.XSSFCell) cell).getCTCell();
+                    // 必须用 XmlCursor 在 <f> 之后插入 <v>：直接 setV 会被 POI 的 f 节点覆盖
+                    String vStr = dv.stripTrailingZeros().toPlainString();
+                    ct.setV(vStr);
+                    if (!ct.isSetV()) {
+                        try (org.apache.xmlbeans.XmlCursor cur = ct.newCursor()) {
+                            if (cur.toFirstChild()) {
+                                cur.toEndToken();
+                            }
+                            cur.insertElementWithText(
+                                    new javax.xml.namespace.QName(
+                                            "http://schemas.openxmlformats.org/spreadsheetml/2006/main", "v"),
+                                    vStr);
+                        }
+                    }
+                } catch (RuntimeException ignored) {
+                    // 非数值缓存跳过
+                }
+            }
+        }
+        // 公式格补缓存值：写出后用 zip 层把 <f> 后面的 <v> 补上（POI 的 f 节点会吞掉 v）。
         int lastExcelRow = DETAIL_DATA_START + seq - 1;
         if (seq > 0) {
             PpExportProjectMerge.applyDetail(sheet, DETAIL_DATA_START, lastExcelRow, layout, mergeMeta);
+            PpExportProjectMerge.clearDataRowHMerge(sheet, DETAIL_DATA_START, lastExcelRow);
         }
-        Row banner = sheet.getRow(0);
-        if (banner == null) {
-            banner = sheet.createRow(0);
+        Row headerRow = sheet.getRow(YIELD_HEADER_ROW - 1);
+        if (headerRow != null && headerRow.getHeightInPoints() < 22f) {
+            headerRow.setHeightInPoints(22f);
         }
-        banner.setHeightInPoints(22f);
-        Row headerBand = sheet.getRow(1);
-        if (headerBand == null) {
-            headerBand = sheet.createRow(1);
+        PpExportFreeze.detailYieldDefault(sheet, layout);
+        return new DetailPatchResult(hiddenBase, paintLastCol1, lastExcelRow, placed, placedMeta, weekCols, colToDate,
+                byExcelRow, rollupEnd0 < 0 ? -1 : rollupEnd0 - 25);
+    }
+
+    /** L 列「当年 Total」公式的缓存值：当年周列联动值求和。 */
+    private static void fillYearTotalCache(DetailPatchResult patched, java.util.Map<String, String> cacheRefs) {
+        if (patched == null || patched.linkedCells == null || patched.weekCols == null) {
+            return;
         }
-        if (headerBand.getHeightInPoints() < 22f) {
-            headerBand.setHeightInPoints(22f);
+        // 当年 = 前 48 周
+        int baseCount = patched.weekCols.size() > 48 ? patched.weekCols.size() - 48 : patched.weekCols.size();
+        if (baseCount <= 0) {
+            return;
         }
-        focusDetailTop(sheet, layout.itemCol);
-        return new DetailPatchResult(hiddenBase, paintLastCol1, lastExcelRow, placed, placedMeta, weekCols);
+        java.util.List<Integer> baseWeeks = patched.weekCols.subList(0, baseCount);
+        for (java.util.Map.Entry<Integer, java.util.Map<Integer, String>> e : patched.linkedCells.entrySet()) {
+            java.math.BigDecimal sum = java.math.BigDecimal.ZERO;
+            boolean any = false;
+            for (int col1 : baseWeeks) {
+                String v = e.getValue().get(col1);
+                if (v == null || v.trim().isEmpty() || "-".equals(v.trim()) || isZeroText(v)) {
+                    continue;
+                }
+                try {
+                    sum = sum.add(new java.math.BigDecimal(v.trim().replace(",", "")));
+                    any = true;
+                } catch (RuntimeException ignored) {
+                    // 跳过非数值
+                }
+            }
+            if (any) {
+                cacheRefs.put("L" + e.getKey(), sum.stripTrailingZeros().toPlainString());
+            }
+        }
+    }
+
+    /** Module Plan Input 缺联动值时，用同项目光学 Plan Output 的同列缓存值补上。 */
+    private static void fillModuleCacheFromOptical(DetailPatchResult patched,
+                                                   java.util.Map<String, String> cacheRefs) {
+        if (patched == null || patched.placed == null || patched.linkedCells == null) {
+            return;
+        }
+        Map<String, PpModuleInputFormulas.RowRef> opticalByProject = new LinkedHashMap<>();
+        for (PpModuleInputFormulas.RowRef r : patched.placed) {
+            if ("OPT".equals(r.process) && "PO".equals(r.item)) {
+                opticalByProject.putIfAbsent(r.projectKey, r);
+            }
+        }
+        for (PpModuleInputFormulas.RowRef r : patched.placed) {
+            if (!"MOD".equals(r.process) || !"PI".equals(r.item)) {
+                continue;
+            }
+            PpModuleInputFormulas.RowRef opt = opticalByProject.get(r.projectKey);
+            if (opt == null) {
+                continue;
+            }
+            Map<Integer, String> optCells = patched.linkedCells.get(opt.excelRow1);
+            if (optCells == null) {
+                continue;
+            }
+            Map<Integer, String> selfCells = patched.linkedCells.get(r.excelRow1);
+            for (Map.Entry<Integer, String> c : optCells.entrySet()) {
+                String ref = PpExportTemplateTrim.columnName(c.getKey()) + r.excelRow1;
+                if (cacheRefs.containsKey(ref)) {
+                    continue;
+                }
+                String v = c.getValue();
+                if (v == null || v.trim().isEmpty() || isZeroText(v) || "-".equals(v.trim())) {
+                    continue;
+                }
+                // 页面这一格明确是空/“-” 时不要兜底填值（否则比页面多出数）
+                if (selfCells == null || !selfCells.containsKey(c.getKey())) {
+                    continue;
+                }
+                String own = selfCells.get(c.getKey());
+                if (own == null || own.trim().isEmpty() || "-".equals(own.trim()) || isZeroText(own)) {
+                    continue;
+                }
+                cacheRefs.put(ref, own.trim().replace(",", ""));
+            }
+        }
+    }
+
+    /** zip 层给公式格补缓存值：<c><f>..</f></c> → <c><f>..</f><v>值</v></c>。 */
+    static byte[] patchFormulaCache(byte[] xlsx, String sheetName, java.util.Map<String, String> refToValue)
+            throws java.io.IOException {
+        if (xlsx == null || refToValue == null || refToValue.isEmpty()) {
+            return xlsx;
+        }
+        java.util.Map<String, byte[]> zip = new java.util.LinkedHashMap<>();
+        try (java.util.zip.ZipInputStream zis = new java.util.zip.ZipInputStream(
+                new java.io.ByteArrayInputStream(xlsx))) {
+            java.util.zip.ZipEntry entry;
+            while ((entry = zis.getNextEntry()) != null) {
+                zip.put(entry.getName(), zis.readAllBytes());
+            }
+        }
+        String part = com.pva.service.PvaInventoryXlsmExporter.resolveWorksheetPartPath(zip, sheetName);
+        byte[] sheetXml = zip.get(part);
+        if (sheetXml == null) {
+            // 名字解析失败时退化为扫全部 sheet
+            for (java.util.Map.Entry<String, byte[]> e : zip.entrySet()) {
+                if (e.getKey().startsWith("xl/worksheets/sheet") && e.getKey().endsWith(".xml")
+                        && new String(e.getValue(), java.nio.charset.StandardCharsets.UTF_8).contains("<f>")) {
+                    part = e.getKey();
+                    sheetXml = e.getValue();
+                    break;
+                }
+            }
+        }
+        if (sheetXml == null) {
+            return xlsx;
+        }
+        String xml = new String(sheetXml, java.nio.charset.StandardCharsets.UTF_8);
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("<c r=\"([A-Z]+\\d+)\"([^>]*)><f>([\\s\\S]*?)</f></c>").matcher(xml);
+        StringBuffer sb = new StringBuffer();
+        while (m.find()) {
+            String ref = m.group(1);
+            String v = refToValue.get(ref);
+            if (v == null || v.trim().isEmpty()) {
+                m.appendReplacement(sb, java.util.regex.Matcher.quoteReplacement(m.group(0)));
+                continue;
+            }
+            m.appendReplacement(sb, java.util.regex.Matcher.quoteReplacement(
+                    "<c r=\"" + ref + "\"" + m.group(2) + "><f>" + m.group(3) + "</f><v>" + v + "</v></c>"));
+        }
+        m.appendTail(sb);
+        String patched = sb.toString();
+        int added = 0;
+        java.util.regex.Matcher chk = java.util.regex.Pattern
+                .compile("<f>[\\s\\S]*?</f><v>").matcher(patched);
+        while (chk.find()) {
+            added++;
+        }
+        zip.put(part, patched.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream(xlsx.length);
+        try (java.util.zip.ZipOutputStream zos = new java.util.zip.ZipOutputStream(bos)) {
+            for (java.util.Map.Entry<String, byte[]> e : zip.entrySet()) {
+                zos.putNextEntry(new java.util.zip.ZipEntry(e.getKey()));
+                zos.write(e.getValue());
+                zos.closeEntry();
+            }
+        }
+        return bos.toByteArray();
     }
 
     /** POI 按行删除会极慢。写出后从明细 sheet XML 去掉数据区之后的行。 */
@@ -1554,24 +2021,83 @@ public class PpTemplateExporter {
         return out.toString();
     }
 
+    /** Excel 要求合并区至少 2 个单元格，否则打开报「Merged region … must contain 2 or more cells」。 */
+    static boolean isValidMergeRef(String colStart, int rowStart1, String colEnd, int rowEnd1) {
+        if (rowStart1 > rowEnd1) {
+            return false;
+        }
+        int c0 = PpExportTemplateTrim.columnIndex(colStart);
+        int c1 = PpExportTemplateTrim.columnIndex(colEnd);
+        if (c0 > c1) {
+            return false;
+        }
+        long cells = (long) (rowEnd1 - rowStart1 + 1) * (c1 - c0 + 1);
+        return cells >= 2;
+    }
+
+    /** 去掉 G86:G86 等退化合并，并修正 mergeCells count。 */
+    static String sanitizeMergeCells(String xml) {
+        if (xml == null || !xml.contains("<mergeCell")) {
+            return xml;
+        }
+        java.util.regex.Matcher matcher = java.util.regex.Pattern
+                .compile("<mergeCell ref=\"([A-Z]+)(\\d+):([A-Z]+)(\\d+)\"/>").matcher(xml);
+        StringBuffer sb = new StringBuffer();
+        int kept = 0;
+        while (matcher.find()) {
+            String c1 = matcher.group(1);
+            int r1 = Integer.parseInt(matcher.group(2));
+            String c2 = matcher.group(3);
+            int r2 = Integer.parseInt(matcher.group(4));
+            if (!isValidMergeRef(c1, r1, c2, r2)) {
+                matcher.appendReplacement(sb, "");
+            } else {
+                kept++;
+                matcher.appendReplacement(sb, java.util.regex.Matcher.quoteReplacement(matcher.group(0)));
+            }
+        }
+        matcher.appendTail(sb);
+        String out = sb.toString();
+        if (kept == 0) {
+            return out.replaceAll("<mergeCells[^>]*>\\s*</mergeCells>", "");
+        }
+        java.util.regex.Matcher count = java.util.regex.Pattern
+                .compile("(<mergeCells[^>]*count=\")\\d+(\")").matcher(out);
+        if (count.find()) {
+            out = count.replaceFirst("$1" + kept + "$2");
+        }
+        return out;
+    }
+
     static String trimMergeRefs(String xml, int lastExcelRow1) {
         java.util.regex.Matcher matcher = java.util.regex.Pattern
                 .compile("<mergeCell ref=\"([A-Z]+)(\\d+):([A-Z]+)(\\d+)\"/>").matcher(xml);
         StringBuffer sb = new StringBuffer();
         while (matcher.find()) {
+            String c1 = matcher.group(1);
             int r1 = Integer.parseInt(matcher.group(2));
+            String c2 = matcher.group(3);
             int r2 = Integer.parseInt(matcher.group(4));
             if (r1 > lastExcelRow1) {
                 matcher.appendReplacement(sb, "");
-            } else if (r2 > lastExcelRow1) {
-                matcher.appendReplacement(sb, "<mergeCell ref=\"" + matcher.group(1) + r1 + ":"
-                        + matcher.group(3) + lastExcelRow1 + "\"/>");
+                continue;
+            }
+            if (r2 > lastExcelRow1) {
+                r2 = lastExcelRow1;
+            }
+            if (!isValidMergeRef(c1, r1, c2, r2)) {
+                matcher.appendReplacement(sb, "");
+                continue;
+            }
+            if (r2 != Integer.parseInt(matcher.group(4))) {
+                matcher.appendReplacement(sb,
+                        "<mergeCell ref=\"" + c1 + r1 + ":" + c2 + r2 + "\"/>");
             } else {
                 matcher.appendReplacement(sb, java.util.regex.Matcher.quoteReplacement(matcher.group(0)));
             }
         }
         matcher.appendTail(sb);
-        return sb.toString();
+        return sanitizeMergeCells(sb.toString());
     }
 
     private static int rowNumberAttr(String openTag) {
@@ -1588,32 +2114,6 @@ public class PpTemplateExporter {
             return -1;
         }
         return Integer.parseInt(openTag.substring(start, end));
-    }
-
-    /**
-     * 导出默认冻结：日期表头行 + 至 Item 列（含）。
-     * 上传模版若把冻结停在很靠后的列/行，打开时按钮在视野外，这里改回表头。
-     */
-    private static void focusDetailTop(Sheet sheet, int itemCol1Based) {
-        if (!(sheet instanceof XSSFSheet)) {
-            return;
-        }
-        CTWorksheet ct = ((XSSFSheet) sheet).getCTWorksheet();
-        if (ct.getSheetViews() == null || ct.getSheetViews().sizeOfSheetViewArray() == 0) {
-            return;
-        }
-        CTSheetView view = ct.getSheetViews().getSheetViewArray(0);
-        view.setTopLeftCell("A1");
-        CTPane pane = view.isSetPane() ? view.getPane() : view.addNewPane();
-        int x = Math.max(itemCol1Based, 1);
-        int y = 3;
-        pane.setXSplit(x);
-        pane.setYSplit(y);
-        pane.setActivePane(org.openxmlformats.schemas.spreadsheetml.x2006.main.STPane.BOTTOM_RIGHT);
-        pane.setState(org.openxmlformats.schemas.spreadsheetml.x2006.main.STPaneState.FROZEN);
-        String col = org.apache.poi.ss.util.CellReference.convertNumToColString(Math.max(x, 0));
-        pane.setTopLeftCell(col + (y + 1));
-        view.setTopLeftCell("A1");
     }
 
     /** 清空/改值会拆散共享公式组，Excel 打开就会删公式。落盘前改成普通公式或去掉失效公式。 */
@@ -1778,31 +2278,43 @@ public class PpTemplateExporter {
     }
 
     /** 与汇总导出一致：RowNo/Version/Stamp 三列紧挨年度 Total 右侧并隐藏。 */
+    /** 个人导出不再写 _PpRowNo/_PpVersion/_PpExportStamp，无需隐藏列。 */
     private static void hideHiddenMetaColumns(Sheet sheet, int hiddenBaseCol1) {
-        if (sheet == null || hiddenBaseCol1 <= 0) {
-            return;
-        }
-        for (int i = 0; i < 3; i++) {
-            sheet.setColumnHidden(hiddenBaseCol1 - 1 + i, true);
-        }
+        // no-op: 页面无这些列，导出也不再写入
     }
 
     /** 个人导出投产明细 + 良率样式，顺序与 {@link #finishFullExportWithPoi} 一致。 */
     private static void applyPcDetailAndYieldStyles(Sheet detail, Sheet yield, PpSheetLayout detailLayout,
                                                     String versionNo, java.time.LocalDate foldFrom,
                                                     int lastDetailRow, int lastYieldRow, DetailPatchResult patched) {
+        if (versionNo != null && !versionNo.isBlank()) {
+            PpExportWeekHeaders.applyDetail(detail, versionNo);
+            if (yield != null) {
+                PpExportWeekHeaders.applyYield(yield, versionNo);
+            }
+        }
         int paintLastCol1 = patched.paintLastCol1 > 0 ? patched.paintLastCol1 : detailExportLastCol(detail,
                 YIELD_HEADER_ROW, versionNo);
         PpExportSheetStyles.applyDetailSheet(detail, detailLayout, YIELD_HEADER_ROW, DETAIL_DATA_START, lastDetailRow,
                 paintLastCol1, versionNo, true);
         PpDetailExportFormulas.applyWeekFormulas(detail, detailLayout, patched.placed, patched.placedMeta,
-                patched.weekCols);
+                patched.weekCols, patched.colToDate, versionNo);
         PpExportSheetStyles.applyPeriodQtyIntegerFormat(detail, detailLayout, DETAIL_DATA_START, lastDetailRow);
-        PpExportSheetStyles.collapseWeeksBefore(detail, YIELD_HEADER_ROW, detailLayout.itemCol + 1, foldFrom);
+        if (versionNo != null && !versionNo.isBlank()) {
+            PpExportPersonalLayout.applyDetail(detail, detailLayout, YIELD_HEADER_ROW, DETAIL_DATA_START,
+                    lastDetailRow, versionNo, patched.weekCols, paintLastCol1);
+        }
         hideHiddenMetaColumns(detail, patched.hiddenBase);
+        // 制程周期 / 优先级保持空白（页面没有 0）；同时保留公式格、只补缓存值。
+        PpExportProjectMerge.clearFollowFormulasOnTextColumns(detail, detailLayout);
+        if (patched.linkedCells != null && !patched.linkedCells.isEmpty()) {
+            PpExportSheetStyles.writePersonalWeekAndRollups(detail, YIELD_HEADER_ROW, DETAIL_DATA_START,
+                    lastDetailRow, patched.weekCols, patched.rollupStart0, patched.linkedCells);
+        }
         if (yield != null && lastYieldRow >= YIELD_DATA_START) {
             int yieldWeekEnd = lastWeekCol1(yield, YIELD_HEADER_ROW, detailLayout.itemCol + 1);
-            applyPcYieldStylesOnly(yield, foldFrom, lastYieldRow, yieldWeekEnd);
+            List<Integer> yieldWeeks = weekColumns(yield, YIELD_HEADER_ROW, layoutFromSheet(yield, YIELD_HEADER_ROW).itemCol + 1);
+            applyPcYieldStylesOnly(yield, versionNo, foldFrom, lastYieldRow, yieldWeekEnd, yieldWeeks);
         }
     }
 
@@ -1820,10 +2332,19 @@ public class PpTemplateExporter {
         if (detail != null && detailLayout != null) {
             hideJoinColumns(detail, detailLayout);
             hideInstructionRow(detail);
+            PpExportFreeze.detailYieldDefault(detail, detailLayout);
         }
         if (yield != null && yieldLayout != null) {
             hideJoinColumns(yield, yieldLayout);
             hideInstructionRow(yield);
+            ensureYieldInstructionMerge(yield);
+            PpExportFreeze.detailYieldDefault(yield, yieldLayout);
+        }
+        if (detail != null && detailLayout != null) {
+            Row header = detail.getRow(YIELD_HEADER_ROW - 1);
+            if (header != null && header.getHeightInPoints() < 22f) {
+                header.setHeightInPoints(22f);
+            }
         }
     }
 
@@ -1834,8 +2355,7 @@ public class PpTemplateExporter {
     }
 
     private static void hideInstructionRow(Sheet sheet) {
-        hideSheetRow(sheet, 0);
-        hideSheetRow(sheet, 1);
+        // 瘦模版无说明/月份带行，勿隐藏表头与数据首行
     }
 
     private static void hideSheetRow(Sheet sheet, int row0) {
@@ -1851,13 +2371,20 @@ public class PpTemplateExporter {
         }
     }
 
-    private static void applyPcYieldStylesOnly(Sheet yield, java.time.LocalDate foldFrom, int lastYieldRow,
-                                               int paintLastCol1) {
+    private static void applyPcYieldStylesOnly(Sheet yield, String versionNo, java.time.LocalDate foldFrom,
+                                               int lastYieldRow, int paintLastCol1, List<Integer> weekCols) {
         PpSheetLayout yLayout = layoutFromSheet(yield, YIELD_HEADER_ROW);
         PpExportSheetStyles.scrubYieldRow2IndexCells(yield, yLayout.itemCol + 1);
         int yieldCol1 = Math.min(lastUsedCol(yield, YIELD_HEADER_ROW), paintLastCol1);
         PpExportSheetStyles.applyYieldSheet(yield, YIELD_HEADER_ROW, YIELD_DATA_START, lastYieldRow, yieldCol1,
                 foldFrom, true);
+        if (versionNo != null && !versionNo.isBlank()) {
+            PpExportWeekHeaders.applyYield(yield, versionNo);
+            PpExportSheetStyles.applyWeekHeaderDateFormats(yield, yLayout, YIELD_HEADER_ROW, versionNo);
+            PpExportPersonalLayout.applyYield(yield, yLayout, YIELD_HEADER_ROW, YIELD_DATA_START, lastYieldRow, weekCols);
+        }
+        PpExportProjectMerge.clearDataRowHMerge(yield, YIELD_DATA_START, lastYieldRow);
+        // 良率的制程周期是有值的展示列，不能按明细「清跟随公式」处理。
     }
 
     /** 最新版个人导出：本周起始日之前的周列隐藏，宏提交仍会按日期拒绝。 */
@@ -1958,6 +2485,149 @@ public class PpTemplateExporter {
             PpPeriodHeader ph = PpPeriodHeader.parse(header.getCell(col - 1), col);
             if (ph != null && ph.periodDate != null) {
                 out.putIfAbsent(ph.periodDate, col);
+            }
+        }
+        return out;
+    }
+
+    /**
+     * 用页面同一套联动（PpDetailDisplayLink）算出每个周格的展示值。
+     * @return rowNo|Item → (Excel 列号 → 文本值)
+     */
+    private Map<String, Map<Integer, String>> computedLinkedValues(Map<String, Map<String, Object>> pageRows,
+                                                                   List<Integer> weekCols,
+                                                                   Map<Integer, LocalDate> excelColToDate,
+                                                                   String uploadUser, String versionNo,
+                                                                   String restrictPc,
+                                                                   Map<LocalDate, Integer> dateToCol) {
+        Map<String, Map<Integer, String>> out = new HashMap<>();
+        if (pageRows.isEmpty() || weekCols == null || weekCols.isEmpty()) {
+            return out;
+        }
+        // 页面 periodColumns：本周列集（p{storedCol} + periodDate），供联动按周序推算
+        List<Map<String, Object>> periodColumns = new ArrayList<>();
+        Map<String, Integer> keyToExcel = new LinkedHashMap<>();
+        for (int col1 : weekCols) {
+            LocalDate d = excelColToDate.get(col1);
+            Integer stored = storedColOf(col1, dateToCol, versionNo, d);
+            if (stored == null || stored <= 0) {
+                continue;
+            }
+            Map<String, Object> col = new LinkedHashMap<>();
+            col.put("key", "p" + stored);
+            col.put("kind", PpPeriodHeader.KIND_WEEK);
+            if (d != null) {
+                col.put("periodDate", d.toString());
+                col.put("label", PpPeriodHeader.formatWeekLabel(d));
+            }
+            periodColumns.add(col);
+            keyToExcel.put("p" + stored, col1);
+        }
+        if (periodColumns.isEmpty()) {
+            return out;
+        }
+        List<Map<String, Object>> rows = new ArrayList<>(pageRows.values());
+        Map<String, BigDecimal> yields = loadExportYieldRates(uploadUser, versionNo, restrictPc);
+        Map<String, Map<String, String>> values = PpDetailDisplayLink.computedValues(rows, periodColumns, yields,
+                versionNo);
+        for (Map.Entry<String, Map<String, String>> e : values.entrySet()) {
+            Map<Integer, String> cells = new LinkedHashMap<>();
+            for (Map.Entry<String, String> c : e.getValue().entrySet()) {
+                Integer col1 = keyToExcel.get(c.getKey());
+                if (col1 != null) {
+                    cells.put(col1, c.getValue());
+                }
+            }
+            out.put(e.getKey(), cells);
+        }
+        return out;
+    }
+
+    private Integer storedColOf(int excelCol1, Map<LocalDate, Integer> dateToCol, String versionNo, LocalDate d) {
+        if (versionNo == null || d == null) {
+            return null;
+        }
+        PpVersionPeriodLayout.Context ctx = PpVersionPeriodLayout.fromVersion(versionNo);
+        int stored = ctx.resolveWeekColNo(d);
+        return stored > 0 ? stored : null;
+    }
+
+    /** 与页面 yieldRates 同源：PC/项目名+项目代码+制程+日期。 */
+    private Map<String, BigDecimal> loadExportYieldRates(String uploadUser, String versionNo, String restrictPc) {
+        Map<String, BigDecimal> out = new LinkedHashMap<>();
+        StringBuilder sql = new StringBuilder(
+                "SELECT PC, ProjectName, ProjectCode, BatchQty, ProcessStage, LineType, PeriodDate, YieldValue "
+                        + "FROM dbo.PP_Yield WHERE UploadUser=? AND VersionNo=? AND PeriodKind='WEEK'");
+        List<Object> args = new ArrayList<>();
+        args.add(uploadUser);
+        args.add(versionNo);
+        if (restrictPc != null && !restrictPc.isEmpty()) {
+            sql.append(" AND ").append(PpPlanScope.PC_MATCH_SQL);
+            PpPlanScope.addPcMatchArgs(args, restrictPc);
+        }
+        for (Map<String, Object> r : jdbc.queryForList(sql.toString(), args.toArray())) {
+            LocalDate d = toLocalDate(r.get("PeriodDate"));
+            BigDecimal y = dec(r.get("YieldValue"));
+            if (d == null || y == null) {
+                continue;
+            }
+            String key = PpYieldMatch.rateKey(r, d);
+            out.putIfAbsent(key, y);
+            String pn = str(r.get("ProjectName"));
+            if (!pn.isEmpty()) {
+                out.putIfAbsent("B:" + pn + "|" + d, y);
+            }
+        }
+        return out;
+    }
+
+    private static boolean isZeroText(String raw) {
+        if (raw == null) {
+            return false;
+        }
+        String s = raw.trim().replace(",", "");
+        if (s.isEmpty() || "-".equals(s)) {
+            return false;
+        }
+        try {
+            return new BigDecimal(s).signum() == 0;
+        } catch (RuntimeException ex) {
+            return false;
+        }
+    }
+
+    /** 库里存的是周期列号（PeriodColNo），与页面 periodColumns 的 p{colNo} 一一对应。
+     * 按「第 n 个周列」对到「第 n 个存储列」，不再依赖模版表头日期，避免整列错位。
+     */
+    private static Map<Integer, Integer> storedColToExcel(List<Integer> weekCols, String versionNo,
+                                                          Map<LocalDate, Integer> dateToCol) {
+        Map<Integer, Integer> out = new LinkedHashMap<>();
+        if (weekCols == null || weekCols.isEmpty() || versionNo == null || versionNo.isBlank()) {
+            if (dateToCol != null) {
+                for (Map.Entry<LocalDate, Integer> e : dateToCol.entrySet()) {
+                    int stored = PpFixedPeriodLayout.colNoForWeekDate(e.getKey(), e.getKey().getYear(), false);
+                    if (stored > 0) {
+                        out.put(stored, e.getValue());
+                    }
+                }
+            }
+            return out;
+        }
+        PpVersionPeriodLayout.Context ctx = PpVersionPeriodLayout.fromVersion(versionNo);
+        List<java.time.LocalDate> want = PpExportWeekHeaders.versionWeekDates(versionNo, false);
+        if (want.size() == weekCols.size()) {
+            for (int i = 0; i < weekCols.size(); i++) {
+                int stored = ctx.resolveWeekColNo(want.get(i));
+                if (stored > 0) {
+                    out.put(stored, weekCols.get(i));
+                }
+            }
+            return out;
+        }
+        for (Map.Entry<LocalDate, Integer> e : dateToCol.entrySet()) {
+            int stored = ctx.resolveWeekColNo(e.getKey());
+            if (stored > 0) {
+                out.put(stored, e.getValue());
             }
         }
         return out;

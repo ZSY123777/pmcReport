@@ -362,14 +362,16 @@ final class QuarterlyReportPackBuilder {
                 opo.put("note", reason);
             } else if ("主要分布".equals(title)) {
                 Map<String, Object> tr = new LinkedHashMap<>();
-                String strategyCell = proj;
-                if (!val.isEmpty() && ("策略".equals(proj) || "非策略".equals(proj))) {
-                    strategyCell = proj + " " + val;
-                } else if (val.isEmpty()) {
-                    strategyCell = "";
+                String category = pg.isEmpty() ? proj : pg;
+                String stratGroup = inferOpoStratGroup(proj, category);
+                String strategyCell = stratGroup;
+                if (!val.isEmpty() && val.contains("%")
+                        && ("策略".equals(proj) || "非策略".equals(proj))) {
+                    strategyCell = stratGroup + " " + val;
                 }
+                tr.put("stratGroup", stratGroup);
                 tr.put("strategy", strategyCell);
-                tr.put("category", pg.isEmpty() ? proj : pg);
+                tr.put("category", category);
                 tr.put("amount", amount(r, val));
                 table.add(tr);
             } else if ("OPOTOP10".equals(title) && !proj.isEmpty()) {
@@ -389,10 +391,64 @@ final class QuarterlyReportPackBuilder {
                 table.add(tr);
             }
         }
+        table.sort((a, b) -> {
+            int ga = "策略".equals(str(a.get("stratGroup"))) ? 0 : 1;
+            int gb = "策略".equals(str(b.get("stratGroup"))) ? 0 : 1;
+            if (ga != gb) {
+                return ga - gb;
+            }
+            return Long.compare(parseLong(b.get("amount")), parseLong(a.get("amount")));
+        });
+        long stratSum = 0;
+        long nonSum = 0;
+        for (Map<String, Object> tr : table) {
+            long amt = parseLong(tr.get("amount"));
+            if ("策略".equals(str(tr.get("stratGroup")))) {
+                stratSum += amt;
+            } else {
+                nonSum += amt;
+            }
+        }
+        long distTotal = stratSum + nonSum;
+        boolean stratHeader = false;
+        boolean nonHeader = false;
+        for (Map<String, Object> tr : table) {
+            String sg = str(tr.get("stratGroup"));
+            if ("策略".equals(sg) && !stratHeader) {
+                stratHeader = true;
+                tr.put("strategy", stratLabel(sg, stratSum, distTotal));
+            } else if ("非策略".equals(sg) && !nonHeader) {
+                nonHeader = true;
+                tr.put("strategy", stratLabel(sg, nonSum, distTotal));
+            } else if ("策略".equals(sg) || "非策略".equals(sg)) {
+                tr.put("strategy", sg);
+            }
+        }
         opo.put("table", table);
         opo.put("pie", !table.isEmpty() ? pieFromTable(table) : pie);
         opo.put("topBar", Map.of("cats", topCats, "vals", topVals));
         return opo;
+    }
+
+    private static String inferOpoStratGroup(String projectName, String category) {
+        if ("策略".equals(projectName) || "非策略".equals(projectName)) {
+            return projectName;
+        }
+        String c = category == null ? "" : category.trim();
+        if ("CHIP set".equalsIgnoreCase(c)
+                || c.contains("DSP")
+                || "电子".equals(c)) {
+            return "策略";
+        }
+        return "非策略";
+    }
+
+    private static String stratLabel(String strat, long partWan, long totalWan) {
+        if (totalWan <= 0) {
+            return strat + " 0%";
+        }
+        int pct = (int) Math.round(partWan * 100.0 / totalWan);
+        return strat + " " + pct + "%";
     }
 
     private static String priorQuarterRef(String quarterKey) {

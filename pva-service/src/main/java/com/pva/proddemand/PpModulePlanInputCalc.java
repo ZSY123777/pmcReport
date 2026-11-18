@@ -317,9 +317,9 @@ final class PpModulePlanInputCalc {
             this.process = PpModuleInputFormulas.processKind(raw.get("ProcessStage"));
             this.item = PpModuleInputFormulas.itemKind(raw.get("Item"));
             this.factory = PpFactoryField.factoryKey(raw.get("BatchQty"));
+            // 不看线别：同项目名称+代码即可联动光学/Module
             this.projectLine = str(raw.get("ProjectName")).toLowerCase(Locale.ROOT) + "|"
-                    + str(raw.get("ProjectCode")).toLowerCase(Locale.ROOT) + "|"
-                    + str(raw.get("LineType")).toLowerCase(Locale.ROOT);
+                    + str(raw.get("ProjectCode")).toLowerCase(Locale.ROOT);
         }
 
         static Line from(Map<String, Object> raw) {

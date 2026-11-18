@@ -40,4 +40,11 @@ class PvaProjectTextTest {
         assertEquals("其他", PvaProjectText.normalizeProductGroup("成研 汇总"));
         assertEquals("1.6T", PvaProjectText.normalizeProductGroup("1.6T"));
     }
+
+    @Test
+    void stripObProjectNoSuffix() {
+        assertEquals("500491-1", PvaProjectText.stripObProjectNoSuffix("500491-1-OB"));
+        assertEquals("500491-1", PvaProjectText.stripObProjectNoSuffix("500491-1-ob"));
+        assertEquals("500491-1", PvaProjectText.stripObProjectNoSuffix("500491-1"));
+    }
 }

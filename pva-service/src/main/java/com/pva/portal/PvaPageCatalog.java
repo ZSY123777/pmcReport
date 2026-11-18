@@ -23,7 +23,9 @@ public final class PvaPageCatalog {
             "pvaBottleneckDetail",
             "pvaDemandSummary",
             "pvaProdDemandPlan",
-            "pvaProdDemandPlanPersonal"
+            "pvaProdDemandPlanPersonal",
+            "pvaMpBomMaintain",
+            "pvaMpDemandSummary"
     ));
 
     private PvaPageCatalog() {
@@ -42,6 +44,8 @@ public final class PvaPageCatalog {
         add(list, "pvaProdDemandPlan", "投产需求汇总", "MRP · 计划输入", "/pvaProdDemandPlan/");
         add(list, "pvaProdDemandPlanPersonal", "投产需求个人填写", "MRP · 计划输入",
                 "/pvaProdDemandPlanPersonal/");
+        add(list, "pvaMpBomMaintain", "BOM维护", "物料计划", "/pvaMpBomMaintain/");
+        add(list, "pvaMpDemandSummary", "光学投产汇总", "物料计划", "/pvaMpDemandSummary/");
         return Collections.unmodifiableList(list);
     }
 

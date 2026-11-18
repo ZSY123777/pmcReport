@@ -84,18 +84,16 @@ public final class BnSummaryFormulaBuilder {
     }
 
     /**
-     * 总需求周量：同分配类型下对各机种行「周量×(1+超领)」求和（周量已含用量，不乘用量列；不含「其他机种」汇总行）。
+     * 总需求周量：同分配类型下各机种行的周量求和。
+     * {@code IFERROR(SUMPRODUCT((S8:S91=S94)*T8:T91),0)} —— 周量本身已含用量与超领，不再乘 P 列。
      */
     public static String totalDemandWeek(int modelStart, int modelEnd, int row, int weekCol) {
         String sCol = BnExcelRef.colLetter(BnSummaryLayout.COL_ROW_TYPE);
         String wCol = BnExcelRef.colLetter(weekCol);
-        String overCol = BnExcelRef.colLetter(BnSummaryLayout.COL_OVER);
         String rowType = BnExcelRef.addr(BnSummaryLayout.COL_ROW_TYPE, row);
         String typeRng = sCol + modelStart + ":" + sCol + modelEnd;
         String weekRng = wCol + modelStart + ":" + wCol + modelEnd;
-        String overRng = overCol + modelStart + ":" + overCol + modelEnd;
-        return "IFERROR(SUMPRODUCT((" + typeRng + "=" + rowType + ")*" + weekRng + "*(1+"
-                + overRng + ")),0)";
+        return "IFERROR(SUMPRODUCT((" + typeRng + "=" + rowType + ")*" + weekRng + "),0)";
     }
 
     /**

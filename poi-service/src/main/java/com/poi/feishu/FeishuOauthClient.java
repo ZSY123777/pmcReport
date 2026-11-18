@@ -2,19 +2,23 @@ package com.poi.feishu;
 
 import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONObject;
-import cn.hutool.http.HttpRequest;
-import cn.hutool.http.HttpResponse;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
 import java.io.UnsupportedEncodingException;
+import java.net.URI;
 import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * 飞书网页 OAuth 2.0 授权码模式客户端（accounts v3 token + authen user_info）。
+ * 飞书网页 OAuth 2.0 授权码模式（accounts 域换 token + user_info，避免企业网 open.feishu.cn 超时）。
  */
 @Slf4j
 @Component
@@ -22,7 +26,16 @@ public class FeishuOauthClient {
 
     private static final String AUTHORIZE_URL = "https://accounts.feishu.cn/open-apis/authen/v1/authorize";
     private static final String TOKEN_URL = "https://accounts.feishu.cn/oauth/v3/token";
-    private static final String USER_INFO_URL = "https://open.feishu.cn/open-apis/authen/v1/user_info";
+    private static final String USER_INFO_URL = "https://accounts.feishu.cn/open-apis/authen/v1/user_info";
+
+    private static final int TOKEN_TIMEOUT_SEC = 15;
+    private static final int USER_INFO_TIMEOUT_SEC = 12;
+    private static final int USER_INFO_ATTEMPTS = 2;
+
+    private final HttpClient httpClient = HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(5))
+            .version(HttpClient.Version.HTTP_1_1)
+            .build();
 
     public String buildAuthorizeUrl(String clientId, String redirectUri, String state) {
         return AUTHORIZE_URL
@@ -39,14 +52,33 @@ public class FeishuOauthClient {
         body.put("client_secret", clientSecret);
         body.put("code", code);
         body.put("redirect_uri", redirectUri);
-        HttpResponse resp = HttpRequest.post(TOKEN_URL)
-                .header("Content-Type", "application/json; charset=utf-8")
-                .body(JSON.toJSONString(body))
-                .timeout(30_000)
-                .execute();
+        long t0 = System.currentTimeMillis();
+        HttpResponse<String> resp = postJson(TOKEN_URL, JSON.toJSONString(body), TOKEN_TIMEOUT_SEC);
+        return parseTokenResponse(resp, t0);
+    }
+
+    public JSONObject fetchUserInfo(String userAccessToken) {
+        RuntimeException last = null;
+        for (int attempt = 1; attempt <= USER_INFO_ATTEMPTS; attempt++) {
+            long t0 = System.currentTimeMillis();
+            try {
+                HttpResponse<String> resp = getWithBearer(USER_INFO_URL, userAccessToken, USER_INFO_TIMEOUT_SEC);
+                JSONObject data = parseUserInfoResponse(resp);
+                log.info("飞书 user_info 成功 attempt={} {}ms", attempt, System.currentTimeMillis() - t0);
+                return data;
+            } catch (RuntimeException e) {
+                last = e;
+                log.warn("飞书 user_info 失败 attempt={}/{} ({}ms): {}", attempt, USER_INFO_ATTEMPTS,
+                        System.currentTimeMillis() - t0, e.getMessage());
+            }
+        }
+        throw last == null ? new IllegalStateException("获取飞书用户信息失败") : last;
+    }
+
+    private JSONObject parseTokenResponse(HttpResponse<String> resp, long startedAt) {
         String raw = resp.body();
-        if (resp.getStatus() < 200 || resp.getStatus() >= 300) {
-            throw new IllegalStateException("换取飞书 token 失败 HTTP " + resp.getStatus() + ": " + abbreviate(raw));
+        if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
+            throw new IllegalStateException("换取飞书 token 失败 HTTP " + resp.statusCode() + ": " + abbreviate(raw));
         }
         JSONObject json = parseObject(raw);
         String access = firstText(json, "access_token", "accessToken");
@@ -54,17 +86,14 @@ public class FeishuOauthClient {
             String err = firstText(json, "error_description", "error", "msg", "message");
             throw new IllegalStateException("换取飞书 token 失败: " + (StringUtils.hasText(err) ? err : abbreviate(raw)));
         }
+        log.info("飞书换 token 成功 {}ms", System.currentTimeMillis() - startedAt);
         return json;
     }
 
-    public JSONObject fetchUserInfo(String userAccessToken) {
-        HttpResponse resp = HttpRequest.get(USER_INFO_URL)
-                .header("Authorization", "Bearer " + userAccessToken)
-                .timeout(30_000)
-                .execute();
+    private JSONObject parseUserInfoResponse(HttpResponse<String> resp) {
         String raw = resp.body();
-        if (resp.getStatus() < 200 || resp.getStatus() >= 300) {
-            throw new IllegalStateException("获取飞书用户信息失败 HTTP " + resp.getStatus() + ": " + abbreviate(raw));
+        if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
+            throw new IllegalStateException("获取飞书用户信息失败 HTTP " + resp.statusCode() + ": " + abbreviate(raw));
         }
         JSONObject json = parseObject(raw);
         int code = json.getIntValue("code");
@@ -76,6 +105,44 @@ public class FeishuOauthClient {
             throw new IllegalStateException("飞书用户信息为空");
         }
         return data;
+    }
+
+    private HttpResponse<String> postJson(String url, String json, int timeoutSec) {
+        try {
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create(url))
+                    .timeout(Duration.ofSeconds(timeoutSec))
+                    .header("Content-Type", "application/json; charset=utf-8")
+                    .POST(HttpRequest.BodyPublishers.ofString(json, StandardCharsets.UTF_8))
+                    .build();
+            return httpClient.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        } catch (java.net.http.HttpTimeoutException e) {
+            throw new IllegalStateException("连接飞书超时: " + url, e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("飞书请求被中断: " + url, e);
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException("连接飞书失败: " + url + " — " + e.getMessage(), e);
+        }
+    }
+
+    private HttpResponse<String> getWithBearer(String url, String bearer, int timeoutSec) {
+        try {
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create(url))
+                    .timeout(Duration.ofSeconds(timeoutSec))
+                    .header("Authorization", "Bearer " + bearer)
+                    .GET()
+                    .build();
+            return httpClient.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        } catch (java.net.http.HttpTimeoutException e) {
+            throw new IllegalStateException("连接飞书超时: " + url, e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("飞书请求被中断: " + url, e);
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException("连接飞书失败: " + url + " — " + e.getMessage(), e);
+        }
     }
 
     private static JSONObject parseObject(String raw) {

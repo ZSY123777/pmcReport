@@ -21,7 +21,7 @@
       append-to-body
       class="agent-guide-dialog"
     >
-      <iframe class="agent-guide-frame" src="/main/agent_diagrams.html" title="Agent 流程图" />
+      <iframe class="agent-guide-frame" src="/agent_diagrams.html" title="Agent 流程图" />
       <template #footer>
         <el-button @click="diagramGuideVisible = false">关闭</el-button>
         <el-button type="primary" @click="openDiagramGuideInTab">新标签打开</el-button>
@@ -883,7 +883,7 @@ export default {
       return 'ops-badge--muted'
     },
     openDiagramGuideInTab() {
-      window.open('/main/agent_diagrams.html', '_blank')
+      window.open('/agent_diagrams.html', '_blank')
     },
     openShot() {
       if (!this.liveScreenshotSrc) return

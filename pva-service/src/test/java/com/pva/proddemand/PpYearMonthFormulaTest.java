@@ -10,7 +10,7 @@ import java.time.LocalDate;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** 月/年合计：当年 Total 加周列，次年 Total 加月列。 */
+/** 月/年合计：月列加周；年/TOTAL 优先加月列。 */
 class PpYearMonthFormulaTest {
 
     @Test
@@ -39,8 +39,10 @@ class PpYearMonthFormulaTest {
 
             String y26 = sh.getRow(3).getCell(12).getCellFormula();
             assertNotNull(y26);
+            // 无 2026 月列时回退周列；连续周用 SUM(K4:L4)（空串当 0）
             assertTrue(y26.startsWith("SUM("), y26);
             assertTrue(y26.contains("K4") || y26.contains("L4"), y26);
+            assertTrue(y26.contains(":"), "prefer range form SUM(K4:L4): " + y26);
 
             String jan = sh.getRow(3).getCell(22).getCellFormula();
             assertTrue(jan.contains("U4") || jan.contains("V4"), jan);
@@ -48,6 +50,30 @@ class PpYearMonthFormulaTest {
             String y27 = sh.getRow(3).getCell(24).getCellFormula();
             assertTrue(y27.contains("W4") && y27.contains("X4"), y27);
             assertTrue(!y27.contains("U4") && !y27.contains("V4"), "2027Total should roll up month cols, not weeks: " + y27);
+        }
+    }
+
+    @Test
+    void yearTotalPrefersMonthColumnsWhenPresent() throws Exception {
+        try (XSSFWorkbook wb = new XSSFWorkbook()) {
+            Sheet sh = wb.createSheet("detail");
+            Row band = sh.createRow(0);
+            Row head = sh.createRow(2);
+            band.createCell(10).setCellValue(" 2026/7/1");
+            head.createCell(10).setCellValue(0);
+            band.createCell(11).setCellValue(" 2026/7/8");
+            head.createCell(11).setCellValue(0);
+            head.createCell(12).setCellValue("Jul-26");
+            head.createCell(13).setCellValue("Aug-26");
+            head.createCell(14).setCellValue("2026 Total");
+            sh.createRow(3);
+
+            PpExportSheetStyles.writeYearTotalFormulas(sh, 3, 4, 4);
+
+            String y26 = sh.getRow(3).getCell(14).getCellFormula();
+            assertNotNull(y26);
+            assertTrue(y26.contains("M4") && y26.contains("N4"), "year should sum month cols: " + y26);
+            assertTrue(!y26.contains("K4") && !y26.contains("L4"), "year should not rescan weeks: " + y26);
         }
     }
 

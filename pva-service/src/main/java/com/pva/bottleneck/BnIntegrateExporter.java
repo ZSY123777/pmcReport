@@ -253,7 +253,7 @@ public final class BnIntegrateExporter {
                 writeMetaValuesForPn(sheet, ctx, values, theme, model, planProc, row, mat, mat.materialNo,
                         false, mainLtPn);
             }
-            // 与汇总一致：同机种+料号 SUMIFS（多 Parent 行用量相加）；PCBA 仍只认 504-*
+            // 与汇总一致：同机种+料号 SUMIFS（多 Parent 行用量相加）；PCBA 认 504-* 与 PCBA 两种写法
             BnExportCells.formula(sheet, row, BnOutLayout.COL_QTY,
                     BnFormulaBuilder.bomQtySum(ctx, BnExcelRef.addr(BnOutLayout.COL_ITEM, row),
                             planProc, pnAddr),
@@ -285,17 +285,17 @@ public final class BnIntegrateExporter {
             }
             if (demandFromSummary) {
                 String periodLabel = periodLabels.get(w - 1);
-                BnExportCells.formula(sheet, otherRow, outCol,
+                writeWeekOrDash(sheet, otherRow, outCol,
                         BnFormulaBuilder.modelOtherDemandWeekForMaterial(ctx, demandSummary, outCol,
                                 BnOutLayout.ROW_HDR, mainRow, modelAddrs, altGroupSiblings, altMembers,
                                 periodLabel, pnRowCapacity),
-                        theme.weekFormula);
+                        theme);
             } else {
-                BnExportCells.formula(sheet, otherRow, outCol,
+                writeWeekOrDash(sheet, otherRow, outCol,
                         BnFormulaBuilder.rdOtherWeekForMaterial(ctx, outCol, mainRow, modelAddrs, altGroupSiblings,
-                                altMembers, pnRowCapacity), theme.weekFormula);
+                                altMembers, pnRowCapacity), theme);
             }
-            BnExportCells.poiFormula(sheet, arrRow, outCol,
+            BnExportCells.formula(sheet, arrRow, outCol,
                     BnFormulaBuilder.arrivalWeekForModelBlock(mainRow, outCol, weekCount, BnOutLayout.COL_PN,
                             BnOutLayout.ROW_HDR, altGroupSiblings, altMembers, pnRowCapacity),
                     theme.weekFormula);
@@ -343,7 +343,10 @@ public final class BnIntegrateExporter {
         BnModelBlockBorderPainter.paintBlock(sheet, baseRow, blockEnd, theme, prodRisk, ordRisk, mergePn, mergeLt,
                 tailStart);
         if ((prodRisk != null && !prodRisk.isEmpty()) || (ordRisk != null && !ordRisk.isEmpty())) {
+            // 两列已不相邻（风险在 A，订单风险在折叠组首），分别复制
             BnFilterableMerge.repeatColumns(sheet, baseRow, blockEnd, BnOutLayout.COL_PROD_RISK,
+                    BnOutLayout.COL_PROD_RISK);
+            BnFilterableMerge.repeatColumns(sheet, baseRow, blockEnd, BnOutLayout.COL_ORD_RISK,
                     BnOutLayout.COL_ORD_RISK);
         }
         writeBlockUserExtras(sheet, extras, theme, sheetName, baseRow, blockEnd, mat.materialNo, userCols);
@@ -415,6 +418,15 @@ public final class BnIntegrateExporter {
 
     private static void tailFormula(Sheet sheet, int mainRow, int col, String formula, CellStyle style, int tailOffset) {
         BnExportCells.formula(sheet, mainRow, col, formula, style, BnTailFormulaBuilder.isArrayTailColumn(tailOffset));
+    }
+
+    /** 周列：能算出公式就写公式，解析不到就按用户要求写 `-`，绝不写空公式（Excel 会判损坏）。 */
+    private static void writeWeekOrDash(Sheet sheet, int row, int col, String formula, BnOutSheetTheme theme) {
+        if (formula == null || formula.isEmpty()) {
+            BnExportCells.value(sheet, row, col, "-", theme.metaText, theme.weekFormula);
+            return;
+        }
+        BnExportCells.formula(sheet, row, col, formula, theme.weekFormula);
     }
 
     private void writeMetaValuesForPn(Sheet sheet, BnExportContext ctx, BnIntegrateValues values, BnOutSheetTheme theme,
@@ -498,30 +510,29 @@ public final class BnIntegrateExporter {
     }
 
     private void writeOutputHeaders(Sheet sheet, BnExportContext ctx, BnOutSheetTheme theme) {
-        header(sheet, BnOutLayout.ROW_LT_DAYS, BnOutLayout.COL_RD_OPEN, "天数", theme);
-        paintRowStyle(sheet, BnOutLayout.ROW_LT_DAYS, BnOutLayout.COL_PROD_RISK, BnOutLayout.COL_WEEK_START - 1,
-                theme.header);
+        header(sheet, BnOutLayout.ROW_LT_DAYS, BnOutLayout.COL_RD_OPEN, "天数", theme.daysPlain());
 
-        header(sheet, BnOutLayout.ROW_HDR, BnOutLayout.COL_PROD_RISK, "投产风险", theme);
+        // 顺序与 BnOutLayout 一致：A~G 折叠1 → H~N 可见 → O~R 折叠2 → S~V 可见
         header(sheet, BnOutLayout.ROW_HDR, BnOutLayout.COL_ORD_RISK, "订单风险", theme);
-        header(sheet, BnOutLayout.ROW_HDR, BnOutLayout.COL_REMARK, "备注", theme);
-        header(sheet, BnOutLayout.ROW_HDR, BnOutLayout.COL_SHARED, "公用/专用", theme);
         header(sheet, BnOutLayout.ROW_HDR, BnOutLayout.COL_CATEGORY, "品类", theme);
         header(sheet, BnOutLayout.ROW_HDR, BnOutLayout.COL_RD_STK_M5000, "RD库存-5000/5001", theme);
         header(sheet, BnOutLayout.ROW_HDR, BnOutLayout.COL_RD_STK_M2000, "RD库存-2000/2002", theme);
         header(sheet, BnOutLayout.ROW_HDR, BnOutLayout.COL_MFG_STK_M5000, "MFG库存-5000/5001", theme);
         header(sheet, BnOutLayout.ROW_HDR, BnOutLayout.COL_MFG_STK_M2000, "MFG库存-2000/2002", theme);
         header(sheet, BnOutLayout.ROW_HDR, BnOutLayout.COL_MFG_STK_M1000, "MFG库存-1000", theme);
+        header(sheet, BnOutLayout.ROW_HDR, BnOutLayout.COL_PROD_RISK, "风险", theme);
+        header(sheet, BnOutLayout.ROW_HDR, BnOutLayout.COL_REMARK, "备注", theme);
+        header(sheet, BnOutLayout.ROW_HDR, BnOutLayout.COL_SHARED, "专&公用", theme);
+        header(sheet, BnOutLayout.ROW_HDR, BnOutLayout.COL_OVER_ISSUE, "超领", theme);
+        header(sheet, BnOutLayout.ROW_HDR, BnOutLayout.COL_RD_OPR, "ICORD-审核中PR", theme);
         header(sheet, BnOutLayout.ROW_HDR, BnOutLayout.COL_BUY, "采购", theme);
-        header(sheet, BnOutLayout.ROW_HDR, BnOutLayout.COL_PN, "BOM料号", theme);
+        header(sheet, BnOutLayout.ROW_HDR, BnOutLayout.COL_PN, "物料号", theme);
         header(sheet, BnOutLayout.ROW_HDR, BnOutLayout.COL_VER, "版本", theme);
         header(sheet, BnOutLayout.ROW_HDR, BnOutLayout.COL_DESC, "描述", theme);
         header(sheet, BnOutLayout.ROW_HDR, BnOutLayout.COL_SUPP, "供应商", theme);
         header(sheet, BnOutLayout.ROW_HDR, BnOutLayout.COL_LT, "L/T", theme);
-        header(sheet, BnOutLayout.ROW_HDR, BnOutLayout.COL_OVER_ISSUE, "超领", theme);
-        header(sheet, BnOutLayout.ROW_HDR, BnOutLayout.COL_RD_STK, "RD库存-1000", theme);
-        header(sheet, BnOutLayout.ROW_HDR, BnOutLayout.COL_RD_OPEN, "RD未清-总", theme);
-        header(sheet, BnOutLayout.ROW_HDR, BnOutLayout.COL_RD_OPR, "RD OPR-总", theme);
+        header(sheet, BnOutLayout.ROW_HDR, BnOutLayout.COL_RD_STK, "库存-SZ", theme);
+        header(sheet, BnOutLayout.ROW_HDR, BnOutLayout.COL_RD_OPEN, "未清", theme);
         header(sheet, BnOutLayout.ROW_HDR, BnOutLayout.COL_ITEM, "项目", theme);
         header(sheet, BnOutLayout.ROW_HDR, BnOutLayout.COL_QTY, "用量", theme);
 
@@ -541,7 +552,8 @@ public final class BnIntegrateExporter {
         for (int i = 0; i < tailHeaders.length; i++) {
             header(sheet, BnOutLayout.ROW_HDR, tailStart + i, tailHeaders[i], theme);
         }
-        paintRowStyle(sheet, BnOutLayout.ROW_HDR, BnOutLayout.COL_PROD_RISK,
+        // 表头行整行铺蓝底：从 A 列到尾部末列
+        paintRowStyle(sheet, BnOutLayout.ROW_HDR, BnOutLayout.COL_ORD_RISK,
                 BnOutLayout.tailEndCol(ctx.weekCount()), theme.header);
 
         for (int w = 1; w <= ctx.weekCount(); w++) {
@@ -566,15 +578,20 @@ public final class BnIntegrateExporter {
         BnExportCells.header(sheet, row, col, text, theme.header);
     }
 
+    private static void header(Sheet sheet, int row, int col, String text, CellStyle style) {
+        BnExportCells.header(sheet, row, col, text, style);
+    }
+
     /**
-     * 筛选合并前复制首行元数据（采购/描述/L/T 等）。
-     * RD 库存与 OPR 列不参与复制：gapOrd/gapProd 对 main..ord 五行 SUM，复制会导致五倍。
+     * 筛选合并前复制首行元数据。
+     * A 列订单风险、品类/库存列（B~G）以及采购/物料号/版本/描述/供应商/L-T 在此复制；
+     * 风险/备注/专&公用/超领/ICORD/库存-SZ/未清/项目/用量 不参与。
      */
     private static void repeatMetaColumnsForMerge(Sheet sheet, int baseRow, int blockEnd, boolean altGroupSiblings) {
         BnFilterableMerge.repeatColumns(sheet, baseRow, blockEnd,
-                BnOutLayout.COL_SHARED, BnOutLayout.COL_CATEGORY);
+                BnOutLayout.COL_ORD_RISK, BnOutLayout.COL_MFG_STK_M1000);
         BnFilterableMerge.repeatColumns(sheet, baseRow, blockEnd,
-                BnOutLayout.COL_BUY, BnOutLayout.COL_OVER_ISSUE);
+                BnOutLayout.COL_BUY, BnOutLayout.COL_LT);
     }
 
     /** 机型/其他机种/到料行：各替代料一行库存（不合并成合计）。 */
@@ -650,9 +667,11 @@ public final class BnIntegrateExporter {
         }
     }
 
-    /** 行高 + 订单缺口行标签样式；周列/库存列由写格与 {@link BnModelBlockBorderPainter} 负责。 */
+    /** 行高 + 投产/订单缺口行标签样式；周列/库存列由写格与 {@link BnModelBlockBorderPainter} 负责。 */
     private static void paintMaterialBlock(Sheet sheet, BnOutSheetTheme theme, int baseRow, int blockSize) {
         int blockEnd = baseRow + blockSize - 1;
+        // 标签列与周列同色，避免「投产缺口」字样仍是白底
+        ensureCell(sheet, blockEnd - 1, BnOutLayout.COL_ITEM).setCellStyle(theme.weekGap);
         ensureCell(sheet, blockEnd, BnOutLayout.COL_ITEM).setCellStyle(theme.weekOrdGap);
         BnOutSheetTheme.setBlockRowHeights(sheet, baseRow, blockSize);
     }

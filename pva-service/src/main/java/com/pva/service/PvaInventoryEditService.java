@@ -70,6 +70,7 @@ public class PvaInventoryEditService {
             {"StorageLocation", "仓库", "false"},
             {"StockQty", "数量", "false"},
             {"GroupTotalAmt", "价值", "false"},
+            {"ProjectNo", "项目号", "false"},
             {"ProjectName", "项目", "true"},
             {"MaterialBelong", "物料归属", "true"},
             {"Advice", "处理建议", "true"},
@@ -81,7 +82,6 @@ public class PvaInventoryEditService {
             {"Pm", "PM", "false"},
             {"Mc", "MC", "false"},
             {"Pc", "PC", "false"},
-            {"ProjectNo", "项目号", "false"},
             {"LastSubmitUser", "提交人", "false"},
             {"LastSubmitTime", "提交时间", "false"},
             {"UpdatedFlag", "是否已完成更新", "false"}
@@ -183,6 +183,7 @@ public class PvaInventoryEditService {
             throw new IllegalArgumentException("没有可更新的字段");
         }
         assertEditableEnumValues(editable);
+        assertSubmitProjectName(editable);
 
         String projectName = editable.get("ProjectName");
         String projectNo = null;
@@ -365,6 +366,9 @@ public class PvaInventoryEditService {
                                                  boolean excelFileImport) {
         boolean webExcelImport = !requireExportStamp;
         boolean macroExportImport = requireExportStamp && !webExcelImport;
+        if (webExcelImport || excelFileImport || macroExportImport) {
+            preflightValidateSubmitProjectNames(parsedRows);
+        }
         Map<String, String> qtyByKey = null;
         Map<String, Identity> allowed;
         Map<String, Map<String, String>> dbCache;
@@ -1033,7 +1037,7 @@ public class PvaInventoryEditService {
             Map<String, Object> fields = (Map<String, Object>) pending.get("fields");
             try {
                 applyWebImportRowUpdate(viewer, version, id, fields, restrictMc, projectLookup, mcTransfers,
-                        false, text(pending.get("snapProject")));
+                        false, text(pending.get("snapProject")), true);
                 changed++;
                 updatedRowLabels.add(formatUpdatedRowLabel(id));
             } catch (Exception ex) {
@@ -1047,10 +1051,25 @@ public class PvaInventoryEditService {
                                          String restrictMc, Map<String, String[]> projectLookup,
                                          List<PendingMcTransfer> mcTransfers, boolean excelFileImport,
                                          String snapProject) {
+        return applyWebImportRowUpdate(viewer, version, id, fields, restrictMc, projectLookup, mcTransfers,
+                excelFileImport, snapProject, true);
+    }
+
+    private boolean applyWebImportRowUpdate(String viewer, String version, Identity id, Map<String, Object> fields,
+                                         String restrictMc, Map<String, String[]> projectLookup,
+                                         List<PendingMcTransfer> mcTransfers, boolean excelFileImport,
+                                         String snapProject, boolean enforceProjectListCheck) {
         assertRowAllowed(viewer, version, id, restrictMc);
         Map<String, String> editable = normalizeEditable(fields);
         if (editable.isEmpty()) {
             return false;
+        }
+        if (enforceProjectListCheck && editable.containsKey("ProjectName")) {
+            String err = PvaProjectListLookupUtil.validateKnownProjectName(
+                    editable.get("ProjectName"), projectLookup);
+            if (err != null) {
+                throw new IllegalArgumentException(err);
+            }
         }
 
         String projectName = editable.get("ProjectName");
@@ -1381,13 +1400,55 @@ public class PvaInventoryEditService {
             if (requireExportStamp) {
                 return rowLabel + "：无法加载库存行数据，请重新导出后再提交";
             }
-            return rowLabel + "：禁止新增行（仅允许 UPDATE 已存在的库存行，请使用本页导出的 Excel）";
+            if (id != null) {
+                dbValues = Collections.emptyMap();
+            } else {
+                return rowLabel + "：禁止新增行（仅允许 UPDATE 已存在的库存行，请使用本页导出的 Excel）";
+            }
         }
         String keyError = assertSubmitIdentityKeys(parsed, id, rowLabel);
         if (keyError != null) {
             return keyError;
         }
+        String projectErr = validateParsedProjectName(parsed, false, null);
+        if (projectErr != null) {
+            return rowLabel + "：" + projectErr;
+        }
         return validateEditableEnumValues(parsed, rowLabel);
+    }
+
+    private String validateParsedProjectName(Map<String, String> parsed, boolean skipDbProjectListCheck) {
+        return validateParsedProjectName(parsed, skipDbProjectListCheck, null);
+    }
+
+    private String validateParsedProjectName(Map<String, String> parsed, boolean skipDbProjectListCheck,
+                                             Map<String, String[]> lookup) {
+        if (skipDbProjectListCheck) {
+            return null;
+        }
+        if (parsed == null || parsed.isEmpty()) {
+            return null;
+        }
+        if (!parsed.containsKey("ProjectName") && !parsed.containsKey("项目")) {
+            return null;
+        }
+        String name = parsedValue(parsed, "项目", "ProjectName");
+        if (name.isEmpty()) {
+            return null;
+        }
+        Map<String, String[]> map = lookup != null ? lookup : loadProjectListLookupCached();
+        return PvaProjectListLookupUtil.validateKnownProjectName(name, map);
+    }
+
+    private void assertSubmitProjectName(Map<String, String> editable) {
+        if (editable == null || !editable.containsKey("ProjectName")) {
+            return;
+        }
+        String err = PvaProjectListLookupUtil.validateKnownProjectName(
+                editable.get("ProjectName"), loadProjectListLookupCached());
+        if (err != null) {
+            throw new IllegalArgumentException(err);
+        }
     }
 
     /**
@@ -1472,8 +1533,42 @@ public class PvaInventoryEditService {
         return null;
     }
 
+    /** 网页提交/导入：先校验项目名称等，避免扫全表后再报错。 */
+    private void preflightValidateSubmitProjectNames(List<Map<String, String>> parsedRows) {
+        if (parsedRows == null || parsedRows.isEmpty()) {
+            return;
+        }
+        Map<String, String[]> lookup = loadProjectListLookupCached();
+        List<String> errors = new ArrayList<String>();
+        for (int i = 0; i < parsedRows.size(); i++) {
+            Map<String, String> parsed = filterSubmitImportRow(parsedRows.get(i));
+            String materialNo = parsedMaterialNo(parsed);
+            String rowLabel = materialNo.isEmpty() ? ("第 " + (i + 2) + " 行") : ("物料号 " + materialNo);
+            String projectErr = validateParsedProjectName(parsed, false, lookup);
+            if (projectErr != null) {
+                errors.add(rowLabel + "：" + projectErr);
+                continue;
+            }
+            String enumErr = validateEditableEnumValues(parsed, rowLabel);
+            if (enumErr != null) {
+                errors.add(enumErr);
+            }
+        }
+        if (!errors.isEmpty()) {
+            throw new IllegalArgumentException(formatSubmitValidationErrors(errors));
+        }
+    }
+
     private static String formatValidationErrors(List<String> errors) {
-        StringBuilder sb = new StringBuilder("导入校验失败：");
+        return formatValidationErrors(errors, true);
+    }
+
+    private static String formatSubmitValidationErrors(List<String> errors) {
+        return formatValidationErrors(errors, false);
+    }
+
+    private static String formatValidationErrors(List<String> errors, boolean importStyle) {
+        StringBuilder sb = new StringBuilder(importStyle ? "导入校验失败：" : "提交校验失败：");
         int limit = Math.min(errors.size(), 8);
         for (int i = 0; i < limit; i++) {
             if (i > 0) {
@@ -1533,7 +1628,9 @@ public class PvaInventoryEditService {
             }
             parsedRows.add(parsed);
         }
-        Map<String, Identity> allowed = scopedIdentitiesAsMap(viewer, version);
+        preflightValidateSubmitProjectNames(parsedRows);
+        Map<String, Identity> allowed = scopedIdentitiesAsMapForWebImport(viewer, version);
+        Map<String, Map<String, String>> rowDbCache = buildWebImportDbCache(version, parsedRows);
         Map<String, String[]> projectLookup = loadProjectListLookupCached();
         List<String> validationErrors = new ArrayList<String>();
         List<Map<String, String>> work = new ArrayList<Map<String, String>>();
@@ -1543,7 +1640,7 @@ public class PvaInventoryEditService {
             String materialNo = parsedMaterialNo(parsed);
             String rowLabel = materialNo.isEmpty() ? ("第 " + (i + 2) + " 行") : ("物料号 " + materialNo);
             Identity id = matchImportIdentity(allowed, parsed);
-            Map<String, String> dbValues = id == null ? null : loadDisplayValuesForIdentity(version, id);
+            Map<String, String> dbValues = id == null ? null : rowDbCache.get(id.rowKey);
             String validationError = validateImportRow(viewer, version, rowLabel, parsed, id,
                     dbValues, false, false);
             if (validationError != null) {
@@ -1554,7 +1651,7 @@ public class PvaInventoryEditService {
             workIds.add(id);
         }
         if (!validationErrors.isEmpty()) {
-            throw new IllegalArgumentException(formatValidationErrors(validationErrors));
+            throw new IllegalArgumentException(formatSubmitValidationErrors(validationErrors));
         }
         Map<String, Map<String, String>> dbCache = buildEnrichedEditableDbCache(version, workIds);
         String restrictMc = viewAllService.inventoryEditRestrictMc(viewer);
@@ -1596,7 +1693,7 @@ public class PvaInventoryEditService {
             }
         }
         if (!errors.isEmpty()) {
-            throw new IllegalArgumentException(formatValidationErrors(errors));
+            throw new IllegalArgumentException(formatSubmitValidationErrors(errors));
         }
         if (updated > 0 && !touchedMaterials.isEmpty()) {
             persistComputedInventoryRules(version, touchedMaterials);
@@ -2282,6 +2379,7 @@ public class PvaInventoryEditService {
         out.put("StorageLocation", first(row, "仓库", "StorageLocation", "库位"));
         out.put("StockQty", first(row, "数量", "StockQty"));
         out.put("GroupTotalAmt", first(row, "价值", "GroupTotalAmt", "价值-本月"));
+        out.put("ProjectNo", first(row, "项目号", "ProjectNo"));
         out.put("ProjectName", first(row, "项目", "ProjectName"));
         out.put("MaterialBelong", first(row, "物料归属", "MaterialBelong"));
         out.put("Advice", first(row, "处理建议", "Advice"));
@@ -2293,7 +2391,6 @@ public class PvaInventoryEditService {
         out.put("Pm", first(row, "PM", "Pm", "Pm2"));
         out.put("Mc", first(row, "MC", "Mc"));
         out.put("Pc", first(row, "PC", "Pc"));
-        out.put("ProjectNo", first(row, "项目号", "ProjectNo"));
         out.put("LastSubmitUser", first(row, "提交人", "LastSubmitUser"));
         out.put("LastSubmitTime", PvaDateTimes.formatDateTime(first(row, "提交时间", "LastSubmitTime")));
         out.put("UpdatedFlag", first(row, "是否已完成更新", "UpdatedFlag", "已更新"));
@@ -2843,32 +2940,7 @@ public class PvaInventoryEditService {
     }
 
     private Map<String, String[]> loadProjectListLookup() {
-        Map<String, String[]> lookup = new HashMap<String, String[]>();
-        List<Map<String, Object>> rows = jdbcTemplate.queryForList(
-                "SELECT ProjectNo, ProjectName, ProjectNameMerged, ProjectCode, ProjectAlias FROM dbo.PVA_ProjectList");
-        for (Map<String, Object> row : rows) {
-            String name = text(row.get("ProjectName"));
-            String no = text(row.get("ProjectNo"));
-            String code = text(row.get("ProjectCode"));
-            String canonical = PvaProjectText.canonicalProjectNo(no, code);
-            String[] pair = new String[]{name, canonical};
-            putLookup(lookup, name, pair);
-            putLookup(lookup, canonical, pair);
-            putLookup(lookup, code, pair);
-            putLookup(lookup, text(row.get("ProjectNameMerged")), pair);
-            putLookup(lookup, text(row.get("ProjectAlias")), pair);
-            if (!no.isEmpty() && !no.equals(canonical)) {
-                putLookup(lookup, no, pair);
-            }
-        }
-        return lookup;
-    }
-
-    private static void putLookup(Map<String, String[]> lookup, String key, String[] pair) {
-        if (key == null || key.isEmpty() || "NA".equalsIgnoreCase(key)) {
-            return;
-        }
-        lookup.putIfAbsent(key, pair);
+        return PvaProjectListLookupUtil.buildLookup(jdbcTemplate);
     }
 
     private static String[] lookupProjectList(Map<String, String[]> lookup, String no, String name) {
@@ -2877,17 +2949,7 @@ public class PvaInventoryEditService {
 
     private static String[] lookupProjectList(Map<String, String[]> lookup, String no, String name,
                                               boolean preferName) {
-        if (preferName) {
-            String[] byName = lookup.get(text(name));
-            if (byName != null) {
-                return byName;
-            }
-        }
-        String[] byNo = lookup.get(text(no));
-        if (byNo != null) {
-            return byNo;
-        }
-        return lookup.get(text(name));
+        return PvaProjectListLookupUtil.lookup(lookup, no, name, preferName);
     }
 
     private static Identity parseRowKey(String rowKey) {

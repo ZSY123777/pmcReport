@@ -25,10 +25,8 @@ final class BnWorksheetFormulaInjector {
         Map<String, String> fTags = new HashMap<>(formulas.size() * 2);
         for (BnFormulaRegistry.Entry entry : formulas) {
             String addr = entry.cellAddr();
-            String fOpen = entry.arrayFormula
-                    ? "<f t=\"array\" ref=\"" + addr + "\">"
-                    : "<f t=\"normal\">";
             String body = BnOoxmlFormulaSanitizer.formatFormulaBodyForXmlStorage(entry.formula);
+            String fOpen = BnOoxmlFormulaSanitizer.formulaElementOpenTag(addr, entry.arrayFormula, body);
             fTags.put(addr, fOpen + body + "</f>");
         }
         String s = new String(xml, StandardCharsets.UTF_8);
@@ -63,7 +61,8 @@ final class BnWorksheetFormulaInjector {
             fTags.remove(addr);
             changed = true;
             if (openTag.endsWith("/>")) {
-                out.append(openTag, 0, openTag.length() - 2).append('>').append(fTag).append("</c>");
+                String open = withFormulaCellAttrs(openTag.substring(0, openTag.length() - 2) + ">");
+                out.append(open).append(fTag).append(formulaCachedValue()).append("</c>");
                 i = tagEnd + 1;
                 continue;
             }
@@ -73,7 +72,11 @@ final class BnWorksheetFormulaInjector {
                 break;
             }
             String inner = stripTag(stripTag(s.substring(tagEnd + 1, cEnd), "f"), "v");
-            out.append(openTag).append(fTag).append(inner).append("</c>");
+            out.append(withFormulaCellAttrs(openTag))
+                    .append(fTag)
+                    .append(formulaCachedValue())
+                    .append(inner)
+                    .append("</c>");
             i = cEnd + 4;
         }
         if (fTags.isEmpty()) {
@@ -81,6 +84,23 @@ final class BnWorksheetFormulaInjector {
         }
         String base = changed ? out.toString() : s;
         return appendMissingCells(base, fTags).getBytes(StandardCharsets.UTF_8);
+    }
+
+    /** 公式格缓存值：Excel 打开会按此值先显示，重算后覆盖。 */
+    private static String formulaCachedValue() {
+        return "<v>0</v>";
+    }
+
+    /**
+     * 公式格开标签：去掉 {@code cm="1"}（表级富数据指针，POI 写出后无对应 metadata 会触发修复），
+     * 且**不能**给公式格加 {@code t="e"}：{@code t="e"} 要求缓存值为错误文本（{@code #VALUE!} 等），
+     * 配 {@code <v>0</v>} 属非法单元格，Excel 会删掉整张 sheet 的公式。
+     */
+    private static String withFormulaCellAttrs(String openTag) {
+        if (openTag == null) {
+            return null;
+        }
+        return openTag.replace(" cm=\"1\"", "");
     }
 
     /** SXSSF flush 后占位格可能不在 XML 中，在对应 {@code <row>} 或 sheetData 末尾补写公式格。 */
@@ -96,42 +116,71 @@ final class BnWorksheetFormulaInjector {
         if (sheetDataEnd < 0) {
             return xml;
         }
-        StringBuilder inserted = new StringBuilder();
+        Map<Integer, Integer> rowClose = buildRowCloseIndex(xml);
+        int extra = fTags.size() * 96;
+        List<RowInsert> inserts = new ArrayList<>();
+        StringBuilder newRows = new StringBuilder(extra);
         for (Map.Entry<Integer, List<String>> rowEntry : byRow.entrySet()) {
             int rowNum = rowEntry.getKey();
-            int rowClose = findRowClose(xml, rowNum);
-            if (rowClose >= 0) {
-                StringBuilder cells = new StringBuilder();
+            StringBuilder cells = new StringBuilder(rowEntry.getValue().size() * 64);
                 for (String addr : rowEntry.getValue()) {
-                    cells.append("<c r=\"").append(addr).append("\">")
-                            .append(fTags.get(addr)).append("</c>");
+                    cells.append(withFormulaCellAttrs("<c r=\"" + addr + "\">"))
+                            .append(fTags.get(addr))
+                            .append(formulaCachedValue())
+                            .append("</c>");
                 }
-                xml = xml.substring(0, rowClose) + cells + xml.substring(rowClose);
+            Integer closePos = rowClose.get(rowNum);
+            if (closePos != null) {
+                inserts.add(new RowInsert(closePos, cells.toString()));
                 continue;
             }
-            inserted.append("<row r=\"").append(rowNum).append("\">");
-            for (String addr : rowEntry.getValue()) {
-                inserted.append("<c r=\"").append(addr).append("\">")
-                        .append(fTags.get(addr)).append("</c>");
+            newRows.append("<row r=\"").append(rowNum).append("\">").append(cells).append("</row>");
+        }
+        String base = xml;
+        if (!inserts.isEmpty()) {
+            inserts.sort(Comparator.comparingInt(a -> a.pos));
+            StringBuilder out = new StringBuilder(xml.length() + extra);
+            int prev = 0;
+            for (RowInsert ins : inserts) {
+                out.append(xml, prev, ins.pos);
+                out.append(ins.cells);
+                prev = ins.pos;
             }
-            inserted.append("</row>");
+            out.append(xml, prev, xml.length());
+            base = out.toString();
         }
-        if (inserted.length() == 0) {
-            return xml;
+        if (newRows.length() == 0) {
+            return base;
         }
-        return xml.substring(0, sheetDataEnd) + inserted + xml.substring(sheetDataEnd);
+        int end = base.lastIndexOf("</sheetData>");
+        if (end < 0) {
+            return base;
+        }
+        return base.substring(0, end) + newRows + base.substring(end);
     }
 
-    private static int findRowClose(String xml, int rowNum) {
+    /** 单次扫描 {@code <row r="n">…</row>}，得到各行行号在 {@code </row>} 前的插入点。 */
+    private static Map<Integer, Integer> buildRowCloseIndex(String xml) {
+        Map<Integer, Integer> map = new HashMap<>();
         Matcher m = ROW_OPEN.matcher(xml);
         while (m.find()) {
-            if (Integer.parseInt(m.group(1)) != rowNum) {
-                continue;
-            }
+            int rowNum = Integer.parseInt(m.group(1));
             int close = xml.indexOf("</row>", m.end());
-            return close < 0 ? -1 : close;
+            if (close >= 0) {
+                map.put(rowNum, close);
+            }
         }
-        return -1;
+        return map;
+    }
+
+    private static final class RowInsert {
+        final int pos;
+        final String cells;
+
+        RowInsert(int pos, String cells) {
+            this.pos = pos;
+            this.cells = cells;
+        }
     }
 
     private static int parseRow(String addr) {

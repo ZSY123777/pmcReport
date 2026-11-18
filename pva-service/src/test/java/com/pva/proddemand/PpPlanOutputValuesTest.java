@@ -43,7 +43,7 @@ class PpPlanOutputValuesTest {
                 "BatchQty", "1200",
                 "ProcessStage", "Module");
         Map<String, BigDecimal> yields = Map.of(
-                "F:P1|550001|1200|" + LocalDate.of(2026, 11, 1), new BigDecimal("0.8"));
+                "L:P1|550001|Module|" + LocalDate.of(2026, 11, 1), new BigDecimal("0.8"));
         LocalDate today = LocalDate.of(2026, 10, 23);
         assertEquals(0, new BigDecimal("8.0").compareTo(
                 PpPlanOutputValues.compute(0, 1, cols, dates, today, pi, Map.of(), yields, po)));

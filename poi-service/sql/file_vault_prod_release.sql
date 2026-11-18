@@ -264,6 +264,50 @@ GO
 PRINT N'========== [3/7] 鉴权表字段追加 ==========';
 GO
 
+/* 配置型超级管理员：token 可不绑 file_vault_user（与 file_vault_config_admin.sql 一致） */
+IF OBJECT_ID(N'dbo.file_vault_token', N'U') IS NOT NULL
+   AND OBJECT_ID(N'dbo.fk_file_vault_token_user', N'F') IS NOT NULL
+BEGIN
+    ALTER TABLE dbo.file_vault_token DROP CONSTRAINT fk_file_vault_token_user;
+    PRINT N'[OK] 已删除 fk_file_vault_token_user';
+END
+GO
+
+IF OBJECT_ID(N'dbo.file_vault_token', N'U') IS NOT NULL
+   AND OBJECT_ID(N'dbo.file_vault_user', N'U') IS NOT NULL
+BEGIN
+    DECLARE @fk_cfg SYSNAME;
+    DECLARE @drop_cfg NVARCHAR(500);
+    WHILE EXISTS (
+        SELECT 1 FROM sys.foreign_keys fk
+        WHERE fk.parent_object_id = OBJECT_ID(N'dbo.file_vault_token')
+          AND fk.referenced_object_id = OBJECT_ID(N'dbo.file_vault_user')
+    )
+    BEGIN
+        SELECT TOP (1) @fk_cfg = fk.name
+        FROM sys.foreign_keys fk
+        WHERE fk.parent_object_id = OBJECT_ID(N'dbo.file_vault_token')
+          AND fk.referenced_object_id = OBJECT_ID(N'dbo.file_vault_user');
+        SET @drop_cfg = N'ALTER TABLE dbo.file_vault_token DROP CONSTRAINT ['
+            + REPLACE(@fk_cfg, N']', N']]') + N']';
+        EXEC sp_executesql @drop_cfg;
+        PRINT N'[OK] 已删除 token→user 外键';
+    END
+END
+GO
+
+IF OBJECT_ID(N'dbo.file_vault_token', N'U') IS NOT NULL
+   AND EXISTS (
+       SELECT 1 FROM sys.columns
+       WHERE object_id = OBJECT_ID(N'dbo.file_vault_token')
+         AND name = N'user_id' AND is_nullable = 0
+   )
+BEGIN
+    ALTER TABLE dbo.file_vault_token ALTER COLUMN user_id BIGINT NULL;
+    PRINT N'[OK] file_vault_token.user_id 已改为可空（配置超管）';
+END
+GO
+
 IF OBJECT_ID(N'dbo.file_vault_user', N'U') IS NULL
 BEGIN
     PRINT N'[!!] 跳过：file_vault_user 不存在';

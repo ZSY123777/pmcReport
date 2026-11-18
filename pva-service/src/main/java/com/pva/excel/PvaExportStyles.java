@@ -33,7 +33,8 @@ public final class PvaExportStyles {
 
     private static final String FMT_NUMBER = "#,##0.00;[Red]-#,##0.00";
     private static final String FMT_INTEGER = "#,##0;[Red]-#,##0";
-    private static final String FMT_PERCENT = "0.0%;[Red]-0.0%";
+    /** 预算使用率等：显示整数四舍五入（86.5%→87%） */
+    private static final String FMT_PERCENT = "0%;[Red]-0%";
     private static final String FMT_DATE = "yyyy-mm-dd";
 
     public final CellStyle sheetTitle;

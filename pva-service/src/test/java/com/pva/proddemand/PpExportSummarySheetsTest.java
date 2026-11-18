@@ -112,13 +112,123 @@ class PpExportSummarySheetsTest {
         try (org.apache.poi.xssf.usermodel.XSSFWorkbook wb = new org.apache.poi.xssf.usermodel.XSSFWorkbook()) {
             org.apache.poi.ss.usermodel.Sheet sh = wb.createSheet("总结");
             org.apache.poi.ss.usermodel.Row head = sh.createRow(2);
-            head.createCell(19).setCellValue("9/1");
+            // 窗口内短表头（本月）保持可见；右侧日期序列脏列隐藏
+            java.time.LocalDate inWindow = PpWeekWindow.today().withDayOfMonth(1);
+            head.createCell(19).setCellValue(inWindow.getMonthValue() + "/1");
             org.apache.poi.ss.usermodel.Cell dup = head.createCell(67);
             dup.setCellValue(46266);
             PpExportSummarySheets.applySummarySheet(sh);
-            assertTrue(!sh.isColumnHidden(19), "short week header stays");
+            assertTrue(!sh.isColumnHidden(19), "in-window week header stays");
             assertTrue(sh.isColumnHidden(67), "date-serial duplicate week must be hidden");
         }
+    }
+
+    @Test
+    void syncWeekHeaders_writesAllDetailWeeksPastTemplateEnd() throws Exception {
+        try (org.apache.poi.xssf.usermodel.XSSFWorkbook wb = new org.apache.poi.xssf.usermodel.XSSFWorkbook()) {
+            org.apache.poi.ss.usermodel.Sheet detail = wb.createSheet("投产明细（填写）");
+            org.apache.poi.ss.usermodel.Row dHead = detail.createRow(2);
+            java.time.LocalDate[] weeks = {
+                    java.time.LocalDate.of(2026, 5, 1),
+                    java.time.LocalDate.of(2026, 5, 8),
+                    java.time.LocalDate.of(2026, 10, 15),
+                    java.time.LocalDate.of(2026, 10, 22),
+                    java.time.LocalDate.of(2026, 11, 1),
+                    java.time.LocalDate.of(2027, 1, 1),
+                    java.time.LocalDate.of(2027, 1, 8),
+                    java.time.LocalDate.of(2027, 1, 15),
+                    java.time.LocalDate.of(2027, 1, 22),
+                    java.time.LocalDate.of(2027, 3, 1),
+                    java.time.LocalDate.of(2027, 3, 8),
+                    java.time.LocalDate.of(2027, 3, 15)
+            };
+            java.time.format.DateTimeFormatter fmt = java.time.format.DateTimeFormatter.ofPattern("yyyy/M/d");
+            for (int i = 0; i < weeks.length; i++) {
+                dHead.createCell(10 + i).setCellValue(weeks[i].format(fmt));
+            }
+            org.apache.poi.ss.usermodel.Sheet summary = wb.createSheet("总结");
+            org.apache.poi.ss.usermodel.Row sHead = summary.createRow(2);
+            sHead.createCell(3).setCellValue("5/1");
+            sHead.createCell(4).setCellValue("5/8");
+            sHead.createCell(8).setCellValue(46113);
+            org.apache.poi.ss.usermodel.Cell formula = sHead.createCell(9);
+            formula.setCellFormula("H3+7");
+
+            // 相干区第二套表头（约第 36 行）也应写成同一套日期
+            org.apache.poi.ss.usermodel.Row coherentHead = summary.createRow(35);
+            coherentHead.createCell(1).setCellValue("相干产品");
+            coherentHead.createCell(3).setCellValue(" 5/1");
+            coherentHead.createCell(4).setCellValue(" 5/8");
+
+            PpExportSummarySheets.syncWeekHeadersFromDetail(summary, detail, 3, 3);
+            PpExportSummarySheets.applySummarySheet(summary);
+
+            assertEquals("2026/5/1", sHead.getCell(3).getStringCellValue());
+            assertEquals("2027/3/15", sHead.getCell(3 + weeks.length - 1).getStringCellValue());
+            assertEquals("2026/5/1", coherentHead.getCell(3).getStringCellValue(), "相干表头日期应与非相干一致");
+            assertEquals("2027/3/15", coherentHead.getCell(3 + weeks.length - 1).getStringCellValue());
+            assertTrue(sHead.getLastCellNum() > 9, "must extend past template junk cols");
+            assertTrue(!summary.isColumnHidden(3 + 2), "in-window week stays visible");
+            assertTrue(summary.isColumnHidden(3 + weeks.length - 1), "future week hidden but kept");
+            // 达成公式行不得被当成第二套表头
+            org.apache.poi.ss.usermodel.Row rate = summary.createRow(5);
+            rate.createCell(2).setCellValue("input 达成");
+            rate.createCell(3).setCellFormula("D5/D4");
+            java.util.List<Integer> rows = PpExportSummarySheets.findWeekHeaderRows1(summary, 3, 3);
+            assertEquals(java.util.List.of(3, 36), rows);
+        }
+    }
+
+    @Test
+    void syncWeekHeaders_rewritesRealTemplateCoherentAndPrimary() throws Exception {
+        java.nio.file.Path tpl = java.nio.file.Paths.get("data/pp-upload/admin/202611W2.xlsx");
+        if (!java.nio.file.Files.exists(tpl)) {
+            tpl = java.nio.file.Paths.get("data/pp-bundled/PP_ProdDemandPlan_template.xlsx");
+        }
+        org.junit.jupiter.api.Assertions.assertTrue(java.nio.file.Files.exists(tpl), "template");
+        java.nio.file.Path tmp = java.nio.file.Files.createTempFile("pp-sync-tpl-", ".xlsx");
+        java.nio.file.Files.copy(tpl, tmp, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        try (org.apache.poi.ss.usermodel.Workbook wb =
+                     org.apache.poi.ss.usermodel.WorkbookFactory.create(tmp.toFile())) {
+            org.apache.poi.ss.usermodel.Sheet detail = null;
+            org.apache.poi.ss.usermodel.Sheet summary = null;
+            for (int i = 0; i < wb.getNumberOfSheets(); i++) {
+                String n = wb.getSheetName(i);
+                if (detail == null && n.contains("投产明细")) {
+                    detail = wb.getSheetAt(i);
+                }
+                if (summary == null && n.contains("总结")) {
+                    summary = wb.getSheetAt(i);
+                }
+            }
+            org.junit.jupiter.api.Assertions.assertNotNull(detail);
+            org.junit.jupiter.api.Assertions.assertNotNull(summary);
+            java.util.List<java.time.LocalDate> weeks = PpExportSummarySheets.listDetailWeekDates(detail, 3);
+            assertTrue(weeks.size() > 40, "detail weeks=" + weeks.size());
+            assertEquals(java.time.LocalDate.of(2026, 1, 1), weeks.get(0));
+            PpExportSummarySheets.syncWeekHeadersFromDetail(summary, detail, 3, 3);
+            PpExportSummarySheets.applySummarySheet(summary);
+            org.apache.poi.ss.usermodel.Row head = summary.getRow(2);
+            int from = PpExportSummarySheets.detectWeekFromCol(head, summary, 3);
+            assertTrue(from >= 0);
+            assertEquals("2026/1/1", head.getCell(from).getStringCellValue());
+            assertEquals("2026/1/1", summary.getRow(35).getCell(from).getStringCellValue(), "相干表头");
+            assertEquals(WEEK_HEADER_LAST(weeks),
+                    head.getCell(from + weeks.size() - 1).getStringCellValue());
+            // 尾部模版脏列应清空
+            org.apache.poi.ss.usermodel.Cell trailing = head.getCell(from + weeks.size() + 2);
+            if (trailing != null) {
+                assertTrue(trailing.getCellType() == org.apache.poi.ss.usermodel.CellType.BLANK
+                        || com.pva.excel.CellValues.rawCellText(trailing).trim().isEmpty());
+            }
+        } finally {
+            java.nio.file.Files.deleteIfExists(tmp);
+        }
+    }
+
+    private static String WEEK_HEADER_LAST(java.util.List<java.time.LocalDate> weeks) {
+        return weeks.get(weeks.size() - 1)
+                .format(java.time.format.DateTimeFormatter.ofPattern("yyyy/M/d"));
     }
 
     /** 每个 dataField 的 fld 在 pivotFields 上必须有 dataField="1"，否则 Excel 修复透视。 */

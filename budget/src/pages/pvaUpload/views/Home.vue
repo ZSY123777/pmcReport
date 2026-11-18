@@ -3,8 +3,8 @@
     <div class="pva-shell">
       <header class="pva-header">
         <div>
-          <h1 class="pva-title">项目价值分析 · 原始表上传</h1>
-          <p class="pva-sub">Excel 分别写入对应表。按月表用上传时间生成版本号（如 202609），只替换当月。BOM清册、DO工单对应项目、项目清单、材料分类一次性整表替换；项目预算按年维护、整表替换。库存 / OPO 项目跟上月数据与 BOM清册，不再维护物料号项目、OPO项目。</p>
+          <h1 class="pva-title">项目价值分析 · 基础表数据维护</h1>
+          <p class="pva-sub">日常维护拆成独立功能入口：表导入、库内版本、锁板与权限等按需打开，避免一屏堆满。</p>
         </div>
         <div class="header-tags">
           <el-tag effect="plain" size="small">{{ mcScope }}</el-tag>
@@ -14,289 +14,134 @@
         </div>
       </header>
 
-      <PvaAutoFetchPanel @imported="loadStats" />
+      <section class="pva-hub">
+        <div class="hub-card hub-card--primary" @click="dlgMaintain = true">
+          <span class="hub-icon hub-icon--primary">表</span>
+          <div class="hub-text">
+            <h3>表数据维护</h3>
+            <p>按月 / 年度 / 一次性 Excel 导入</p>
+          </div>
+          <el-tag type="warning" effect="plain" size="small">本月 {{ versionNo }}</el-tag>
+        </div>
+        <div class="hub-card" @click="dlgStats = true">
+          <span class="hub-icon">库</span>
+          <div class="hub-text">
+            <h3>库内版本</h3>
+            <p>行数、版本号与导出</p>
+          </div>
+          <el-badge :value="stats.length || null" class="hub-badge" />
+        </div>
+        <div class="hub-card" @click="dlgAutoFetch = true">
+          <span class="hub-icon hub-icon--fetch">抓</span>
+          <div class="hub-text">
+            <h3>共享目录自动抓取</h3>
+            <p>BOM 等 NAS 定时 / 手动入库</p>
+          </div>
+        </div>
+        <div class="hub-card" @click="openLockBoard">
+          <span class="hub-icon hub-icon--lock">锁</span>
+          <div class="hub-text">
+            <h3>季度报告锁板</h3>
+            <p>校验版本并生成季度汇总</p>
+          </div>
+          <el-tag v-if="lockPreview.canLock" type="success" size="small" effect="plain">可锁板</el-tag>
+        </div>
+        <div class="hub-card" @click="dlgFeeRules = true">
+          <span class="hub-icon">规</span>
+          <div class="hub-text">
+            <h3>项目分布规则</h3>
+            <p>季度 TOP 槽位配置</p>
+          </div>
+        </div>
+        <div class="hub-card" @click="dlgAccess = true">
+          <span class="hub-icon hub-icon--access">权</span>
+          <div class="hub-text">
+            <h3>权限释放</h3>
+            <p>可看全部项目的用户名单</p>
+          </div>
+          <el-tag effect="plain" size="small">{{ viewAllUsers.length }} 人</el-tag>
+        </div>
+      </section>
 
-      <section class="pva-toolbar">
+      <section class="pva-toolbar pva-toolbar--slim">
+        <h2 class="toolbar-title">快捷</h2>
         <div class="field">
           <span class="label">本月版本</span>
           <el-tag type="warning" effect="plain">{{ versionNo }}</el-tag>
-          <span class="hint">由上传时间生成，再次导入只覆盖这一版</span>
         </div>
-        <el-button type="primary" :loading="uploadingAll" :disabled="!canUploadAll" @click="uploadAll">
-          {{ uploadingAll ? '导入中…' : '全部导入' }}
-        </el-button>
-        <el-button text @click="loadStats">刷新库内统计</el-button>
+        <el-button type="primary" @click="dlgMaintain = true">打开表数据维护</el-button>
+        <el-button :loading="statsRefreshing" @click="loadStats">刷新库内统计</el-button>
       </section>
 
-      <section v-if="backendOk" class="pva-lock-board" :class="{ 'pva-lock-board--warn': !lockPreview.canLock && lockPreview.message }">
-        <div class="field lock-board-head">
-          <span class="label">季度报告锁板</span>
-          <el-select
-            v-model="lockBoardVersion"
-            filterable
-            clearable
-            :placeholder="lockVersionOptions.length ? '选择 YYYYMM' : '无共有版本'"
-            size="small"
-            style="width: 148px"
-            :disabled="!lockVersionOptions.length"
-            @change="onLockBoardVersionChange"
-          >
-            <el-option v-for="v in lockVersionOptions" :key="v" :label="v" :value="v" />
-          </el-select>
-          <span class="hint">下拉仅列出锁板校验涉及的<strong>全部按月表都有数据</strong>的 VersionNo；须先选版本再看下方行数，绿字可锁板后再点按钮。</span>
-        </div>
-        <p v-if="lockPreview.message" class="lock-warn-text" :class="{ 'lock-ok-text': lockPreview.canLock }">
-          {{ lockPreview.message }}
-        </p>
-        <table v-if="(lockPreview.tables || []).length && lockBoardVersion" class="lock-board-table">
-          <thead>
-            <tr>
-              <th>按月表</th>
-              <th>库内最新</th>
-              <th>VersionNo={{ lockBoardVersion }}</th>
-              <th>行数</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="(row, idx) in lockPreview.tables" :key="idx" :class="{ 'lock-row-bad': !row.ok }">
-              <td>{{ row.label }}</td>
-              <td>{{ row.maxVersion || '—' }}</td>
-              <td>{{ row.resolvedVersion || '—' }}</td>
-              <td>{{ row.rowsAtMonth ?? 0 }}</td>
-            </tr>
-          </tbody>
-        </table>
-        <el-button
-          type="warning"
-          :disabled="!lockPreview.canLock || !lockBoardVersion"
-          :loading="lockBoardLoading"
-          @click="runLockBoard"
-        >
-          {{ lockBoardLoading ? '锁板中…' : '锁板（生成 Y26 季度汇总）' }}
-        </el-button>
-      </section>
+      <el-dialog v-model="dlgAutoFetch" title="共享目录自动抓取" width="760px" align-center destroy-on-close class="pva-upload-dialog">
+        <PvaAutoFetchPanel compact @imported="onAutoFetchImported" />
+      </el-dialog>
 
-      <section v-if="backendOk" class="pva-fee-proj-rules">
-        <div class="field lock-board-head">
-          <span class="label">项目分布 · 规则（PVA_QuarterlyFeePgRule）</span>
-          <el-input-number v-model="feeRuleYear" :min="2020" :max="2099" size="small" controls-position="right" @change="loadFeeProjRules" />
-          <span class="hint">每行一个 TOP 槽位：产品组 + TOP 1~5 + 项目汇总 + 项目合并（|| 分隔）。Excel 导入会<strong>整表替换</strong>当前预算年。未配置的产品组锁板仍自动 TOP。</span>
-        </div>
-        <div class="fee-rule-toolbar">
-          <el-button size="small" type="primary" :loading="feeRuleSaving" @click="saveFeeProjRules">保存本预算年</el-button>
-          <el-button size="small" :loading="feeRuleExporting" @click="exportFeeProjRulesExcel">导出 Excel</el-button>
-          <el-upload
-            :auto-upload="false"
-            :show-file-list="false"
-            accept=".xlsx,.xls"
-            :disabled="feeRuleImporting"
-            @change="onFeeProjRulesFile"
-          >
-            <el-button size="small" :loading="feeRuleImporting">导入 Excel（全表替换）</el-button>
-          </el-upload>
-          <el-button size="small" text @click="loadFeeProjRules">刷新</el-button>
-          <el-button size="small" text @click="addFeeProjRuleRow">加一行</el-button>
-        </div>
-        <el-table
-          :data="feeProjRules"
-          size="small"
-          border
-          style="width: 100%; max-width: 1200px"
-          :empty-text="feeProjRulesLoaded ? `预算年 ${feeRuleYear} 暂无规则，可导入 Excel 或点「加一行」` : '加载中…'"
-        >
-          <el-table-column prop="bucketLabel" label="产品组" min-width="118">
-            <template #default="{ row }">
-              <el-input
-                v-model="row.bucketLabel"
-                size="small"
-                placeholder="1.6T&0.8T；800G 或 AOC 均并入 800G&AOC"
-              />
-            </template>
-          </el-table-column>
-          <el-table-column prop="topSort" label="TOP排序" width="96" align="center">
-            <template #default="{ row }">
-              <el-input-number v-model="row.topSort" size="small" :min="1" :max="5" controls-position="right" style="width: 72px" />
-            </template>
-          </el-table-column>
-          <el-table-column prop="projectSummary" label="项目汇总" min-width="150">
-            <template #default="{ row }">
-              <el-input v-model="row.projectSummary" size="small" placeholder="1.6T 2XGR4" />
-            </template>
-          </el-table-column>
-          <el-table-column prop="projectMerge" label="项目合并（||）" min-width="320">
-            <template #default="{ row }">
-              <el-input
-                v-model="row.projectMerge"
-                size="small"
-                type="textarea"
-                :autosize="{ minRows: 1, maxRows: 4 }"
-                placeholder="与分析汇总项目名一致，多个用 || 连接（勿用换行），例：项目A/TH||项目B/TH"
-              />
-            </template>
-          </el-table-column>
-          <el-table-column prop="remark" label="备注" min-width="100">
-            <template #default="{ row }">
-              <el-input v-model="row.remark" size="small" />
-            </template>
-          </el-table-column>
-          <el-table-column label="" width="64" align="center">
-            <template #default="{ $index }">
-              <el-button text type="danger" size="small" @click="removeFeeProjRuleRow($index)">删</el-button>
-            </template>
-          </el-table-column>
-        </el-table>
-      </section>
+      <PvaLockBoardDialog
+        v-model="dlgLockBoard"
+        v-model:lock-board-version="lockBoardVersion"
+        :backend-ok="backendOk"
+        :lock-preview="lockPreview"
+        :lock-version-options="lockVersionOptions"
+        :lock-board-loading="lockBoardLoading"
+        @version-change="onLockBoardVersionChange"
+        @lock="runLockBoard"
+        @opened="refreshLockPreview"
+      />
 
-      <section class="pva-view-all">
-        <div class="section-heading">
-          <div>
-            <div class="section-kicker">ACCESS</div>
-            <h2>谁可以看全部项目</h2>
-            <p>加进去的人看全部 MC；没加的人只看项目清单里 MC 等于自己用户名的项目。</p>
-          </div>
-          <span class="section-count">{{ viewAllUsers.length }} 人</span>
-        </div>
-        <div class="view-all-body">
-          <el-tag
-            v-for="name in viewAllUsers"
-            :key="name"
-            class="view-all-tag"
-            :closable="viewAllCanEdit && name !== currentMcName"
-            @close="removeViewAll(name)"
-          >
-            {{ name }}
-          </el-tag>
-          <div v-if="viewAllCanEdit" class="view-all-add">
-            <el-select
-              v-model="viewAllAddName"
-              filterable
-              allow-create
-              default-first-option
-              clearable
-              size="small"
-              placeholder="选择或输入用户名"
-              style="width: 220px"
-            >
-              <el-option v-for="name in viewAllCandidates" :key="name" :label="name" :value="name" />
-            </el-select>
-            <el-button type="primary" size="small" :loading="viewAllSaving" @click="addViewAll">加入</el-button>
-          </div>
-          <p v-else class="view-all-tip">你当前只能看自己的项目。需要看全部时，让已授权的人把你加进这份名单。</p>
-        </div>
-      </section>
+      <PvaFeeRulesDialog
+        v-model="dlgFeeRules"
+        v-model:fee-rule-year="feeRuleYear"
+        :fee-proj-rules="feeProjRules"
+        :fee-proj-rules-loaded="feeProjRulesLoaded"
+        :fee-rule-saving="feeRuleSaving"
+        :fee-rule-exporting="feeRuleExporting"
+        :fee-rule-importing="feeRuleImporting"
+        @opened="loadFeeProjRules"
+        @year-change="loadFeeProjRules"
+        @save="saveFeeProjRules"
+        @export="exportFeeProjRulesExcel"
+        @import-file="onFeeProjRulesFile"
+        @refresh="loadFeeProjRules"
+        @add-row="addFeeProjRuleRow"
+        @remove-row="removeFeeProjRuleRow"
+      />
 
-      <div v-for="group in uploadGroups" :key="group.key" class="upload-section">
-        <div class="section-heading">
-          <div>
-            <div class="section-kicker">{{ group.kicker }}</div>
-            <h2>{{ group.title }}</h2>
-            <p>{{ group.description }}</p>
-          </div>
-          <span class="section-count">{{ group.slots.length }} 项</span>
-        </div>
-        <div class="pva-grid">
-          <el-card
-            v-for="slot in group.slots"
-            :key="slot.key"
-            shadow="never"
-            class="pva-card"
-            :class="'card-' + group.key"
-          >
-            <div class="card-topline">
-              <span class="card-dot"></span>
-              <div class="card-title">{{ slot.label }}</div>
-            </div>
-            <p class="card-hint">{{ slot.hint }}</p>
-            <div class="card-file-row">
-              <el-upload
-                :ref="'upload-' + slot.key"
-                :auto-upload="false"
-                :show-file-list="true"
-                :limit="1"
-                accept=".xlsx,.xls"
-                :on-change="(file) => onFileChange(slot, file)"
-                :on-remove="() => onFileRemove(slot)"
-                :on-exceed="onExceed"
-              >
-                <el-button size="small">选择 Excel</el-button>
-              </el-upload>
-              <el-button size="small" text type="primary" :loading="slot.templateLoading" @click="downloadTemplate(slot)">
-                导出模板
-              </el-button>
-            </div>
-            <div class="card-actions">
-              <el-button
-                type="success"
-                size="small"
-                :loading="slot.loading"
-                :disabled="!slot.file || uploadingAll"
-                @click="uploadOne(slot)"
-              >
-                导入此表
-              </el-button>
-            </div>
-            <p v-if="slot.result" class="card-result">{{ slot.result }}</p>
-            <p v-if="slot.error" class="card-error">{{ slot.error }}</p>
-          </el-card>
-        </div>
-      </div>
+      <PvaViewAllAccessDialog
+        v-model="dlgAccess"
+        v-model:view-all-add-name="viewAllAddName"
+        :view-all-users="viewAllUsers"
+        :view-all-candidates="viewAllCandidates"
+        :view-all-can-edit="viewAllCanEdit"
+        :view-all-saving="viewAllSaving"
+        :current-mc-name="currentMcName"
+        @add="addViewAll"
+        @remove="removeViewAll"
+      />
 
-      <section v-if="stats.length" class="pva-stats">
-        <h2>库内版本</h2>
-        <el-table :data="stats" size="small" border>
-          <el-table-column prop="label" label="表" width="140" />
-          <el-table-column prop="maintainLabel" label="维护方式" width="110" />
-          <el-table-column prop="totalRows" label="总行数" width="100" />
-          <el-table-column label="版本明细" min-width="220">
-            <template #default="{ row }">
-              <span v-if="row.error" class="stats-warn">{{ row.error }}</span>
-              <span v-else-if="!row.useVersionNo">
-                {{ row.totalRows ? ('整表 · ' + row.totalRows + ' 行') : '暂无数据' }}
-              </span>
-              <span v-else-if="!row.versions || !row.versions.length">暂无数据</span>
-              <span v-else>
-                <el-tag
-                  v-for="v in row.versions"
-                  :key="v.versionNo"
-                  size="small"
-                  class="ver-tag"
-                >{{ v.versionNo }} · {{ v.rowCnt }} 行</el-tag>
-              </span>
-            </template>
-          </el-table-column>
-          <el-table-column label="导出" width="260" align="center">
-            <template #default="{ row }">
-              <div class="stats-export">
-                <el-select
-                  v-if="row.useVersionNo && row.versions && row.versions.length"
-                  v-model="row.exportVersion"
-                  size="small"
-                  placeholder="选择版本"
-                  style="width: 120px"
-                >
-                  <el-option
-                    v-for="v in row.versions"
-                    :key="v.versionNo"
-                    :label="v.versionNo + ' · ' + v.rowCnt + ' 行'"
-                    :value="v.versionNo"
-                  />
-                </el-select>
-                <span v-else-if="row.useVersionNo" class="stats-export-hint">无版本</span>
-                <span v-else class="stats-export-hint">全部</span>
-                <el-button
-                  type="primary"
-                  size="small"
-                  :loading="row.exporting"
-                  :disabled="!row.totalRows || (row.useVersionNo && !row.exportVersion)"
-                  @click="exportDb(row)"
-                >
-                  导出
-                </el-button>
-              </div>
-            </template>
-          </el-table-column>
-        </el-table>
-      </section>
+      <PvaMaintainDialog
+        v-model="dlgMaintain"
+        :version-no="versionNo"
+        :upload-groups="uploadGroups"
+        :uploading-all="uploadingAll"
+        :can-upload-all="canUploadAll"
+        @file-change="onFileChange"
+        @file-remove="onFileRemove"
+        @exceed="onExceed"
+        @download-template="downloadTemplate"
+        @upload-one="uploadOne"
+        @upload-all="uploadAll"
+      />
+
+      <PvaStatsDialog
+        v-model="dlgStats"
+        :stats="stats"
+        :refreshing="statsRefreshing"
+        @opened="loadStats"
+        @refresh="loadStats"
+        @export="exportDb"
+        @export-version="setExportVersion"
+      />
     </div>
   </div>
 </template>
@@ -322,6 +167,11 @@ import {
   importFeeProjectDistRules
 } from '../api/pva'
 import PvaAutoFetchPanel from '../../pvaShared/PvaAutoFetchPanel.vue'
+import PvaLockBoardDialog from '../components/PvaLockBoardDialog.vue'
+import PvaFeeRulesDialog from '../components/PvaFeeRulesDialog.vue'
+import PvaViewAllAccessDialog from '../components/PvaViewAllAccessDialog.vue'
+import PvaMaintainDialog from '../components/PvaMaintainDialog.vue'
+import PvaStatsDialog from '../components/PvaStatsDialog.vue'
 
 import { currentMonthVersion } from '../../pvaShared/versions'
 
@@ -355,9 +205,23 @@ function maintainMeta(tableKey) {
 
 export default {
   name: 'PvaUploadHome',
-  components: { PvaAutoFetchPanel },
+  components: {
+    PvaAutoFetchPanel,
+    PvaLockBoardDialog,
+    PvaFeeRulesDialog,
+    PvaViewAllAccessDialog,
+    PvaMaintainDialog,
+    PvaStatsDialog
+  },
   data() {
     return {
+      dlgAutoFetch: false,
+      dlgLockBoard: false,
+      dlgFeeRules: false,
+      dlgAccess: false,
+      dlgMaintain: false,
+      dlgStats: false,
+      statsRefreshing: false,
       backendOk: false,
       versionNo: currentVersion(),
       lockPreview: { canLock: false, unifiedVersion: '', monthRange: '', message: '', eligibleVersions: [] },
@@ -850,7 +714,18 @@ export default {
         this.lockBoardLoading = false
       }
     },
+    openLockBoard() {
+      this.dlgLockBoard = true
+      this.refreshLockPreview()
+    },
+    onAutoFetchImported() {
+      this.loadStats()
+    },
+    setExportVersion(row, version) {
+      row.exportVersion = version
+    },
     async loadStats() {
+      this.statsRefreshing = true
       try {
         const res = await getPvaStats()
         if (res.data?.code === 200) {
@@ -873,6 +748,8 @@ export default {
         }
       } catch (e) {
         this.stats = []
+      } finally {
+        this.statsRefreshing = false
       }
       await this.refreshLockPreview()
     },
@@ -1004,10 +881,83 @@ export default {
   font-size: 13px;
 }
 
-.pva-toolbar,
-.pva-lock-board {
+.pva-hub {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  margin-bottom: 20px;
+}
+
+.hub-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 16px 18px;
+  background: #fff;
+  border: 1px solid #e6edf5;
+  border-radius: 14px;
+  cursor: pointer;
+  transition: transform .15s ease, box-shadow .15s ease, border-color .15s ease;
+  box-shadow: 0 4px 14px rgba(31, 56, 88, .04);
+}
+
+.hub-card:hover {
+  transform: translateY(-2px);
+  border-color: #c6d8ec;
+  box-shadow: 0 10px 24px rgba(31, 56, 88, .08);
+}
+
+.hub-card--primary {
+  border-color: #b3d8ff;
+  background: linear-gradient(135deg, #f5f9ff 0%, #fff 55%);
+}
+
+.hub-icon {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
   display: flex;
   align-items: center;
+  justify-content: center;
+  font-size: 15px;
+  font-weight: 700;
+  color: #fff;
+  background: linear-gradient(135deg, #6b7b91, #4a5f7f);
+}
+
+.hub-icon--primary { background: linear-gradient(135deg, #409eff, #337ecc); }
+.hub-icon--fetch { background: linear-gradient(135deg, #2563eb, #1d4ed8); }
+.hub-icon--lock { background: linear-gradient(135deg, #e6a23c, #cf9236); }
+.hub-icon--access { background: linear-gradient(135deg, #67c23a, #529b2e); }
+
+.hub-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.hub-text h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+  color: #25364d;
+}
+
+.hub-text p {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: #8692a3;
+  line-height: 1.4;
+}
+
+.hub-badge {
+  flex: none;
+}
+
+.pva-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
   gap: 16px;
   background: #fff;
   border: 1px solid #ebeef5;
@@ -1017,89 +967,16 @@ export default {
   box-shadow: 0 5px 18px rgba(31, 56, 88, .05);
 }
 
-.pva-lock-board {
-  flex-wrap: wrap;
+.pva-toolbar--slim {
+  margin-bottom: 8px;
 }
 
-.pva-lock-board--warn {
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 8px;
-}
-
-.pva-lock-board--warn .lock-warn-text {
+.toolbar-title {
   margin: 0;
-  font-size: 13px;
-  line-height: 1.5;
-  color: #e6a23c;
-}
-
-.pva-lock-board .lock-board-head {
-  flex: 1 1 auto;
-  flex-wrap: wrap;
-}
-
-.pva-lock-board .lock-warn-text {
-  flex: 1 1 100%;
-  margin: 0;
-  font-size: 13px;
-  line-height: 1.5;
-}
-
-.pva-lock-board .lock-ok-text {
-  color: #67c23a;
-}
-
-.lock-board-table {
-  flex: 1 1 100%;
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 12px;
-}
-
-.lock-board-table th,
-.lock-board-table td {
-  border: 1px solid #ebeef5;
-  padding: 4px 8px;
-  text-align: left;
-}
-
-.lock-board-table th {
-  background: #f5f7fa;
+  font-size: 14px;
+  font-weight: 600;
   color: #606266;
-}
-
-.lock-board-table tr.lock-row-bad td {
-  color: #e6a23c;
-}
-
-.pva-fee-proj-rules {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  background: #fff;
-  border: 1px solid #ebeef5;
-  border-radius: 12px;
-  padding: 14px 18px;
-  margin-bottom: 24px;
-  box-shadow: 0 5px 18px rgba(31, 56, 88, .05);
-}
-
-.pva-fee-proj-rules .lock-board-head {
-  align-items: flex-start;
-}
-
-.pva-fee-proj-rules .hint {
-  flex: 1 1 100%;
-  font-size: 12px;
-  color: #909399;
-  line-height: 1.45;
-}
-
-.fee-rule-toolbar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+  margin-right: 4px;
 }
 
 .field {
@@ -1118,203 +995,26 @@ export default {
   color: #909399;
 }
 
-.upload-section {
-  margin-bottom: 28px;
+:deep(.pva-upload-dialog .el-dialog__body) {
+  padding-top: 8px;
 }
 
-.section-heading {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 16px;
-  margin-bottom: 12px;
-  padding: 0 4px;
+:deep(.pva-upload-dialog--wide) {
+  max-width: 1100px;
 }
 
-.section-kicker {
-  color: #8a96a8;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: .14em;
-  margin-bottom: 3px;
+@media (max-width: 960px) {
+  .pva-hub {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
-.section-heading h2 {
-  margin: 0;
-  color: #25364d;
-  font-size: 18px;
-  font-weight: 700;
-}
-
-.section-heading p {
-  margin: 5px 0 0;
-  color: #8692a3;
-  font-size: 12px;
-}
-
-.section-count {
-  flex: none;
-  color: #6b7b91;
-  background: #eaf0f7;
-  border-radius: 20px;
-  padding: 5px 10px;
-  font-size: 12px;
-}
-
-.pva-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px;
-}
-
-.pva-card {
-  min-height: 218px;
-  border: 1px solid #e6edf5;
-  border-radius: 12px;
-  transition: transform .2s ease, box-shadow .2s ease;
-}
-
-.pva-card:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 8px 22px rgba(31, 56, 88, .09);
-}
-
-.card-topline {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.card-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: #409eff;
-}
-
-.card-yearly .card-dot {
-  background: #e6a23c;
-}
-
-.card-once .card-dot {
-  background: #67c23a;
-}
-
-.card-title {
-  font-size: 16px;
-  font-weight: 650;
-}
-
-.card-monthly :deep(.el-card__body) {
-  border-top: 2px solid rgba(64, 158, 255, .5);
-}
-
-.card-yearly :deep(.el-card__body) {
-  border-top: 2px solid rgba(230, 162, 60, .55);
-}
-
-.card-once :deep(.el-card__body) {
-  border-top: 2px solid rgba(103, 194, 58, .55);
-}
-
-.card-hint {
-  margin: 8px 0 12px;
-  font-size: 12px;
-  color: #909399;
-}
-
-.card-file-row {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-}
-
-.card-actions {
-  margin-top: 12px;
-}
-
-.card-result {
-  margin-top: 10px;
-  font-size: 12px;
-  color: #67c23a;
-}
-
-.card-error {
-  margin-top: 10px;
-  font-size: 12px;
-  color: #f56c6c;
-}
-
-.pva-stats {
-  margin-top: 20px;
-  background: #fff;
-  border: 1px solid #ebeef5;
-  border-radius: 8px;
-  padding: 16px;
-}
-
-.pva-view-all {
-  margin: 8px 0 20px;
-  background: #fff;
-  border: 1px solid #ebeef5;
-  border-radius: 8px;
-  padding: 16px;
-}
-.view-all-body {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
-}
-.view-all-tag {
-  margin: 0;
-}
-.view-all-add {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-}
-.view-all-tip {
-  margin: 0;
-  font-size: 13px;
-  color: #909399;
-}
-.pva-stats h2 {
-  font-size: 15px;
-  margin-bottom: 12px;
-}
-
-.ver-tag {
-  margin: 0 6px 6px 0;
-}
-
-.stats-export {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-}
-
-.stats-export-hint {
-  color: #909399;
-  font-size: 12px;
-}
-
-.stats-warn {
-  color: #e6a23c;
-  font-size: 12px;
-}
-
-@media (max-width: 800px) {
+@media (max-width: 560px) {
   .pva-page {
     padding: 16px;
   }
 
-  .section-heading {
-    align-items: flex-start;
-  }
-
-  .pva-grid {
+  .pva-hub {
     grid-template-columns: 1fr;
   }
 }

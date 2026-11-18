@@ -7,7 +7,6 @@ import zhCn from 'element-plus/es/locale/lang/zh-cn'
 import { mountPvaApp } from '../pvaShared/mountPvaApp'
 
 const app = createApp(App)
-app.provide('ppPageMode', 'personal')
 app.use(router)
 app.use(ElementPlus, { locale: zhCn })
 mountPvaApp(app, '#app', { documentMode: 'lock' })

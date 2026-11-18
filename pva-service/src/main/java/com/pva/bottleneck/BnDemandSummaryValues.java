@@ -25,6 +25,7 @@ public final class BnDemandSummaryValues {
     private final Map<String, List<String>> modelsByBomPn = new LinkedHashMap<>();
     private final Map<String, String> versionByModelPn = new HashMap<>();
     private final Map<String, BigDecimal> qtyBomByModelPn = new HashMap<>();
+    private final Map<String, BigDecimal> demandUsageByModelPn = new HashMap<>();
 
     private BnDemandSummaryValues() {
     }
@@ -83,6 +84,15 @@ public final class BnDemandSummaryValues {
 
     public BigDecimal qtyBomFor(String model, String bomPn) {
         return qtyBomByModelPn.get(modelPnKey(model, bomPn));
+    }
+
+    /** RD 需求汇总「需求用量」列（优先于 BOM 用量）。 */
+    public BigDecimal demandUsageFor(String model, String bomPn) {
+        BigDecimal u = demandUsageByModelPn.get(modelPnKey(model, bomPn));
+        if (u != null) {
+            return u;
+        }
+        return qtyBomFor(model, bomPn);
     }
 
     public boolean hasData() {
@@ -174,7 +184,7 @@ public final class BnDemandSummaryValues {
             return;
         }
         List<Map<String, Object>> rows = jdbc.queryForList(
-                "SELECT DISTINCT RowNo, ModelName, BomMaterialNo, VersionRev, QtyBom "
+                "SELECT DISTINCT RowNo, ModelName, BomMaterialNo, VersionRev, QtyBom, DemandUsage "
                         + "FROM dbo.BN_DemandSummary "
                         + "WHERE BomMaterialNo IS NOT NULL AND LTRIM(RTRIM(BomMaterialNo))<>'' "
                         + "AND ModelName IS NOT NULL AND LTRIM(RTRIM(ModelName))<>'' "
@@ -193,6 +203,10 @@ public final class BnDemandSummaryValues {
             BigDecimal qtyBom = dec(row.get("QtyBom"));
             if (qtyBom != null) {
                 qtyBomByModelPn.put(key, qtyBom);
+            }
+            BigDecimal demandUsage = dec(row.get("DemandUsage"));
+            if (demandUsage != null) {
+                demandUsageByModelPn.put(key, demandUsage);
             }
             modelsByBomPn.computeIfAbsent(pn, k -> new ArrayList<>()).add(model);
         }

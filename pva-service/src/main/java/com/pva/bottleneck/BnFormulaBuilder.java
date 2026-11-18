@@ -136,12 +136,18 @@ public final class BnFormulaBuilder {
 
     /**
      * 分机种用量：与 {@link #bomQtySum} / 汇总一致——同机种+料号求和（多 Parent 行相加）。
-     * PCBA 仍只认 504-*；非 PCBA 不再按制程端精确过滤（避免同 CB 多 Parent 只命中一行）。
+     * PCBA 认 {@code 504-*} 与 {@code PCBA} 两种写法；非 PCBA 不再按制程端精确过滤（避免同 CB 多 Parent 只命中一行）。
      */
     public static String bomQtySumForProcess(BnExportContext ctx, String modelAddr, String planProc, String pnAddr) {
         return bomQtySum(ctx, modelAddr, planProc, pnAddr, false);
     }
 
+    /**
+     * 分机种用量：同机种+料号求和（多 Parent 行相加）。
+     * <p>PCBA 段要同时认两写：{@code 504-xxxx}（制程端料号）和字面 {@code PCBA}
+     * （部分 BOM 就是这么写的）。用 {@code (criteria1 + criteria2)} 组合两次 SUMIFS，
+     * 因为 SUMIFS 单条件不支持 "或"。</p>
+     */
     private static String bomQtySum(BnExportContext ctx, String modelAddr, String planProc, String pnAddr,
                                     boolean matchProcess) {
         String cQ = bomCol(ctx, BnSourceCols.BOM_QTY);
@@ -150,8 +156,8 @@ public final class BnFormulaBuilder {
         String modelPat = "\"*\"&" + modelAddr + "&\"*\"";
         String cP = bomCol(ctx, BnSourceCols.BOM_PROC);
         if (BnOutLayout.isPcbaProcess(planProc)) {
-            return "SUMIFS(" + cQ + "," + cPn + "," + pnAddr + "," + cM + "," + modelPat
-                    + "," + cP + ",\"504-*\")";
+            String base = cQ + "," + cPn + "," + pnAddr + "," + cM + "," + modelPat + "," + cP;
+            return "SUMIFS(" + base + ",\"504-*\")+SUMIFS(" + base + ",\"PCBA\")";
         }
         if (!matchProcess) {
             return "SUMIFS(" + cQ + "," + cPn + "," + pnAddr + "," + cM + "," + modelPat + ")";
@@ -345,9 +351,13 @@ public final class BnFormulaBuilder {
         return stockSum(ctx, BnSourceCols.STK_QTY, parentPnAddr, null, null);
     }
 
+    /**
+     * 制程组头周量：投产计划!G$17 —— 列不锁、行锁。
+     * 锁列会给整行周列钉死同一列，删列后也没法从左边拖着补。
+     */
     public static String planWeekRef(BnExportContext ctx, int planExcelRow, int weekIndex) {
         int planCol = BnSourceCols.PLAN_WEEK_START + weekIndex - 1;
-        return shPlan(ctx) + "!" + BnExcelRef.addrAbs(planCol, planExcelRow);
+        return shPlan(ctx) + "!" + BnExcelRef.colLetter(planCol) + "$" + planExcelRow;
     }
 
     public static String arrivalWeek(BnExportContext ctx, int weekIndex, String pnAddr) {
@@ -651,6 +661,72 @@ public final class BnFormulaBuilder {
         return "IFERROR(SUMIFS(" + qtyCol + "," + pnR + "," + pnAddr + "," + modelR + "," + modelAddr + "),0)";
     }
 
+    /**
+     * 需求汇总/瓶颈汇总「用量」：整组料号一次算完。
+     * {@code IFERROR(SUMPRODUCT(SUMIFS(RD!$Z:$Z,RD!$F:$F,机种,RD!$L:$L,$D$8:$D$100)),0)}
+     * <p>料号条件是块内 D 列整组区域（单料号时该列是合并格，只算一次；大替代组各槽位一个料号）。</p>
+     */
+    public static String rdDemandUsageForPnRange(BnExportContext ctx, String modelAddr, String pnRange) {
+        if (pnRange == null || pnRange.isEmpty()) {
+            return "0";
+        }
+        BnRdDemandSheetLayout rd = ctx.rdSheetLayout();
+        if (rd.demandUsageCol <= 0) {
+            return "0";
+        }
+        int dataStart = rd.dataStartRow;
+        int dataEnd = Math.max(rdDataEnd(ctx), dataStart);
+        String qty = BnExcelRef.colRange(shRd(ctx), rd.demandUsageCol, dataStart, dataEnd);
+        String modelR = rdColRange(ctx, rd.modelCol, dataStart, dataEnd);
+        String pnR = rdColRange(ctx, rd.pnCol, dataStart, dataEnd);
+        String single = singleCell(pnRange);
+        if (single != null) {
+            // 单料号：标量 SUMIFS，不套 SUMPRODUCT（数组条件会把 1 万行 × 块高 的笛卡尔积全算一遍）
+            return "IFERROR(SUMIFS(" + qty + "," + modelR + "," + modelAddr + "," + pnR + "," + single + "),0)";
+        }
+        return "IFERROR(SUMPRODUCT(SUMIFS(" + qty + "," + modelR + "," + modelAddr + "," + pnR + ","
+                + pnRange + ")),0)";
+    }
+
+    /** {@code $D$8:$D$8} 这类退化成单格（或单料号合并块）；多行返回 null。 */
+    private static String singleCell(String range) {
+        int colon = range.indexOf(':');
+        if (colon < 0) {
+            return range;
+        }
+        String left = range.substring(0, colon);
+        String right = range.substring(colon + 1);
+        return left.equals(right) ? left : null;
+    }
+
+    /**
+     * 需求汇总/瓶颈汇总「分配前/后」周列：整组料号一次算完。
+     * {@code IFERROR(SUMPRODUCT(SUMIFS(RD!$CK:$CK,RD!$L:$L,D8:D100,RD!$F:$F,N8)),0)}
+     */
+    public static String summaryDemandWeekForPnRange(BnExportContext ctx, BnDemandSummaryValues demandSummary,
+                                                     String modelAddr, String pnRange, String periodGroup,
+                                                     String periodLabel) {
+        if (pnRange == null || pnRange.isEmpty()) {
+            return "0";
+        }
+        int resolved = rdColForPeriod(ctx, demandSummary, periodLabel, periodGroup);
+        if (resolved <= 0) {
+            return "0";
+        }
+        BnRdDemandSheetLayout rd = ctx.rdSheetLayout();
+        int dataStart = rd.dataStartRow;
+        int dataEnd = Math.max(rdDataEnd(ctx), dataStart);
+        String qty = BnExcelRef.colRange(shRd(ctx), resolved, dataStart, dataEnd);
+        String pnR = rdColRange(ctx, rd.pnCol, dataStart, dataEnd);
+        String modelR = rdColRange(ctx, rd.modelCol, dataStart, dataEnd);
+        String single = singleCell(pnRange);
+        if (single != null) {
+            return "IFERROR(SUMIFS(" + qty + "," + pnR + "," + single + "," + modelR + "," + modelAddr + "),0)";
+        }
+        return "IFERROR(SUMPRODUCT(SUMIFS(" + qty + "," + pnR + "," + pnRange + "," + modelR + ","
+                + modelAddr + ")),0)";
+    }
+
     /** 需求汇总/RD 总需求：指定导出列上的机种+料号周量（单列表头，无数组 MATCH）。 */
     public static String rdDemandWeekAtCol(BnExportContext ctx, int rdSheetCol, String modelAddr, String pnAddr) {
         if (rdSheetCol <= 0) {
@@ -676,7 +752,8 @@ public final class BnFormulaBuilder {
 
     /**
      * 分机种机型：本表日期 → 投产计划第 4 行 → 第 1 行分配类型 → RD总需求第 1 行+第 2 行 → SUMIFS 机种+料号。
-     * 若导出现场已能解析列号，直接 SUMIFS 单列，避免每格数组 MATCH。
+     * <p>解析不到列号时走兜底：表头匹配表达式只在 LET 里算一次（{@code _xlpm.c}），
+     * 各段 SUMIFS 共用同一个 INDEX 区域，避免每段重复拼表头 MATCH 把公式撑到 9000+ 字符被 Excel 删格。</p>
      */
     public static String modelDemandWeek(BnExportContext ctx, BnDemandSummaryValues demandSummary, int outCol,
                                          int headerRow, String modelAddr, String pnAddr, String periodLabel) {
@@ -696,7 +773,7 @@ public final class BnFormulaBuilder {
         return liveDemandSumifs(ctx, hdr, planGroupForHeader(hdr), "\"<>\"&" + modelExcludeAddr, pnExpr);
     }
 
-    /** 分机种其他机种：能解析列号时走单列 SUMIFS（与 {@link #modelDemandWeek} 同策略）。 */
+    /** 分机种其他机种：能解析列号时走单列 SUMIFS（与 {@link #modelDemandWeek} 同策略），否则走兜底。 */
     public static String modelOtherDemandWeek(BnExportContext ctx, BnDemandSummaryValues demandSummary, int outCol,
                                               int headerRow, String modelExcludeAddr, String pnExpr,
                                               String periodLabel) {
@@ -746,12 +823,15 @@ public final class BnFormulaBuilder {
             StringBuilder sum = new StringBuilder();
             int limit = Math.min(altMembers.size(), capacity);
             for (int i = 0; i < limit; i++) {
+                String part = modelOtherDemandExcluding(ctx, demandSummary, outCol, headerRow,
+                        modelExcludeAddrs, BnExcelRef.addr(BnOutLayout.COL_PN, mainRow + i), periodLabel);
+                if (part.isEmpty()) {
+                    return "";
+                }
                 if (sum.length() > 0) {
                     sum.append('+');
                 }
-                sum.append('(').append(modelOtherDemandExcluding(ctx, demandSummary, outCol, headerRow,
-                        modelExcludeAddrs, BnExcelRef.addr(BnOutLayout.COL_PN, mainRow + i), periodLabel))
-                        .append(')');
+                sum.append('(').append(part).append(')');
             }
             return sum.length() == 0 ? "0" : sum.toString();
         }
@@ -760,16 +840,23 @@ public final class BnFormulaBuilder {
             if (member == null || member.isEmpty()) {
                 continue;
             }
+            String part = modelOtherDemandExcluding(ctx, demandSummary, outCol, headerRow,
+                    modelExcludeAddrs, formulaLit(member.trim()), periodLabel);
+            if (part.isEmpty()) {
+                return "";
+            }
             if (sum.length() > 0) {
                 sum.append('+');
             }
-            sum.append('(').append(modelOtherDemandExcluding(ctx, demandSummary, outCol, headerRow,
-                    modelExcludeAddrs, formulaLit(member.trim()), periodLabel)).append(')');
+            sum.append('(').append(part).append(')');
         }
         return sum.length() == 0 ? "0" : sum.toString();
     }
 
-    /** 单料号：总需求 − Sheet 内各机种需求；单机种时退回 {@code <>} 排除。 */
+    /**
+     * 单料号：总需求 − Sheet 内各机种需求；单机种时退回 {@code <>} 排除。
+     * <p>多机种时列号只算一次，所有 SUMIFS 共用同一个 INDEX 区域（避免每机种重复拼表头 MATCH）。</p>
+     */
     public static String modelOtherDemandExcluding(BnExportContext ctx, BnDemandSummaryValues demandSummary,
                                                    int outCol, int headerRow,
                                                    java.util.List<String> modelExcludeAddrs, String pnExpr,
@@ -783,22 +870,17 @@ public final class BnFormulaBuilder {
         }
         String group = ctx.planDemandGroupForPeriod(periodLabel);
         int resolved = rdColForPeriod(ctx, demandSummary, periodLabel, group);
-        String total;
         if (resolved > 0) {
-            total = rdDemandWeekSumifsPnOnly(ctx, resolved, pnExpr);
-        } else {
-            String hdr = BnExcelRef.addrAbs(outCol, headerRow);
-            total = liveDemandSumifsPnOnly(ctx, hdr, planGroupForHeader(hdr), pnExpr);
+            return rdDemandWeekSumifsPnOnly(ctx, resolved, pnExpr)
+                    + minusModels(resolvedDemandSumifs(ctx, resolved, modelExcludeAddrs, pnExpr));
         }
-        StringBuilder sb = new StringBuilder(total);
-        for (String modelAddr : modelExcludeAddrs) {
-            if (modelAddr == null || modelAddr.isEmpty()) {
-                continue;
-            }
-            sb.append("-(").append(modelDemandWeek(ctx, demandSummary, outCol, headerRow, modelAddr, pnExpr,
-                    periodLabel)).append(')');
-        }
-        return sb.toString();
+        String hdr = BnExcelRef.addrAbs(outCol, headerRow);
+        // 兜底：列号只算一次，减项也在同一个 LET 内完成（不会重复拼表头 MATCH）
+        return liveDemandSumifsPnOnly(ctx, hdr, planGroupForHeader(hdr), pnExpr, modelExcludeAddrs);
+    }
+
+    private static String minusModels(String sumifParts) {
+        return "-(" + sumifParts + ")";
     }
 
     /** 汇总分配前/后：固定分配类型 + 本列表头日期，对 RD总需求第 1、2 行后 SUMIFS。 */
@@ -884,8 +966,32 @@ public final class BnFormulaBuilder {
         return "IFERROR(SUMIFS(" + qtyCol + "," + pnR + "," + pnAddr + "," + modelR + "," + modelAddr + "),0)";
     }
 
-    private static String rdDemandWeekSumifs(BnExportContext ctx, int rdSheetCol, String modelCriteria, String pnExpr) {
+    /** 已知列号：多个机种条件的 SUMIFS 相加（料号相同）。 */
+    private static String resolvedDemandSumifs(BnExportContext ctx, int rdSheetCol,
+                                               java.util.List<String> modelAddrs, String pnExpr) {
         BnRdDemandSheetLayout rd = ctx.rdSheetLayout();
+        int dataStart = rd.dataStartRow;
+        int rdEnd = Math.max(rdDataEnd(ctx), dataStart);
+        String colLet = BnExcelRef.colLetter(rdSheetCol);
+        String sh = shRd(ctx);
+        String qtyRange = sh + "!$" + colLet + "$" + dataStart + ":$" + colLet + "$" + rdEnd;
+        String pnR = rdColRange(ctx, rd.pnCol, dataStart, rdEnd);
+        String modelR = rdColRange(ctx, rd.modelCol, dataStart, rdEnd);
+        StringBuilder sb = new StringBuilder();
+        for (String modelAddr : modelAddrs) {
+            if (modelAddr == null || modelAddr.isEmpty()) {
+                continue;
+            }
+            if (sb.length() > 0) {
+                sb.append('+');
+            }
+            sb.append("IFERROR(SUMIFS(").append(qtyRange).append(',').append(pnR).append(',').append(pnExpr)
+                    .append(',').append(modelR).append(',').append(modelAddr).append("),0)");
+        }
+        return sb.length() == 0 ? "0" : sb.toString();
+    }
+
+    private static String rdDemandWeekSumifs(BnExportContext ctx, int rdSheetCol, String modelCriteria, String pnExpr) {        BnRdDemandSheetLayout rd = ctx.rdSheetLayout();
         int dataStart = rd.dataStartRow;
         int rdEnd = Math.max(rdDataEnd(ctx), dataStart);
         String colLet = BnExcelRef.colLetter(rdSheetCol);
@@ -910,6 +1016,15 @@ public final class BnFormulaBuilder {
 
     private static String liveDemandSumifsPnOnly(BnExportContext ctx, String hdrAddr, String groupExpr,
                                                  String pnExpr) {
+        return liveDemandSumifsPnOnly(ctx, hdrAddr, groupExpr, pnExpr, null);
+    }
+
+    /**
+     * 兜底：仅按料号取周量；{@code subtractModelAddrs} 非空时用同一个列号再减去这些机种。
+     * 列号 {@code c} 只算一次，避免多机种时表头 MATCH 被重复拼 N 遍（会超 8192 被 Excel 删格）。
+     */
+    private static String liveDemandSumifsPnOnly(BnExportContext ctx, String hdrAddr, String groupExpr,
+                                                 String pnExpr, java.util.List<String> subtractModelAddrs) {
         BnRdDemandSheetLayout rd = ctx.rdSheetLayout();
         if (!rd.demandSummaryFormat) {
             return "0";
@@ -929,8 +1044,20 @@ public final class BnFormulaBuilder {
         int rdEnd = Math.max(rdDataEnd(ctx), dataStart);
         String qtyRange = sh + "!$" + c1 + "$" + dataStart + ":$" + c2 + "$" + rdEnd;
         String pnR = rdColRange(ctx, rd.pnCol, dataStart, rdEnd);
-        return letWrap("c," + colIdx + ",IF(c<1,0,IFERROR(SUMIFS(INDEX(" + qtyRange + ",0,c)," + pnR + ","
-                + pnExpr + "),0))");
+        String modelR = rdColRange(ctx, rd.modelCol, dataStart, rdEnd);
+        StringBuilder body = new StringBuilder();
+        body.append("IFERROR(SUMIFS(INDEX(").append(qtyRange).append(",0,c),").append(pnR).append(',')
+                .append(pnExpr).append("),0)");
+        if (subtractModelAddrs != null) {
+            for (String modelAddr : subtractModelAddrs) {
+                if (modelAddr == null || modelAddr.isEmpty()) {
+                    continue;
+                }
+                body.append("-IFERROR(SUMIFS(INDEX(").append(qtyRange).append(",0,c),").append(pnR).append(',')
+                        .append(pnExpr).append(',').append(modelR).append(',').append(modelAddr).append("),0)");
+            }
+        }
+        return letWrap("c," + colIdx + ",IF(c<1,0," + body + ")");
     }
 
     /** RD 总需求：仅料号、不限机种。 */
@@ -1216,9 +1343,10 @@ public final class BnFormulaBuilder {
 
     /**
      * 多机种合并：用量取本机种行，超领取块首（合并格）；组头取该机种对应黄行。
+     * 组头列不锁（{@code S$3}），向右拖曳时列可跟随。
      */
     public static String mainWeekQty(int groupHdrRow, int qtyRow, int scrapRow, int outCol) {
-        return BnExcelRef.addrAbs(outCol, groupHdrRow) + "*" + qtyTimesOver(qtyRow, scrapRow);
+        return BnExcelRef.colLetter(outCol) + "$" + groupHdrRow + "*" + qtyTimesOver(qtyRow, scrapRow);
     }
 
     /**

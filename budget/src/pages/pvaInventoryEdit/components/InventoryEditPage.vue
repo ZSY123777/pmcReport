@@ -108,6 +108,12 @@ import { isEditableColumnField } from '../constants/editableColumns'
 import { currentMc, loadMcScope } from '../../pvaShared/mc'
 import { collectVersionOptions, currentMonthVersion, isEditableInventoryVersion } from '../../pvaShared/versions'
 import { filenameFromResponse, inventoryXlsmFallbackName, inventoryXlsxFallbackName } from '../../pvaShared/download'
+import { isProjectListNameError, showPvaSubmitError, showPvaSubmitErrorText } from '../../pvaShared/pvaSubmitError'
+import {
+  collectChangedProjectNames,
+  firstInvalidProjectName,
+  inventoryProjectListNameSet
+} from '../../pvaShared/projectListSubmitValidate'
 import InventoryEditHeader from './InventoryEditHeader.vue'
 import InventoryEditToolbar from './InventoryEditToolbar.vue'
 import InventoryEditStats from './InventoryEditStats.vue'
@@ -168,7 +174,7 @@ export default {
       return this.canEdit && this.versionEditable
     },
     displayColumns() {
-      const order = ['Plant', 'MaterialNo', 'MaterialDesc', 'MaterialCategory', 'StorageLocation', 'StockQty', 'GroupTotalAmt', 'ProjectName']
+      const order = ['Plant', 'MaterialNo', 'MaterialDesc', 'MaterialCategory', 'StorageLocation', 'StockQty', 'GroupTotalAmt', 'ProjectNo', 'ProjectName']
       const rank = (field) => {
         const i = order.indexOf(field)
         return i === -1 ? order.length : i
@@ -466,6 +472,17 @@ export default {
     rowsWithFieldChanges() {
       return this.rows.filter((row) => Object.keys(this.buildChangedFields(row)).length > 0)
     },
+    async precheckSubmitProjectNames(rows) {
+      const items = collectChangedProjectNames(rows, (r) => this.buildChangedFields(r))
+      if (!items.length) return true
+      const nameSet = await inventoryProjectListNameSet()
+      const err = firstInvalidProjectName(items, nameSet)
+      if (err) {
+        await showPvaSubmitErrorText(err, '项目名称校验')
+        return false
+      }
+      return true
+    },
     async submitModified() {
       const mc = currentMc()
       if (!mc) {
@@ -477,6 +494,7 @@ export default {
         ElMessage.warning('没有未提交的修改（黄列与加载时一致）')
         return
       }
+      if (!(await this.precheckSubmitProjectNames(changedRows))) return
       try {
         await ElMessageBox.confirm(
           `将提交 ${changedRows.length} 行已修改的黄列，并仅将这些行标为「已更新」。`,
@@ -513,7 +531,7 @@ export default {
         }
         await this.load()
       } catch (e) {
-        ElMessage.error(e.response?.data?.message || e.message || '提交修改失败')
+        await showPvaSubmitError(e, '提交修改失败')
       } finally {
         this.submittingModified = false
       }
@@ -549,6 +567,7 @@ export default {
           )
           return
         }
+        if (changedRows.length && !(await this.precheckSubmitProjectNames(changedRows))) return
         const payload = changedRows.map((row) => this.buildMarkAllRow(row))
         const res = await markAllInventoryEdit(this.versionNo, payload.length ? payload : null)
         const data = res.data?.data || {}
@@ -561,9 +580,18 @@ export default {
           ? `（${updatedRows.slice(0, 8).join('、')}${updatedRows.length > 8 ? '…' : ''}）`
           : ''
         if (importErrs.length) {
-          ElMessage.warning(importErrs.slice(0, 3).join('；') + (importErrs.length > 3 ? '…' : ''))
+          const joined = importErrs.join('\n')
+          if (importErrs.some((line) => isProjectListNameError(line))) {
+            await showPvaSubmitErrorText(joined, '提交全部失败')
+          } else {
+            ElMessage.warning(importErrs.slice(0, 3).join('；') + (importErrs.length > 3 ? '…' : ''))
+          }
         }
         const tip = res.data?.message || '提交全部完成'
+        if (importErrs.some((line) => isProjectListNameError(line))) {
+          await this.load()
+          return
+        }
         if (payload.length > 0 && importN === 0) {
           ElMessage.warning(
             `${tip}：改动 0 行（${importUnchanged || payload.length} 行与数据库一致，项目可能已在库里）。` +
@@ -574,7 +602,7 @@ export default {
         }
         await this.load()
       } catch (e) {
-        ElMessage.error(e.response?.data?.message || e.message || '提交全部失败')
+        await showPvaSubmitError(e, '提交全部失败')
       } finally {
         this.markingAll = false
       }
@@ -592,7 +620,7 @@ export default {
         ElMessage.success(res.data?.message || '已保存')
         await this.load()
       } catch (e) {
-        ElMessage.error(e.response?.data?.message || e.message || '保存失败')
+        await showPvaSubmitError(e, '保存失败')
       } finally {
         row._saving = false
       }
@@ -665,11 +693,15 @@ export default {
           + (foreign ? `，${foreign} 个黄列因他人已提交未覆盖` : '')
         )
         if (errs.length) {
-          ElMessage.warning(errs.slice(0, 3).join('；') + (errs.length > 3 ? '…' : ''))
+          if (errs.some((line) => isProjectListNameError(line))) {
+            await showPvaSubmitErrorText(errs.join('\n'), '导入失败')
+          } else {
+            ElMessage.warning(errs.slice(0, 3).join('；') + (errs.length > 3 ? '…' : ''))
+          }
         }
         await this.load()
       } catch (e) {
-        ElMessage.error(e.response?.data?.message || e.message || '导入失败')
+        await showPvaSubmitError(e, '导入失败')
       } finally {
         this.importing = false
       }

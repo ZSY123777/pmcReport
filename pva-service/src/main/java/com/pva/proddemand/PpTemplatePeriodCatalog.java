@@ -67,7 +67,7 @@ final class PpTemplatePeriodCatalog {
             if (sheet == null) {
                 return List.of();
             }
-            Row header = sheet.getRow(2);
+            Row header = sheet.getRow(PpPlanSheetRows.HEADER_ROW_0);
             if (header == null) {
                 return List.of();
             }

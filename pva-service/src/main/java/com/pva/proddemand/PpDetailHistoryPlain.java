@@ -18,6 +18,12 @@ final class PpDetailHistoryPlain {
     }
 
     static void coerceWeekCells(Sheet sheet, PpSheetLayout layout, int headerRow1, int dataStart1, int dataEnd1) {
+        coerceWeekCells(sheet, layout, headerRow1, dataStart1, dataEnd1, null);
+    }
+
+    /** @param versionNo 历史边界按版本算：历史周周期格落成纯数 */
+    static void coerceWeekCells(Sheet sheet, PpSheetLayout layout, int headerRow1, int dataStart1, int dataEnd1,
+                                String versionNo) {
         if (sheet == null || layout == null || dataEnd1 < dataStart1) {
             return;
         }
@@ -43,7 +49,7 @@ final class PpDetailHistoryPlain {
                 continue;
             }
             for (Map.Entry<Integer, LocalDate> e : colToDate.entrySet()) {
-                if (!PpWeekWindow.isHistoricalWeek(e.getValue())) {
+                if (!PpAchievementQuery.isHistoricalForVersion(e.getValue(), versionNo)) {
                     continue;
                 }
                 Cell cell = row.getCell(e.getKey() - 1);

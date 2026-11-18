@@ -81,6 +81,9 @@ public class PvaReportService {
             "库存总价值", "WIP价值", "OPO价值");
     private static final List<String> CONSUME_CHILDREN = Arrays.asList(
             "库存 无法消耗", "库存 缓慢消耗", "库存 正常消耗");
+    /** 导出列序：正常消耗作折叠母列（与页面 stub 一致），明细在右侧。 */
+    private static final List<String> CONSUME_OUTLINE_CHILDREN = Arrays.asList(
+            "库存 无法消耗", "库存 缓慢消耗");
 
     private static final List<ReportSpec> REPORTS = Arrays.asList(
             new ReportSpec("analysisSummary", "分析汇总-PDM", null, true, null),
@@ -247,6 +250,7 @@ public class PvaReportService {
                     ? allRows.size() : Math.min(DISPLAY_LIMIT, allRows.size());
             List<Map<String, Object>> limited = new ArrayList<Map<String, Object>>(allRows.subList(0, rowLimit));
             enrichDetailRows(spec.key, limited, versionNo, forExport);
+            applyReportObMerge(spec.key, limited);
             LocalizedTable localized = localize(spec.key, columns, limited);
             return new ReportData(spec.key, spec.label, localized.columns,
                     filterRowsByMc(localized.rows, restrictMc));
@@ -271,6 +275,7 @@ public class PvaReportService {
                 ? jdbcTemplate.queryForList(sql, normalizeVersionNo(versionNo))
                 : jdbcTemplate.queryForList(sql);
         enrichDetailRows(spec.key, rows, versionNo, forExport);
+        applyReportObMerge(spec.key, rows);
         rows = filterRowsByMc(rows, restrictMc);
         if (!forExport && rows.size() > DISPLAY_LIMIT) {
             rows = new ArrayList<Map<String, Object>>(rows.subList(0, DISPLAY_LIMIT));
@@ -794,15 +799,24 @@ public class PvaReportService {
     }
 
     private PvaWorkbookLogic.Facts loadFactsUncached(String versionNo, List<Map<String, Object>> budgets) {
+        Map<String, Map<String, String>> projectInfos = loadProjectInfos();
         List<Map<String, Object>> inventory = queryAll("PVA_RdInventory", true, versionNo);
         enrichDetailRows("inventory", inventory, versionNo, false);
+        PvaReportObMerge.mergeQueryRows("inventory", inventory, projectInfos);
         List<Map<String, Object>> opo = queryAll("PVA_Opo", true, versionNo);
         enrichDetailRows("opo", opo, versionNo, false);
+        PvaReportObMerge.mergeQueryRows("opo", opo, projectInfos);
         List<Map<String, Object>> wip = queryAll("PVA_Wip", true, versionNo);
         enrichDetailRows("wip", wip, versionNo, false);
+        PvaReportObMerge.mergeQueryRows("wip", wip, projectInfos);
         List<Map<String, Object>> projects = queryAllSafe("PVA_ProjectList", false, versionNo);
         List<Map<String, Object>> consume = queryConsumeAggregated(versionNo);
+        PvaReportObMerge.mergeQueryRows("rdConsume", consume, projectInfos, false);
         List<Map<String, Object>> workOrders = queryWorkOrdersSlim(versionNo);
+        PvaReportObMerge.mergeQueryRows("workOrders", workOrders, projectInfos, false);
+        if (budgets != null) {
+            PvaReportObMerge.mergeQueryRows("projectBudget", budgets, projectInfos, false);
+        }
         Map<String, String> partCategory = new HashMap<String, String>();
         Map<String, String> partGroupDesc = new HashMap<String, String>();
         for (Map<String, Object> row : inventory) {
@@ -1309,12 +1323,14 @@ public class PvaReportService {
     private int writeGroupedHeaders(Sheet sheet, List<ExportColGroup> groups,
                                     PvaExportStyles styles, int[] widths) {
         sheet.setRowSumsRight(false);
+        ensureColumnSummaryLeft(sheet);
         Row groupRow = sheet.createRow(0);
         Row leafRow = sheet.createRow(1);
         groupRow.setHeightInPoints(PvaExportStyles.HEADER_HEIGHT);
         leafRow.setHeightInPoints(PvaExportStyles.HEADER_HEIGHT);
         int col = 0;
         List<int[]> collapseGroups = new ArrayList<int[]>();
+        List<String> flatHeaders = new ArrayList<String>();
         for (ExportColGroup group : groups) {
             int start = col;
             if (!group.grouped || group.columns.size() == 1) {
@@ -1327,6 +1343,7 @@ public class PvaReportService {
                 bottom.setCellStyle(styles.header(false));
                 noteWidth(widths, col, widthHintForHeader(label));
                 sheet.addMergedRegion(new CellRangeAddress(0, 1, col, col));
+                flatHeaders.add(label);
                 col++;
                 continue;
             }
@@ -1342,6 +1359,7 @@ public class PvaReportService {
                 boolean child = i > 0 && !isParentHeader(name);
                 bottom.setCellStyle(styles.header(child));
                 noteWidth(widths, col, widthHintForHeader(name));
+                flatHeaders.add(name);
                 col++;
             }
             int end = col - 1;
@@ -1353,10 +1371,69 @@ public class PvaReportService {
                 }
             }
         }
+        // 与页面一致：库存分类 / 消耗规则 / 费用类明细默认折叠
+        applyNestedAnalysisColOutlines(sheet, flatHeaders, collapseGroups);
         for (int[] range : collapseGroups) {
             sheet.setColumnGroupCollapsed(range[0], true);
         }
         return 1;
+    }
+
+    /** 汇总列在左：母列可见，右侧明细可折叠（对齐页面 stub）。 */
+    private static void ensureColumnSummaryLeft(Sheet sheet) {
+        org.apache.poi.xssf.usermodel.XSSFSheet xssf = unwrapXssfSheet(sheet);
+        if (xssf == null) {
+            return;
+        }
+        org.openxmlformats.schemas.spreadsheetml.x2006.main.CTWorksheet ct = xssf.getCTWorksheet();
+        org.openxmlformats.schemas.spreadsheetml.x2006.main.CTSheetPr pr =
+                ct.isSetSheetPr() ? ct.getSheetPr() : ct.addNewSheetPr();
+        org.openxmlformats.schemas.spreadsheetml.x2006.main.CTOutlinePr outline =
+                pr.isSetOutlinePr() ? pr.getOutlinePr() : pr.addNewOutlinePr();
+        outline.setSummaryBelow(false);
+        outline.setSummaryRight(false);
+    }
+
+    private static org.apache.poi.xssf.usermodel.XSSFSheet unwrapXssfSheet(Sheet sheet) {
+        if (sheet instanceof org.apache.poi.xssf.usermodel.XSSFSheet) {
+            return (org.apache.poi.xssf.usermodel.XSSFSheet) sheet;
+        }
+        Workbook wb = sheet.getWorkbook();
+        if (wb instanceof SXSSFWorkbook) {
+            return ((SXSSFWorkbook) wb).getXSSFWorkbook().getSheet(sheet.getSheetName());
+        }
+        return null;
+    }
+
+    /**
+     * 页面嵌套列分组：库存总价值→原/半/成；库存正常消耗→无法/缓慢；费用类-合计→费用明细。
+     * 外层价值/物耗内部展开时，这些明细仍默认折叠。
+     */
+    private static void applyNestedAnalysisColOutlines(Sheet sheet, List<String> headers,
+                                                       List<int[]> collapseGroups) {
+        addNestedColCollapse(sheet, headers, collapseGroups, "库存总价值", STOCK_TOTAL_CHILDREN);
+        addNestedColCollapse(sheet, headers, collapseGroups, "库存 正常消耗", CONSUME_OUTLINE_CHILDREN);
+        addNestedColCollapse(sheet, headers, collapseGroups, "费用类-合计", FEE_TOTAL_CHILDREN);
+    }
+
+    private static void addNestedColCollapse(Sheet sheet, List<String> headers,
+                                             List<int[]> collapseGroups,
+                                             String parent, List<String> children) {
+        int parentIdx = headerIndex(headers, parent);
+        if (parentIdx < 0 || children == null || children.isEmpty()) {
+            return;
+        }
+        Set<String> childSet = new HashSet<String>(children);
+        int from = parentIdx + 1;
+        if (from >= headers.size() || !childSet.contains(headers.get(from))) {
+            return;
+        }
+        int to = from;
+        while (to + 1 < headers.size() && childSet.contains(headers.get(to + 1))) {
+            to++;
+        }
+        sheet.groupColumn(from, to);
+        collapseGroups.add(new int[]{from, to});
     }
 
     private static boolean isOutlineReport(String reportKey) {
@@ -1371,10 +1448,10 @@ public class PvaReportService {
                     monthHeaders(headers), true));
             defs.add(new ColGroupDef("物耗内部-合计", ISSUE_TOTAL_CHILDREN, true));
             defs.add(new ColGroupDef("价值合计 （库存+OPO+WIP）",
-                    concat(VALUE_TOTAL_CHILDREN, STOCK_TOTAL_CHILDREN, CONSUME_CHILDREN), false));
+                    valueOutlineChildren(), false));
         } else {
             defs.add(new ColGroupDef("价值合计 （库存+OPO+WIP）",
-                    concat(VALUE_TOTAL_CHILDREN, STOCK_TOTAL_CHILDREN, CONSUME_CHILDREN), false));
+                    valueOutlineChildren(), false));
             defs.add(new ColGroupDef("物耗-合计 1月~6月", monthHeaders(headers), true));
             defs.add(new ColGroupDef("专项类-合计", SPECIAL_TOTAL_CHILDREN, true));
         }
@@ -1450,6 +1527,18 @@ public class PvaReportService {
         List<String> result = concat(a, b);
         result.addAll(c);
         return result;
+    }
+
+    /** 与页面展开态列序一致：库存总价值下挂原/半/成，正常消耗下挂无法/缓慢。 */
+    private static List<String> valueOutlineChildren() {
+        List<String> cols = new ArrayList<String>();
+        cols.add("库存总价值");
+        cols.addAll(STOCK_TOTAL_CHILDREN);
+        cols.add("WIP价值");
+        cols.add("OPO价值");
+        cols.add("库存 正常消耗");
+        cols.addAll(CONSUME_OUTLINE_CHILDREN);
+        return cols;
     }
 
     private static List<String> list(String... names) {
@@ -1572,7 +1661,7 @@ public class PvaReportService {
             return "郭金明";
         }
         if ("预算使用率".equals(header)) {
-            return "000.0%";
+            return "000%";
         }
         if ("2026预算".equals(header) || "物耗预算 Y26".equals(header)) {
             return "000,000,000.00";
@@ -1596,7 +1685,7 @@ public class PvaReportService {
             String consumeRef = excelColumn(consumeCol) + excelRow;
             cell.setCellFormula("IF(" + budgetRef + "=0,\"\"," + consumeRef + "/" + budgetRef + ")");
             cell.setCellStyle(styles.percent(band));
-            noteWidth(widths, col, "000.0%");
+            noteWidth(widths, col, "000%");
             return;
         }
         if (summary && !isOutlineTextColumn(header) && !isPercentColumn(header, dbColumn)
@@ -1826,7 +1915,7 @@ public class PvaReportService {
             if (number != null) {
                 cell.setCellValue(number.doubleValue());
                 cell.setCellStyle(styles.percent(band));
-                noteWidth(widths, col, "000.0%");
+                noteWidth(widths, col, "000%");
                 return;
             }
         }
@@ -1935,7 +2024,6 @@ public class PvaReportService {
                 || "成品库存价值".equals(header)
                 || "库存 无法消耗".equals(header)
                 || "库存 缓慢消耗".equals(header)
-                || "库存 正常消耗".equals(header)
                 || "WIP价值".equals(header)
                 || "OPO价值".equals(header)
                 || "实验类（实验工单/快速验证/超快验证/一次性辅助料）".equals(header)
@@ -1963,6 +2051,7 @@ public class PvaReportService {
     private static boolean isParentHeader(String header) {
         return "价值合计 （库存+OPO+WIP）".equals(header)
                 || "库存总价值".equals(header)
+                || "库存 正常消耗".equals(header)
                 || "物耗财务-合计".equals(header)
                 || "物耗-合计 1月~6月".equals(header)
                 || "费用类-合计".equals(header)
@@ -2587,6 +2676,14 @@ public class PvaReportService {
         }
     }
 
+    /** 汇总查询 / 单表导出 / 导出全部：与 loadFacts 同一套 -OB 归并；仅项目清单原样。 */
+    private void applyReportObMerge(String reportKey, List<Map<String, Object>> rows) {
+        if (rows == null || rows.isEmpty() || "projectList".equals(reportKey)) {
+            return;
+        }
+        PvaReportObMerge.mergeQueryRows(reportKey, rows, loadProjectInfos());
+    }
+
     private void enrichDetailRows(String reportKey, List<Map<String, Object>> rows,
                                   String versionNo, boolean forExport) {
         if ("wip".equals(reportKey)) {
@@ -2952,6 +3049,22 @@ public class PvaReportService {
             putProjectInfoKey(result, mfg, info);
             String alias = stringValue(row.get("ProjectAlias")).trim();
             putProjectInfoAliasKey(result, alias, info, projectNo, legacyNo);
+            String baseNo = PvaProjectText.stripObProjectNoSuffix(projectNo);
+            if (!baseNo.isEmpty()) {
+                if (projectNo.equalsIgnoreCase(baseNo)) {
+                    result.put(baseNo, info);
+                } else if (PvaProjectText.hasObProjectNoSuffix(projectNo)) {
+                    result.putIfAbsent(baseNo, info);
+                }
+            }
+            String baseCode = PvaProjectText.stripObProjectNoSuffix(code);
+            if (!baseCode.isEmpty()) {
+                if (code.equalsIgnoreCase(baseCode)) {
+                    result.put(baseCode, info);
+                } else if (PvaProjectText.hasObProjectNoSuffix(code)) {
+                    result.putIfAbsent(baseCode, info);
+                }
+            }
         }
         return result;
     }
@@ -3083,7 +3196,8 @@ public class PvaReportService {
     private void enrichWipRows(List<Map<String, Object>> rows) {
         Map<String, Map<String, String>> projects = loadProjectInfos();
         for (Map<String, Object> row : rows) {
-            String projectCode = stringValue(row.get("ProjectCode")).trim();
+            String projectCode = PvaProjectText.stripObProjectNoSuffix(
+                    stringValue(row.get("ProjectCode")).trim());
             String projectName = stringValue(row.get("ProjectName")).trim();
             Map<String, String> project = projects.get(projectCode);
             if (project == null) {
@@ -3777,11 +3891,11 @@ public class PvaReportService {
         return "73".equals(purchaseOrder.substring(0, 2)) ? "是" : "否";
     }
 
-    /** 最终版 OPO：价值-本月 = 未清数量 × 净价 × 本位币汇率。 */
+    /** 最终版 OPO：价值-本月 = 未清数量 × 净价 × 本位币汇率（汇率空或 0 按 1）。 */
     private void applyOpoValue(Map<String, Object> row) {
         BigDecimal net = nvlDecimal(decimalValue(row.get("NetPrice")));
         BigDecimal rate = decimalValue(row.get("LocalCurrencyRate"));
-        if (rate == null) {
+        if (rate == null || rate.compareTo(BigDecimal.ZERO) == 0) {
             rate = BigDecimal.ONE;
         }
         BigDecimal qty = nvlDecimal(decimalValue(row.get("OpenQty")));

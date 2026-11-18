@@ -38,32 +38,39 @@ public final class BnOutLayout {
         return Math.max(1, modelCount) + BLOCK_TAIL_ROWS;
     }
 
-    public static final int COL_PROD_RISK = 1;
-    /** 订单风险（与 {@link #COL_PROD_RISK} 并列）。 */
-    public static final int COL_ORD_RISK = 2;
+    // ── 分机种 Sheet 列顺序（按用户图，不折叠）──
+    // A~G ：图上未提到的列（订单风险 / 品类 / RD库存×2 / MFG库存×3）
+    // H~V ：图上的 15 列，顺序固定，紧贴 W 列日期
+    public static final int COL_ORD_RISK = 1;
+    public static final int COL_CATEGORY = 2;
+    public static final int COL_RD_STK_M5000 = 3;
+    public static final int COL_RD_STK_M2000 = 4;
+    public static final int COL_MFG_STK_M5000 = 5;
+    public static final int COL_MFG_STK_M2000 = 6;
+    public static final int COL_MFG_STK_M1000 = 7;
+
+    public static final int COL_PROD_RISK = 8;
     /** @deprecated 使用 {@link #COL_PROD_RISK} */
     public static final int COL_RISK = COL_PROD_RISK;
-    public static final int COL_REMARK = 3;
-    public static final int COL_SHARED = 4;
-    public static final int COL_CATEGORY = 5;
-    public static final int COL_RD_STK_M5000 = 6;
-    public static final int COL_RD_STK_M2000 = 7;
-    public static final int COL_MFG_STK_M5000 = 8;
-    public static final int COL_MFG_STK_M2000 = 9;
-    public static final int COL_MFG_STK_M1000 = 10;
-    public static final int COL_BUY = 11;
-    public static final int COL_PN = 12;
-    public static final int COL_VER = 13;
-    public static final int COL_DESC = 14;
-    public static final int COL_SUPP = 15;
-    public static final int COL_LT = 16;
-    public static final int COL_OVER_ISSUE = 17;
-    public static final int COL_RD_STK = 18;
-    public static final int COL_RD_OPEN = 19;
-    /** RD OPR-总（自「采购」前挪到 RD未清 与 项目 之间）。 */
-    public static final int COL_RD_OPR = 20;
+    public static final int COL_REMARK = 9;
+    public static final int COL_SHARED = 10;
+    public static final int COL_OVER_ISSUE = 11;
+    /** ICORD-审核中PR（原「RD OPR-总」）。 */
+    public static final int COL_RD_OPR = 12;
+    public static final int COL_BUY = 13;
+    /** BOM料号（表头「物料号」）。 */
+    public static final int COL_PN = 14;
+    public static final int COL_VER = 15;
+    public static final int COL_DESC = 16;
+    public static final int COL_SUPP = 17;
+    public static final int COL_LT = 18;
+    /** 库存-SZ（RD 1000 厂库存）。 */
+    public static final int COL_RD_STK = 19;
+    /** 未清（RD未清-总）。 */
+    public static final int COL_RD_OPEN = 20;
     public static final int COL_ITEM = 21;
     public static final int COL_QTY = 22;
+
     public static final int COL_WEEK_START = 23;
     /** 最大周列数；超出时尾部列仍从 {@link #tailStartCol(int)} 起算。 */
     public static final int COL_TAIL_START = 52;
