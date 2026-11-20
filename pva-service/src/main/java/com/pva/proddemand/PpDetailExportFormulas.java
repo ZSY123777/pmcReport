@@ -50,7 +50,7 @@ final class PpDetailExportFormulas {
         return v == null ? null : v.stripTrailingZeros().toPlainString();
     }
 
-    /** Module Plan Input 的缓存值：取同项目光学 Plan Output 同周（或按周期偏移）的值。 */
+    /** Module Plan Input 的缓存值：取同项目「同线别」光学 Plan Output 同周（或按周期偏移）的值。 */
     private static java.math.BigDecimal cachedModuleValue(Sheet sheet, PpModuleInputFormulas.RowRef self, int col,
                                                           List<PpModuleInputFormulas.RowRef> placed,
                                                           List<Integer> weekCols) {
@@ -59,8 +59,15 @@ final class PpDetailExportFormulas {
             if (!self.projectKey.equals(r.projectKey)) {
                 continue;
             }
-            if ("OPT".equals(r.process) && "PO".equals(r.item)
-                    && PpFactoryField.isBaselineFactory(r.factory)) {
+            if (!"OPT".equals(r.process) || !"PO".equals(r.item)
+                    || !PpFactoryField.isBaselineFactory(r.factory)) {
+                continue;
+            }
+            // 同线别优先：5000 MFG Module 取 1000 MFG 光学，不能取 1000 Lab
+            if (optical == null) {
+                optical = r;
+            }
+            if (sameLineName(self.line, r.line)) {
                 optical = r;
                 break;
             }
@@ -98,6 +105,12 @@ final class PpDetailExportFormulas {
             // 读取失败返回 null
         }
         return null;
+    }
+
+    private static boolean sameLineName(String a, String b) {
+        String x = a == null ? "" : a.trim();
+        String y = b == null ? "" : b.trim();
+        return !x.isEmpty() && x.equalsIgnoreCase(y);
     }
 
     /**

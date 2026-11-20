@@ -55,14 +55,19 @@ final class PpDetailImportBounds {
 
     /** 0-based 最后一行可导入行（不含「以上填充」及其下）。 */
     static int lastImportableRow0(Sheet sheet, PpSheetLayout layout) {
+        return lastImportableRow0(sheet, layout, DATA_START_ROW_0);
+    }
+
+    /** 表头自动探测后：数据从 {@code dataStartRow0} 开始。 */
+    static int lastImportableRow0(Sheet sheet, PpSheetLayout layout, int dataStartRow0) {
         if (sheet == null || layout == null) {
             return 0;
         }
         int last = sheet.getLastRowNum();
-        for (int r = DATA_START_ROW_0; r <= last; r++) {
+        for (int r = dataStartRow0; r <= last; r++) {
             Row row = sheet.getRow(r);
             if (row != null && isFooterMarkerRow(row, layout)) {
-                return Math.max(DATA_START_ROW_0 - 1, r - 1);
+                return Math.max(dataStartRow0 - 1, r - 1);
             }
         }
         return last;

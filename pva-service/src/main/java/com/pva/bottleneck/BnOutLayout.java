@@ -79,6 +79,11 @@ public final class BnOutLayout {
     public static final int COL_OUTPUT_MAX = 131;
     public static final int COL_MODEL_KEY = 130;
     public static final int COL_MARKER = 131;
+    /**
+     * @deprecated 旧逻辑按「保留末尾 N 字」截 sheet 名，会把机种前缀切掉。
+     * 现由 {@link BnExcelRef#sheetNameForModel(String)} 保留完整名（≤31）。
+     */
+    @Deprecated
     public static final int OUTPUT_SHEET_MODEL_TAIL_LEN = 25;
     public static final String OUTPUT_MARKER = "BOTTLENECK_OUT_V1";
 
@@ -201,7 +206,11 @@ public final class BnOutLayout {
         return resolvePlanProc(processOrPcba);
     }
 
-    /** BOM/计划制程端 → 机种表组头（PCBA / COC / CB …）。 */
+    /**
+     * BOM/计划制程端 → 机种表组头。
+     * <p>只归一化已知写法（PCBA / 504-* / COC / CB / CB-xxx / Module），其余制程（OB、BOSA、
+     * 光学、包装…）原样保留——不能把未知值强行归成 CB，否则 OB 这类会错并到 CB 组里。</p>
+     */
     public static String resolvePlanProc(String processOrPcba) {
         if (processOrPcba == null || processOrPcba.isEmpty()) {
             return ITEM_PCBA;
@@ -213,7 +222,7 @@ public final class BnOutLayout {
         if (ITEM_COC.equalsIgnoreCase(p)) {
             return ITEM_COC;
         }
-        if (ITEM_CB.equalsIgnoreCase(p) || p.toUpperCase(Locale.ROOT).startsWith("CB")) {
+        if (isCbProcess(p)) {
             return ITEM_CB;
         }
         if ("Module".equalsIgnoreCase(p) || "MODULE".equalsIgnoreCase(p)) {
@@ -225,6 +234,19 @@ public final class BnOutLayout {
             }
         }
         return p;
+    }
+
+    /** CB 制程：仅认 {@code CB} 本身或以 {@code CB-}/{@code CB_} 开头的写法（避免 CBO 等被误并）。 */
+    public static boolean isCbProcess(String process) {
+        if (process == null) {
+            return false;
+        }
+        String p = process.trim();
+        if (ITEM_CB.equalsIgnoreCase(p)) {
+            return true;
+        }
+        String upper = p.toUpperCase(Locale.ROOT);
+        return upper.startsWith("CB-") || upper.startsWith("CB_");
     }
 
     public static String[] canonPlanProcs() {
@@ -242,15 +264,16 @@ public final class BnOutLayout {
         return CANON_PLAN_PROCS.length + 1;
     }
 
-    /** 机种 Sheet 制程组头行（PCBA / COC / CB / BOSA / Module …）统一黄底。 */
+    /**
+     * 机种 Sheet 制程组头行是否统一黄底。
+     * <p>除 PCBA/COC/CB/BOSA/MODULE 这些标准制程外，OB 这类自定义制程同样要黄底，
+     * 因此只要项目列有制程名就视为组头。</p>
+     */
     public static boolean isProcGroupHeader(String planProc) {
-        String p = resolvePlanProc(planProc);
-        for (String canon : CANON_PLAN_PROCS) {
-            if (canon.equalsIgnoreCase(p)) {
-                return true;
-            }
+        if (planProc == null || planProc.trim().isEmpty()) {
+            return false;
         }
-        return false;
+        return true;
     }
 
     /** 周列与尾部指标列之间的空列（对齐模板：缺料天数不与最后一周月列贴在一起）。 */

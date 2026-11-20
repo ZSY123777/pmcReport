@@ -34,6 +34,12 @@ final class PpSummaryFormulas {
         if (summary == null || detail == null || layout == null || detailDataEnd1 < detailDataStart1) {
             return;
         }
+        // 总结表头行必须独立探测：明细表头在第 1 行不代表总结表也在第 1 行
+        // （总结第 1 行是导出横幅，日期表头通常在第 2/3 行）。
+        int summaryHeaderRow0 = probeHeaderRow0(summary);
+        if (summaryHeaderRow0 < 0) {
+            summaryHeaderRow0 = SUMMARY_HEADER_ROW_0;
+        }
         Map<LocalDate, Integer> detailWeeks = weekColumns(detail, detailHeaderRow1);
         if (detailWeeks.isEmpty()) {
             return;
@@ -42,13 +48,13 @@ final class PpSummaryFormulas {
         int labelCol0 = cols[0];
         int itemCol0 = cols[1];
         int weekFrom0 = cols[2];
-        int headerYear = firstExplicitYear(summary.getRow(SUMMARY_HEADER_ROW_0), weekFrom0);
+        int headerYear = firstExplicitYear(summary.getRow(summaryHeaderRow0), weekFrom0);
         String quoted = "'" + detail.getSheetName().replace("'", "''") + "'";
         // 模版上半区常在「非相干产品」标记之前：与明细筛选「取消勾选相干」一致，默认按非相干汇总。
         String section = "\u975e\u76f8\u5e72";
         String label = "";
-        int last = Math.max(summary.getLastRowNum(), SUMMARY_HEADER_ROW_0);
-        for (int r = SUMMARY_HEADER_ROW_0; r <= last; r++) {
+        int last = Math.max(summary.getLastRowNum(), summaryHeaderRow0);
+        for (int r = summaryHeaderRow0; r <= last; r++) {
             Row row = summary.getRow(r);
             if (row == null) {
                 continue;
@@ -70,7 +76,7 @@ final class PpSummaryFormulas {
             if (!isPlanOrReal(item) || key == null) {
                 continue;
             }
-            Row header = summary.getRow(SUMMARY_HEADER_ROW_0);
+            Row header = summary.getRow(summaryHeaderRow0);
             short headerLast = header == null ? 0 : header.getLastCellNum();
             CellStyle rowStyle = styleOf(row.getCell(weekFrom0));
             for (int c = weekFrom0; c < headerLast; c++) {
@@ -93,9 +99,94 @@ final class PpSummaryFormulas {
                 if (rowStyle != null && (cell.getCellStyle() == null || cell.getCellStyle().getIndex() == 0)) {
                     cell.setCellStyle(rowStyle);
                 }
+                // 按要求：数据用公式匹配（表头先按明细周列写入带年份的日期）
                 cell.setCellFormula(sumifs(quoted, r + 1, itemCol0, detailDataStart1, detailDataEnd1,
                         detailCol1, layout, section, key[0], key[1], key[2]));
             }
+        }
+    }
+
+    /**
+     * 直接从明细逐行取数并聚合（等价于原来 SUMIFS 的语义）：
+     * 匹配 厂区 + 线别 + 制程 + Item + 周列，
+     * 相干 = 产品组恰为「相干」；非相干 = 全部 - 相干。
+     */
+    static double summaryValue(Sheet detail, int detailHeaderRow1, PpSheetLayout layout,
+                               int dataStart1, int dataEnd1, int weekCol1, String section,
+                               String factory, String line, String process) {
+        double all = 0d;
+        double coherent = 0d;
+        int weekCol0 = weekCol1 - 1;
+        int batchCol0 = layout.batchQtyCol;
+        int lineCol0 = layout.lineTypeCol;
+        int procCol0 = layout.processStageCol;
+        int itemCol0 = layout.itemCol;
+        int familyCol0 = layout.productFamilyCol;
+        for (int r = dataStart1; r <= dataEnd1; r++) {
+            Row row = detail.getRow(r - 1);
+            if (row == null) {
+                continue;
+            }
+            if (!eq(row, batchCol0, factory) || !eq(row, lineCol0, line)) {
+                continue;
+            }
+            if (!eq(row, procCol0, process)) {
+                continue;
+            }
+            double v = num(row, weekCol0);
+            if (v == 0d) {
+                continue;
+            }
+            all += v;
+            if ("\u76f8\u5e72".equals(text(row, familyCol0))) {
+                coherent += v;
+            }
+        }
+        return "\u76f8\u5e72".equals(section) ? coherent : all - coherent;
+    }
+
+    private static boolean eq(Row row, int col0, String want) {
+        if (col0 < 0 || want == null) {
+            return false;
+        }
+        String got = text(row, col0);
+        if (got.equalsIgnoreCase(want)) {
+            return true;
+        }
+        // 厂区 1000 可能写成 1000.0
+        if (got.endsWith(".0")) {
+            got = got.substring(0, got.length() - 2);
+        }
+        return got.equalsIgnoreCase(want);
+    }
+
+    private static double num(Row row, int col0) {
+        if (row == null || col0 < 0) {
+            return 0d;
+        }
+        Cell cell = row.getCell(col0);
+        if (cell == null) {
+            return 0d;
+        }
+        CellType t = cell.getCellType();
+        if (t == CellType.FORMULA) {
+            t = cell.getCachedFormulaResultType();
+        }
+        if (t == CellType.NUMERIC) {
+            try {
+                return cell.getNumericCellValue();
+            } catch (RuntimeException ignored) {
+                return 0d;
+            }
+        }
+        String s = text(row, col0).replace(",", "").trim();
+        if (s.isEmpty() || "-".equals(s)) {
+            return 0d;
+        }
+        try {
+            return Double.parseDouble(s);
+        } catch (NumberFormatException ex) {
+            return 0d;
         }
     }
 
@@ -220,6 +311,51 @@ final class PpSummaryFormulas {
             }
         }
         return map;
+    }
+
+    /**
+     * 总结表头行探测（0-based）：前 12 行里「日期格最多」的那一行。
+     * 总结表的周表头常是文本（如 " 5/8"），不能只用数值日期判断。
+     */
+    private static int probeHeaderRow0(Sheet summary) {
+        if (summary == null) {
+            return -1;
+        }
+        int bestRow0 = -1;
+        int bestCount = 0;
+        int scan = Math.min(summary.getLastRowNum(), 12);
+        for (int r = 0; r <= scan; r++) {
+            Row row = summary.getRow(r);
+            if (row == null) {
+                continue;
+            }
+            int n = 0;
+            short last = row.getLastCellNum();
+            for (int c = 0; c < Math.min(last, 240); c++) {
+                if (looksLikeWeekHeader(row.getCell(c))) {
+                    n++;
+                }
+            }
+            if (n > bestCount) {
+                bestCount = n;
+                bestRow0 = r;
+            }
+        }
+        return bestCount >= 3 ? bestRow0 : -1;
+    }
+
+    private static boolean looksLikeWeekHeader(Cell cell) {
+        if (cell == null) {
+            return false;
+        }
+        if (PpExportSheetStyles.dateAt(cell) != null) {
+            return true;
+        }
+        String t = textCell(cell).trim();
+        if (t.isEmpty()) {
+            return false;
+        }
+        return MD.matcher(t).matches() || YMD.matcher(t).matches();
     }
 
     private static int[] detectCols(Sheet summary) {

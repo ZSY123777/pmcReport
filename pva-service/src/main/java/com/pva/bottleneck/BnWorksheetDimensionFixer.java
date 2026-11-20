@@ -26,7 +26,14 @@ final class BnWorksheetDimensionFixer {
         int maxCol = 0;
         int minRow = Integer.MAX_VALUE;
         int maxRow = 0;
+        // 只在 <sheetData>…</sheetData> 窗口内扫 r="A1"，不要扫整篇（100MB+ sheet 会非常慢）
+        int dataStart = s.indexOf("<sheetData");
+        int dataEnd = dataStart < 0 ? -1 : s.indexOf("</sheetData>", dataStart);
+        if (dataStart < 0 || dataEnd < 0) {
+            return xml;
+        }
         Matcher m = CELL_R.matcher(s);
+        m.region(dataStart, dataEnd);
         while (m.find()) {
             int col = colToIndex(m.group(1));
             int row = Integer.parseInt(m.group(2));

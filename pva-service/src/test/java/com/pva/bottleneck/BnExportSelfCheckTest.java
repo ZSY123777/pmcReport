@@ -159,6 +159,11 @@ class BnExportSelfCheckTest {
         }
         return new JdbcTemplate() {
             @Override
+            public <T> T queryForObject(String sql, Class<T> requiredType) {
+                return queryForObject(sql, requiredType, new Object[0]);
+            }
+
+            @Override
             public <T> T queryForObject(String sql, Class<T> requiredType, Object... args) {
                 if (sql.contains("INFORMATION_SCHEMA.TABLES")) {
                     return requiredType.cast(1);
@@ -170,7 +175,20 @@ class BnExportSelfCheckTest {
             }
 
             @Override
+            public List<Map<String, Object>> queryForList(String sql) {
+                return queryForList(sql, new Object[0]);
+            }
+
+            @Override
             public List<Map<String, Object>> queryForList(String sql, Object... args) {
+                if (sql.contains("BN_DemandSummary_Column")) {
+                    List<Map<String, Object>> cols = new ArrayList<>();
+                    cols.add(row("PeriodColNo", 1, "PeriodGroup", BnDemandSummaryValues.GROUP_OPTICAL_DP,
+                            "PeriodLabel", "9/1~9/7", "ColKind", "WEEK"));
+                    cols.add(row("PeriodColNo", 2, "PeriodGroup", BnDemandSummaryValues.GROUP_BN_ALLOC,
+                            "PeriodLabel", "9/1~9/7", "ColKind", "WEEK"));
+                    return cols;
+                }
                 if (sql.contains("BN_DemandSummary")) {
                     List<Map<String, Object>> rows = new ArrayList<>();
                     rows.add(row("ModelName", "1.6T FR4+ 6km,TFLN,666", "BomMaterialNo", "100-0024",
@@ -222,7 +240,11 @@ class BnExportSelfCheckTest {
                     );
                 }
                 if (sql.contains("BN_RdDemand") && sql.contains("ScrapRate")) {
-                    return List.of(row("ModelName", "1.6T FR4+ 6km,TFLN,666", "BomMaterialNo", "100-0024", "ScrapRate", "0"));
+                    return List.of(row("RowNo", 1, "ModelName", "1.6T FR4+ 6km,TFLN,666",
+                            "ProjectCode", "", "ProcessOrPcba", "", "PcbaEvbVer", "", "TopPn", "", "ParentPn", "",
+                            "BomMaterialNo", "100-0024", "VersionRev", "1A", "OwnerName", "", "PartType", "",
+                            "Description", "", "QtyBom", BigDecimal.ONE, "ScrapRate", "0", "Supplier", "",
+                            "Remark", "", "AltGroup", "", "Priority", 1, "MaterialPhase", "", "AltGroupLarge", ""));
                 }
                 if (sql.contains("BN_Inventory")) {
                     return List.of(

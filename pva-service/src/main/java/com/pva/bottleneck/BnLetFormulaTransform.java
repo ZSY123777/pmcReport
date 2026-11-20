@@ -116,6 +116,8 @@ final class BnLetFormulaTransform {
                 n = n.substring(6);
             }
             names.add(n);
+            // Excel 的 LET 变量【定义处也带 _xlpm.】，这是 xlsx 的正式写法
+            // （_xlpm. = LAMBDA parameter prefix）。不要为了让 POI 解析器通过而去掉它。
             args.set(i, "_xlpm." + n);
         }
         for (int i = 1; i < args.size(); i++) {

@@ -258,7 +258,8 @@ public final class BnSheetExtraStore {
                 return true;
             }
         }
-        return false;
+        // OB 等自定义制程：项目列非块内标签且不是料号，即视为制程组头
+        return true;
     }
 
     private static boolean isBlockInnerItemLabel(String item) {

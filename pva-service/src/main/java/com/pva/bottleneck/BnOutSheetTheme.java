@@ -267,7 +267,9 @@ public final class BnOutSheetTheme {
                 cell(xssf, yahei10, BnOrdGapWeekStyle.PROD_GAP_LT_R, BnOrdGapWeekStyle.PROD_GAP_LT_G,
                         BnOrdGapWeekStyle.PROD_GAP_LT_B, HorizontalAlignment.LEFT, null, BorderStyle.THIN,
                         VerticalAlignment.CENTER),
-                cell(xssf, yahei10Bold, 255, 255, 0, HorizontalAlignment.LEFT, FMT_STOCK, BorderStyle.THIN,
+                // 制程组头（PCBA / COC / CB / OB …）：淡黄 #FFF3CA
+                cell(xssf, yahei10Bold, BnOrdGapWeekStyle.PROC_GROUP_R, BnOrdGapWeekStyle.PROC_GROUP_G,
+                        BnOrdGapWeekStyle.PROC_GROUP_B, HorizontalAlignment.LEFT, FMT_STOCK, BorderStyle.THIN,
                         VerticalAlignment.CENTER));
     }
 

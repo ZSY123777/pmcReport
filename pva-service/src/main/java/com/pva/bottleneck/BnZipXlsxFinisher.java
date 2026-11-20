@@ -65,8 +65,12 @@ final class BnZipXlsxFinisher {
             return Files.readAllBytes(zipPath);
         }
 
+        // 风险填充色的 dxf 起始索引：styles 里已有的 dxf 数（缺口字体色等）之后追加，
+        // 条件格式规则的 dxfId 必须用这个基数 + 偏移，否则会指向已有的字体色 dxf。
+        int riskDxfBase = BnConditionalDxfPatcher.readExistingDxfCount(zipPath);
+
         Map<String, byte[]> patchedByEntry = needsInject
-                ? patchFormulaSheetsParallel(zipPath, registry, formulaSheets)
+                ? patchFormulaSheetsParallel(zipPath, registry, formulaSheets, riskDxfBase)
                 : Collections.<String, byte[]>emptyMap();
 
         Path outTmp = Files.createTempFile("bn-xlsx-out-", ".xlsx");
@@ -122,7 +126,8 @@ final class BnZipXlsxFinisher {
 
     /** 多分机种 sheet 公式注入互不依赖，先并行 patch 再单线程重打 zip。 */
     private static Map<String, byte[]> patchFormulaSheetsParallel(Path zipPath, BnFormulaRegistry registry,
-                                                                 Set<Integer> formulaSheets) throws IOException {
+                                                                 Set<Integer> formulaSheets,
+                                                                 int riskDxfBase) throws IOException {
         Map<String, PatchJob> jobs = new HashMap<>();
         try (ZipFile zf = new ZipFile(zipPath.toFile())) {
             Enumeration<ZipArchiveEntry> en = zf.getEntries();
@@ -151,7 +156,9 @@ final class BnZipXlsxFinisher {
                     ? BnWorksheetFormulaFixer.fixInjected(patched)
                     : patched;
             // 登记公式注入时已 formatFormulaBodyForXmlStorage；勿再全表 LET 变换（易损坏分机种 sheet）
-            out.put(en.getKey(), BnOoxmlFormulaSanitizer.patchInjectedFormulaWorksheetXml(fixed));
+            byte[] patchedXml = BnOoxmlFormulaSanitizer.patchInjectedFormulaWorksheetXml(fixed);
+            // 条件格式补 dxfId：POI（SXSSF）不会写，不补则风险文字有、底色无
+            out.put(en.getKey(), BnConditionalDxfPatcher.patchWorksheet(patchedXml, riskDxfBase));
         });
         return out;
     }
@@ -173,7 +180,11 @@ final class BnZipXlsxFinisher {
         }
         if ("xl/styles.xml".equals(name)) {
             byte[] raw = readEntry(zf, entry);
-            byte[] patched = BnStylesXmlNormalizer.normalize(raw);
+            // 顺序很重要：先补齐 cellStyles，再插 dxfs。
+            // OOXML 规定 dxfs 必须在 cellStyles 之后，顺序颠倒会让 Excel 判 styles.xml 非法、整段样式被删
+            // —— 表现就是所有 sheet 边框和底色全丢。
+            byte[] normalized = BnStylesXmlNormalizer.normalize(raw);
+            byte[] patched = BnConditionalDxfPatcher.patchStyles(normalized);
             return java.util.Arrays.equals(patched, raw) ? null : patched;
         }
         if (BnOfficeOpenXmlPackaging.CONTENT_TYPES.equals(name)

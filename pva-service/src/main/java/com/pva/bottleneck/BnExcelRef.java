@@ -26,8 +26,14 @@ public final class BnExcelRef {
         return colLetter(col1) + row1;
     }
 
+    /** 列绝对、行相对：{@code $W2}（往右拖动列不变）。 */
     public static String addrAbsCol(int col1, int row1) {
         return "$" + colLetter(col1) + row1;
+    }
+
+    /** 列相对、行绝对：{@code W$2}（往右拖动列跟随，上下复制行不变）。 */
+    public static String addrRowLock(int col1, int row1) {
+        return colLetter(col1) + "$" + row1;
     }
 
     public static String addrAbs(int col1, int row1) {
@@ -60,18 +66,26 @@ public final class BnExcelRef {
         return "\"" + text.replace("\"", "\"\"") + "\"";
     }
 
-    /** Sheet 名（对齐 poi {@link com.poi.bottleneck.BottleneckExcelUtils#sanitizeSheetName}）。 */
+    /**
+     * Sheet 名（对齐 poi {@link com.poi.bottleneck.BottleneckExcelUtils#sanitizeSheetName}）。
+     *
+     * <p><b>不要截尾</b>：Excel 允许 31 个字符，之前按「保留末尾 25 字」截断，
+     * 会把 {@code 12.8T NPO 8DR8 ILS ICA,688,POC}（30 字）前 5 个字 {@code 12.8T} 切掉，
+     * sheet 名变成 {@code " NPO 8DR8 ILS ICA,688,POC"}。现在保留完整名称，
+     * 只有超过 Excel 硬上限 31 时才从尾部截断。</p>
+     */
     public static String sheetNameForModel(String model) {
         String s = model == null ? "" : model.replaceAll("[\\\\/*?:\\[\\]]", "_").trim();
-        if (s.length() > BnOutLayout.OUTPUT_SHEET_MODEL_TAIL_LEN) {
-            s = s.substring(s.length() - BnOutLayout.OUTPUT_SHEET_MODEL_TAIL_LEN);
-        }
         if (s.isEmpty()) {
             s = "机型";
         }
-        if (s.length() > 31) {
-            s = s.substring(0, 31);
+        // Excel 硬上限 31 字符；超长才截断，且保留开头（前缀才带机种型号）
+        if (s.length() > EXCEL_SHEET_NAME_MAX) {
+            s = s.substring(0, EXCEL_SHEET_NAME_MAX);
         }
         return s;
     }
+
+    /** Excel sheet 名长度上限。 */
+    public static final int EXCEL_SHEET_NAME_MAX = 31;
 }

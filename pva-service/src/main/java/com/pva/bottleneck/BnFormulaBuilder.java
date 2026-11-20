@@ -101,6 +101,28 @@ public final class BnFormulaBuilder {
                 BnSourceCols.BOM_DATA_START, ctx.bounds().bomEnd, pnAddr, "\"\"");
     }
 
+    /** 分机种「版本」：BOM Rev.（第 8 列），按料号取第一条。 */
+    public static String bomRevVlookup(BnExportContext ctx, String pnAddr) {
+        return vlookupBounded(shBom(ctx), BnSourceCols.BOM_PN, BnSourceCols.BOM_REV,
+                BnSourceCols.BOM_DATA_START, ctx.bounds().bomEnd, pnAddr, "\"\"");
+    }
+
+    /** 分机种「描述」：BOM Description（第 11 列），取不到时退回物料主数据物料描述。 */
+    public static String bomDescVlookup(BnExportContext ctx, String pnAddr) {
+        String matDesc = matVlookup(ctx, BnSourceCols.MAT_DESC, pnAddr, "\"\"");
+        return vlookupBounded(shBom(ctx), BnSourceCols.BOM_PN, BnSourceCols.BOM_DESC,
+                BnSourceCols.BOM_DATA_START, ctx.bounds().bomEnd, pnAddr, matDesc);
+    }
+
+    /**
+     * 分机种「品类」：优先 BOM Part Type（与原写死值同源），取不到时退回物料主数据二级品类。
+     */
+    public static String bomPartTypeVlookup(BnExportContext ctx, String pnAddr) {
+        String matCat = matVlookup(ctx, BnSourceCols.MAT_CATEGORY, pnAddr, "\"\"");
+        return vlookupBounded(shBom(ctx), BnSourceCols.BOM_PN, BnSourceCols.BOM_PART_TYPE,
+                BnSourceCols.BOM_DATA_START, ctx.bounds().bomEnd, pnAddr, matCat);
+    }
+
     /** 分机种 L/T：与 {@link #matLtVlookup} 相同，避免 LET+MATCH 出 0/`-` 且更慢。 */
     public static String matLt(BnExportContext ctx, String pnAddr) {
         return matLtVlookup(ctx, pnAddr);
@@ -131,7 +153,36 @@ public final class BnFormulaBuilder {
     }
 
     public static String bomQtySum(BnExportContext ctx, String modelAddr, String planProc, String pnAddr) {
-        return bomQtySum(ctx, modelAddr, planProc, pnAddr, false);
+        return bomQtySum(ctx, modelAddr, planProc, pnAddr, false, null);
+    }
+
+    /**
+     * 分机种用量：可选「只算组内主料」。
+     *
+     * <p><b>为什么需要</b>：同一机种下这颗料可能挂在多个替代组
+     * （666 的 {@code 100-0086} 在 A1 组 Priority=1 用量 256、在 A3 组 Priority=4 用量 1184）。
+     * 它在 A3 组只是<b>替代料</b>，不构成自己的需求；
+     * 直接按「料号+机种」求和会算成 256+1184=1440，实际应为 256。</p>
+     *
+     * <p><b>不同机种之间不求和</b>：每个机种行独立算，
+     * 655（只有一条 1184）得 1184、666 得 256。</p>
+     *
+     * @param onlyMain true 时追加 {@code Priority=1} 条件（只累加组内主料行）
+     */
+    public static String bomQtySumInAltGroup(BnExportContext ctx, String modelAddr, String planProc,
+                                             String pnAddr, String altGroup, boolean onlyMain) {
+        if (altGroup == null || altGroup.trim().isEmpty()) {
+            return onlyMain
+                    ? bomQtySum(ctx, modelAddr, planProc, pnAddr, false, null, true)
+                    : bomQtySum(ctx, modelAddr, planProc, pnAddr);
+        }
+        return bomQtySum(ctx, modelAddr, planProc, pnAddr, false, altGroup.trim(), onlyMain);
+    }
+
+    /** 分机种用量：带替代组过滤，只累加该组下的 BOM 行。 */
+    public static String bomQtySumInAltGroup(BnExportContext ctx, String modelAddr, String planProc,
+                                             String pnAddr, String altGroup) {
+        return bomQtySumInAltGroup(ctx, modelAddr, planProc, pnAddr, altGroup, false);
     }
 
     /**
@@ -139,7 +190,12 @@ public final class BnFormulaBuilder {
      * PCBA 认 {@code 504-*} 与 {@code PCBA} 两种写法；非 PCBA 不再按制程端精确过滤（避免同 CB 多 Parent 只命中一行）。
      */
     public static String bomQtySumForProcess(BnExportContext ctx, String modelAddr, String planProc, String pnAddr) {
-        return bomQtySum(ctx, modelAddr, planProc, pnAddr, false);
+        return bomQtySum(ctx, modelAddr, planProc, pnAddr, false, null);
+    }
+
+    private static String bomQtySum(BnExportContext ctx, String modelAddr, String planProc, String pnAddr,
+                                    boolean matchProcess, String altGroup) {
+        return bomQtySum(ctx, modelAddr, planProc, pnAddr, matchProcess, altGroup, false);
     }
 
     /**
@@ -147,24 +203,39 @@ public final class BnFormulaBuilder {
      * <p>PCBA 段要同时认两写：{@code 504-xxxx}（制程端料号）和字面 {@code PCBA}
      * （部分 BOM 就是这么写的）。用 {@code (criteria1 + criteria2)} 组合两次 SUMIFS，
      * 因为 SUMIFS 单条件不支持 "或"。</p>
+     *
+     * @param onlyMain true 时追加 {@code Priority=1} 条件，只累加组内主料行
      */
     private static String bomQtySum(BnExportContext ctx, String modelAddr, String planProc, String pnAddr,
-                                    boolean matchProcess) {
+                                    boolean matchProcess, String altGroup, boolean onlyMain) {
         String cQ = bomCol(ctx, BnSourceCols.BOM_QTY);
         String cPn = bomCol(ctx, BnSourceCols.BOM_PN);
         String cM = bomCol(ctx, BnSourceCols.BOM_MODEL);
         String modelPat = "\"*\"&" + modelAddr + "&\"*\"";
         String cP = bomCol(ctx, BnSourceCols.BOM_PROC);
+        // 条件对必须整对追加（区域,条件）；不能只塞一半，否则 SUMIFS 参数错位 → Excel 删公式
+        StringBuilder pairs = new StringBuilder();
+        if (altGroup != null && !altGroup.isEmpty()) {
+            pairs.append(',').append(bomCol(ctx, BnSourceCols.BOM_ALT_GROUP))
+                    .append(',').append(BnExcelRef.lit(altGroup));
+        }
+        if (onlyMain) {
+            // Priority 是数字列，用 1 而不是 "1"
+            pairs.append(',').append(bomCol(ctx, BnSourceCols.BOM_PRIORITY)).append(",1");
+        }
+        String extra = pairs.toString();
         if (BnOutLayout.isPcbaProcess(planProc)) {
+            // SUMIFS(求和区, 料号区, 料号, 机种区, 机种, 制程区, 制程, [附加条件对…])
             String base = cQ + "," + cPn + "," + pnAddr + "," + cM + "," + modelPat + "," + cP;
-            return "SUMIFS(" + base + ",\"504-*\")+SUMIFS(" + base + ",\"PCBA\")";
+            return "SUMIFS(" + base + ",\"504-*\"" + extra + ")"
+                    + "+SUMIFS(" + base + ",\"PCBA\"" + extra + ")";
         }
         if (!matchProcess) {
-            return "SUMIFS(" + cQ + "," + cPn + "," + pnAddr + "," + cM + "," + modelPat + ")";
+            return "SUMIFS(" + cQ + "," + cPn + "," + pnAddr + "," + cM + "," + modelPat + extra + ")";
         }
         String procLit = "\"" + (planProc == null ? "" : planProc.replace("\"", "\"\"")) + "\"";
         return "SUMIFS(" + cQ + "," + cPn + "," + pnAddr + "," + cM + "," + modelPat
-                + "," + cP + "," + procLit + ")";
+                + "," + cP + "," + procLit + extra + ")";
     }
 
     public static String bomSupplier(BnExportContext ctx, String modelAddr, String pnAddr) {
@@ -189,7 +260,10 @@ public final class BnFormulaBuilder {
 
     /**
      * 分机种料号块 MFG/DO：仅看本 Sheet 块内「项目」机种（与 bomQtySum 同口径）。
-     * 未合并多机种到同一 Sheet 时块内通常一行机种，只认该机种 DO；合并后任一块内机种 DO=是 即计入。
+     *
+     * <p>用 {@code COUNTIFS} 通配符代替 {@code SUMPRODUCT+SEARCH} 数组扫描：
+     * 同样「机种包含 + 料号相等 + DO=是」，但 COUNTIFS 是标量运算，
+     * BOM 上万行时比数组乘积快一个数量级。</p>
      */
     public static String bomIsDoFlagAnyModels(BnExportContext ctx, java.util.List<String> modelAddrList,
                                               String pnAddr) {
@@ -200,17 +274,18 @@ public final class BnFormulaBuilder {
         String cDo = bomCol(ctx, BnSourceCols.BOM_IS_DO);
         String cM = bomCol(ctx, BnSourceCols.BOM_MODEL);
         String doYes = doYesMatchExpr(cDo);
-        StringBuilder modelHit = new StringBuilder();
+        StringBuilder sb = new StringBuilder("IF((");
         for (int i = 0; i < modelAddrList.size(); i++) {
             if (i > 0) {
-                modelHit.append('+');
+                sb.append('+');
             }
-            String addr = modelAddrList.get(i);
-            // 须在 SUMPRODUCT 内按 BOM 行求值（SEARCH 引用 cM），不可用 COUNTIFS 标量
-            modelHit.append("(ISNUMBER(SEARCH(").append(addr).append(",").append(cM).append(")))");
+            // 机种通配匹配（"*"&机种&"*"），与 SEARCH 语义一致但走标量 COUNTIFS
+            sb.append("COUNTIFS(").append(cPn).append(',').append(pnAddr)
+                    .append(',').append(cM).append(",\"*\"&").append(modelAddrList.get(i)).append("&\"*\",")
+                    .append(cDo).append(',').append(BnExcelRef.lit("是")).append(')');
         }
-        return "IF(SUMPRODUCT((" + cPn + "=" + pnAddr + ")*(" + doYes + ")*(" + modelHit + "))>0,"
-                + BnExcelRef.lit("是") + ",\"\")";
+        sb.append(")>0,").append(BnExcelRef.lit("是")).append(",\"\")");
+        return sb.toString();
     }
 
     /** 是否 DO 只认「是」，其余（空、否、Y、YES）一律不算。 */
@@ -352,7 +427,42 @@ public final class BnFormulaBuilder {
     }
 
     /**
-     * 制程组头周量：投产计划!G$17 —— 列不锁、行锁。
+     * 制程组头周量：按「机种 + 制程端」到投产计划里现场找行，再取该周列。
+     *
+     * <p>不在导出时固化行号——用户在投产计划里插/删行（如 BOSA 上方插 10 行）后，
+     * 投产计划的数据整体下移，公式仍能按机种+制程重新定位到正确行。</p>
+     *
+     * <p>制程匹配要容两写：投产计划 F 列可能是 {@code PCBA} 也可能是 {@code 504-xxxx}，
+     * 而组头「项目」列显示的是规范化后的 {@code PCBA}，因此 PCBA 段用「F 列以 504- 开头
+     * 或等于 PCBA」判定；其它制程按文本相等。</p>
+     *
+     * @param modelExpr   机种（字面值或单元格地址）
+     * @param procExpr    制程（组头行「项目」列单元格，规范化后的显示值）
+     * @param fallbackRow 找不到时回退的投产计划行号（导出时算出的行）
+     */
+    public static String planWeekRefByKey(BnExportContext ctx, String modelExpr, String procExpr,
+                                          int fallbackRow, int weekIndex) {
+        int planCol = BnSourceCols.PLAN_WEEK_START + weekIndex - 1;
+        String colLet = BnExcelRef.colLetter(planCol);
+        String sh = shPlan(ctx);
+        int from = BnSourceCols.PLAN_DATA_START;
+        int to = Math.max(ctx.bounds().planEnd, from);
+        String modelR = BnExcelRef.colRange(sh, BnSourceCols.PLAN_MODEL, from, to);
+        String procR = BnExcelRef.colRange(sh, BnSourceCols.PLAN_PROC, from, to);
+        // 机种「包含」匹配（投产计划机种可能带前后缀）；制程：PCBA 段含 504-* 写法，其余等值
+        String pcbaLit = BnExcelRef.lit(BnOutLayout.ITEM_PCBA);
+        String procHit = "((" + procExpr + "=" + pcbaLit + ")*((" + procR + "=" + pcbaLit
+                + ")+(LEFT(" + procR + ",4)=\"504-\")>0)"
+                + "+(" + procExpr + "<>" + pcbaLit + ")*(" + procR + "=" + procExpr + "))";
+        String hit = "MATCH(1,INDEX((ISNUMBER(SEARCH(" + modelExpr + "," + modelR + ")))*("
+                + procHit + ">0),0),0)";
+        String value = sh + "!" + colLet + "$" + from + ":$" + colLet + "$" + to;
+        // 命中直接用 INDEX 取周量；未命中回退导出时算出的行（合成一个 IFERROR，省掉 LET 与 r<1 判断）
+        return "IFERROR(INDEX(" + value + "," + hit + ")," + sh + "!" + colLet + "$" + fallbackRow + ")";
+    }
+
+    /**
+     * 制程组头周量（固定行号版本）：投产计划!G$17 —— 列不锁、行锁。
      * 锁列会给整行周列钉死同一列，删列后也没法从左边拖着补。
      */
     public static String planWeekRef(BnExportContext ctx, int planExcelRow, int weekIndex) {
@@ -374,7 +484,29 @@ public final class BnFormulaBuilder {
         return arrivalWeekCore(pnAddr, hdrAddr, lastPeriod);
     }
 
-    /** 机种/汇总表天数行：表头为日期序列或周区间/月缩写均可累加。 */
+    /**
+     * 块内料号单元格引用：锁列不锁行（{@code $H5}）。
+     * 往右拖动列不变（仍是料号列），上下复制行跟随（指向本行的料号）。
+     */
+    private static String pnCellAddr(int row) {
+        return "$" + BnExcelRef.colLetter(BnOutLayout.COL_PN) + row;
+    }
+
+    /**
+     * 块内料号区域（多颗替代料）：锁列不锁行（{@code $H5:$H9}）。
+     * 作为 SUMIFS 的区域条件时，一次匹配整组料号，省掉「每颗料各拼一段公式再相加」。
+     */
+    private static String pnRangeAddr(int fromRow, int toRow) {
+        String col = "$" + BnExcelRef.colLetter(BnOutLayout.COL_PN);
+        return col + fromRow + ":" + col + toRow;
+    }
+
+    /**
+     * 机种/汇总表天数行：表头为日期序列或周区间/月缩写均可累加。
+     *
+     * <p>同一公式串会填到每个周列，表头只能用 {@code INDEX(行,COLUMN())} 取「本列」；
+     * 用整行引用是为了删列后仍自适应（换成写死列号会 #REF）。</p>
+     */
     public static String weekCumDaysUniversalRow(int weekStartCol, int hdrRow, int ltDaysRow) {
         String raw = "INDEX($" + hdrRow + ":$" + hdrRow + ",COLUMN())";
         String prev = "IF(COLUMN()=" + weekStartCol + ",0,--INDEX($" + ltDaysRow + ":$" + ltDaysRow + ",COLUMN()-1))";
@@ -701,30 +833,45 @@ public final class BnFormulaBuilder {
 
     /**
      * 需求汇总/瓶颈汇总「分配前/后」周列：整组料号一次算完。
-     * {@code IFERROR(SUMPRODUCT(SUMIFS(RD!$CK:$CK,RD!$L:$L,D8:D100,RD!$F:$F,N8)),0)}
+     *
+     * <p>列号<b>不写死</b>：按「分配类型 + 本列日期」在 RD总需求 第 1/2 行现场匹配。
+     * 因此在 RD 表删掉一列（如 AT 变 AU）后，公式仍能找到对应列。</p>
+     *
+     * @param hdrAddr 本表当前列的日期表头（绝对列、相对行，如 {@code W$8}）
      */
-    public static String summaryDemandWeekForPnRange(BnExportContext ctx, BnDemandSummaryValues demandSummary,
-                                                     String modelAddr, String pnRange, String periodGroup,
-                                                     String periodLabel) {
-        if (pnRange == null || pnRange.isEmpty()) {
-            return "0";
-        }
-        int resolved = rdColForPeriod(ctx, demandSummary, periodLabel, periodGroup);
-        if (resolved <= 0) {
+    public static String summaryDemandWeekForPnRange(BnExportContext ctx, String modelAddr, String pnRange,
+                                                     String periodGroup, String hdrAddr) {
+        if (pnRange == null || pnRange.isEmpty() || periodGroup == null || periodGroup.isEmpty()) {
             return "0";
         }
         BnRdDemandSheetLayout rd = ctx.rdSheetLayout();
+        if (!rd.demandSummaryFormat) {
+            return "0";
+        }
+        int first = rd.firstPeriodCol;
+        int last = Math.max(rd.lastPeriodCol, DemandSummaryLayout.MAX_PERIOD_COL);
+        String c1 = BnExcelRef.colLetter(first);
+        String c2 = BnExcelRef.colLetter(last);
+        String sh = shRd(ctx);
+        String gRange = sh + "!$" + c1 + "$" + rd.groupRow + ":$" + c2 + "$" + rd.groupRow;
+        String hRange = sh + "!$" + c1 + "$" + rd.headerRow + ":$" + c2 + "$" + rd.headerRow;
+        String groupLit = formulaLit(periodGroup);
+        String both = "(" + gRange + "=" + groupLit + ")*(" + hRange + "=" + hdrAddr + ")";
+        String month = "(" + gRange + "=" + groupLit + ")*(TEXT(" + hRange + ",\"mmm-yy\")=TEXT(" + hdrAddr
+                + ",\"mmm-yy\"))";
+        String colIdx = "IFERROR(MATCH(1,INDEX(" + both + ",0),0),"
+                + "IFERROR(MATCH(1,INDEX(" + month + ",0),0),0))";
         int dataStart = rd.dataStartRow;
         int dataEnd = Math.max(rdDataEnd(ctx), dataStart);
-        String qty = BnExcelRef.colRange(shRd(ctx), resolved, dataStart, dataEnd);
+        String qtyRange = sh + "!$" + c1 + "$" + dataStart + ":$" + c2 + "$" + dataEnd;
         String pnR = rdColRange(ctx, rd.pnCol, dataStart, dataEnd);
         String modelR = rdColRange(ctx, rd.modelCol, dataStart, dataEnd);
         String single = singleCell(pnRange);
-        if (single != null) {
-            return "IFERROR(SUMIFS(" + qty + "," + pnR + "," + single + "," + modelR + "," + modelAddr + "),0)";
-        }
-        return "IFERROR(SUMPRODUCT(SUMIFS(" + qty + "," + pnR + "," + pnRange + "," + modelR + ","
-                + modelAddr + ")),0)";
+        String sumifs = single != null
+                ? "SUMIFS(INDEX(" + qtyRange + ",0,c)," + pnR + "," + single + "," + modelR + "," + modelAddr + ")"
+                : "SUMPRODUCT(SUMIFS(INDEX(" + qtyRange + ",0,c)," + pnR + "," + pnRange + "," + modelR + ","
+                        + modelAddr + "))";
+        return letWrap("c," + colIdx + ",IF(c<1,0,IFERROR(" + sumifs + ",0))");
     }
 
     /** 需求汇总/RD 总需求：指定导出列上的机种+料号周量（单列表头，无数组 MATCH）。 */
@@ -755,33 +902,38 @@ public final class BnFormulaBuilder {
      * <p>解析不到列号时走兜底：表头匹配表达式只在 LET 里算一次（{@code _xlpm.c}），
      * 各段 SUMIFS 共用同一个 INDEX 区域，避免每段重复拼表头 MATCH 把公式撑到 9000+ 字符被 Excel 删格。</p>
      */
+    /**
+     * 分机种机型周量：<b>一律走动态查找</b>——按本表日期在 RD总需求表头里现场定位列，
+     * 不在导出时固化列字母。这样用户在 RD 表里把某周从 AC 挪到 AE 后，公式仍能找到对应列。
+     *
+     * <p>分配类型（瓶颈分配-物料 / 光学投产-DP）也由本表日期动态推导：
+     * 周区间列与前 3 个月 → 瓶颈分配；更靠后的月列 → 光学投产-DP。</p>
+     */
     public static String modelDemandWeek(BnExportContext ctx, BnDemandSummaryValues demandSummary, int outCol,
                                          int headerRow, String modelAddr, String pnAddr, String periodLabel) {
-        String group = ctx.planDemandGroupForPeriod(periodLabel);
-        int resolved = rdColForPeriod(ctx, demandSummary, periodLabel, group);
-        if (resolved > 0) {
-            return rdDemandWeekAtCol(ctx, resolved, modelAddr, pnAddr);
-        }
-        String hdr = BnExcelRef.addrAbs(outCol, headerRow);
-        return liveDemandSumifs(ctx, hdr, planGroupForHeader(hdr), modelAddr, pnAddr);
+        // 本列表头必须「列相对、行锁」（W$2）：往右拖动要变成 X$2 取下一周
+        String hdr = BnExcelRef.addrRowLock(outCol, headerRow);
+        return liveDemandSumifs(ctx, hdr, periodGroupExpr(hdr, firstPeriodHdrAddr(headerRow), 3),
+                modelAddr, pnAddr);
+    }
+
+    /** 本表首周期列的表头（绝对行列），供 {@link #periodGroupExpr} 计算月份序号。 */
+    private static String firstPeriodHdrAddr(int headerRow) {
+        return BnExcelRef.addrAbs(BnOutLayout.COL_WEEK_START, headerRow);
     }
 
     /** 分机种其他机种：同一分配列，料号相同，机种不等于本机种。 */
     public static String modelOtherDemandWeek(BnExportContext ctx, int outCol, int headerRow,
                                               String modelExcludeAddr, String pnExpr) {
-        String hdr = BnExcelRef.addrAbs(outCol, headerRow);
-        return liveDemandSumifs(ctx, hdr, planGroupForHeader(hdr), "\"<>\"&" + modelExcludeAddr, pnExpr);
+        String hdr = BnExcelRef.addrRowLock(outCol, headerRow);
+        return liveDemandSumifs(ctx, hdr, periodGroupExpr(hdr, firstPeriodHdrAddr(headerRow), 3),
+                "\"<>\"&" + modelExcludeAddr, pnExpr);
     }
 
-    /** 分机种其他机种：能解析列号时走单列 SUMIFS（与 {@link #modelDemandWeek} 同策略），否则走兜底。 */
+    /** 分机种其他机种：与 {@link #modelDemandWeek} 同策略——动态查找列，不固化列字母。 */
     public static String modelOtherDemandWeek(BnExportContext ctx, BnDemandSummaryValues demandSummary, int outCol,
                                               int headerRow, String modelExcludeAddr, String pnExpr,
                                               String periodLabel) {
-        String group = ctx.planDemandGroupForPeriod(periodLabel);
-        int resolved = rdColForPeriod(ctx, demandSummary, periodLabel, group);
-        if (resolved > 0) {
-            return rdDemandWeekAtCol(ctx, resolved, "\"<>\"&" + modelExcludeAddr, pnExpr);
-        }
         return modelOtherDemandWeek(ctx, outCol, headerRow, modelExcludeAddr, pnExpr);
     }
 
@@ -817,23 +969,19 @@ public final class BnFormulaBuilder {
         int capacity = Math.max(1, pnRowCapacity);
         if (altMembers.size() == 1) {
             return modelOtherDemandExcluding(ctx, demandSummary, outCol, headerRow, modelExcludeAddrs,
-                    BnExcelRef.addr(BnOutLayout.COL_PN, mainRow), periodLabel);
+                    pnCellAddr(mainRow), periodLabel);
         }
         if (altGroupSiblings) {
-            StringBuilder sum = new StringBuilder();
+            // 大替代组：把各替代料的料号区（如 $N5:$N9）作为一个整体传下去，
+            // 由 SUMIFS 的「区域条件」一次匹配多颗料，只生成 1 段公式，
+            // 而不是每颗料各拼一份完整 LET 再相加（那样 5 颗料就是 5 倍长度与 5 倍重算）。
             int limit = Math.min(altMembers.size(), capacity);
-            for (int i = 0; i < limit; i++) {
-                String part = modelOtherDemandExcluding(ctx, demandSummary, outCol, headerRow,
-                        modelExcludeAddrs, BnExcelRef.addr(BnOutLayout.COL_PN, mainRow + i), periodLabel);
-                if (part.isEmpty()) {
-                    return "";
-                }
-                if (sum.length() > 0) {
-                    sum.append('+');
-                }
-                sum.append('(').append(part).append(')');
+            if (limit <= 0) {
+                return "0";
             }
-            return sum.length() == 0 ? "0" : sum.toString();
+            String pnRange = pnRangeAddr(mainRow, mainRow + limit - 1);
+            return modelOtherDemandExcluding(ctx, demandSummary, outCol, headerRow,
+                    modelExcludeAddrs, pnRange, periodLabel);
         }
         StringBuilder sum = new StringBuilder();
         for (String member : altMembers) {
@@ -868,15 +1016,10 @@ public final class BnFormulaBuilder {
             return modelOtherDemandWeek(ctx, demandSummary, outCol, headerRow, modelExcludeAddrs.get(0),
                     pnExpr, periodLabel);
         }
-        String group = ctx.planDemandGroupForPeriod(periodLabel);
-        int resolved = rdColForPeriod(ctx, demandSummary, periodLabel, group);
-        if (resolved > 0) {
-            return rdDemandWeekSumifsPnOnly(ctx, resolved, pnExpr)
-                    + minusModels(resolvedDemandSumifs(ctx, resolved, modelExcludeAddrs, pnExpr));
-        }
-        String hdr = BnExcelRef.addrAbs(outCol, headerRow);
-        // 兜底：列号只算一次，减项也在同一个 LET 内完成（不会重复拼表头 MATCH）
-        return liveDemandSumifsPnOnly(ctx, hdr, planGroupForHeader(hdr), pnExpr, modelExcludeAddrs);
+        String hdr = BnExcelRef.addrRowLock(outCol, headerRow);
+        // 动态查找列：列号只算一次，减项也在同一个 LET 内完成（不重复拼表头 MATCH，也不固化列字母）
+        return liveDemandSumifsPnOnly(ctx, hdr, periodGroupExpr(hdr, firstPeriodHdrAddr(headerRow), 3),
+                pnExpr, modelExcludeAddrs);
     }
 
     private static String minusModels(String sumifParts) {
@@ -894,7 +1037,7 @@ public final class BnFormulaBuilder {
         if (resolved > 0) {
             return rdDemandWeekAtCol(ctx, resolved, modelAddr, pnAddr);
         }
-        String hdr = BnExcelRef.addrAbs(outCol, headerRow);
+        String hdr = BnExcelRef.addrRowLock(outCol, headerRow);
         return liveDemandSumifs(ctx, hdr, formulaLit(periodGroup), modelAddr, pnAddr);
     }
 
@@ -910,8 +1053,65 @@ public final class BnFormulaBuilder {
     }
 
     /**
+     * 按本表日期动态推导「分配类型」：周区间列，或前 {@code monthLimit} 个月 → 瓶颈分配-物料；
+     * 更靠后的月列 → 光学投产-DP。
+     *
+     * <p>月份序号直接从 <b>A 列</b>数到本列：RD 表第 2 行里只有「月列」是数值（日期序列号），
+     * 周列和所有固定列表头都是文字，所以 {@code COUNTIF(区间,">0")} 正好等于「本列是第几个月」。
+     * A 列是固定表头，永远不会被删；区间用 {@code $A$2:本列$2} 这种「起点固定、终点相对」的写法，
+     * 删掉任何日期列都不会产生 {@code #REF!}，且不含易失函数。</p>
+     *
+     * @param myHdrAddr      本表当前列的日期表头（列相对、行锁，如 {@code W$2}）
+     * @param firstHdrAddr   保留参数（兼容调用方），不再参与计算
+     */
+    public static String periodGroupExpr(String myHdrAddr, String firstHdrAddr, int monthLimit) {
+        String col = columnLetters(myHdrAddr);
+        String rowPart = rowAbsolutePart(myHdrAddr);
+        if (col.isEmpty() || rowPart.isEmpty()) {
+            return BnExcelRef.lit(BnDemandSummaryValues.GROUP_BN_ALLOC);
+        }
+        // 起点锁在 A 列（固定列表头，永不删除），终点是本列 —— 删日期列后自动收缩
+        String range = "$A" + rowPart + ":" + col + rowPart;
+        // 第 2 行只有月列是数值；数值个数即「本列是第几个月」
+        String monthNo = "COUNTIF(" + range + ",\">0\")";
+        String isWeek = "ISNUMBER(FIND(\"`\"," + myHdrAddr + "))";
+        return "IF(" + isWeek + ","
+                + BnExcelRef.lit(BnDemandSummaryValues.GROUP_BN_ALLOC) + ","
+                + "IF(" + monthNo + "<=" + monthLimit + ","
+                + BnExcelRef.lit(BnDemandSummaryValues.GROUP_BN_ALLOC) + ","
+                + BnExcelRef.lit(BnDemandSummaryValues.GROUP_OPTICAL_DP) + "))";
+    }
+
+    /** 从单元格地址取列字母（兼容 {@code W$2}、{@code $W$2}、{@code $W2}）。 */
+    private static String columnLetters(String addr) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < addr.length(); i++) {
+            char c = addr.charAt(i);
+            if (Character.isLetter(c)) {
+                sb.append(c);
+            } else if (sb.length() > 0) {
+                break;
+            }
+        }
+        return sb.toString();
+    }
+
+    /** 从单元格地址取「行锁 + 行号」部分（如 {@code $2}）。 */
+    private static String rowAbsolutePart(String addr) {
+        int lastDollar = addr.lastIndexOf('$');
+        if (lastDollar >= 0) {
+            return addr.substring(lastDollar);
+        }
+        String digits = addr.replaceAll("\\D", "");
+        return digits.isEmpty() ? "" : "$" + digits;
+    }
+
+    /**
      * 表头对表头后 SUMIFS。列下标只扫分配类型行和日期行，不扫数据区。
-     * 周区间文字精确匹配；对不上再按 mmm-yy 对月份。用 LET 缓存列号，避免 INDEX/MATCH 重复求值。
+     * 周区间文字精确匹配；对不上再按 mmm-yy 对月份。
+     *
+     * <p>{@code groupExpr} 可能很长（分机种表要按日期推导分配类型），这里用 LET 缓存成 {@code g}，
+     * 避免在「精确匹配」和「月份兜底」两处各算一遍。</p>
      */
     private static String liveDemandSumifs(BnExportContext ctx, String hdrAddr, String groupExpr,
                                            String modelCriteria, String pnExpr) {
@@ -926,8 +1126,8 @@ public final class BnFormulaBuilder {
         String sh = shRd(ctx);
         String gRange = sh + "!$" + c1 + "$" + rd.groupRow + ":$" + c2 + "$" + rd.groupRow;
         String hRange = sh + "!$" + c1 + "$" + rd.headerRow + ":$" + c2 + "$" + rd.headerRow;
-        String both = "(" + gRange + "=" + groupExpr + ")*(" + hRange + "=" + hdrAddr + ")";
-        String month = "(" + gRange + "=" + groupExpr + ")*(TEXT(" + hRange + ",\"mmm-yy\")=TEXT(" + hdrAddr
+        String both = "(" + gRange + "=g)*(" + hRange + "=" + hdrAddr + ")";
+        String month = "(" + gRange + "=g)*(TEXT(" + hRange + ",\"mmm-yy\")=TEXT(" + hdrAddr
                 + ",\"mmm-yy\"))";
         String colIdx = "IFERROR(MATCH(1,INDEX(" + both + ",0),0),IFERROR(MATCH(1,INDEX(" + month + ",0),0),0))";
         int dataStart = rd.dataStartRow;
@@ -935,8 +1135,10 @@ public final class BnFormulaBuilder {
         String qtyRange = sh + "!$" + c1 + "$" + dataStart + ":$" + c2 + "$" + rdEnd;
         String pnR = rdColRange(ctx, rd.pnCol, dataStart, rdEnd);
         String modelR = rdColRange(ctx, rd.modelCol, dataStart, rdEnd);
-        return letWrap("c," + colIdx + ",IF(c<1,0,IFERROR(SUMIFS(INDEX(" + qtyRange + ",0,c)," + pnR + ","
-                + pnExpr + "," + modelR + "," + modelCriteria + "),0))");
+        // 料号条件可能是单格（$N5）也可能整组区域（$N5:$N9）：
+        // 区域时 SUMIFS 返回数组，外套 SUM 统一求和（单格时就是对 1 个数求和，结果不变）
+        return "LET(g," + groupExpr + ",c," + colIdx + ",IF(c<1,0,IFERROR(SUM(SUMIFS(INDEX(" + qtyRange + ",0,c),"
+                + pnR + "," + pnExpr + "," + modelR + "," + modelCriteria + ")),0)))";
     }
 
     /** 日期区间 + 分配类型（瓶颈分配-物料 / 光学投产-DP）→ RD 需求汇总上的那一列。 */
@@ -989,6 +1191,39 @@ public final class BnFormulaBuilder {
                     .append(',').append(modelR).append(',').append(modelAddr).append("),0)");
         }
         return sb.length() == 0 ? "0" : sb.toString();
+    }
+
+    /**
+     * RD总需求第 1 行「分配类型」动态公式（替代写死文字，删列后自动重算）。
+     *
+     * <p>规则：周区间列 → 瓶颈分配-物料；月列按顺序，前 {@code monthLimit} 个 → 瓶颈分配-物料，
+     * 之后 → 光学投产-DP。</p>
+     *
+     * <p>判定方式（不依赖单元格是文本还是日期）：
+     * 周区间标签含反引号分隔符，用 {@code ISNUMBER(FIND("`",表头))} 识别；
+     * 月列序号用 {@code COUNTIF(左侧表头区,">=0")+COUNTIF(左侧表头区,"?*")} 数出「非空单元格」个数，
+     * 再减去其中的周区间个数，即得本列是第几个月。</p>
+     */
+    /**
+     * RD总需求第 1 行「分配类型」动态公式（替代写死文字，删列后自动重算）。
+     *
+     * <p>规则：周区间列 → 瓶颈分配-物料；月列按顺序，前 {@code monthLimit} 个 → 瓶颈分配-物料，
+     * 之后 → 光学投产-DP。</p>
+     *
+     * <p>与 {@link #periodGroupExpr} 同口径：从 A 列数到本列，只有月列是数值，
+     * 数值个数即月份序号；起点固定 A 列，删日期列不会 {@code #REF!}，且无易失函数。</p>
+     */
+    public static String demandGroupByPeriodFormula(int headerRow, int groupRow, int thisCol,
+                                                    int firstPeriodCol, int monthLimit) {
+        String cur = BnExcelRef.addr(thisCol, headerRow);
+        String range = "$A$" + headerRow + ":" + BnExcelRef.colLetter(thisCol) + "$" + headerRow;
+        String monthNo = "COUNTIF(" + range + ",\">0\")";
+        String isWeek = "ISNUMBER(FIND(\"`\"," + cur + "))";
+        return "IF(" + cur + "=\"\",\"\",IF(" + isWeek + ","
+                + BnExcelRef.lit(BnDemandSummaryValues.GROUP_BN_ALLOC) + ","
+                + "IF(" + monthNo + "<=" + monthLimit + ","
+                + BnExcelRef.lit(BnDemandSummaryValues.GROUP_BN_ALLOC) + ","
+                + BnExcelRef.lit(BnDemandSummaryValues.GROUP_OPTICAL_DP) + ")))";
     }
 
     private static String rdDemandWeekSumifs(BnExportContext ctx, int rdSheetCol, String modelCriteria, String pnExpr) {        BnRdDemandSheetLayout rd = ctx.rdSheetLayout();
@@ -1045,19 +1280,22 @@ public final class BnFormulaBuilder {
         String qtyRange = sh + "!$" + c1 + "$" + dataStart + ":$" + c2 + "$" + rdEnd;
         String pnR = rdColRange(ctx, rd.pnCol, dataStart, rdEnd);
         String modelR = rdColRange(ctx, rd.modelCol, dataStart, rdEnd);
+        // 料号条件可能是单格（$N5）也可能是整组区域（$N5:$N9）。
+        // SUMIFS 遇到区域条件会逐值返回数组，外套 SUM 统一求和：单格时 SUM 只对 1 个数求和，
+        // 区域时把各替代料的结果相加 —— 两种情形都只需要 1 段 SUMIFS。
         StringBuilder body = new StringBuilder();
-        body.append("IFERROR(SUMIFS(INDEX(").append(qtyRange).append(",0,c),").append(pnR).append(',')
-                .append(pnExpr).append("),0)");
+        body.append("SUM(SUMIFS(INDEX(").append(qtyRange).append(",0,c),").append(pnR).append(',')
+                .append(pnExpr).append("))");
         if (subtractModelAddrs != null) {
             for (String modelAddr : subtractModelAddrs) {
                 if (modelAddr == null || modelAddr.isEmpty()) {
                     continue;
                 }
-                body.append("-IFERROR(SUMIFS(INDEX(").append(qtyRange).append(",0,c),").append(pnR).append(',')
-                        .append(pnExpr).append(',').append(modelR).append(',').append(modelAddr).append("),0)");
+                body.append("-SUM(SUMIFS(INDEX(").append(qtyRange).append(",0,c),").append(pnR).append(',')
+                        .append(pnExpr).append(',').append(modelR).append(',').append(modelAddr).append("))");
             }
         }
-        return letWrap("c," + colIdx + ",IF(c<1,0," + body + ")");
+        return letWrap("c," + colIdx + ",IF(c<1,0,IFERROR(" + body + ",0))");
     }
 
     /** RD 总需求：仅料号、不限机种。 */
@@ -1120,7 +1358,7 @@ public final class BnFormulaBuilder {
         int firstPeriod = rd.firstPeriodCol;
         int lastPeriod = Math.max(rd.lastPeriodCol, firstPeriod + ctx.weekCount() + 24);
 
-        String hdrAddr = BnExcelRef.addrAbsCol(outCol, BnOutLayout.ROW_HDR);
+        String hdrAddr = BnExcelRef.addrRowLock(outCol, BnOutLayout.ROW_HDR);
         String hdrRange = sh + "!$" + BnExcelRef.colLetter(firstPeriod) + "$" + rdHdrRow
                 + ":$" + BnExcelRef.colLetter(lastPeriod) + "$" + rdHdrRow;
         String colIdx = BnWeekHdrExpr.periodColIndexMatch(hdrAddr, hdrRange);
@@ -1141,7 +1379,8 @@ public final class BnFormulaBuilder {
     }
 
     private static String scrapTimesOver(int mainRow) {
-        String over = BnExcelRef.addr(BnOutLayout.COL_OVER_ISSUE, mainRow);
+        // 锁列不锁行（$K5）：往右拖动列不变，上下复制行跟随
+        String over = "$" + BnExcelRef.colLetter(BnOutLayout.COL_OVER_ISSUE) + mainRow;
         return "(1+N(" + over + "))";
     }
 
@@ -1164,8 +1403,7 @@ public final class BnFormulaBuilder {
         }
         int capacity = Math.max(1, pnRowCapacity);
         if (altMembers.size() == 1) {
-            return rdOtherWeekExcluding(ctx, outCol, BnExcelRef.addr(BnOutLayout.COL_PN, mainRow),
-                    modelExcludeAddrs);
+            return rdOtherWeekExcluding(ctx, outCol, pnCellAddr(mainRow), modelExcludeAddrs);
         }
         if (altGroupSiblings) {
             StringBuilder sum = new StringBuilder();
@@ -1176,7 +1414,7 @@ public final class BnFormulaBuilder {
                 }
                 int row = mainRow + i;
                 sum.append('(').append(rdOtherWeekExcluding(ctx, outCol,
-                        BnExcelRef.addr(BnOutLayout.COL_PN, row), modelExcludeAddrs)).append(')');
+                        pnCellAddr(row), modelExcludeAddrs)).append(')');
             }
             return sum.length() == 0 ? "0" : sum.toString();
         }
@@ -1332,7 +1570,8 @@ public final class BnFormulaBuilder {
     }
 
     public static String qtyTimesOver(int qtyRow, int scrapRow) {
-        String q = BnExcelRef.addrAbs(BnOutLayout.COL_QTY, qtyRow);
+        // 锁列不锁行（$V5）：整块复制到别的行时用量/超领跟着走
+        String q = "$" + BnExcelRef.colLetter(BnOutLayout.COL_QTY) + qtyRow;
         return q + "*" + scrapTimesOver(scrapRow);
     }
 
@@ -1350,7 +1589,11 @@ public final class BnFormulaBuilder {
     }
 
     /**
-     * 投产缺口：SUM(RD 三列块内行) + 缺口专用 MFG（DO+生产工厂厂区）− 机型/其他机种周需求累加。
+     * 投产缺口：SUM(RD 三列块内行) + 缺口专用 MFG（DO+生产工厂厂区）+ 累计到料计划
+     * − 机型/其他机种周需求累加。
+     *
+     * <p><b>累计到料只加在投产缺口</b>：订单缺口不含到料
+     * （见 {@link #gapOrdStockSum}）。</p>
      */
     public static String gapProdCumulative(int mainRow, int otherRow, int arrRow, int ordRow,
                                            int endCol, String factory) {
@@ -1367,6 +1610,7 @@ public final class BnFormulaBuilder {
                                            int endCol, String planFactory,
                                            java.util.List<String> modelAddrList, boolean altGroupSiblings) {
         return gapProdStockSum(ctx, mainRow, ordRow, arrRow, planFactory, modelAddrList, altGroupSiblings)
+                + "+" + weekArriveCumDynamic(arrRow)
                 + "-" + weekDemandCum(mainRow, otherRow);
     }
 
@@ -1449,7 +1693,8 @@ public final class BnFormulaBuilder {
             return bomDoYesCount(ctx, pnMain, modelAddrList);
         }
         String pnLet = BnExcelRef.colLetter(BnOutLayout.COL_PN);
-        String pnRange = "$" + pnLet + "$" + mainRow + ":$" + pnLet + "$" + arrRow;
+        // 锁列不锁行：整块复制到别的行时料号区间跟着平移
+        String pnRange = "$" + pnLet + mainRow + ":$" + pnLet + arrRow;
         String perPn = bomDoYesCount(ctx, pnRange, modelAddrList);
         return "SUMPRODUCT((" + pnRange + "<>\"\")*(" + perPn + "))";
     }
@@ -1528,8 +1773,13 @@ public final class BnFormulaBuilder {
         return sb.toString();
     }
 
+    /** 块内行区间引用（锁列、不锁行）：整块复制到别的行时引用随之平移。 */
+    private static String blockRange(String colLet, int fromRow, int toRow) {
+        return "$" + colLet + fromRow + ":$" + colLet + toRow;
+    }
+
     private static String rdStkColSum(int mainRow, int ordRow, String colLet) {
-        return "SUM($" + colLet + mainRow + ":$" + colLet + ordRow + ")";
+        return "SUM(" + blockRange(colLet, mainRow, ordRow) + ")";
     }
 
     /**
@@ -1538,16 +1788,25 @@ public final class BnFormulaBuilder {
      */
     private static String weekDemandCum(int mainRow, int otherRow) {
         int height = otherRow - mainRow + 1;
-        String block = "$" + mainRow + ":$" + otherRow;
+        String block = mainRow + ":" + otherRow;
         String anchor = "$" + BnExcelRef.colLetter(BnOutLayout.COL_QTY) + "$" + BnOutLayout.ROW_HDR;
         return "SUM(INDEX(" + block + ",1,COLUMN(" + anchor + ")+1):INDEX(" + block + "," + height + ",COLUMN()))";
     }
 
-    private static String weekArriveCum(int arrRow, String firstWC, String endColLet) {
-        return "SUM($" + firstWC + arrRow + ":" + endColLet + arrRow + ")";
+    /**
+     * 累计到料计划（动态）：从首个周列累加到「公式所在列」。
+     *
+     * <p>用 {@code INDEX(行块,1,COLUMN())} 定位单元格再拼区域，与 {@link #weekDemandCum}
+     * 完全同一套锚（「用量」列右侧一格为首周）。不写死周列字母 ——
+     * 删掉任意时间列后仍自适应，不会变 {@code #REF!}，累计区间也自动收缩。</p>
+     */
+    private static String weekArriveCumDynamic(int arrRow) {
+        String block = arrRow + ":" + arrRow;
+        String anchor = "$" + BnExcelRef.colLetter(BnOutLayout.COL_QTY) + "$" + BnOutLayout.ROW_HDR;
+        return "SUM(INDEX(" + block + ",1,COLUMN(" + anchor + ")+1):INDEX(" + block + ",1,COLUMN()))";
     }
 
     private static String rdOprColSum(int mainRow, int ordRow, String colLet) {
-        return "SUM($" + colLet + mainRow + ":$" + colLet + ordRow + ")";
+        return "SUM(" + blockRange(colLet, mainRow, ordRow) + ")";
     }
 }

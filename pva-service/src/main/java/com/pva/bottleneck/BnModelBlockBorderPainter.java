@@ -48,18 +48,17 @@ final class BnModelBlockBorderPainter {
         }
     }
 
+    /**
+     * 风险列：单元格由 {@link BnIntegrateExporter} 写成公式，这里<b>只补边框</b>，
+     * 不写文字、不刷底色 —— 否则会冲掉公式，且静态底色会盖住条件格式。
+     */
     private static void paintOneRiskCol(Sheet sheet, int row, int blockFirst, int col, BnOutSheetTheme theme,
                                         String risk, int edges) {
         Cell cell = ensureCell(sheet, row, col);
-        if (row == blockFirst && risk != null && !risk.isEmpty()) {
-            cell.setCellValue(risk);
-            cell.setCellStyle(theme.riskRemarkBorder(risk, edges));
-        } else {
-            if (row != blockFirst) {
-                cell.setBlank();
-            }
-            cell.setCellStyle(theme.remarkBorder(edges));
+        if (row != blockFirst) {
+            cell.setBlank();
         }
+        cell.setCellStyle(theme.remarkBorder(edges));
     }
 
     private static void paintRemarkColumn(Sheet sheet, int blockFirst, int blockEnd, BnOutSheetTheme theme) {

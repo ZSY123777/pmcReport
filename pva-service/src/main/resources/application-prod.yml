@@ -13,6 +13,10 @@ app:
 # Excel 导出 xlsm 时写入 _PVA.ApiBase；用户本地提交会 POST 到此地址（须与浏览器访问的服务器一致）
 pva:
   public-api-base: http://10.162.122.141/pva-api
+  # 组织人才盘点 PPT：上传后落盘，前端用 @vue-office/pptx 直接渲染预览
+  talent-ppt:
+    directory: ./data/talent-ppt
+    max-size-mb: 100
   auto-fetch:
     enabled: true
     cron: "0 30 8 * * MON-FRI"

@@ -25,8 +25,11 @@ class BnFormulaBuilderTest {
         // 组头列不锁（S$3），行锁
         assertTrue(f.contains("S$3"), f);
         assertFalse(f.contains("$S$3"), "组头引用不应锁列: " + f);
-        // 用量列引用本行，列/行都锁
-        assertTrue(f.contains(BnExcelRef.addrAbs(BnOutLayout.COL_QTY, 5)), f);
+        // 用量锁列不锁行（$V5）：整块复制到别的行时引用要跟着平移
+        String qtyRef = "$" + BnExcelRef.colLetter(BnOutLayout.COL_QTY) + "5";
+        assertTrue(f.contains(qtyRef), f);
+        assertFalse(f.contains("$" + BnExcelRef.colLetter(BnOutLayout.COL_QTY) + "$5"),
+                "用量行不应锁死，否则整块复制后仍指向原行: " + f);
     }
 
     @Test
@@ -70,14 +73,15 @@ class BnFormulaBuilderTest {
     }
 
     @Test
-    void bomIsDoFlagAnyModelsUsesSumproductAcrossBlockModels() {
+    void bomIsDoFlagAnyModelsUsesCountifsAcrossBlockModels() {
         BnExportContext ctx = BnFormulaBuilderTestSupport.stubContext();
         String f = BnFormulaBuilder.bomIsDoFlagAnyModels(ctx, java.util.List.of("$T$9", "$T$10"), "$K$9");
-        assertTrue(f.contains("SUMPRODUCT"), f);
+        // 用标量 COUNTIFS 通配匹配替代 SUMPRODUCT+SEARCH 数组扫描（BOM 上万行时快一个量级）
+        assertTrue(f.contains("COUNTIFS"), f);
+        assertFalse(f.contains("SUMPRODUCT"), "不应再用数组乘积: " + f);
         assertTrue(f.contains("$T$9") && f.contains("$T$10"), f);
-        assertTrue(f.contains("SEARCH"), f);
-        assertTrue(f.contains("是否DO") || f.contains("BOM"), f);
-        assertEquals(1, f.split("SUMPRODUCT", -1).length - 1, "分机种仅块内机种 DO，无料号级回退: " + f);
+        assertTrue(f.contains("\"*\"&$T$9&\"*\""), "机种应做通配匹配: " + f);
+        assertEquals(2, f.split("COUNTIFS", -1).length - 1, "两个块内机种各一次 COUNTIFS: " + f);
     }
 
     @Test

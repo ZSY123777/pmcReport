@@ -23,6 +23,16 @@ public final class BnIntegrateValues {
 
     private final Map<String, MatRow> matByPn = new HashMap<>();
     private final Map<String, BomRow> bomByKey = new HashMap<>();
+    /**
+     * 料号 → BOM 行列表（倒排索引）。
+     * <p>原先 {@code bomQty} / {@code bomRow} / 供应商查询都是全表扫 {@code bomByKey.values()}，
+     * 上万行 × 上万次调用直接把导出拖到几分钟。按料号建索引后是 O(同料号行数)。</p>
+     */
+    private final Map<String, List<BomRow>> bomRowsByPn = new HashMap<>();
+    /** 组号 → BOM 行（{@link #membersByGroupNo} 用；否则每块都要全表扫）。 */
+    private final Map<String, List<BomRow>> bomRowsByGroupNo = new HashMap<>();
+    /** 替代组 → BOM 行（{@link #membersBySubstituteKey} 用）。 */
+    private final Map<String, List<BomRow>> bomRowsByAltGroup = new HashMap<>();
     private final Map<String, BigDecimal> stockQty = new HashMap<>();
     /** 料号+工厂：线边=RD 的库存数量合计（不含 RD-成都 等）。 */
     private final Map<String, BigDecimal> factoryStockQty = new HashMap<>();
@@ -51,6 +61,8 @@ public final class BnIntegrateValues {
             v.loadBomFromRows(raw.bomRows);
             v.loadStockFromRows(raw.inventoryRows, raw.inventoryBlockRows);
             v.loadAltGroupsFromRows(raw.altGroupRows);
+            // raw 分支同样需要需求汇总 Priority（仅影响汇总竖排顺序），否则主料不置顶
+            v.loadDemandMinPriority(jdbc);
             return v;
         }
         BnIntegrateValues v = new BnIntegrateValues();
@@ -133,7 +145,7 @@ public final class BnIntegrateValues {
     private int minBomPriority(String pn) {
         int best = Integer.MAX_VALUE;
         String key = pnKey(pn);
-        for (BomRow row : bomByKey.values()) {
+        for (BomRow row : bomRowsOf(pn)) {
             if (key.equals(pnKey(row.pn))) {
                 best = Math.min(best, row.priority);
             }
@@ -211,7 +223,8 @@ public final class BnIntegrateValues {
     }
 
     private String findMainPnByGroupNo(String model, String planProc, String groupNo, List<String> scope) {
-        for (BomRow row : bomByKey.values()) {
+        List<BomRow> rows = bomRowsOfGroupNo(groupNo);
+        for (BomRow row : rows) {
             if (!groupNo.equals(row.groupNo) || row.priority != 1) {
                 continue;
             }
@@ -226,7 +239,7 @@ public final class BnIntegrateValues {
             }
             return row.pn;
         }
-        for (BomRow row : bomByKey.values()) {
+        for (BomRow row : rows) {
             if (!groupNo.equals(row.groupNo) || row.priority != 1 || !scope.contains(row.pn)) {
                 continue;
             }
@@ -240,21 +253,44 @@ public final class BnIntegrateValues {
         return row == null ? "" : row.groupNo;
     }
 
+    /**
+     * 按机种+制程+料号找一行 BOM（忽略替代组，取优先级最优）。
+     * 替代组已进索引键，同一颗料可能有多行，这里只取一条做元数据/组号查询。
+     */
+    private BomRow findBomRow(String model, String planProc, String pn) {
+        BomRow best = null;
+        for (BomRow row : bomRowsOf(str(pn))) {
+            if (!str(pn).equals(row.pn)) {
+                continue;
+            }
+            if (!model.isEmpty() && !modelMatches(row.model, model)) {
+                continue;
+            }
+            if (!planProc.isEmpty() && !bomRowMatchesPlanProc(row.proc, planProc)) {
+                continue;
+            }
+            if (best == null || row.priority < best.priority) {
+                best = row;
+            }
+        }
+        return best;
+    }
+
     private BomRow lookupBomRow(String model, String planProc, String pn) {
         if (!model.isEmpty() && !planProc.isEmpty()) {
-            BomRow byProc = bomByKey.get(bomKey(model, planProc, pn));
+            BomRow byProc = findBomRow(model, planProc, pn);
             if (byProc != null && !byProc.groupNo.isEmpty()) {
                 return byProc;
             }
         }
         if (!model.isEmpty()) {
-            for (BomRow row : bomByKey.values()) {
+            for (BomRow row : bomRowsOf(pn)) {
                 if (pn.equals(row.pn) && row.model != null && row.model.contains(model) && !row.groupNo.isEmpty()) {
                     return row;
                 }
             }
         }
-        for (BomRow row : bomByKey.values()) {
+        for (BomRow row : bomRowsOf(pn)) {
             if (pn.equals(row.pn) && !row.groupNo.isEmpty()) {
                 return row;
             }
@@ -264,19 +300,19 @@ public final class BnIntegrateValues {
 
     private BomRow lookupBomRowAny(String model, String planProc, String pn) {
         if (!model.isEmpty() && !planProc.isEmpty()) {
-            BomRow byProc = bomByKey.get(bomKey(model, planProc, pn));
+            BomRow byProc = findBomRow(model, planProc, pn);
             if (byProc != null) {
                 return byProc;
             }
         }
         if (!model.isEmpty()) {
-            for (BomRow row : bomByKey.values()) {
+            for (BomRow row : bomRowsOf(pn)) {
                 if (pn.equals(row.pn) && row.model != null && row.model.contains(model)) {
                     return row;
                 }
             }
         }
-        for (BomRow row : bomByKey.values()) {
+        for (BomRow row : bomRowsOf(pn)) {
             if (pn.equals(row.pn)) {
                 return row;
             }
@@ -329,25 +365,50 @@ public final class BnIntegrateValues {
      * 瓶颈汇总仍用 {@link #altGroupMembersForSummary} / 大替代组表，不走本方法。
      */
     public List<String> bomSameAlternateGroupMembers(String model, String planProc, String pn) {
+        return bomSameAlternateGroupMembers(model, planProc, pn, "");
+    }
+
+    /**
+     * 带替代组的成员清单：{@code altGroup} 非空时只用该组，不再按料号猜组。
+     *
+     * <p>{@link #bomAlternateGroup} 对同一颗料会返回「第一个找到的组」，
+     * {@code 100-0086} 同时挂 A1/A3 时会随机命中一组，导致 A1 块把 A3 组成员拉进来。</p>
+     */
+    public List<String> bomSameAlternateGroupMembers(String model, String planProc, String pn, String altGroup) {
         String self = pn == null ? "" : pn.trim();
         if (self.isEmpty()) {
             return List.of();
         }
-        String groupNo = resolveBomGroupNo(model == null ? "" : model, planProc == null ? "" : planProc, self);
+        String m = model == null ? "" : model;
+        String p = planProc == null ? "" : planProc;
+        String groupNo = resolveBomGroupNo(m, p, self);
         if (!groupNo.isEmpty()) {
-            return membersByGroupNo(model, planProc, groupNo, self);
+            return membersByGroupNo(m, p, groupNo, self);
         }
-        String alt = bomAlternateGroup(model, planProc, self);
+        String wantAlt = altGroup == null ? "" : altGroup.trim();
+        if (!wantAlt.isEmpty()) {
+            // 不退回 List.of(self)：若该料号在此组已被判定为「别组主料」，
+            // 返回空集合让调用方跳过这一块（否则 100-0086 会在 A3 和 A1 各出一块）
+            return membersBySubstituteKey(m, p, self, wantAlt);
+        }
+        String alt = bomAlternateGroup(m, p, self);
         if (alt.isEmpty()) {
             return List.of(self);
         }
-        return membersBySubstituteKey(model, planProc, self, alt);
+        List<String> members = membersBySubstituteKey(m, p, self, alt);
+        return members.isEmpty() ? List.of(self) : members;
     }
 
     /**
      * 同 Sheet 多机种合并：各机种替代组取并集（A: C/D + B: C/E → C/D/E），主料优先。
      */
     public List<String> bomMergedAlternateGroupMembers(List<String> models, String planProc, String pn) {
+        return bomMergedAlternateGroupMembers(models, planProc, pn, "");
+    }
+
+    /** 带替代组的多机种成员并集（{@code altGroup} 非空时各机种只取该组）。 */
+    public List<String> bomMergedAlternateGroupMembers(List<String> models, String planProc, String pn,
+                                                       String altGroup) {
         String self = pn == null ? "" : pn.trim();
         if (self.isEmpty()) {
             return List.of();
@@ -356,7 +417,13 @@ public final class BnIntegrateValues {
             return List.of(self);
         }
         if (models.size() == 1) {
-            return bomSameAlternateGroupMembers(models.get(0), planProc, self);
+            return bomSameAlternateGroupMembers(models.get(0), planProc, self, altGroup);
+        }
+        String alt = altGroup == null ? "" : altGroup.trim();
+        // 起始成员也要过剔除规则：self 若在别的组是主料，本组不应再把它拉进来
+        // （否则 A3 组仍会出现 100-0086，和 A1 组重复 → 同一组被拆成多个块）
+        if (!alt.isEmpty() && isAltMainInOtherGroupInAnyModel(models, planProc, self, alt)) {
+            return List.of();
         }
         LinkedHashSet<String> all = new LinkedHashSet<>();
         all.add(self);
@@ -369,8 +436,16 @@ public final class BnIntegrateValues {
                     if (model == null || model.isEmpty()) {
                         continue;
                     }
-                    for (String m : bomSameAlternateGroupMembers(model, planProc, member)) {
-                        if (m != null && !m.isEmpty() && all.add(m.trim())) {
+                    for (String m : bomSameAlternateGroupMembers(model, planProc, member, altGroup)) {
+                        if (m == null || m.isEmpty()) {
+                            continue;
+                        }
+                        String cand = m.trim();
+                        // 闭包扩张也一律剔除「别组主料」，保证成员的集合对所有 self 一致
+                        if (!alt.isEmpty() && isAltMainInOtherGroupInAnyModel(models, planProc, cand, alt)) {
+                            continue;
+                        }
+                        if (all.add(cand)) {
                             changed = true;
                         }
                     }
@@ -384,30 +459,63 @@ public final class BnIntegrateValues {
                 if (model == null || model.isEmpty()) {
                     continue;
                 }
-                BomRow row = anchorBomRow(model, planProc, member);
+                // strict：只认该替代组内的行，别把其它组的 Priority 算进来
+                BomRow row = anchorBomRow(model, planProc, member, altGroup, true);
                 if (row != null) {
                     best = Math.min(best, row.priority);
                 }
             }
             priorityByPn.put(member, best == Integer.MAX_VALUE ? 999 : best);
         }
+        if (!priorityByPn.containsKey(self)) {
+            // self 被剔除而组里还有别的料：这一组由别的主料代表，self 不单独成块
+            return List.of();
+        }
         return sortMembersByPriority(priorityByPn, self);
+    }
+
+    /** 任一机种下该料号在别的替代组是主料 → true。 */
+    private boolean isAltMainInOtherGroupInAnyModel(List<String> models, String planProc,
+                                                    String pn, String currentAlt) {
+        for (String model : models) {
+            if (model == null || model.isEmpty()) {
+                continue;
+            }
+            if (isAltMainInOtherGroup(model, planProc, pn, currentAlt)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
      * 合并 Sheet 料号块去重键：按并集后的替代组成员，不含机种名（跨机种共用料合并）。
      */
     public String sheetMergedAltKey(List<String> models, String planProc, String pn) {
-        List<String> members = bomMergedAlternateGroupMembers(models, planProc, pn);
+        return sheetMergedAltKey(models, planProc, pn, "");
+    }
+
+    /** 带替代组的块去重键：不同组的同一颗料必须是两个独立块。 */
+    public String sheetMergedAltKey(List<String> models, String planProc, String pn, String altGroup) {
+        List<String> members = bomMergedAlternateGroupMembers(models, planProc, pn, altGroup);
         if (members.size() <= 1) {
             return "PN:" + pnKey(pn);
         }
         return "ALT:" + BnOutLayout.resolvePlanProc(planProc) + "\t" + String.join(",", members);
     }
 
+    /** 该料号在指定替代组下的主料（Priority=1）；集合为空时返回空串表示「本组不出块」。 */
+    public String altGroupMainPn(List<String> models, String planProc, String pn, String altGroup) {
+        List<String> members = bomMergedAlternateGroupMembers(models, planProc, pn, altGroup);
+        if (members.isEmpty()) {
+            return "";
+        }
+        return members.get(0);
+    }
+
     private List<String> membersByGroupNo(String model, String planProc, String groupNo, String self) {
         Map<String, Integer> priorityByPn = new LinkedHashMap<>();
-        for (BomRow row : bomByKey.values()) {
+        for (BomRow row : bomRowsOfGroupNo(groupNo)) {
             if (row.pn == null || row.pn.isEmpty() || !groupNo.equals(row.groupNo)) {
                 continue;
             }
@@ -423,8 +531,46 @@ public final class BnIntegrateValues {
      * 无组号时：同机种、同计划制程、同精确制程端、同 AlternateGroup、同 Top PN、同 Parent PN 为替代组；
      * Priority=1 为主料（见 {@link #sortMembersByPriority}）。
      */
+    /**
+     * 该料号是否应该从「当前替代组」里剔除 —— 见 {@link BnAltGroupRules}。
+     *
+     * <p>无替代组的料永远返回 {@code false}（默认独立成块，Priority 空也无所谓）。
+     * 只有「有替代组、且该料在自己的主料组里是 Priority=1」时才剔除，
+     * 避免同一颗料在自己的组和别人的组里各占一块。</p>
+     */
+    public boolean isAltMainInOtherGroup(String model, String planProc, String pn, String currentAlt) {
+        if (pn == null || pn.isEmpty()) {
+            return false;
+        }
+        String cur = currentAlt == null ? "" : currentAlt.trim();
+        // 无替代组：默认独立块，不参与跨组剔除
+        if (BnAltGroupRules.isStandalone(cur)) {
+            return false;
+        }
+        for (BomRow row : bomRowsOf(pn)) {
+            if (!pn.equals(row.pn) || !modelMatches(row.model, model)) {
+                continue;
+            }
+            if (!bomRowMatchesPlanProc(row.proc, planProc)) {
+                continue;
+            }
+            String alt = row.alternateGroup == null ? "" : row.alternateGroup.trim();
+            if (alt.isEmpty() || alt.equals(cur)) {
+                continue;
+            }
+            if (BnAltGroupRules.isGroupMain(alt, row.priority)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private List<String> membersBySubstituteKey(String model, String planProc, String self, String alt) {
-        BomRow anchor = anchorBomRow(model, planProc, self);
+        // 无替代组：默认独立成块，直接返回自身（不参与主料比较）
+        if (BnAltGroupRules.isStandalone(alt)) {
+            return List.of(self);
+        }
+        BomRow anchor = anchorBomRow(model, planProc, self, alt);
         if (anchor == null) {
             return List.of(self);
         }
@@ -432,7 +578,7 @@ public final class BnIntegrateValues {
         String top = anchor.topPn == null ? "" : anchor.topPn.trim();
         String parent = anchor.parentPn == null ? "" : anchor.parentPn.trim();
         Map<String, Integer> priorityByPn = new LinkedHashMap<>();
-        for (BomRow row : bomByKey.values()) {
+        for (BomRow row : bomRowsOfAltGroup(alt)) {
             if (row.pn == null || row.pn.isEmpty() || !alt.equals(row.alternateGroup)) {
                 continue;
             }
@@ -448,10 +594,22 @@ public final class BnIntegrateValues {
             if (!top.equals(rowTop) || !parent.equals(rowParent)) {
                 continue;
             }
+            // 该料号在别的替代组是主料 → 它有自己独立的需求，不再作为本组替代料出现，
+            // 否则同一颗料会占两个块、库存算两遍（100-0086 既在 A1 是主料又在 A3 当替代料）。
+            // 注意：这里对 self 也一律剔除，保证同组任一成员算出的成员集合完全一致，
+            // 否则「100-0086 自己算」和「100-0757 算」会得到不同集合 → 同一组被拆成多个块。
+            if (isAltMainInOtherGroup(model, planProc, row.pn, alt)) {
+                continue;
+            }
             priorityByPn.merge(row.pn, row.priority, Math::min);
         }
+        if (priorityByPn.isEmpty()) {
+            // 整组都被剔除（例如 100-0086 作为 A3 替代料，但它在 A1 是主料）
+            return List.of();
+        }
         if (!priorityByPn.containsKey(self)) {
-            return List.of(self);
+            // self 被剔除而组里还有别的料：说明这一组由别的主料代表，self 不应单独成块
+            return List.of();
         }
         return sortMembersByPriority(priorityByPn, self);
     }
@@ -473,8 +631,51 @@ public final class BnIntegrateValues {
     }
 
     private BomRow anchorBomRow(String model, String planProc, String pn) {
+        return anchorBomRow(model, planProc, pn, "", false);
+    }
+
+    private BomRow anchorBomRow(String model, String planProc, String pn, String altGroup) {
+        return anchorBomRow(model, planProc, pn, altGroup, false);
+    }
+
+    /**
+     * 找某料号在某替代组里的锚点行（决定组内 Priority，从而决定组成员顺序/主料）。
+     *
+     * <p><b>必须优先同替代组</b>：同一颗料可能同时挂在两个替代组下
+     * （{@code 100-0086} 在 A1 组 Priority=1 用量 256、在 A3 组 Priority=4 用量 1184）。
+     * 只按「机种+制程+料号」取优先级最优，会在算 A3 组时读到 A1 组的 Priority=1，
+     * 让 {@code 100-0086} 顶掉 A3 组真正的主料 {@code 100-0757}（Priority=1）。</p>
+     *
+     * @param strict true 时「该料号在此替代组没有行」直接返回 {@code null}，
+     *               不再退回其它组 —— 否则跨机种合并时会把别的组的优先级算进来。
+     */
+    private BomRow anchorBomRow(String model, String planProc, String pn, String altGroup, boolean strict) {
+        String wantAlt = altGroup == null ? "" : altGroup.trim();
         BomRow best = null;
-        for (BomRow row : bomByKey.values()) {
+        if (!wantAlt.isEmpty()) {
+            for (BomRow row : bomRowsOf(pn)) {
+                if (!pn.equals(row.pn)) {
+                    continue;
+                }
+                String rowAlt = row.alternateGroup == null ? "" : row.alternateGroup.trim();
+                if (!wantAlt.equals(rowAlt)) {
+                    continue;
+                }
+                if (!modelMatches(row.model, model) || !bomRowMatchesPlanProc(row.proc, planProc)) {
+                    continue;
+                }
+                if (best == null || row.priority < best.priority) {
+                    best = row;
+                }
+            }
+            if (best != null) {
+                return best;
+            }
+            if (strict) {
+                return null;
+            }
+        }
+        for (BomRow row : bomRowsOf(pn)) {
             if (!pn.equals(row.pn)) {
                 continue;
             }
@@ -491,13 +692,19 @@ public final class BnIntegrateValues {
         return lookupBomRowAny(model, planProc, pn);
     }
 
+    /**
+     * 按 Priority 升序排成员：{@code Priority=1} 是主料，排最前。
+     * 无 Priority（空）按 {@link BnAltGroupRules#NO_PRIORITY} 排最后。
+     */
     private static List<String> sortMembersByPriority(Map<String, Integer> priorityByPn, String self) {
         if (priorityByPn.isEmpty()) {
             return List.of(self);
         }
         List<String> members = new ArrayList<>(priorityByPn.keySet());
         members.sort((a, b) -> {
-            int byPri = Integer.compare(priorityByPn.get(a), priorityByPn.get(b));
+            int byPri = Integer.compare(
+                    BnAltGroupRules.sortWeight(priorityByPn.get(a)),
+                    BnAltGroupRules.sortWeight(priorityByPn.get(b)));
             if (byPri != 0) {
                 return byPri;
             }
@@ -506,12 +713,57 @@ public final class BnIntegrateValues {
         return members;
     }
 
+    /**
+     * 同一机种下该料号「主料所在的替代组」。
+     *
+     * <p>跨多个替代组时，只在<b>该组内</b>再按 {@code Priority=1} 取值。
+     * 例：666 的 {@code 100-0086} 在 A1(P1)=256、A3(P4)=1184，
+     * 主料组是 A1，条件 {@code P="A1" AND Q=1} → 256。</p>
+     *
+     * <p>不跨组（只有一条或只属于一个组）时返回空串，用量列整列求和。</p>
+     */
+    public String mainAltGroupOf(String model, String planProc, String pn) {
+        if (pn == null || pn.isEmpty()) {
+            return "";
+        }
+        java.util.Set<String> groups = new java.util.LinkedHashSet<>();
+        String bestAlt = "";
+        int bestPri = Integer.MAX_VALUE;
+        int hitRows = 0;
+        for (BomRow row : bomRowsOf(pn)) {
+            if (!pn.equals(row.pn)) {
+                continue;
+            }
+            if (model != null && !model.isEmpty() && !modelMatches(row.model, model)) {
+                continue;
+            }
+            if (planProc != null && !planProc.isEmpty() && !bomRowMatchesPlanProc(row.proc, planProc)) {
+                continue;
+            }
+            hitRows++;
+            String alt = row.alternateGroup == null ? "" : row.alternateGroup.trim();
+            if (alt.isEmpty()) {
+                continue;
+            }
+            groups.add(alt);
+            if (row.priority < bestPri) {
+                bestPri = row.priority;
+                bestAlt = alt;
+            }
+        }
+        // 只有一条、或只涉及一个组 → 不需要组过滤
+        if (hitRows <= 1 || groups.size() <= 1) {
+            return "";
+        }
+        return bestAlt;
+    }
+
     private String bomAlternateGroup(String model, String planProc, String pn) {
         if (pn == null || pn.isEmpty()) {
             return "";
         }
         String found = "";
-        for (BomRow row : bomByKey.values()) {
+        for (BomRow row : bomRowsOf(pn)) {
             if (!pn.equals(row.pn) || row.alternateGroup == null || row.alternateGroup.isEmpty()) {
                 continue;
             }
@@ -527,17 +779,35 @@ public final class BnIntegrateValues {
     }
 
     public BigDecimal bomQty(String model, String planProc, String pn) {
+        return bomQtyInAltGroup(model, planProc, pn, null);
+    }
+
+    /**
+     * 按替代组取用量：{@code altGroup} 非空时只累加该替代组的 BOM 行。
+     *
+     * <p>同一颗料可能同时出现在两个替代组（{@code 100-0086} 在 A1 组 256、A3 组 1184）。
+     * 不分替代组会把两组合成 1440，导致 {@code dropZeroDemandAltDuplicates} 认为
+     * 每个块用量都非 0、两块全保留 —— 这正是「{@code 100-0086} 出现两次」的原因。</p>
+     */
+    public BigDecimal bomQtyInAltGroup(String model, String planProc, String pn, String altGroup) {
         if (model == null || planProc == null || pn == null || pn.isEmpty()) {
             return BigDecimal.ZERO;
         }
+        String wantAlt = altGroup == null ? null : altGroup.trim();
         BigDecimal sum = BigDecimal.ZERO;
         boolean any = false;
-        for (BomRow row : bomByKey.values()) {
+        for (BomRow row : bomRowsOf(pn)) {
             if (!pn.equals(row.pn) || !modelMatches(row.model, model)) {
                 continue;
             }
             if (!bomRowMatchesPlanProc(row.proc, planProc)) {
                 continue;
+            }
+            if (wantAlt != null) {
+                String rowAlt = row.alternateGroup == null ? "" : row.alternateGroup.trim();
+                if (!wantAlt.equals(rowAlt)) {
+                    continue;
+                }
             }
             sum = sum.add(nz(row.qty));
             any = true;
@@ -545,8 +815,19 @@ public final class BnIntegrateValues {
         if (any) {
             return sum;
         }
+        if (wantAlt != null && !wantAlt.isEmpty()) {
+            // 该组下没有匹配行：不退回其它组的用量，否则又会把两组合起来
+            return BigDecimal.ZERO;
+        }
         BomRow fallback = bomRow(model, planProc, pn);
         return fallback == null || fallback.qty == null ? BigDecimal.ZERO : fallback.qty;
+    }
+
+    /** 某料号在某机种+制程+替代组下的 Priority；无行返回 {@code Integer.MAX_VALUE}。 */
+    public int bomPriorityInAltGroup(String model, String planProc, String pn, String altGroup) {
+        BomRow row = anchorBomRow(model == null ? "" : model, planProc == null ? "" : planProc,
+                pn == null ? "" : pn.trim(), altGroup == null ? "" : altGroup);
+        return row == null ? Integer.MAX_VALUE : row.priority;
     }
 
     private static boolean modelMatches(String bomModel, String exportModel) {
@@ -606,7 +887,7 @@ public final class BnIntegrateValues {
         if (pn == null || pn.isEmpty()) {
             return "";
         }
-        for (BomRow r : bomByKey.values()) {
+        for (BomRow r : bomRowsOf(pn)) {
             if (pn.equals(r.pn) && r.supplier != null && !r.supplier.isEmpty()) {
                 return r.supplier;
             }
@@ -959,7 +1240,7 @@ public final class BnIntegrateValues {
     }
 
     private boolean bomIsDoForPn(String pn) {
-        for (BomRow row : bomByKey.values()) {
+        for (BomRow row : bomRowsOf(pn)) {
             if (pn.equals(row.pn) && isDoYes(row.isDo)) {
                 return true;
             }
@@ -990,7 +1271,7 @@ public final class BnIntegrateValues {
     private java.util.List<BomRow> bomRowsForModelPn(String model, String planProc, String pn) {
         java.util.List<BomRow> hits = new java.util.ArrayList<>();
         if (BnOutLayout.isPcbaProcess(planProc)) {
-            for (BomRow row : bomByKey.values()) {
+            for (BomRow row : bomRowsOf(pn)) {
                 if (pn.equals(row.pn) && row.model != null && row.model.contains(model)
                         && row.proc != null && row.proc.startsWith(BnOutLayout.PCBA_PREFIX)) {
                     hits.add(row);
@@ -998,17 +1279,17 @@ public final class BnIntegrateValues {
             }
             return hits;
         }
-        BomRow exact = bomByKey.get(bomKey(model, planProc, pn));
+        BomRow exact = findBomRow(model, planProc, pn);
         if (exact != null) {
             hits.add(exact);
             return hits;
         }
-        exact = bomByKey.get(bomKey(model, "", pn));
+        exact = findBomRow(model, "", pn);
         if (exact != null) {
             hits.add(exact);
             return hits;
         }
-        for (BomRow row : bomByKey.values()) {
+        for (BomRow row : bomRowsOf(pn)) {
             if (pn.equals(row.pn) && modelNameMatches(model, row.model)) {
                 hits.add(row);
             }
@@ -1079,7 +1360,8 @@ public final class BnIntegrateValues {
         loadBomFromRows(rows);
     }
 
-    private void loadBomFromRows(List<Map<String, Object>> rows) {        if (rows == null) {
+    private void loadBomFromRows(List<Map<String, Object>> rows) {
+        if (rows == null) {
             return;
         }
         for (Map<String, Object> row : rows) {
@@ -1089,11 +1371,11 @@ public final class BnIntegrateValues {
             if (pn.isEmpty()) {
                 continue;
             }
-            String key = bomKey(model, proc, pn);
+            String key = bomKey(model, proc, pn, str(row.get("AlternateGroup")));
             BomRow existing = bomByKey.get(key);
             BigDecimal qty = dec(row.get("Qty"));
             if (existing != null) {
-                // 同机种+制程+料号多 Parent/多行：用量累加（预取未 GROUP BY 时勿覆盖成最后一行）
+                // 同机种+制程+料号+同替代组多 Parent/多行：用量累加
                 existing.qty = nz(existing.qty).add(nz(qty));
                 continue;
             }
@@ -1114,7 +1396,46 @@ public final class BnIntegrateValues {
             b.partType = str(row.get("PartType"));
             b.versionRev = str(row.get("MaterialRev"));
             bomByKey.put(key, b);
+            indexBomRow(pn, b);
         }
+    }
+
+    /** 一次性维护三个倒排索引（料号 / 组号 / 替代组）。 */
+    private void indexBomRow(String pn, BomRow row) {
+        bomRowsByPn.computeIfAbsent(pnKey(pn), k -> new ArrayList<>(4)).add(row);
+        String groupNo = row.groupNo == null ? "" : row.groupNo.trim();
+        if (!groupNo.isEmpty()) {
+            bomRowsByGroupNo.computeIfAbsent(groupNo, k -> new ArrayList<>(8)).add(row);
+        }
+        String alt = row.alternateGroup == null ? "" : row.alternateGroup.trim();
+        if (!alt.isEmpty()) {
+            bomRowsByAltGroup.computeIfAbsent(alt, k -> new ArrayList<>(8)).add(row);
+        }
+    }
+
+    /** 某料号的全部 BOM 行；无则空列表（绝不返回 null）。 */
+    private List<BomRow> bomRowsOf(String pn) {
+        if (pn == null || pn.isEmpty()) {
+            return List.of();
+        }
+        List<BomRow> rows = bomRowsByPn.get(pnKey(pn));
+        return rows == null ? List.of() : rows;
+    }
+
+    private List<BomRow> bomRowsOfGroupNo(String groupNo) {
+        if (groupNo == null || groupNo.isEmpty()) {
+            return List.of();
+        }
+        List<BomRow> rows = bomRowsByGroupNo.get(groupNo.trim());
+        return rows == null ? List.of() : rows;
+    }
+
+    private List<BomRow> bomRowsOfAltGroup(String alt) {
+        if (alt == null || alt.isEmpty()) {
+            return List.of();
+        }
+        List<BomRow> rows = bomRowsByAltGroup.get(alt.trim());
+        return rows == null ? List.of() : rows;
     }
 
     private void loadAltGroups(JdbcTemplate jdbc, String user) {
@@ -1235,20 +1556,47 @@ public final class BnIntegrateValues {
         invByPnKind.merge(key, val, BigDecimal::add);
     }
 
+    /**
+     * 按「机种+制程+料号」找一条 BOM 行（忽略替代组）。
+     *
+     * <p>同一颗料可能挂在多个替代组下（各一行），这里取<b>优先级最优</b>的那条，
+     * 用于采购/供应商/描述等元数据查询 — 这些字段通常各组一致。</p>
+     */
     private BomRow bomRow(String model, String planProc, String pn) {
+        BomRow best = null;
+        List<BomRow> candidates = bomRowsOf(pn);
+        for (BomRow row : candidates) {
+            if (!pn.equals(row.pn)) {
+                continue;
+            }
+            if (model != null && !model.isEmpty()
+                    && (row.model == null || !modelMatches(row.model, model))) {
+                continue;
+            }
+            if (planProc != null && !planProc.isEmpty() && !bomRowMatchesPlanProc(row.proc, planProc)) {
+                continue;
+            }
+            if (best == null || row.priority < best.priority) {
+                best = row;
+            }
+        }
+        if (best != null) {
+            return best;
+        }
+        // 放宽：只按料号 + 制程类别
         if (BnOutLayout.isPcbaProcess(planProc)) {
-            for (BomRow row : bomByKey.values()) {
-                if (pn.equals(row.pn) && row.model != null && row.model.contains(model)
-                        && row.proc != null && row.proc.startsWith(BnOutLayout.PCBA_PREFIX)) {
+            for (BomRow row : candidates) {
+                if (pn.equals(row.pn) && row.proc != null && row.proc.startsWith(BnOutLayout.PCBA_PREFIX)) {
                     return row;
                 }
             }
         }
-        BomRow row = bomByKey.get(bomKey(model, planProc, pn));
-        if (row != null) {
-            return row;
+        for (BomRow row : candidates) {
+            if (pn.equals(row.pn)) {
+                return row;
+            }
         }
-        return bomByKey.get(bomKey(model, "", pn));
+        return null;
     }
 
     private static String formatScrap(String raw) {
@@ -1285,8 +1633,14 @@ public final class BnIntegrateValues {
         return pnKey(pn) + "\t" + kind;
     }
 
-    private static String bomKey(String model, String proc, String pn) {
-        return str(model) + "\t" + str(proc) + "\t" + str(pn);
+    /**
+     * BOM 索引键：机种+制程+料号+<b>替代组</b>。
+     *
+     * <p>同一颗料可能同时挂在两个替代组下（如 {@code 100-0086} 既在 A1 组用量 256、
+     * 又在 A3 组用量 1184）。若不带替代组，两行会被合并成一行、其中一组用量丢失。</p>
+     */
+    private static String bomKey(String model, String proc, String pn, String altGroup) {
+        return str(model) + "\t" + str(proc) + "\t" + str(pn) + "\t" + str(altGroup);
     }
 
     private static String stockKey(String pn, String factory, String lineSide, String kind) {

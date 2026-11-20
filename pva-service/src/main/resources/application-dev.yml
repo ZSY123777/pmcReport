@@ -13,6 +13,10 @@ app:
 pva:
   public-api-base: http://127.0.0.1:8082/pva-api
   pp-export-xlsm: true
+  # 组织人才盘点 PPT：上传后落盘，前端用 @vue-office/pptx 直接渲染预览
+  talent-ppt:
+    directory: ./data/talent-ppt
+    max-size-mb: 100
   pp-weekly-snapshot:
     enabled: true
     cron: "0 0 6 * * MON"

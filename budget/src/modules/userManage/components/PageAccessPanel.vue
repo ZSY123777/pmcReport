@@ -319,7 +319,7 @@ import {
 } from '../portalApi'
 import { listPvaViewAllUsers, savePvaViewAllUsers } from '../pvaViewAllApi'
 import { buildPageMetaMap } from '@/shared/menuConfig'
-import { fetchMenuConfig } from '@/shared/menuConfigApi'
+import { loadMenuConfigForView } from '@/shared/menuConfigDraft'
 
 const loading = ref(false)
 const savingPages = ref(false)
@@ -580,7 +580,7 @@ async function reload() {
       listPortalUserRoles(),
       fetchAdminUsers(),
       listPvaViewAllUsers().catch(() => []),
-      fetchMenuConfig().catch(() => null)
+      loadMenuConfigForView().catch(() => null)
     ])
     viewAllNames.value = Array.isArray(granted) ? granted : []
     const pageMeta = buildPageMetaMap(menuConfig)

@@ -107,7 +107,7 @@ import {
   listPortalUserRoles
 } from '@userManage'
 import { buildMenuColumnTree } from '@/shared/menuConfig'
-import { fetchMenuConfig } from '@/shared/menuConfigApi'
+import { loadMenuConfigForView } from '@/shared/menuConfigDraft'
 
 const authenticated = ref(false)
 const authUsername = ref('')
@@ -534,7 +534,7 @@ async function reload() {
       listPortalRoleGroups(),
       listPortalUserRoles(),
       fetchAdminUsers(),
-      fetchMenuConfig().catch(() => null)
+      loadMenuConfigForView().catch(() => null)
     ])
     const userList = Array.isArray(users) ? users : users?.list || []
     menuTree.value = buildMenuColumnTree(menuConfig, Array.isArray(pageList) ? pageList : [])

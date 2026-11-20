@@ -18,6 +18,12 @@ import java.util.concurrent.TimeoutException;
  */
 public class BottleneckStyledExporter {
 
+    /**
+     * 预取等待上限：正常 2 分钟内完成导出，留足余量。
+     * <p>一旦超过即判定线程池/DB 异常，直接失败返回，避免前端无限转圈。</p>
+     */
+    private static final long PREFETCH_TIMEOUT_SECONDS = 600L;
+
     private final JdbcTemplate jdbcTemplate;
 
     public BottleneckStyledExporter(JdbcTemplate jdbcTemplate) {
@@ -47,27 +53,31 @@ public class BottleneckStyledExporter {
             wb.setCompressTempFiles(false);
             BnExportStyles styles = BnExportStyles.create(wb);
             long tRawWait = System.currentTimeMillis();
-            BnStyledRawPrefetch raw = rawFuture.join();
+            BnStyledRawPrefetch raw = await(rawFuture, "rawPrefetch");
             BnExportSession.recordRawPrefetchWaitMs(System.currentTimeMillis() - tRawWait);
+            // 整合段的内存加工（mat/bom/stock/altGroup 归一化）与「写 9 张原始表」重叠执行，
+            // 不占用请求线程，也不改变任何取值/公式逻辑。
+            CompletableFuture<BnIntegrateValues> valuesFuture = BnExportPrefetch.supplyAsync(
+                    () -> BnIntegrateValues.load(jdbcTemplate, uploadUser, raw));
             long tRawWrite = System.currentTimeMillis();
             exportAltGroup(wb, styles, raw.altGroupRows);
             exportProdPlan(wb, styles, raw);
             exportBomList(wb, styles, raw.bomRows);
             exportMaterialMaster(wb, styles, raw.materialRows);
             exportRdFromDemandSummary(wb, styles, raw, awaitRdPayload(demandRdFuture));
-            exportInventory(wb, styles, raw.inventoryRows);
+            exportInventory(wb, styles, raw.inventoryRows, raw.locationRows.size());
             exportInventoryBlock(wb, styles, raw.inventoryBlockRows);
             exportArrivalPlan(wb, styles, raw);
             exportLocationOwner(wb, styles, raw.locationRows);
             BnExportSession.recordRawSheetsMs(System.currentTimeMillis() - tRawWrite);
             long tIntegrateWait = System.currentTimeMillis();
-            BnIntegrateValues values = BnIntegrateValues.load(jdbcTemplate, uploadUser, raw);
+            BnIntegrateValues values = await(valuesFuture, "integrateValues");
             BnIntegrateExportData integrateData = BnIntegrateExportData.assemble(
-                    ctxFuture.join(),
+                    await(ctxFuture, "exportContext"),
                     values,
-                    demandFuture.join(),
-                    periodFuture.join(),
-                    extrasFuture.join());
+                    await(demandFuture, "demandSummary"),
+                    await(periodFuture, "periodQty"),
+                    await(extrasFuture, "sheetExtras"));
             BnExportSession.recordIntegratePrefetchWaitMs(System.currentTimeMillis() - tIntegrateWait);
             long tIntegrateWrite = System.currentTimeMillis();
             int weekCount = new BnIntegrateExporter(jdbcTemplate).export(wb, styles, integrateData);
@@ -252,6 +262,26 @@ public class BottleneckStyledExporter {
         BnExportFreeze.belowHeaderRow(sheet, 1);
     }
 
+    /**
+     * 等待预取结果：带超时兜底，避免线程池异常时页面无限转圈。
+     * <p>超时即取消任务并抛错，由控制器返回明确失败，而不是让前端干等。</p>
+     */
+    private static <T> T await(CompletableFuture<T> future, String stage) throws Exception {
+        try {
+            return future.get(PREFETCH_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        } catch (TimeoutException ex) {
+            future.cancel(true);
+            throw new IllegalStateException("瓶颈导出预取超时（" + stage + "，" + PREFETCH_TIMEOUT_SECONDS
+                    + "s），请重试", ex);
+        } catch (java.util.concurrent.ExecutionException ex) {
+            Throwable cause = ex.getCause() == null ? ex : ex.getCause();
+            if (cause instanceof Exception) {
+                throw (Exception) cause;
+            }
+            throw new IllegalStateException("瓶颈导出预取失败（" + stage + "）：" + cause, cause);
+        }
+    }
+
     private static DemandSummaryExporter.ExportPayload awaitRdPayload(
             CompletableFuture<DemandSummaryExporter.ExportPayload> future) {
         try {
@@ -334,7 +364,8 @@ public class BottleneckStyledExporter {
         BnExportFreeze.belowHeaderRow(sheet, headerRow);
     }
 
-    private void exportInventory(SXSSFWorkbook wb, BnExportStyles styles, List<Map<String, Object>> rows) {
+    private void exportInventory(SXSSFWorkbook wb, BnExportStyles styles, List<Map<String, Object>> rows,
+                                 int locationRowCount) {
         Sheet sheet = wb.createSheet(BnSheetNames.INVENTORY);
         BnSheetTheme.applyColWidths(sheet, BnSheetTheme.Inventory.COLS, BnSheetTheme.Inventory.WIDTHS);
         BnSheetTheme.applyColWidthRange(sheet, 1, BnSheetLayout.Inventory.LAST_COL, BnSheetTheme.Inventory.DEFAULT_COL_WIDTH);
@@ -348,10 +379,12 @@ public class BottleneckStyledExporter {
                 "StorageDesc", "MesQcStock", "StockQty", "ReservedQty", "StockTotal", "ExternalOrder",
                 "PrPoInReview", "RdOpr", "PoInExecution", "UnitPrice", "ShippedQty", "InTransitQty", "SoOpen"};
         int r = BnSheetLayout.Inventory.DATA_START_ROW;
+        // 库位归属数据末行：用于把 VLOOKUP 区域限成有界（整列 $D:$F 会扫 104 万行，打开文件卡死）
+        int locationEnd = BnSheetLayout.LocationOwner.DATA_START_ROW + Math.max(0, locationRowCount) - 1;
         for (Map<String, Object> row : rows) {
             writeKeyedRow(sheet, r, 1, keys, row, styles, styles.dengxianData, styles.qty,
                     "Plant", "MaterialNo", "StorageLocation");
-            writeInventoryDerivedFormulas(sheet, r, styles.dengxianData, styles.qty);
+            writeInventoryDerivedFormulas(sheet, r, locationEnd, styles.dengxianData, styles.qty);
             r++;
         }
         int invLastRow = rows.isEmpty() ? 1 : r - 1;
@@ -493,6 +526,10 @@ public class BottleneckStyledExporter {
         writePeriodGroupRow(sheet, row1, classified, style, new int[0]);
     }
 
+    /**
+     * 第 1 行分配类型：按分类结果写静态文字（RD 总需求表自身保持文案，不改公式）。
+     * 下游汇总/分机种的公式才会按这段文字 + 日期动态匹配列，所以这里必须保留可读文字。
+     */
     private static void writePeriodGroupRow(Sheet sheet, int row1,
                                             List<BnPeriodLayout.ClassifiedPeriod> classified,
                                             CellStyle style, int... skipCols) {
@@ -512,13 +549,23 @@ public class BottleneckStyledExporter {
         }
     }
 
-    private static void writeInventoryDerivedFormulas(Sheet sheet, int row, CellStyle textStyle, CellStyle qtyStyle) {
+    /**
+     * 库存数据衍生列：辅助列 / 线边 / 地点 / OPO 汇总。
+     *
+     * <p>线边与地点的 VLOOKUP 必须用<b>有界区域</b>（{@code 库位归属!$D$2:$F$N}）。
+     * 原来写的是整列 {@code $D:$F}，Excel 每次查找都要扫 104 万行；
+     * 库存表 3 万行 × 2 次查找 = 6 万次整列扫描，这是打开文件卡死的直接原因。</p>
+     *
+     * @param locationEndRow 库位归属表的数据末行（用于界定查找区域）
+     */
+    private static void writeInventoryDerivedFormulas(Sheet sheet, int row, int locationEndRow,
+                                                      CellStyle textStyle, CellStyle qtyStyle) {
         BnExportCells.formula(sheet, row, BnInventoryExportFormulas.COL_AUX,
                 BnInventoryExportFormulas.auxKey(row), textStyle);
         BnExportCells.formula(sheet, row, BnInventoryExportFormulas.COL_LINE_SIDE,
-                BnInventoryExportFormulas.lineSide(row), textStyle);
+                BnInventoryExportFormulas.lineSide(row, locationEndRow), textStyle);
         BnExportCells.formula(sheet, row, BnInventoryExportFormulas.COL_SITE,
-                BnInventoryExportFormulas.site(row), textStyle);
+                BnInventoryExportFormulas.site(row, locationEndRow), textStyle);
         BnExportCells.formula(sheet, row, BnInventoryExportFormulas.COL_OPO,
                 BnInventoryExportFormulas.opoTotal(row), qtyStyle);
     }

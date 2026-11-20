@@ -23,6 +23,21 @@ public final class BnExportContext {
         public final String description;
         public final String parentPn;
         public final String versionRev;
+        /**
+         * 替代组去重键（{@code G|组号} / {@code G|制程+替代组} / {@code P|料号}）。
+         * 同一颗料可能同时挂在两个替代组下，靠它区分成两个独立块。
+         */
+        public String altMergeKey = "";
+        /** Top PN：与 Parent PN 一起界定「同一颗料」的多条 BOM 记录。 */
+        public String topPn = "";
+        /**
+         * 该料号所在替代组（{@code AlternateGroup}，如 {@code A1}/{@code A3}）。
+         * <p>同一颗料可能同时挂在两个组下（{@code 100-0086} 在 A1 组 256、A3 组 1184），
+         * 用量必须按组分别取，否则两组合并后无法判断哪一组该丢。</p>
+         */
+        public String alternateGroup = "";
+        /** 该料号在该替代组内的 Priority（1 = 主料）；无 BOM 行时为 {@code Integer.MAX_VALUE}。 */
+        public int priority = Integer.MAX_VALUE;
 
         public MaterialBlock(String materialNo, String processOrPcba, String partType,
                              String description, String parentPn, String versionRev) {
@@ -101,10 +116,11 @@ public final class BnExportContext {
                     loadSheetTitlesByModel(jdbc, uploadUser), loadPlanDemandGroupByPeriod(jdbc, uploadUser),
                     rdLayout);
         }
+        // rdLayout 与 bounds 有依赖：用 thenCombine 串联，避免「池内任务 join 另一池任务」造成等待环
         CompletableFuture<BnRdDemandSheetLayout> rdLayoutFuture =
                 BnExportPrefetch.supplyAsync(() -> BnRdDemandSheetLayout.load(jdbc, uploadUser));
-        CompletableFuture<BnExportBounds> boundsFuture =
-                BnExportPrefetch.supplyAsync(() -> loadBounds(jdbc, uploadUser, rdLayoutFuture.join()));
+        CompletableFuture<BnExportBounds> boundsFuture = BnExportPrefetch.thenApplyAfter(
+                rdLayoutFuture, rd -> loadBounds(jdbc, uploadUser, rd));
         CompletableFuture<List<String>> periodsFuture =
                 BnExportPrefetch.supplyAsync(() -> loadPeriodLabels(jdbc, uploadUser));
         CompletableFuture<List<String>> modelsFuture =
@@ -535,6 +551,13 @@ public final class BnExportContext {
         }
     }
 
+    /**
+     * 从 BOM 追加一个料号块。
+     *
+     * <p>去重键必须带<b>替代组</b>：同一颗料可能同时挂在两个替代组下
+     * （如 {@code 100-0086} 既在 A1 组用量 256、又在 A3 组用量 1184），
+     * 只按「料号+制程」去重会把第二组整行丢掉，导致用量少算。</p>
+     */
     private static void putMaterialFromBom(Map<String, List<MaterialBlock>> map, Map<String, Object> row,
                                            Map<String, RdMaterialMeta> rdMeta) {
         String model = str(row.get("ModelName"));
@@ -543,8 +566,10 @@ public final class BnExportContext {
             return;
         }
         String proc = str(row.get("ProcessOrPcba"));
+        String altKey = bomMergeKey(row);
         for (MaterialBlock existing : map.getOrDefault(model, List.of())) {
-            if (existing.materialNo.equals(pn) && existing.processOrPcba.equals(proc)) {
+            if (existing.materialNo.equals(pn) && existing.processOrPcba.equals(proc)
+                    && altKey.equals(existing.altMergeKey)) {
                 return;
             }
         }
@@ -555,6 +580,9 @@ public final class BnExportContext {
                 firstNonEmpty(str(row.get("Description")), rd == null ? "" : rd.description),
                 firstNonEmpty(str(row.get("ParentPn")), rd == null ? "" : rd.parentPn),
                 firstNonEmpty(str(row.get("MaterialRev")), rd == null ? "" : rd.versionRev));
+        block.altMergeKey = altKey;
+        block.topPn = str(row.get("TopPn"));
+        block.alternateGroup = str(row.get("AlternateGroup"));
         map.computeIfAbsent(model, k -> new ArrayList<>()).add(block);
     }
 

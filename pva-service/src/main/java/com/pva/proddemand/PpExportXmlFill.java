@@ -1520,12 +1520,15 @@ final class PpExportXmlFill {
             if (close >= 0) {
                 after = after.substring(0, close) + tag + after.substring(close);
             } else {
-                int sheetClose = after.lastIndexOf("</worksheet>");
                 String block = "<mergeCells count=\"1\">" + tag + "</mergeCells>";
-                if (sheetClose >= 0) {
-                    after = after.substring(0, sheetClose) + block + after.substring(sheetClose);
+                int insAt = mergeCellsInsertPos();
+                if (insAt >= 0) {
+                    after = after.substring(0, insAt) + block + after.substring(insAt);
                 } else {
-                    after = after + block;
+                    int sheetClose = after.lastIndexOf("</worksheet>");
+                    after = sheetClose >= 0
+                            ? after.substring(0, sheetClose) + block + after.substring(sheetClose)
+                            : after + block;
                 }
             }
             Matcher count = Pattern.compile("(<mergeCells[^>]*count=\")\\d+(\")").matcher(after);
@@ -1533,6 +1536,18 @@ final class PpExportXmlFill {
             if (count.find()) {
                 after = count.replaceFirst("$1" + n + "$2");
             }
+        }
+
+        /**
+         * mergeCells 在 OOXML 里必须位于 autoFilter 之后、phoneticPr/pageMargins/drawing 之前。
+         * 放在 </worksheet> 前会让 Excel 报「XML 错误 sheetN.xml」并丢弃整张表。
+         */
+        private int mergeCellsInsertPos() {
+            return indexOfFirstTag(after, "phoneticPr", "conditionalFormatting", "dataValidations",
+                    "hyperlinks", "printOptions", "pageMargins", "pageSetup", "headerFooter",
+                    "rowBreaks", "colBreaks", "customProperties", "cellWatches", "ignoredErrors",
+                    "smartTags", "drawing", "legacyDrawing", "legacyDrawingHF", "picture",
+                    "oleObjects", "controls", "webPublishItems", "tableParts", "extLst");
         }
 
         void addMergeRect(int colStart1, int rowStart1, int colEnd1, int rowEnd1) {
@@ -1564,12 +1579,15 @@ final class PpExportXmlFill {
             if (close >= 0) {
                 after = after.substring(0, close) + tag + after.substring(close);
             } else {
-                int sheetClose = after.lastIndexOf("</worksheet>");
                 String block = "<mergeCells count=\"1\">" + tag + "</mergeCells>";
-                if (sheetClose >= 0) {
-                    after = after.substring(0, sheetClose) + block + after.substring(sheetClose);
+                int insAt = mergeCellsInsertPos();
+                if (insAt >= 0) {
+                    after = after.substring(0, insAt) + block + after.substring(insAt);
                 } else {
-                    after = after + block;
+                    int sheetClose = after.lastIndexOf("</worksheet>");
+                    after = sheetClose >= 0
+                            ? after.substring(0, sheetClose) + block + after.substring(sheetClose)
+                            : after + block;
                 }
             }
             Matcher count = Pattern.compile("(<mergeCells[^>]*count=\")\\d+(\")").matcher(after);
@@ -1636,9 +1654,13 @@ final class PpExportXmlFill {
             before = before.replaceAll("topLeftCell=\"[A-Z]+\\d+\"", "topLeftCell=\"A1\"");
         }
 
-        /** 恢复良率表头：填写规则 E1:N2 横合并（居左由模版 xf 决定），月份带合并不被数据区裁剪误伤。 */
+        /**
+         * 旧模版第 1 行是「填写规则」横合并 E:N；改造后第 1 行已是真正表头
+         * （PC/产品组/PM/项目名称/项目代码/厂区/线别/制程/制程周期/Item/AVG），
+         * 再合并会把 F~N 表头整段盖掉，所以这里不再补合并。
+         */
         void ensureYieldHeaderLayout() {
-            ensureMergeRect(YIELD_RULE_COL_START, 1, YIELD_RULE_COL_END, 1);
+            // 表头已固定，无需任何合并补偿
         }
 
         private void ensureMergeRect(int colStart1, int rowStart1, int colEnd1, int rowEnd1) {

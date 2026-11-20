@@ -14,13 +14,18 @@ public final class BnOrdGapWeekStyle {
     public static final int LT_GREEN_G = 216;
     public static final int LT_GREEN_B = 141;
 
-    /** 投产缺口（RGB 255,243,202 / #FFF3CA） */
-    public static final int PROD_GAP_LT_R = 255;
-    public static final int PROD_GAP_LT_G = 243;
-    public static final int PROD_GAP_LT_B = 202;
+    /** 投产缺口（RGB 252,228,211 / #FCE4D3） */
+    public static final int PROD_GAP_LT_R = 252;
+    public static final int PROD_GAP_LT_G = 228;
+    public static final int PROD_GAP_LT_B = 211;
 
     /** RGB(217, 217, 217) */
     public static final int BEYOND_LT_GRAY = 217;
+
+    /** 制程组头行（PCBA / COC / CB / OB …）淡黄 RGB 255,243,202 / #FFF3CA */
+    public static final int PROC_GROUP_R = 255;
+    public static final int PROC_GROUP_G = 243;
+    public static final int PROC_GROUP_B = 202;
 
     private BnOrdGapWeekStyle() {
     }

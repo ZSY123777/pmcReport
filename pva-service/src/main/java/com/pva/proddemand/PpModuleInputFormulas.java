@@ -19,6 +19,7 @@ final class PpModuleInputFormulas {
         final int excelRow1;
         final String projectKey;
         final String factory;
+        final String line;
         final String process;
         final String item;
         final Set<Integer> manualWeekCols;
@@ -37,6 +38,7 @@ final class PpModuleInputFormulas {
             this.excelRow1 = excelRow1;
             this.projectKey = projectKey(meta);
             this.factory = PpFactoryField.factoryKey(meta == null ? null : meta.get("BatchQty"));
+            this.line = str(meta == null ? null : meta.get("LineType"));
             this.process = processKind(meta == null ? null : meta.get("ProcessStage"));
             this.item = itemKind(meta == null ? null : meta.get("Item"));
             this.manualWeekCols = manualWeekCols == null ? Set.of() : manualWeekCols;
@@ -58,7 +60,8 @@ final class PpModuleInputFormulas {
             return null;
         }
         List<RowRef> modules = new ArrayList<>();
-        RowRef optical = null;
+        // 同一线别（Lab/MFG）各自对应同线别 1000 厂的光学；不能跨线别取。
+        List<RowRef> opticals = new ArrayList<>();
         RowRef baseModule = null;
         for (RowRef row : rows) {
             if (!self.projectKey.equals(row.projectKey)) {
@@ -66,7 +69,7 @@ final class PpModuleInputFormulas {
             }
             if ("OPT".equals(row.process) && "PO".equals(row.item)
                     && PpFactoryField.isBaselineFactory(row.factory)) {
-                optical = row;
+                opticals.add(row);
             } else if ("MOD".equals(row.process) && "PI".equals(row.item)) {
                 modules.add(row);
                 if (PpFactoryField.isBaselineFactory(row.factory)) {
@@ -74,6 +77,7 @@ final class PpModuleInputFormulas {
                 }
             }
         }
+        RowRef optical = pickOptical(self, opticals);
         if (optical == null) {
             return null;
         }
@@ -86,33 +90,20 @@ final class PpModuleInputFormulas {
             String kRef = "$" + PpExportTemplateTrim.columnName(self.kCol1) + "$" + cycleRow;
             return guard("OFFSET(" + cell + ",0," + kRef + ")");
         }
-        if (modules.size() == 2 && baseModule != null) {
-            RowRef other = null;
-            for (RowRef row : modules) {
-                if (row.excelRow1 != baseModule.excelRow1) {
-                    other = row;
-                    break;
-                }
-            }
-            if (other == null) {
-                return null;
-            }
-            boolean selfIsBase = self.excelRow1 == baseModule.excelRow1;
-            boolean baseManual = baseModule.manualWeekCols.contains(weekCol1);
-            boolean otherManual = other.manualWeekCols.contains(weekCol1);
-            if (selfIsBase) {
-                if (otherManual || !sameFactory(self.factory, optical.factory)) {
-                    return null;
-                }
-                return guard(ref(weekCol1, optical.excelRow1));
-            }
-            if (!baseManual) {
-                return null;
-            }
-            String opticalRef = opticalRef(self, weekCol1, optical, rows);
-            return "IFERROR(" + opticalRef + "-" + ref(weekCol1, baseModule.excelRow1) + ",\"-\")";
+        // 规则：每个 Module Plan Input 都独立取「同线别 1000 厂」的光学 Plan Output，
+        // 按自己的制程周期偏移；不做跨线别相减（5000 MFG Module 取 1000 MFG 光学，
+        // 5000 Lab Module 取 1000 Lab 光学）。
+        boolean selfIsBase = baseModule != null && self.excelRow1 == baseModule.excelRow1;
+        if (sameFactory(self.factory, optical.factory)) {
+            return guard(ref(weekCol1, optical.excelRow1));
         }
-        return null;
+        String opticalCell = ref(weekCol1, optical.excelRow1);
+        int row1 = cycleRow(self, rows, optical);
+        String kRef = "$" + PpExportTemplateTrim.columnName(self.kCol1) + "$" + row1;
+        if (!selfIsBase) {
+            return guard("OFFSET(" + opticalCell + ",0," + kRef + ")");
+        }
+        return guard(opticalCell);
     }
 
     private static String opticalRef(RowRef self, int weekCol1, RowRef optical, List<RowRef> rows) {
@@ -125,13 +116,44 @@ final class PpModuleInputFormulas {
         return "OFFSET(" + cell + ",0," + kRef + ")";
     }
 
+    /** 选同线别的光学行：先找线别完全一致的；只有一个光学时直接用它。 */
+    private static RowRef pickOptical(RowRef self, List<RowRef> opticals) {
+        if (opticals == null || opticals.isEmpty()) {
+            return null;
+        }
+        if (opticals.size() == 1) {
+            return opticals.get(0);
+        }
+        for (RowRef row : opticals) {
+            if (sameLine(self, row)) {
+                return row;
+            }
+        }
+        return opticals.get(0);
+    }
+
+    /** 线别是否一致（Lab / MFG）。 */
+    private static boolean sameLine(RowRef a, RowRef b) {
+        if (a == null || b == null) {
+            return false;
+        }
+        String la = lineKey(a);
+        String lb = lineKey(b);
+        return !la.isEmpty() && la.equals(lb);
+    }
+
+    private static String lineKey(RowRef row) {
+        return row == null || row.line == null ? "" : row.line.trim().toUpperCase(java.util.Locale.ROOT);
+    }
+
     /** 周期写在 Plan Output 行；Plan Input 行通常是空的。 */
     private static int cycleRow(RowRef self, List<RowRef> rows, RowRef optical) {
         for (RowRef row : rows) {
             if (!self.projectKey.equals(row.projectKey)) {
                 continue;
             }
-            if ("MOD".equals(row.process) && "PO".equals(row.item) && sameFactory(self.factory, row.factory)) {
+            if ("MOD".equals(row.process) && "PO".equals(row.item) && sameFactory(self.factory, row.factory)
+                    && sameLine(self, row)) {
                 return row.excelRow1;
             }
         }

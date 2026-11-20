@@ -331,6 +331,20 @@ const allPages = {
     title: '菜单配置',
     chunks: ['chunk-vendors', 'chunk-common', 'menuConfig']
   },
+  orgChart: {
+    entry: 'src/pages/orgChart/main.js',
+    template: 'public/index.html',
+    filename: 'orgChart/index.html',
+    title: '组织架构图',
+    chunks: ['chunk-vendors', 'chunk-common', 'orgChart']
+  },
+  talentReview: {
+    entry: 'src/pages/talentReview/main.js',
+    template: 'public/index.html',
+    filename: 'talentReview/index.html',
+    title: '组织人才盘点',
+    chunks: ['chunk-vendors', 'chunk-common', 'talentReview']
+  },
   quarterlyReport: {
     entry: 'src/pages/quarterlyReport/main.js',
     template: 'public/index.html',
@@ -450,6 +464,8 @@ module.exports = defineConfig({
         { from: /^\/materialStockExport/, to: '/materialStockExport/index.html' },
         { from: /^\/rdDemandShare/, to: '/rdDemandShare/index.html' },
         { from: /^\/menuConfig/, to: '/menuConfig/index.html' },
+        { from: /^\/orgChart/, to: '/orgChart/index.html' },
+        { from: /^\/talentReview/, to: '/talentReview/index.html' },
         { from: /^\/quarterlyReport/, to: '/quarterlyReport/index.html' },
         { from: /^\/pvaProdDemandPlanPersonal/, to: '/pvaProdDemandPlanPersonal/index.html' },
         { from: /^\/pvaProdDemandPlan/, to: '/pvaProdDemandPlan/index.html' }

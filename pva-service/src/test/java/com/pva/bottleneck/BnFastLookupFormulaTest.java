@@ -14,12 +14,14 @@ class BnFastLookupFormulaTest {
         assertEquals("A2&F2", BnInventoryExportFormulas.auxKey(2));
         assertEquals("IFERROR(VLOOKUP(A2&F2,库位归属!$D:$F,2,0),\"\")", BnInventoryBlockFormulas.lineSide(2));
         assertEquals("O2+M2", BnInventoryExportFormulas.opoTotal(2));
-        String line = BnInventoryExportFormulas.lineSide(2);
-        String site = BnInventoryExportFormulas.site(2);
-        assertEquals("IFERROR(VLOOKUP($W2,库位归属!$D:$F,2,0),\"\")", line);
-        assertEquals("IFERROR(VLOOKUP($W2,库位归属!$D:$F,3,0),\"\")", site);
+        // 查找区域必须有界：整列 $D:$F 会让每格扫 104 万行，几万行库存直接把 Excel 卡死
+        String line = BnInventoryExportFormulas.lineSide(2, 3372);
+        String site = BnInventoryExportFormulas.site(2, 3372);
+        assertEquals("IFERROR(VLOOKUP($W2,库位归属!$D$2:$F$3372,2,0),\"\")", line);
+        assertEquals("IFERROR(VLOOKUP($W2,库位归属!$D$2:$F$3372,3,0),\"\")", site);
         assertFalse(line.contains("INDEX"));
         assertFalse(line.contains("MATCH"));
+        assertFalse(line.contains(":$F,"), "不能是整列引用: " + line);
         assertTrue(balanced(line));
         assertTrue(balanced(site));
     }
@@ -30,17 +32,19 @@ class BnFastLookupFormulaTest {
                 java.util.List.of("9/22`9/30"), BnRdDemandSheetLayout.demandSummarySample());
         String f = BnFormulaBuilder.modelDemandWeek(ctx, null, BnOutLayout.COL_WEEK_START, BnOutLayout.ROW_HDR,
                 "$Q4", "$I4", "9/22`9/30");
-        // 解析不到列号走兜底：表头 → 投产计划第4行 → 分配类型 → RD第1/2行
-        assertTrue(f.contains("投产计划!$G$4:$CB$4"), f);
-        assertTrue(f.contains("投产计划!$G$1:$CB$1"), f);
+        // 动态查找 RD 列：按本表表头在 RD 第 1/2 行匹配，不固化列字母
         assertTrue(f.contains("RD总需求!$AA$1:"), f);
         assertTrue(f.contains("RD总需求!$AA$2:"), f);
         assertTrue(f.contains("SUMIFS"), f);
         assertTrue(f.contains("$I4"), f);
         assertTrue(f.contains("$Q4"), f);
         assertTrue(f.contains("LET("), f);
+        // 分配类型由本表日期推导，不再引用投产计划第 1 行
+        assertFalse(f.contains("投产计划!$G$1"), "不应再用投产计划表头取类型: " + f);
+        assertTrue(f.contains("光学投产-DP"), f);
+        assertTrue(f.contains("瓶颈分配-物料"), f);
         assertTrue(balanced(f), f);
-        assertTrue(f.length() < 8192, "兜底公式不能超长: " + f.length());
+        assertTrue(f.length() < 8192, "公式不能超长: " + f.length());
         String other = BnFormulaBuilder.modelOtherDemandWeek(ctx, BnOutLayout.COL_WEEK_START, BnOutLayout.ROW_HDR,
                 "$Q4", "$I5");
         assertTrue(other.contains("\"<>\"&$Q4"), other);
@@ -51,8 +55,8 @@ class BnFastLookupFormulaTest {
         assertTrue(balanced(otherMat), otherMat);
         String before = BnFormulaBuilder.summaryDemandWeek(ctx, null, BnSummaryLayout.COL_WEEK_START,
                 BnSummaryLayout.ROW_HDR, "$N8", "$D8", BnDemandSummaryValues.GROUP_BN_ALLOC, "9/22`9/30");
+        // 汇总表分配前/后是业务固定含义，仍写死类型
         assertTrue(before.contains("\"瓶颈分配-物料\""), before);
-        assertFalse(before.contains("投产计划"), before);
         assertTrue(balanced(before), before);
     }
 

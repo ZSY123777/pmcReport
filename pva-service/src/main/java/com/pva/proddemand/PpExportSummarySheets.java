@@ -53,12 +53,17 @@ final class PpExportSummarySheets {
             return;
         }
         List<LocalDate> weeks = listDetailWeekDates(detail, detailHeaderRow1);
+        System.out.println("[sumSync] weeks=" + weeks.size()
+                + " first=" + (weeks.isEmpty() ? null : weeks.get(0)));
         if (weeks.isEmpty()) {
             return;
         }
         int weekFrom0 = detectWeekFromCol(sumHeader, summary, summaryHeaderRow1);
+        System.out.println("[sumSync] detectWeekFromCol=" + weekFrom0
+                + " lastCellNum=" + sumHeader.getLastCellNum());
         if (weekFrom0 < 0) {
             weekFrom0 = fallbackWeekFromCol(sumHeader);
+            System.out.println("[sumSync] fallbackWeekFromCol=" + weekFrom0);
         }
         if (weekFrom0 < 0) {
             return;

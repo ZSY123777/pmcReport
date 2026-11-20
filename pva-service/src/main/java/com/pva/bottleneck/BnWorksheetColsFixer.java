@@ -12,7 +12,6 @@ import java.util.regex.Pattern;
  */
 final class BnWorksheetColsFixer {
 
-    private static final Pattern COLS_BLOCK = Pattern.compile("<cols>(.*?)</cols>", Pattern.DOTALL);
     private static final Pattern COL_TAG = Pattern.compile("<col\\b([^>/]*)/>");
 
     private BnWorksheetColsFixer() {
@@ -23,11 +22,20 @@ final class BnWorksheetColsFixer {
             return xml;
         }
         String s = new String(xml, StandardCharsets.UTF_8);
-        Matcher block = COLS_BLOCK.matcher(s);
-        if (!block.find()) {
+        // 用 indexOf 定位 <cols>…</cols>：DOTALL 惰性正则在大 sheet（100MB+）上会把整篇扫一遍，非常慢。
+        // <cols> 只会出现在 sheetData 之前，限定搜索窗口即可。
+        int colsStart = s.indexOf("<cols>");
+        if (colsStart < 0) {
             return xml;
         }
-        String inner = block.group(1);
+        int sheetData = s.indexOf("<sheetData");
+        int limit = sheetData > colsStart ? sheetData : s.length();
+        int colsEnd = s.indexOf("</cols>", colsStart);
+        if (colsEnd < 0 || colsEnd > limit) {
+            return xml;
+        }
+        colsEnd += "</cols>".length();
+        String inner = s.substring(colsStart + "<cols>".length(), colsEnd - "</cols>".length());
         if (!inner.contains("outlineLevel") && !hasOverlappingColMins(inner)) {
             return xml;
         }
@@ -46,7 +54,7 @@ final class BnWorksheetColsFixer {
             }
         }
         String rebuilt = buildCols(cols, maxCol);
-        String out = block.replaceFirst(rebuilt);
+        String out = s.substring(0, colsStart) + rebuilt + s.substring(colsEnd);
         return out.equals(s) ? xml : out.getBytes(StandardCharsets.UTF_8);
     }
 

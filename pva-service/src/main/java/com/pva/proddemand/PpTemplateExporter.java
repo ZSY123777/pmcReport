@@ -370,27 +370,32 @@ public class PpTemplateExporter {
             log.info("pp export full notesMs={}", System.currentTimeMillis() - note0);
             Sheet summary = findSheet(wb, "总结", null);
             if (summary != null && detail != null) {
+                // 总结表第 1 行是导出横幅、第 3 行才是日期表头，不能复用 YIELD_HEADER_ROW(=1)。
+                int summaryHeaderRow1 = probeSummaryHeaderRow1(summary);
+                log.info("pp export summaryHeaderRow={}", summaryHeaderRow1);
                 PpSheetLayout detailLayout = layoutFromSheet(detail, YIELD_HEADER_ROW);
                 int detailLast = Math.max(detail.getLastRowNum() + 1, DETAIL_DATA_START);
                 long sync0 = System.currentTimeMillis();
                 java.util.List<java.time.LocalDate> syncWeeks =
                         PpExportSummarySheets.listDetailWeekDates(detail, YIELD_HEADER_ROW);
-                PpExportSummarySheets.syncWeekHeadersFromDetail(summary, detail, YIELD_HEADER_ROW, YIELD_HEADER_ROW);
-                org.apache.poi.ss.usermodel.Row syncedHead = summary.getRow(YIELD_HEADER_ROW - 1);
+                PpExportSummarySheets.syncWeekHeadersFromDetail(summary, detail, summaryHeaderRow1,
+                        YIELD_HEADER_ROW);
+                org.apache.poi.ss.usermodel.Row syncedHead = summary.getRow(summaryHeaderRow1 - 1);
                 int syncedFrom = syncedHead == null ? -1
-                        : PpExportSummarySheets.detectWeekFromCol(syncedHead, summary, YIELD_HEADER_ROW);
+                        : PpExportSummarySheets.detectWeekFromCol(syncedHead, summary, summaryHeaderRow1);
                 String syncedFirst = (syncedHead == null || syncedFrom < 0) ? ""
                         : com.pva.excel.CellValues.rawCellText(syncedHead.getCell(syncedFrom));
                 java.util.List<Integer> syncedHeaderRows =
-                        PpExportSummarySheets.findWeekHeaderRows1(summary, YIELD_HEADER_ROW, syncedFrom);
-                log.info("pp export summarySync weeks={} first={} last={} headerRows={} cell0={} ms={}",
+                        PpExportSummarySheets.findWeekHeaderRows1(summary, summaryHeaderRow1, syncedFrom);
+                log.info("pp export summarySync headerRow={} weeks={} first={} last={} headerRows={} cell0={} ms={}",
+                        summaryHeaderRow1,
                         syncWeeks.size(),
                         syncWeeks.isEmpty() ? null : syncWeeks.get(0),
                         syncWeeks.isEmpty() ? null : syncWeeks.get(syncWeeks.size() - 1),
                         syncedHeaderRows,
                         syncedFirst,
                         System.currentTimeMillis() - sync0);
-                PpSummaryFormulas.apply(summary, detail, detailLayout, YIELD_HEADER_ROW, DETAIL_DATA_START,
+                PpSummaryFormulas.apply(summary, detail, detailLayout, summaryHeaderRow1, DETAIL_DATA_START,
                         detailLast);
                 PpExportSummarySheets.applySummarySheet(summary);
                 // 公式/样式之后再刷一次表头，避免中间步骤把相干/非相干周列写回模版短日期
@@ -493,6 +498,62 @@ public class PpTemplateExporter {
         }
     }
 
+/** 诊断：打印某行的前若干非空单元格。 */
+    private static String dumpRow(Sheet sheet, int row0) {
+        org.apache.poi.ss.usermodel.Row row = sheet == null ? null : sheet.getRow(row0);
+        if (row == null) {
+            return "(null)";
+        }
+        StringBuilder sb = new StringBuilder();
+        short last = row.getLastCellNum();
+        int shown = 0;
+        for (int c = 0; c < last && shown < 14; c++) {
+            org.apache.poi.ss.usermodel.Cell cell = row.getCell(c);
+            if (cell == null) {
+                continue;
+            }
+            String t = com.pva.excel.CellValues.rawCellText(cell);
+            if (t == null || t.trim().isEmpty()) {
+                continue;
+            }
+            if (sb.length() > 0) {
+                sb.append(" | ");
+            }
+            sb.append(org.apache.poi.ss.util.CellReference.convertNumToColString(c)).append('=').append(t.trim());
+            shown++;
+        }
+        return sb.toString();
+    }
+/**
+     * 总结表表头行探测：前若干行里日期格最多的那一行（1-based）。
+     * 总结表第 1 行是导出横幅、第 2 行常空，日期表头通常在第 3 行，不能写死第 1 行。
+     */
+    private static int probeSummaryHeaderRow1(Sheet summary) {
+        if (summary == null) {
+            return YIELD_HEADER_ROW;
+        }
+        int bestRow1 = -1;
+        int bestCount = 0;
+        int scan = Math.min(summary.getLastRowNum(), 12);
+        for (int r = 0; r <= scan; r++) {
+            org.apache.poi.ss.usermodel.Row row = summary.getRow(r);
+            if (row == null) {
+                continue;
+            }
+            int n = 0;
+            short last = row.getLastCellNum();
+            for (int c = 0; c < Math.min(last, 240); c++) {
+                if (PpExportSheetStyles.dateAt(row.getCell(c)) != null) {
+                    n++;
+                }
+            }
+            if (n > bestCount) {
+                bestCount = n;
+                bestRow1 = r + 1;
+            }
+        }
+        return bestCount >= 3 ? bestRow1 : YIELD_HEADER_ROW;
+    }
     private static void moveDiffSheetToEnd(Workbook wb) {
         int idx = -1;
         for (int i = 0; i < wb.getNumberOfSheets(); i++) {
@@ -739,44 +800,31 @@ public class PpTemplateExporter {
         titleStyle.setAlignment(HorizontalAlignment.LEFT);
         titleStyle.setWrapText(true);
 
-        Row titleRow = sheet.createRow(0);
-        org.apache.poi.ss.usermodel.Cell titleCell = titleRow.createCell(0);
-        String compareVer = prevVersion == null ? "—" : prevVersion;
-        String scopeNote = (restrictPc == null || restrictPc.isEmpty())
-                ? "全部 PC"
-                : ("PC「" + restrictPc + "」");
-        String weekCut = "  ·  周列 " + winStart + "～" + winEnd;
-        titleCell.setCellValue("投产明细变动：现版 " + curVersion + "  vs  上一版 " + compareVer
-                + weekCut
-                + "  ·  " + scopeNote
-                + "  ·  " + PpProdDetailDiff.DIFF_RULE
-                + "  ·  变动行 " + diff.get("totalChanged") + "  ·  净增减 " + diff.get("totalNet"));
-        titleCell.setCellStyle(titleStyle);
-        mergeRegionWithBorder(sheet, 0, 0, 0, totalCols - 1, titleStyle);
-        titleRow.setHeightInPoints(24f);
+        // 按需求去掉标题行与分组行：表头直接从第 1 行开始，差异明细紧随其后。
+        int baseRow = 0;
 
         if (prevVersion == null || prevVersion.isEmpty()) {
-            Row hint = sheet.createRow(2);
+            Row hint = sheet.createRow(baseRow + 1);
             hint.createCell(0).setCellValue(String.valueOf(diff.getOrDefault("message", "库内暂无可对比的上一版投产明细")));
             hideDiffBannerRow(sheet, 0);
             hideDiffBannerRow(sheet, 1);
             return;
         }
         if (rows == null || rows.isEmpty()) {
-            Row hint = sheet.createRow(2);
+            Row hint = sheet.createRow(baseRow + 1);
             hint.createCell(0).setCellValue("已对比现版 " + curVersion + " 与上一版 " + prevVersion + "，周数量没有差异。");
             hideDiffBannerRow(sheet, 0);
             hideDiffBannerRow(sheet, 1);
             return;
         }
 
-        Row groupRow = sheet.createRow(1);
-        Row fieldRow = sheet.createRow(2);
-        Row subRow = sheet.createRow(3);
-        mergeRegionWithBorder(sheet, 1, 1, 0, fixedCols - 1, headerStyle);
+        Row groupRow = sheet.createRow(baseRow);
+        Row fieldRow = sheet.createRow(baseRow + 1);
+        Row subRow = sheet.createRow(baseRow + 2);
+        mergeRegionWithBorder(sheet, baseRow, baseRow, 0, fixedCols - 1, headerStyle);
         groupRow.getCell(0).setCellValue("项目信息（固定列，不参与对比）");
         if (weekGroups > 0) {
-            mergeRegionWithBorder(sheet, 1, 1, fixedCols, totalCols - 1, headerWrapStyle);
+            mergeRegionWithBorder(sheet, baseRow, baseRow, fixedCols, totalCols - 1, headerWrapStyle);
             groupRow.getCell(fixedCols).setCellValue("有数量变动的日期（" + PpProdDetailDiff.DIFF_RULE + "）");
         }
         String prevTag = prevVersion;
@@ -796,7 +844,7 @@ public class PpTemplateExporter {
             int base = fixedCols + i * 3;
             String weekLabel = formatDiffWeekLabel(weekKeys.get(i), weeks.get(i), weekFmt);
             fieldRow.createCell(base).setCellValue(weekLabel);
-            mergeRegionWithBorder(sheet, 2, 2, base, base + 2, headerStyle);
+            mergeRegionWithBorder(sheet, baseRow + 1, baseRow + 1, base, base + 2, headerStyle);
             for (int j = 0; j < 3; j++) {
                 subRow.createCell(base + j).setCellValue(subs[j]);
                 subRow.getCell(base + j).setCellStyle(subStyles[j]);
@@ -808,8 +856,8 @@ public class PpTemplateExporter {
         netLabel.setCellValue("净差值(现−上)");
         netLabel.setCellStyle(headerStyle);
 
-        final int filterHeaderRow = 3;
-        int dataStartRow = 4;
+        final int filterHeaderRow = baseRow + 1;
+        int dataStartRow = baseRow + 3;
         int rowIdx = dataStartRow;
         for (Map<String, Object> r : rows) {
             Row row = sheet.createRow(rowIdx++);

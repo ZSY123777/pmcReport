@@ -137,6 +137,7 @@ final class BnModelGapCalculator {
         BigDecimal stock = prodStockBlock(values, factory, stockModel, pn, altMembers, altGroupSiblings, blockSize,
                 blockModels);
         BigDecimal demandCum = BigDecimal.ZERO;
+        BigDecimal arriveCum = BigDecimal.ZERO;
         for (String period : periodLabels) {
             String periodGroup = ctx == null ? "" : ctx.planDemandGroupForPeriod(period);
             BigDecimal main = BigDecimal.ZERO;
@@ -147,9 +148,33 @@ final class BnModelGapCalculator {
             BigDecimal other = otherRowDemand(values, periodQty, demandSummary, sheetModels, pn, altMembers,
                     altGroupSiblings, period, periodGroup, blockSize);
             demandCum = demandCum.add(main).add(other);
-            gaps.put(period, stock.subtract(demandCum));
+            // 投产缺口要加「累计到料计划」（订单缺口不加）
+            arriveCum = arriveCum.add(arrivalForBlock(periodQty, pn, altMembers, altGroupSiblings, period));
+            gaps.put(period, stock.add(arriveCum).subtract(demandCum));
         }
         return gaps;
+    }
+
+    /**
+     * 块内当周到料量：与 Excel 侧 {@code arrivalWeekForModelBlock} 同口径 ——
+     * 替代组各成员分别按「料号×周期」取到料计划，再相加；单料号就只取自身。
+     */
+    private static BigDecimal arrivalForBlock(BnPeriodQtyValues periodQty, String anchorPn,
+                                              List<String> altMembers, boolean altGroupSiblings, String period) {
+        if (periodQty == null) {
+            return BigDecimal.ZERO;
+        }
+        if (!altGroupSiblings || altMembers == null || altMembers.size() <= 1) {
+            return nz(periodQty.arrival(anchorPn, period));
+        }
+        BigDecimal sum = BigDecimal.ZERO;
+        for (String member : altMembers) {
+            if (member == null || member.isEmpty()) {
+                continue;
+            }
+            sum = sum.add(nz(periodQty.arrival(member, period)));
+        }
+        return sum;
     }
 
     private static Set<String> sheetModelsOf(List<ModelDemand> modelDemands) {

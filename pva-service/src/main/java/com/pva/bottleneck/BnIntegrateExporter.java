@@ -10,6 +10,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -76,7 +77,7 @@ public final class BnIntegrateExporter {
         int baseRow = BnOutLayout.ROW_DATA_START;
         int blockSize = BnOutLayout.modelBlockSize(sheetModels.size());
 
-        Map<String, List<BnExportContext.MaterialBlock>> byProc = unionMaterialsByProc(ctx, sheetModels);
+        Map<String, List<BnExportContext.MaterialBlock>> byProc = unionMaterialsByProc(ctx, values, sheetModels);
         if (byProc.isEmpty()) {
             applyOutlines(sheet, extras.outlines(sheetName));
             BnExportAutoFilter.apply(sheet, BnOutLayout.ROW_HDR, BnOutLayout.ROW_HDR,
@@ -99,13 +100,21 @@ public final class BnIntegrateExporter {
             String factory = firstFactory(ctx, sheetModels, planProc);
             Set<String> seenAltGroup = new LinkedHashSet<>();
             for (BnExportContext.MaterialBlock mat : blocks) {
-                String altKey = values.sheetMergedAltKey(sheetModels, planProc, mat.materialNo);
+                // 块去重键带替代组：同一颗料挂在 A1/A3 两组时必须出两块（用量各不相同）
+                String altKey = values.sheetMergedAltKey(sheetModels, planProc, mat.materialNo, mat.alternateGroup);
                 if (!seenAltGroup.add(altKey)) {
                     continue;
                 }
-                List<String> altMembers = values.bomMergedAlternateGroupMembers(sheetModels, planProc, mat.materialNo);
-                String anchorPn = altMembers.isEmpty() ? mat.materialNo : altMembers.get(0);
-                BnExportContext.MaterialBlock blockMat = materialBlockForPn(blocks, anchorPn, mat);
+                // 成员清单同样按块所属替代组取，不能按料号猜组
+                List<String> altMembers = values.bomMergedAlternateGroupMembers(
+                        sheetModels, planProc, mat.materialNo, mat.alternateGroup);
+                if (altMembers.isEmpty()) {
+                    // 该料号在此替代组已被判定为「别组主料」，本组不单独出块
+                    // （100-0086 在 A1 是主料 → A3 组不再重复出现它）
+                    continue;
+                }
+                // 块首必须是该组的成员：mat 若是被剔除的替代料，用成员清单里存在的那颗
+                BnExportContext.MaterialBlock blockMat = blockAnchorFor(blocks, altMembers, mat);
                 writeMaterialBlock(sheet, ctx, values, demandSummary, periodQty, extras, theme, sheetName,
                         sheetModels, planProc, factory, groupHdrRows, baseRow, blockMat, userCols, blockSize);
                 baseRow += blockSize;
@@ -113,7 +122,9 @@ public final class BnIntegrateExporter {
         }
         applyOutlines(sheet, extras.outlines(sheetName));
         int lastRow = Math.max(baseRow - 1, BnOutLayout.ROW_DATA_START);
-        // A/B 风险列：文字+底色在 writeBlockRiskLabels / BnModelBlockBorderPainter 已用 CellStyle 写好，不再灌条件格式公式
+        // A/B 风险列：单元格写的是公式，这里挂条件格式按文字自动上色（删日期列后等级变化即换色）
+        // 必须作用在底层 XSSFSheet 上：SXSSF 的 getSheetConditionalFormatting 写不出 <dxfs>，颜色会丢
+        BnModelRiskFormatter.apply(unwrapXssf(sheet), BnOutLayout.ROW_DATA_START, lastRow);
         BnModelGapFormatter.applySheet((org.apache.poi.xssf.usermodel.XSSFSheet) unwrapXssf(sheet),
                 BnOutLayout.ROW_DATA_START, lastRow, BnOutLayout.periodEndCol(ctx.weekCount()));
         BnExportAutoFilter.apply(sheet, BnOutLayout.ROW_HDR, lastRow,
@@ -129,16 +140,187 @@ public final class BnIntegrateExporter {
         return (org.apache.poi.xssf.usermodel.XSSFSheet) sheet;
     }
 
+    /**
+     * 按制程合并各机种的料号块。
+     *
+     * <p>同一颗料可能挂在多个替代组下（如 {@code 100-0086} 在 A1 组用量 256、在 A3 组用量 1184），
+     * 合并后会出现两条同料号条目。这里做一次过滤：同机种+同制程下，
+     * 同一料号的多个替代组条目中若存在<b>用量全为 0</b> 的，丢掉那一条 ——
+     * 只保留真正有需求的组，避免同一颗料在表里重复占两块的库存。</p>
+     *
+     * <p><b>跨机种也要去重</b>：一张 Sheet 可能合并多个机种（如 655 + 666），
+     * 同料号在各机种各有一条 BOM 记录（Parent PN 不同），直接 append 会出现两块，
+     * 而且用量公式只按「料号+机种」匹配、两块的用量完全相同 → 表里出现两遍一模一样的数据。
+     * 合并表里机种是「项目」列逐行展开的，一块就能覆盖所有机种，因此同料号只保留一块。</p>
+     */
     private static Map<String, List<BnExportContext.MaterialBlock>> unionMaterialsByProc(
-            BnExportContext ctx, List<String> sheetModels) {
+            BnExportContext ctx, BnIntegrateValues values, List<String> sheetModels) {
         Map<String, List<BnExportContext.MaterialBlock>> byProc = new LinkedHashMap<>();
+        // 每个制程下已出现的「料号」，用于跨机种去重
+        Map<String, Set<String>> seenPerProc = new LinkedHashMap<>();
         for (String model : sheetModels) {
-            for (BnExportContext.MaterialBlock mat : ctx.materialsForModel(model)) {
+            List<BnExportContext.MaterialBlock> blocks =
+                    dropZeroDemandAltDuplicates(values, model, ctx.materialsForModel(model));
+            for (BnExportContext.MaterialBlock mat : blocks) {
                 String planProc = BnOutLayout.resolvePlanProc(mat.processOrPcba);
+                // 跨机种去重只按【料号】：同一颗料在不同机种下可能有不同替代组
+                // （655 无组、666 属于 A1/A3 组），带替代组会让 key 不同、去重失效，
+                // 于是同一颗料在合并表里出两块、用量公式又相同 → 两行数据一模一样。
+                // 同一机种内多个替代组已由 dropZeroDemandAltDuplicates 收敛成一块，这里按料号去重安全。
+                Set<String> seen = seenPerProc.computeIfAbsent(planProc, k -> new LinkedHashSet<>());
+                if (!seen.add(mat.materialNo)) {
+                    continue;
+                }
                 byProc.computeIfAbsent(planProc, k -> new ArrayList<>()).add(mat);
             }
         }
+        if (org.slf4j.LoggerFactory.getLogger(BnIntegrateExporter.class).isDebugEnabled()) {
+            StringBuilder sb = new StringBuilder();
+            for (Map.Entry<String, List<BnExportContext.MaterialBlock>> e : byProc.entrySet()) {
+                sb.append("\n  [").append(e.getKey()).append("] n=").append(e.getValue().size());
+                for (BnExportContext.MaterialBlock b : e.getValue()) {
+                    sb.append("\n    pn=").append(b.materialNo)
+                            .append(" alt=").append(b.alternateGroup)
+                            .append(" proc=").append(b.processOrPcba)
+                            .append(" top=").append(b.topPn)
+                            .append(" parent=").append(b.parentPn);
+                }
+            }
+            org.slf4j.LoggerFactory.getLogger(BnIntegrateExporter.class)
+                    .debug("bn unionMaterialsByProc models={} blocks={}", sheetModels, sb);
+        }
         return byProc;
+    }
+
+    /**
+     * 同机种+同制程下，同一料号若有多条（多个替代组 / 多行），做一次收敛。
+     *
+     * <p><b>用量必须按替代组分别取</b>：同一颗料可能同时挂在两个组下，
+     * 例如 {@code 100-0086} 在 A1 组用量 256（Priority 1）、在 A3 组用量 1184（Priority 4）。</p>
+     *
+     * <p>规则：</p>
+     * <ol>
+     *   <li>按替代组分别算用量；<b>用量为 0 的组整块丢掉</b>（该组没有真实需求）</li>
+     *   <li>同料号跨多组都有用量时，只保留它<b>优先级最优</b>（Priority 最小）的那一组 ——
+     *       这才能保证「替代料位置的那条被删掉、自己独立需求的那条留下」</li>
+     *   <li>若全部为 0，只保留 1 条</li>
+     * </ol>
+     *
+     * <p>原实现只按「机种+制程+料号」取合计用量，两个组都算成 {@code 256+1184=1440}，
+     * 于是两块全保留，{@code 100-0086} 在表里出现两次。</p>
+     */
+    private static List<BnExportContext.MaterialBlock> dropZeroDemandAltDuplicates(
+            BnIntegrateValues values, String model, List<BnExportContext.MaterialBlock> blocks) {
+        if (blocks == null || blocks.size() <= 1) {
+            return blocks == null ? List.of() : blocks;
+        }
+        Map<String, List<BnExportContext.MaterialBlock>> byPn = new LinkedHashMap<>();
+        for (BnExportContext.MaterialBlock b : blocks) {
+            // 「同一颗料」= 制程 + 料号 + Top PN + Parent PN；替代组不同仍算同一颗料
+            String key = BnOutLayout.resolvePlanProc(b.processOrPcba) + "\u0001" + b.materialNo
+                    + "\u0001" + b.topPn + "\u0001" + b.parentPn;
+            byPn.computeIfAbsent(key, k -> new ArrayList<>()).add(b);
+        }
+        boolean hasDuplicate = false;
+        for (List<BnExportContext.MaterialBlock> same : byPn.values()) {
+            if (same.size() > 1) {
+                hasDuplicate = true;
+                break;
+            }
+        }
+        if (!hasDuplicate) {
+            return blocks;
+        }
+        // 只为真正重复的料号查用量，且每个 (制程|料号|替代组) 只查一次
+        Map<String, java.math.BigDecimal> qtyCache = new HashMap<>();
+        java.util.Set<BnExportContext.MaterialBlock> drop = new java.util.HashSet<>();
+        for (List<BnExportContext.MaterialBlock> same : byPn.values()) {
+            if (same.size() <= 1) {
+                continue;
+            }
+            Map<BnExportContext.MaterialBlock, java.math.BigDecimal> qtyByBlock = new LinkedHashMap<>();
+            boolean anyNonZero = false;
+            for (BnExportContext.MaterialBlock b : same) {
+                String qk = b.processOrPcba + "\u0001" + b.materialNo + "\u0001" + b.alternateGroup;
+                java.math.BigDecimal q = qtyCache.get(qk);
+                if (q == null && !qtyCache.containsKey(qk)) {
+                    q = values == null ? null
+                            : values.bomQtyInAltGroup(model, b.processOrPcba, b.materialNo, b.alternateGroup);
+                    qtyCache.put(qk, q);
+                }
+                qtyByBlock.put(b, q);
+                if (q != null && q.signum() != 0) {
+                    anyNonZero = true;
+                }
+            }
+            if (anyNonZero) {
+                // 先丢掉用量为 0 的组
+                for (Map.Entry<BnExportContext.MaterialBlock, java.math.BigDecimal> e : qtyByBlock.entrySet()) {
+                    if (e.getValue() == null || e.getValue().signum() == 0) {
+                        drop.add(e.getKey());
+                    }
+                }
+                // 同料号跨多组都有用量：只保留 Priority 最优（最小）的那一组
+                // （100-0086：A1 是主料 Priority=1 → 保留 A1 的 256 块，丢掉 A3 的替代料块）
+                List<BnExportContext.MaterialBlock> stillKept = new ArrayList<>();
+                for (BnExportContext.MaterialBlock b : same) {
+                    if (!drop.contains(b)) {
+                        stillKept.add(b);
+                    }
+                }
+                if (stillKept.size() > 1) {
+                    BnExportContext.MaterialBlock keep = stillKept.get(0);
+                    int keepPri = priorityOf(values, model, keep);
+                    for (int i = 1; i < stillKept.size(); i++) {
+                        BnExportContext.MaterialBlock b = stillKept.get(i);
+                        int pri = priorityOf(values, model, b);
+                        if (pri < keepPri) {
+                            keep = b;
+                            keepPri = pri;
+                        }
+                    }
+                    for (BnExportContext.MaterialBlock b : stillKept) {
+                        if (b != keep) {
+                            drop.add(b);
+                        }
+                    }
+                }
+            } else {
+                for (int i = 1; i < same.size(); i++) {
+                    drop.add(same.get(i));
+                }
+            }
+        }
+        if (drop.isEmpty()) {
+            return blocks;
+        }
+        List<BnExportContext.MaterialBlock> out = new ArrayList<>(blocks.size());
+        for (BnExportContext.MaterialBlock b : blocks) {
+            if (drop.contains(b)) {
+                continue;
+            }
+            // 该料号在别的替代组是主料 → 本组这条（作为替代料）不再单独立块，
+            // 它已经在自己的主料组里有独立块（100-0086 只出 A1 那一组）。
+            // 无替代组的料默认独立成块，这里一律保留。
+            if (values != null
+                    && BnAltGroupRules.shouldExcludeAsCrossGroupSubstitute(
+                            b.alternateGroup,
+                            BnAltGroupRules.hasAltGroup(b.alternateGroup)
+                                    && values.isAltMainInOtherGroup(model, b.processOrPcba,
+                                            b.materialNo, b.alternateGroup))) {
+                continue;
+            }
+            out.add(b);
+        }
+        return out.isEmpty() ? blocks : out;
+    }
+
+    /** 块内 Priority（优先用块上缓存的，否则按替代组现查）。 */
+    private static int priorityOf(BnIntegrateValues values, String model, BnExportContext.MaterialBlock b) {
+        if (values == null) {
+            return Integer.MAX_VALUE;
+        }
+        return values.bomPriorityInAltGroup(model, b.processOrPcba, b.materialNo, b.alternateGroup);
     }
 
     private static String firstFactory(BnExportContext ctx, List<String> sheetModels, String planProc) {
@@ -159,6 +341,35 @@ public final class BnIntegrateExporter {
         for (BnExportContext.MaterialBlock block : blocks) {
             if (pn.equals(block.materialNo)) {
                 return block;
+            }
+        }
+        return fallback;
+    }
+
+    /**
+     * 选本块的「块首料号」所对应的 {@link BnExportContext.MaterialBlock}。
+     *
+     * <p>成员清单第一位是该组主料（Priority=1）。如果它不在 blocks 里（被去重/剔除），
+     * 就依次往成员后面找 —— <b>绝不能用 {@code mat} 兜底</b>：
+     * {@code mat} 可能正是被剔除的那颗替代料（例如 A3 组遍历时先遇到 {@code 100-0086}），
+     * 用它会写错块首、把其它成员的块挤掉。</p>
+     */
+    private static BnExportContext.MaterialBlock blockAnchorFor(List<BnExportContext.MaterialBlock> blocks,
+                                                                List<String> altMembers,
+                                                                BnExportContext.MaterialBlock fallback) {
+        if (blocks == null || blocks.isEmpty()) {
+            return fallback;
+        }
+        if (altMembers != null) {
+            for (String member : altMembers) {
+                if (member == null || member.isEmpty()) {
+                    continue;
+                }
+                for (BnExportContext.MaterialBlock block : blocks) {
+                    if (member.equals(block.materialNo)) {
+                        return block;
+                    }
+                }
             }
         }
         return fallback;
@@ -187,10 +398,15 @@ public final class BnIntegrateExporter {
 
         BnExportContext.PlanRow plan = ctx.planRow(modelKey, planProc);
         int planExcelRow = plan == null ? BnSourceCols.PLAN_DATA_START : plan.excelRow;
+        // 机种用字面值（单机种时 COL_PN 不写机种名），制程用组头行「项目」列单元格；
+        // 两者合起来动态定位投产计划行，用户插删行后自动跟随
+        String modelKeyExpr = BnExcelRef.lit(modelKey == null ? "" : modelKey);
+        String procKeyAddr = BnExcelRef.addr(BnOutLayout.COL_ITEM, targetRow);
         for (int w = 1; w <= ctx.weekCount(); w++) {
             int outCol = BnOutLayout.COL_WEEK_START + w - 1;
             BnExportCells.formula(sheet, targetRow, outCol,
-                    BnFormulaBuilder.planWeekRef(ctx, planExcelRow, w), theme.pcbaRow);
+                    BnFormulaBuilder.planWeekRefByKey(ctx, modelKeyExpr, procKeyAddr, planExcelRow, w),
+                    theme.pcbaRow);
         }
         BnOutSheetTheme.setProcGroupRowHeight(sheet, targetRow);
     }
@@ -232,7 +448,8 @@ public final class BnIntegrateExporter {
         writeBlockLabels(sheet, theme, baseRow, sheetModels);
         // 行高在整块写完后再统一套，避免机种行尚未创建时漏设
 
-        List<String> altMembers = values.bomMergedAlternateGroupMembers(sheetModels, planProc, mat.materialNo);
+        List<String> altMembers = values.bomMergedAlternateGroupMembers(
+                sheetModels, planProc, mat.materialNo, mat.alternateGroup);
         boolean altGroupSiblings = altMembers.size() > 1;
         String anchorModel = sheetModels.get(0);
         if (!altGroupSiblings) {
@@ -253,12 +470,18 @@ public final class BnIntegrateExporter {
                 writeMetaValuesForPn(sheet, ctx, values, theme, model, planProc, row, mat, mat.materialNo,
                         false, mainLtPn);
             }
-            // 与汇总一致：同机种+料号 SUMIFS（多 Parent 行用量相加）；PCBA 认 504-* 与 PCBA 两种写法
+            // 用量：同一机种下跨多个替代组时 —— 先锁定主料所在的替代组，再在该组内取 Priority=1。
+            // 例：666 的 100-0086 在 A1(P1)=256、A3(P4)=1184 → P="A1" AND Q=1 → 256（不是 1440）。
+            // 不跨组时整列求和（655 那条唯一记录 → 1184）。不同机种之间互不求和。
+            String mainAlt = values.mainAltGroupOf(model, planProc, mat.materialNo);
+            boolean onlyMain = !mainAlt.isEmpty();
             BnExportCells.formula(sheet, row, BnOutLayout.COL_QTY,
-                    BnFormulaBuilder.bomQtySum(ctx, BnExcelRef.addr(BnOutLayout.COL_ITEM, row),
-                            planProc, pnAddr),
+                    BnFormulaBuilder.bomQtySumInAltGroup(ctx,
+                            BnExcelRef.addr(BnOutLayout.COL_ITEM, row),
+                            planProc, pnAddr, mainAlt, onlyMain),
                     theme.metaQty);
-            modelAddrs.add(BnExcelRef.addr(BnOutLayout.COL_ITEM, row));
+            // 机种列引用必须锁列不锁行（$U4）：往右拖动周列时机种引用不能跟着跑
+            modelAddrs.add(BnExcelRef.addrAbsCol(BnOutLayout.COL_ITEM, row));
         }
         if (!altGroupSiblings) {
             writeStockFormulas(sheet, ctx, theme, anchorModel, planProc, mainRow, pnAddr, modelAddrs,
@@ -313,7 +536,8 @@ public final class BnIntegrateExporter {
 
         List<BnModelGapCalculator.ModelDemand> demands = new ArrayList<>();
         for (String model : sheetModels) {
-            BigDecimal bomQty = values.bomQty(model, planProc, mat.materialNo);
+            // 用量按块所属替代组取：同一颗料挂在 A1/A3 两组时，各块的风险必须用各自的用量
+            BigDecimal bomQty = values.bomQtyInAltGroup(model, planProc, mat.materialNo, mat.alternateGroup);
             BigDecimal overIssue = values.resolveScrapNumeric(model, planProc, mat.materialNo);
             BnExportContext.PlanRow plan = ctx.planRow(model, planProc);
             String planStage = plan == null ? planProc : plan.processStage;
@@ -328,8 +552,8 @@ public final class BnIntegrateExporter {
                 periodLabels, altMembers, altGroupSiblings, blockSize);
         String prodRisk = BnRiskEvaluator.evaluate(periodLabels, gapByPeriod, ltDays);
         String ordRisk = BnOrdGapRiskEvaluator.evaluate(periodLabels, ordGapByPeriod, ltDays);
-        writeBlockRiskLabels(sheet, mainRow, prodRisk, ordRisk, theme);
-        repeatMetaColumnsForMerge(sheet, baseRow, blockEnd, altGroupSiblings);
+        writeBlockRiskLabels(sheet, ctx, mainRow, prodRow, ordRow, prodRisk, ordRisk, theme);
+        repeatMetaColumnsForMerge(sheet, ctx, baseRow, blockEnd, altGroupSiblings);
         if (altGroupSiblings) {
             writeAltGroupPns(sheet, baseRow, arrRow, blockEnd, altMembers, theme);
             writeAltGroupStocks(sheet, ctx, theme, anchorModel, planProc, baseRow, arrRow, altMembers, factory,
@@ -433,18 +657,17 @@ public final class BnIntegrateExporter {
                                       String modelKey, String planProc, int row,
                                       BnExportContext.MaterialBlock mat, String pn, boolean writeUsageQty,
                                       String mainLtPn) {
-        String partType = pn.equals(mat.materialNo) ? mat.partType : values.bomPartType(modelKey, planProc, pn);
-        String version = pn.equals(mat.materialNo) ? mat.versionRev : values.bomVersionRev(modelKey, planProc, pn);
-        String desc = pn.equals(mat.materialNo) ? mat.description : values.bomDescription(modelKey, planProc, pn);
-        BnExportCells.value(sheet, row, BnOutLayout.COL_CATEGORY,
-                partType.isEmpty() ? null : partType, theme.metaText, theme.metaQty);
+        // 品类/版本/描述 全部改成公式（按料号 VLOOKUP），改 BOM 或物料主数据后重算即更新；
+        // 只有料号本身仍是写死值，避免整块复制后公式找不到锚点。
         String pnAddr = BnExcelRef.addr(BnOutLayout.COL_PN, row);
+        BnExportCells.formula(sheet, row, BnOutLayout.COL_CATEGORY,
+                BnFormulaBuilder.bomPartTypeVlookup(ctx, pnAddr), theme.metaText);
         BnExportCells.formula(sheet, row, BnOutLayout.COL_BUY,
                 BnFormulaBuilder.matVlookup(ctx, BnSourceCols.MAT_BUY, pnAddr, "\"\""), theme.metaText);
-        BnExportCells.value(sheet, row, BnOutLayout.COL_VER, version.isEmpty() ? null : version,
-                theme.metaText, theme.metaQty);
-        BnExportCells.value(sheet, row, BnOutLayout.COL_DESC, desc.isEmpty() ? null : desc,
-                theme.metaText, theme.metaQty);
+        BnExportCells.formula(sheet, row, BnOutLayout.COL_VER,
+                BnFormulaBuilder.bomRevVlookup(ctx, pnAddr), theme.metaText);
+        BnExportCells.formula(sheet, row, BnOutLayout.COL_DESC,
+                BnFormulaBuilder.bomDescVlookup(ctx, pnAddr), theme.metaText);
         BnExportCells.formula(sheet, row, BnOutLayout.COL_SUPP,
                 BnFormulaBuilder.bomSupplierVlookup(ctx, pnAddr), theme.metaText);
         // L/T：有界 VLOOKUP 主料料号（不用 LET）；与单元格料号解耦，替代组竖排也不丢交期
@@ -586,12 +809,58 @@ public final class BnIntegrateExporter {
      * 筛选合并前复制首行元数据。
      * A 列订单风险、品类/库存列（B~G）以及采购/物料号/版本/描述/供应商/L-T 在此复制；
      * 风险/备注/专&公用/超领/ICORD/库存-SZ/未清/项目/用量 不参与。
+     *
+     * <p>采购/品类/版本/描述/供应商是<b>公式</b>（按本行料号 VLOOKUP）。合并单元格后
+     * Excel 只认首行值，筛选只能命中首行（「假合并」）。因此这些列在每行都写自己的公式，
+     * 再配合合并区域的「跨列居中」显示 — 值逐行存在，筛选能找到整组。</p>
      */
-    private static void repeatMetaColumnsForMerge(Sheet sheet, int baseRow, int blockEnd, boolean altGroupSiblings) {
+    private static void repeatMetaColumnsForMerge(Sheet sheet, BnExportContext ctx, int baseRow, int blockEnd,
+                                                  boolean altGroupSiblings) {
         BnFilterableMerge.repeatColumns(sheet, baseRow, blockEnd,
                 BnOutLayout.COL_ORD_RISK, BnOutLayout.COL_MFG_STK_M1000);
         BnFilterableMerge.repeatColumns(sheet, baseRow, blockEnd,
                 BnOutLayout.COL_BUY, BnOutLayout.COL_LT);
+        // 公式列逐行重写：每行各自引用本行料号，合并后筛选仍能命中组内任意行
+        writeMetaFormulasEveryRow(sheet, ctx, baseRow, blockEnd);
+    }
+
+    /**
+     * 品类/采购/版本/描述/供应商：只在<b>块内合并区的左上角（块首行）</b>写一份公式。
+     *
+     * <p><b>为什么不能每行都写</b>：这 5 列在块内是纵向合并的（{@code mergeCell B5:B10}），
+     * Excel 规定合并区内除左上角以外不能有内容 —— 每行都写公式会让 Excel 打开时
+     * 把整条公式当损坏记录删掉（「已删除的记录: 公式」，出现在 sheet12/13/14）。</p>
+     *
+     * <p>因此保持合并版式，公式只写锚点行（块首行）。</p>
+     */
+    private static void writeMetaFormulasEveryRow(Sheet sheet, BnExportContext ctx, int baseRow, int blockEnd) {
+        Cell pnCell = ensureCell(sheet, baseRow, BnOutLayout.COL_PN);
+        String pnText = cellText(pnCell);
+        if (pnText.isEmpty()) {
+            return;
+        }
+        String pnAddr = BnExcelRef.addr(BnOutLayout.COL_PN, baseRow);
+        CellStyle textStyle = pnCell.getCellStyle();
+        BnExportCells.formula(sheet, baseRow, BnOutLayout.COL_CATEGORY,
+                BnFormulaBuilder.bomPartTypeVlookup(ctx, pnAddr), textStyle);
+        BnExportCells.formula(sheet, baseRow, BnOutLayout.COL_BUY,
+                BnFormulaBuilder.matVlookup(ctx, BnSourceCols.MAT_BUY, pnAddr, "\"\""), textStyle);
+        BnExportCells.formula(sheet, baseRow, BnOutLayout.COL_VER,
+                BnFormulaBuilder.bomRevVlookup(ctx, pnAddr), textStyle);
+        BnExportCells.formula(sheet, baseRow, BnOutLayout.COL_DESC,
+                BnFormulaBuilder.bomDescVlookup(ctx, pnAddr), textStyle);
+        BnExportCells.formula(sheet, baseRow, BnOutLayout.COL_SUPP,
+                BnFormulaBuilder.bomSupplierVlookup(ctx, pnAddr), textStyle);
+    }
+
+    private static String cellText(Cell cell) {
+        if (cell == null) {
+            return "";
+        }
+        if (cell.getCellType() == org.apache.poi.ss.usermodel.CellType.STRING) {
+            return cell.getStringCellValue() == null ? "" : cell.getStringCellValue().trim();
+        }
+        return "";
     }
 
     /** 机型/其他机种/到料行：各替代料一行库存（不合并成合计）。 */
@@ -656,9 +925,24 @@ public final class BnIntegrateExporter {
                 theme.label, theme.metaQty);
     }
 
-    /** 风险列由 Java 预写文字（与导出公式口径一致），避免整表 ARRAY/SUMPRODUCT 拖慢 Excel。 */
-    private static void writeBlockRiskLabels(Sheet sheet, int mainRow, String prodRisk, String ordRisk,
-                                           BnOutSheetTheme theme) {
+    /**
+     * 风险列写<b>公式</b>（不再写死文字）：删掉日期列后，缺口列范围随之收缩，
+     * 风险等级按当前列重新判定，配合同列条件格式自动换色。
+     *
+     * <p>列范围用相对引用（本表周列首列 ~ 末列），删列时 Excel 自动收紧。
+     * 找不到公式生成条件时退回 Java 预写文字，避免整列空白。</p>
+     */
+    private static void writeBlockRiskLabels(Sheet sheet, BnExportContext ctx, int mainRow, int prodGapRow,
+                                             int ordGapRow, String prodRisk, String ordRisk,
+                                             BnOutSheetTheme theme) {
+        int lastWeekCol = BnOutLayout.periodEndCol(ctx.weekCount());
+        if (lastWeekCol >= BnOutLayout.COL_WEEK_START) {
+            BnExportCells.formula(sheet, mainRow, BnOutLayout.COL_PROD_RISK,
+                    BnModelRiskFormula.prodRiskFormula(mainRow, prodGapRow, lastWeekCol), theme.metaText);
+            BnExportCells.formula(sheet, mainRow, BnOutLayout.COL_ORD_RISK,
+                    BnModelRiskFormula.ordRiskFormula(mainRow, ordGapRow, lastWeekCol), theme.metaText);
+            return;
+        }
         if (prodRisk != null && !prodRisk.isEmpty()) {
             BnExportCells.textValue(sheet, mainRow, BnOutLayout.COL_PROD_RISK, prodRisk, theme.metaText);
         }

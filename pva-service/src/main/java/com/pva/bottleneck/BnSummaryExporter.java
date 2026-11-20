@@ -311,18 +311,20 @@ public final class BnSummaryExporter {
     /** 块首 I~K：仅当前行料号（大替代组不在此合并组内合计）。 */
     private void writeIdentityRow(Sheet sheet, BnExportContext ctx, BnIntegrateValues values, BnSummarySheetTheme theme,
                                   BnExportContext.MaterialBlock mat, int row, String pn) {
-        BnExportCells.value(sheet, row, BnSummaryLayout.COL_TYPE,
-                mat.partType.isEmpty() ? null : mat.partType, theme.bodyMergeTop, theme.bodyQty);
         String pnAddr = BnExcelRef.addr(BnSummaryLayout.COL_PN, row);
+        // 料号必须先写值：下面类型/版本/描述/供应商等公式都以它为锚点
+        BnExportCells.value(sheet, row, BnSummaryLayout.COL_PN, pn, theme.bodyMergeTop, theme.bodyQty);
+        // 类型/版本/描述 改成公式按料号带出（与分机种表一致），改 BOM 或物料主数据后重算即更新
+        BnExportCells.formula(sheet, row, BnSummaryLayout.COL_TYPE,
+                BnFormulaBuilder.bomPartTypeVlookup(ctx, pnAddr), theme.bodyMergeTop);
         BnExportCells.formula(sheet, row, BnSummaryLayout.COL_BUY,
                 BnFormulaBuilder.matVlookup(ctx, BnSourceCols.MAT_BUY, pnAddr, "\"\""), theme.bodyMergeTop);
         BnExportCells.value(sheet, row, BnSummaryLayout.COL_PROC,
                 BnOutLayout.processDisplay(mat.processOrPcba), theme.bodyMergeTop, theme.bodyQty);
-        BnExportCells.value(sheet, row, BnSummaryLayout.COL_PN, pn, theme.bodyMergeTop, theme.bodyQty);
-        BnExportCells.value(sheet, row, BnSummaryLayout.COL_VER,
-                mat.versionRev.isEmpty() ? null : mat.versionRev, theme.bodyMergeTop, theme.bodyQty);
-        BnExportCells.value(sheet, row, BnSummaryLayout.COL_DESC,
-                mat.description.isEmpty() ? null : mat.description, theme.bodyMergeTop, theme.bodyQty);
+        BnExportCells.formula(sheet, row, BnSummaryLayout.COL_VER,
+                BnFormulaBuilder.bomRevVlookup(ctx, pnAddr), theme.bodyMergeTop);
+        BnExportCells.formula(sheet, row, BnSummaryLayout.COL_DESC,
+                BnFormulaBuilder.bomDescVlookup(ctx, pnAddr), theme.bodyMergeTop);
         String bomSupp = BnFormulaBuilder.bomSupplierVlookup(ctx, pnAddr);
         String matMfg = BnFormulaBuilder.matVlookup(ctx, BnSourceCols.MAT_MFG, pnAddr, "\"\"");
         BnExportCells.formula(sheet, row, BnSummaryLayout.COL_SUPP,
@@ -365,8 +367,10 @@ public final class BnSummaryExporter {
     private static void writeDemandWeekCell(Sheet sheet, BnExportContext ctx, BnDemandSummaryValues demandSummary,
                                             BnSummarySheetTheme theme, int row, int outCol, String modelAddr,
                                             String pnRange, String periodGroup, String periodLabel) {
-        String formula = BnFormulaBuilder.summaryDemandWeekForPnRange(ctx, demandSummary, modelAddr, pnRange,
-                periodGroup, periodLabel);
+        // 用本列的日期表头做动态匹配（列号不写死，RD 表删列后仍能定位）
+        String hdrAddr = BnExcelRef.addrAbs(outCol, BnSummaryLayout.ROW_HDR);
+        String formula = BnFormulaBuilder.summaryDemandWeekForPnRange(ctx, modelAddr, pnRange,
+                periodGroup, hdrAddr);
         if (formula == null || formula.isEmpty()) {
             BnExportCells.value(sheet, row, outCol, "-", theme.weekPlain, theme.weekPlain);
             return;
@@ -562,6 +566,13 @@ public final class BnSummaryExporter {
             } else {
                 BnExportCells.value(sheet, row, BnSummaryLayout.COL_PN, memberPn, theme.bodyMergeTop, theme.bodyQty);
                 String pnAddr = BnExcelRef.addr(BnSummaryLayout.COL_PN, row);
+                // 大替代组各料号不合并，每行都要各自带出类型/版本/描述（与分机种表同口径）
+                BnExportCells.formula(sheet, row, BnSummaryLayout.COL_TYPE,
+                        BnFormulaBuilder.bomPartTypeVlookup(ctx, pnAddr), theme.bodyMergeTop);
+                BnExportCells.formula(sheet, row, BnSummaryLayout.COL_VER,
+                        BnFormulaBuilder.bomRevVlookup(ctx, pnAddr), theme.bodyMergeTop);
+                BnExportCells.formula(sheet, row, BnSummaryLayout.COL_DESC,
+                        BnFormulaBuilder.bomDescVlookup(ctx, pnAddr), theme.bodyMergeTop);
                 putInventoryFormula(sheet, row, BnSummaryLayout.COL_STK,
                         BnFormulaBuilder.summaryStockQty(ctx, pnAddr), theme);
                 putInventoryFormula(sheet, row, BnSummaryLayout.COL_PRPO,

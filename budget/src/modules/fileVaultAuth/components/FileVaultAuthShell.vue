@@ -992,23 +992,48 @@ function needsServerSessionProbe() {
   return isLoggedIn() || !!String(getToken() || '').trim()
 }
 
+/**
+ * 乐观恢复：本地有 token 时先用本地快照点亮登录态，页面不等网络。
+ * 真正的有效性由随后的 tryRestoreSession 静默校验（401 才清登录）。
+ */
+function restoreFromLocalSnapshotEarly() {
+  if (authenticated.value) return
+  if (hasFeishuCallbackParams()) return
+  if (!isLoggedIn() && !String(getToken() || '').trim()) return
+  const snap = readLocalAuthSnapshot()
+  if (!snap || !snap.username) return
+  acceptRestoredUser(snap)
+  // 会话恢复期间也不要再显示登录遮罩
+  sessionRestoring.value = false
+}
+
 function fetchMeForRestore() {
   return fetchCurrentUser({ skipAuthExpire: true, transport: 'fetch' })
 }
 
 async function tryRestoreSession() {
   const seq = ++restoreSeq
-  sessionRestoring.value = true
+  // 已有乐观恢复的登录态时不要亮登录遮罩，静默校验即可
+  const optimistic = authenticated.value && !!String(getToken() || '').trim()
+  sessionRestoring.value = !optimistic
   const tokenAtStart = getToken()
   try {
     const feishuOk = await consumeFeishuCallbackIfAny()
     if (seq !== restoreSeq) return false
     if (feishuOk) return true
 
+    /*
+     * iframe 内：父窗口若已登录会立刻回传登录态。
+     * 本地已有 token 时（乐观恢复）不再等待，避免每次进页面多等 2 秒。
+     * 完全没有登录态时才等父窗口，这是「父页登录、子页免登录」的主路径。
+     */
     if (embedInParent) {
-      const handed = await waitForParentAuth(2000)
-      if (seq !== restoreSeq) return false
-      if (handed && authenticated.value) return true
+      const canWaitParent = !authenticated.value && !tokenAtStart
+      if (canWaitParent) {
+        const handed = await waitForParentAuth(2000)
+        if (seq !== restoreSeq) return false
+        if (handed && authenticated.value) return true
+      }
     }
 
     if (!needsServerSessionProbe()) {
@@ -1145,6 +1170,11 @@ let unsubscribeAuthSync = null
 
 onMounted(() => {
   ensureGateFonts()
+  /*
+   * 先乐观恢复：本地已有有效 token 时立刻进入已登录态，
+   * 避免「进页面先闪一下登录框」。后台再静默校验，失败才回落到登录页。
+   */
+  restoreFromLocalSnapshotEarly()
   if (embedInParent) {
     parentAuthListening = true
     window.addEventListener('message', onParentAuthMessage)
@@ -1184,7 +1214,10 @@ defineExpose({ tryRestoreSession, handleLogout, onUserCommand })
 <style scoped>
 .fv-auth-shell-page {
   width: 100%;
-  min-height: 100vh;
+  /* 同时给 100% 和 100vh：iframe 内 vh 会退化为内容高度，
+     min-height:100% 能让子级的 flex:1 拿到确定高度，避免画布塌成 0 */
+  height: 100%;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   background: linear-gradient(160deg, #eef4ff 0%, #f7fbff 45%, #f5f7fa 100%);

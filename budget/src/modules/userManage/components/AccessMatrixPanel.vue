@@ -302,7 +302,7 @@ import {
 import { listPvaViewAllUsers, savePvaViewAllUsers } from '../pvaViewAllApi'
 import RoleGroupPanel from './RoleGroupPanel.vue'
 import { buildMatrixPageColumns } from '@/shared/menuConfig'
-import { fetchMenuConfig } from '@/shared/menuConfigApi'
+import { loadMenuConfigForView } from '@/shared/menuConfigDraft'
 
 const loading = ref(false)
 const creating = ref(false)
@@ -608,7 +608,7 @@ async function reload() {
       listPortalUserRoles(),
       fetchAdminUsers(),
       listPvaViewAllUsers().catch(() => []),
-      fetchMenuConfig().catch(() => null)
+      loadMenuConfigForView().catch(() => null)
     ])
     viewAllNames.value = Array.isArray(granted) ? granted : []
     // 列顺序 / 分组名跟侧栏菜单；多入口同 pageKey（账号管理+外发泰国权限）合并成一列显示

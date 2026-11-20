@@ -15,12 +15,18 @@ public final class BnSourceCols {
     public static final int BOM_MODEL = 1;
     public static final int BOM_PROC = 3;
     public static final int BOM_PN = 7;
+    /** BOM 清单 Rev.（版本）列。 */
+    public static final int BOM_REV = 8;
+    /** BOM 清单 Part Type 列。 */
+    public static final int BOM_PART_TYPE = 10;
     public static final int BOM_DESC = 11;
     public static final int BOM_QTY = 12;
     public static final int BOM_SCRAP = 13;
     public static final int BOM_SUPP = 14;
     /** BOM 清单 AlternateGroup（表头第 16 列）。 */
     public static final int BOM_ALT_GROUP = 16;
+    /** BOM 清单 Priority（表头第 17 列）：1 = 组内主料，≥2 = 替代料。 */
+    public static final int BOM_PRIORITY = 17;
     public static final int BOM_IS_DO = 21;
 
     public static final int MAT_DATA_START = BnSheetLayout.MaterialMaster.DATA_START_ROW;

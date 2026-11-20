@@ -280,7 +280,7 @@ import {
   buildMenu,
   groupIconSvg as menuGroupIconSvg
 } from '@/shared/menuConfig'
-import { fetchMenuConfig } from '@/shared/menuConfigApi'
+import { loadMenuConfigForView, clearMenuDraft, MENU_DRAFT_MSG, MENU_APPLIED_MSG } from '@/shared/menuConfigDraft'
 import '../styles/mrp-reference.css'
 import VariantLedger from '../mrp/VariantLedger.vue'
 import { buildMrpData } from '../mrp/buildMrpData.js'
@@ -1299,6 +1299,10 @@ export default {
         this.postEmbedAuth()
         return
       }
+      if (ev.data?.type === MENU_DRAFT_MSG || ev.data?.type === MENU_APPLIED_MSG) {
+        this.onMenuDraftMessage(ev)
+        return
+      }
       if (ev.data?.type === FV_CHILD_AUTH_EXPIRED_MSG) {
         this.onChildAuthExpired()
       }
@@ -1390,7 +1394,8 @@ export default {
     },
     async loadMenuConfig() {
       try {
-        const config = await fetchMenuConfig()
+        // 本标签页有菜单配置草稿时先看草稿：改完立刻生效，但不写库、不影响其他人
+        const config = await loadMenuConfigForView()
         this.moduleGroups = buildMenu(config)
         this.activeGroupIndex = -1
         this.activeSectionIndex = -1
@@ -1399,6 +1404,22 @@ export default {
       } catch {
         // 拉不到配置时保持空侧栏（不回退 MENU_DEFAULT，避免出现配置外一级分组）
         this.moduleGroups = []
+      }
+    },
+    /** 菜单配置页改一下 → 侧栏立刻跟着变（仅本浏览器，关掉即回到已保存配置） */
+    async onMenuDraftMessage(ev) {
+      if (ev.origin !== window.location.origin) return
+      const type = ev.data?.type
+      if (type === MENU_DRAFT_MSG) {
+        const config = ev.data?.config
+        if (!config) return
+        this.moduleGroups = buildMenu(config)
+        this.sideMenuKey += 1
+        return
+      }
+      if (type === MENU_APPLIED_MSG) {
+        clearMenuDraft()
+        await this.loadMenuConfig()
       }
     },
     onSideSelect(index) {
@@ -1888,15 +1909,19 @@ export default {
   overflow: hidden;
   /* 默认无过渡：拖拽改宽必须跟手；仅折叠/展开动画时再开 transition */
   transition: none;
-  will-change: width, flex-basis;
+  /* 不要常驻 will-change：侧栏宽度变化会让右侧主内容整体重排，
+     常驻合成层会导致滚动/悬停时一顿一顿。只在动画期间提升。 */
+  will-change: auto;
 }
 
 .main-side.anim-expand {
   transition: width 0.8s ease, flex-basis 0.8s ease, border-color 0.8s ease;
+  will-change: width, flex-basis;
 }
 
 .main-side.anim-collapse {
   transition: width 0.28s ease, flex-basis 0.28s ease, border-color 0.28s ease;
+  will-change: width, flex-basis;
 }
 
 .main-side.is-resizing {

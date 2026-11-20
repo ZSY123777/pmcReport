@@ -177,7 +177,8 @@ public final class BnSummaryFormulaBuilder {
     /** 风险按「分配前总缺口」（投产缺口）行判定，与 {@link #totalGapWeek} before=true 一致。 */
     public static String riskRemarkFormula(int blockFirst, int prodGapBeforeRow, int lastWeekCol) {
         return BnRiskFormulaLogic.riskLevel(blockFirst, BnSummaryLayout.COL_LT, prodGapBeforeRow,
-                BnSummaryLayout.ROW_HDR, BnSummaryLayout.COL_WEEK_START, lastWeekCol);
+                BnSummaryLayout.ROW_HDR, BnSummaryLayout.ROW_DAYS,
+                BnSummaryLayout.COL_WEEK_START, lastWeekCol);
     }
 
     private static String sumRowWeeks(String firstW, String endW, int row) {

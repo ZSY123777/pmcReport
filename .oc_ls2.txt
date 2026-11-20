@@ -1,0 +1,39 @@
+ 驱动器 D 中的卷没有标签。
+ 卷的序列号是 07D5-553A
+
+ d:\new\pmcReport\budget\src\pages\orgChart 的目录
+
+2026/11/20  17:53    <DIR>          views
+2026/11/20  17:17               680 App.vue
+2026/11/20  17:01             3,018 api.js
+2026/11/20  16:24    <DIR>          components
+2026/11/20  16:23    <DIR>          ..
+2026/11/20  15:45    <DIR>          .
+2026/11/20  15:38               331 main.js
+2026/11/20  15:38    <DIR>          router
+               3 个文件          4,029 字节
+
+ d:\new\pmcReport\budget\src\pages\orgChart\components 的目录
+
+2026/11/20  16:24    <DIR>          .
+2026/11/20  15:45    <DIR>          ..
+               0 个文件              0 字节
+
+ d:\new\pmcReport\budget\src\pages\orgChart\router 的目录
+
+2026/11/20  15:45    <DIR>          ..
+2026/11/20  15:38               367 index.js
+2026/11/20  15:38    <DIR>          .
+               1 个文件            367 字节
+
+ d:\new\pmcReport\budget\src\pages\orgChart\views 的目录
+
+2026/11/20  21:22            37,231 Home.vue
+2026/11/20  17:53            28,331 Home.vue.head
+2026/11/20  17:53    <DIR>          .
+2026/11/20  15:45    <DIR>          ..
+               2 个文件         65,562 字节
+
+     所列文件总数:
+               6 个文件         69,958 字节
+              11 个目录 240,174,960,640 可用字节

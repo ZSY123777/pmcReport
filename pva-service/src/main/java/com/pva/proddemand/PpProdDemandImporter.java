@@ -118,6 +118,7 @@ public class PpProdDemandImporter {
 
             int yieldRows = importYield(yield, uploadUser, versionNo, uploadTime, batchId, ev);
             int detailRows = importDetail(detail, uploadUser, versionNo, uploadTime, batchId, ev);
+            int betaRows = importProjectSheets(wb, uploadUser, versionNo, uploadTime, batchId, ev);
 
             long elapsedMs = System.currentTimeMillis() - t0;
             long writeMs = System.currentTimeMillis() - tParseStart;
@@ -127,6 +128,7 @@ public class PpProdDemandImporter {
             out.put("uploadTime", uploadTime.toString());
             out.put("PP_Yield", yieldRows);
             out.put("PP_ProdDetail", detailRows);
+            out.put("PP_BetaRamp", betaRows);
             out.put("importedSheets", java.util.Arrays.asList("良率", "投产明细（填写）"));
             out.put("note", "整本可上传；仅良率、投产明细（填写）写入数据库，其它 sheet 不解析");
             out.put("elapsedMs", elapsedMs);
@@ -147,9 +149,11 @@ public class PpProdDemandImporter {
         if (u.isEmpty()) {
             jdbcTemplate.update("DELETE FROM dbo.PP_Yield WHERE VersionNo=?", ver);
             jdbcTemplate.update("DELETE FROM dbo.PP_ProdDetail WHERE VersionNo=?", ver);
+            jdbcTemplate.update("DELETE FROM dbo.PP_BetaRamp WHERE VersionNo=?", ver);
         } else {
             jdbcTemplate.update("DELETE FROM dbo.PP_Yield WHERE UploadUser=? AND VersionNo=?", u, ver);
             jdbcTemplate.update("DELETE FROM dbo.PP_ProdDetail WHERE UploadUser=? AND VersionNo=?", u, ver);
+            jdbcTemplate.update("DELETE FROM dbo.PP_BetaRamp WHERE UploadUser=? AND VersionNo=?", u, ver);
         }
     }
 
@@ -195,6 +199,21 @@ public class PpProdDemandImporter {
                 .replace("投产", "投产")
                 .replaceAll("\\s+", "");
         return n.isEmpty() ? sheetName.trim() : n;
+    }
+
+    /**
+     * Beta~Ramp 等项目类型 sheet 全量入库：逐个 sheet 写入 PP_BetaRamp。
+     * 没有这类 sheet 时返回 0，不算失败。
+     */
+    private int importProjectSheets(Workbook wb, String user, String versionNo, Timestamp uploadTime, long batchId,
+                                    FormulaEvaluator ev) {
+        List<Sheet> sheets = detectProjectSheets(wb);
+        int total = 0;
+        for (Sheet sheet : sheets) {
+            String projectType = cleanProjectType(sheet.getSheetName());
+            total += importProjectSheet(sheet, projectType, user, versionNo, uploadTime, batchId, ev);
+        }
+        return total;
     }
 
     private int importProjectSheet(Sheet sheet, String projectType, String user, String versionNo,
@@ -276,16 +295,18 @@ public class PpProdDemandImporter {
 
     private int importYield(Sheet sheet, String user, String versionNo, Timestamp uploadTime, long batchId,
                             FormulaEvaluator ev) {
-        Row header = sheet.getRow(PpPlanSheetRows.HEADER_ROW_0);
+        int headerRow1 = PpSheetHeaderProbe.findYieldHeaderRow1(sheet);
+        Row header = sheet.getRow(headerRow1 - 1);
         if (header == null) {
-            throw new IllegalArgumentException("良率：第 " + PpPlanSheetRows.HEADER_ROW_1 + " 行表头为空");
+            throw new IllegalArgumentException("良率：第 " + headerRow1 + " 行表头为空");
         }
+        int dataStartRow0 = headerRow1;
         PpSheetLayout layout = PpSheetLayout.forYieldOrDetailHeader(header);
-        PpImportSheetPrep.prepareDataSheet(sheet, PpPlanSheetRows.HEADER_ROW_0, PpPlanSheetRows.DATA_START_ROW_0, layout);
+        PpImportSheetPrep.prepareDataSheet(sheet, headerRow1 - 1, dataStartRow0, layout);
         this.mergeResolver = null;
-        List<PpPeriodHeader> periods = PpPeriodHeader.listImportWeeks(sheet, PpPlanSheetRows.HEADER_ROW_1, layout.itemCol + 2);
+        List<PpPeriodHeader> periods = PpPeriodHeader.listImportWeeks(sheet, headerRow1, layout.itemCol + 2);
         if (periods.isEmpty()) {
-            throw new IllegalArgumentException("良率：第 " + PpPlanSheetRows.HEADER_ROW_1 + " 行 Item/AVG 后未识别到周日期列");
+            throw new IllegalArgumentException("良率：第 " + headerRow1 + " 行 Item/AVG 后未识别到周日期列");
         }
         BnBulkInserter bulk = BnImportBatch.bulk(jdbcTemplate, "PP_Yield",
                 new String[]{"VersionNo", "UploadUser", "UploadTime", "RowNo", "JoinColA", "JoinColB", "JoinColC",
@@ -299,7 +320,7 @@ public class PpProdDemandImporter {
         int written = 0;
         int rowNo = 0;
         int lastRow = effectiveLastRow(sheet, layout);
-        for (int r = PpPlanSheetRows.DATA_START_ROW_0; r <= lastRow; r++) {
+        for (int r = dataStartRow0; r <= lastRow; r++) {
             Row row = sheet.getRow(r);
             if (row == null) {
                 continue;
@@ -363,17 +384,19 @@ public class PpProdDemandImporter {
 
     private int importDetail(Sheet sheet, String user, String versionNo, Timestamp uploadTime, long batchId,
                              FormulaEvaluator ev) {
-        Row header = sheet.getRow(PpPlanSheetRows.HEADER_ROW_0);
+        int headerRow1 = PpSheetHeaderProbe.findDetailHeaderRow1(sheet);
+        Row header = sheet.getRow(headerRow1 - 1);
         if (header == null) {
-            throw new IllegalArgumentException("投产明细（填写）：第 " + PpPlanSheetRows.HEADER_ROW_1 + " 行表头为空");
+            throw new IllegalArgumentException("投产明细（填写）：第 " + headerRow1 + " 行表头为空");
         }
+        int dataStartRow0 = headerRow1;
         PpSheetLayout layout = PpSheetLayout.forYieldOrDetailHeader(header);
-        PpImportSheetPrep.prepareDataSheet(sheet, PpPlanSheetRows.HEADER_ROW_0, PpPlanSheetRows.DATA_START_ROW_0, layout);
+        PpImportSheetPrep.prepareDataSheet(sheet, headerRow1 - 1, dataStartRow0, layout);
         this.mergeResolver = new MergeResolver(sheet);
         this.mergeMetaColEnd0 = layout.metaMergeColEnd0();
-        List<PpPeriodHeader> periods = PpPeriodHeader.listImportWeeks(sheet, PpPlanSheetRows.HEADER_ROW_1, layout.itemCol + 1);
+        List<PpPeriodHeader> periods = PpPeriodHeader.listImportWeeks(sheet, headerRow1, layout.itemCol + 1);
         if (periods.isEmpty()) {
-            throw new IllegalArgumentException("投产明细（填写）：第 " + PpPlanSheetRows.HEADER_ROW_1 + " 行 Item 后未识别到周日期列");
+            throw new IllegalArgumentException("投产明细（填写）：第 " + headerRow1 + " 行 Item 后未识别到周日期列");
         }
         PpDetailNotes.ensureColumn(jdbcTemplate);
         BnBulkInserter bulk = BnImportBatch.bulk(jdbcTemplate, "PP_ProdDetail",
@@ -388,8 +411,9 @@ public class PpProdDemandImporter {
         int written = 0;
         int rowNo = 0;
         Map<String, Object> metaCarry = PpDetailMetaCarry.newCarryState();
-        int lastRow = Math.min(effectiveLastRow(sheet, layout), PpDetailImportBounds.lastImportableRow0(sheet, layout));
-        for (int r = PpPlanSheetRows.DATA_START_ROW_0; r <= lastRow; r++) {
+        int lastRow = Math.min(effectiveLastRow(sheet, layout),
+                PpDetailImportBounds.lastImportableRow0(sheet, layout, dataStartRow0));
+        for (int r = dataStartRow0; r <= lastRow; r++) {
             Row row = sheet.getRow(r);
             if (row == null) {
                 continue;
@@ -445,25 +469,26 @@ public class PpProdDemandImporter {
                 boolean shouldStore;
                 boolean hasNote = note != null && !note.isBlank();
                 if (past) {
-                    // 历史：即使是公式也把缓存值入库，导出全是值
+                    // 规则：当前日期之前 —— 无论公式还是手填值，一律把「实际值」入库（公式取缓存结果）。
                     qty = PpDetailImportWeekCells.readPastWeekQty(row, ph.colNo);
-                    shouldStore = shouldStoreQty(qty, note, formula, item, processStage, false, true);
+                    // 过去周除非真的空，否则都存（含 0）。
+                    shouldStore = qty != null || hasNote;
                 } else if (hasNote) {
-                    // 未来有批注：导入/导出都用实际值（含公式格缓存）
+                    // 未来 + 有批注：按实际值入库
                     qty = PpDetailImportWeekCells.readPastWeekQty(row, ph.colNo);
-                    shouldStore = shouldStoreQty(qty, note, formula, item, processStage, true, false);
+                    shouldStore = qty != null || hasNote;
                 } else if (formula) {
-                    // 未来公式、无批注：不入库，导出按页面逻辑重写公式
+                    // 未来 + 公式 + 无批注：不入库，导出时按逻辑重新写公式
                     continue;
                 } else if (isPlanOrRealInputItem(item)) {
-                    // 未来只入库手填的 Plan Input / Real Input（含 Module 手填 PI）
+                    // 未来 + 手填 + Plan/Real Input：入库
                     qty = PpDetailImportWeekCells.readPastWeekQty(row, ph.colNo);
                     if (qty == null) {
                         continue;
                     }
-                    shouldStore = shouldStoreQty(qty, note, false, item, processStage, true, false);
+                    shouldStore = true;
                 } else {
-                    // Plan Output 等：交给公式计算，无批注不入库
+                    // 未来 Plan Output 等：交给导出公式
                     continue;
                 }
                 if (!shouldStore) {

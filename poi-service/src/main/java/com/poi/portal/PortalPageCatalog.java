@@ -53,6 +53,8 @@ public final class PortalPageCatalog {
         add(list, "accessMatrix", "权限矩阵", "系统与权限", "/accessMatrix/");
         add(list, "permReport", "权限报表", "系统与权限", "/permReport/");
         add(list, "menuConfig", "菜单配置", "系统与权限", "/menuConfig/");
+        add(list, "orgChart", "组织架构图", "系统与权限", "/orgChart/");
+        add(list, "talentReview", "组织人才盘点", "系统与权限", "/talentReview/");
         add(list, "botNotify", "机器人配置", "系统与权限", "/botNotify/");
         add(list, "feishuManage", "飞书管理", "系统与权限", "/feishuManage/");
         add(list, "deployVersion", "版本中控", "系统与权限", "/deployVersion/");

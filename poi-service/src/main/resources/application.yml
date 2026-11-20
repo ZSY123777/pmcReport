@@ -152,3 +152,30 @@ feishu:
       form-link-base: ${OUTTH_FORM_LINK_BASE:http://localhost:8091/main/}
       # 推送失败时私信告警人（须在推送人库有 username + userid/open_id）
       fail-alert-names: ${FEISHU_OUTTH_FAIL_ALERT_NAMES:赖金荣}
+
+# 组织架构图：人员唯一真源是飞书多维表格，本系统只读它出图、改完回写
+org-chart:
+  enabled: ${ORG_CHART_ENABLED:true}
+  # 专用应用凭证（须开通 bitable:app）；留空回退 feishu.oauth → feishu.dm
+  app-id: ${ORG_CHART_APP_ID:}
+  app-secret: ${ORG_CHART_APP_SECRET:}
+  # 多维表格 base：链接里 /base/ 后面那段
+  app-token: ${ORG_CHART_APP_TOKEN:}
+  table-id: ${ORG_CHART_TABLE_ID:}
+  table-name: ${ORG_CHART_TABLE_NAME:人员架构}
+  root-title: ${ORG_CHART_ROOT_TITLE:项目管理-运营组}
+  # 列名映射：表头不一样时改这里，不用改表
+  field-dept: ${ORG_CHART_FIELD_DEPT:部门}
+  # 小组列：线上表把小组错位放进了「文本 3」列
+  field-group: ${ORG_CHART_FIELD_GROUP:文本 3}
+  # 角色列：线上表把 PM/PC/MC 存在「小组」列里
+  field-role: ${ORG_CHART_FIELD_ROLE:小组}
+  field-name: ${ORG_CHART_FIELD_NAME:姓名}
+  field-dl: ${ORG_CHART_FIELD_DL:DL}
+  field-pending: ${ORG_CHART_FIELD_PENDING:待入职}
+  field-remark: ${ORG_CHART_FIELD_REMARK:备注}
+  field-sort: ${ORG_CHART_FIELD_SORT:排序}
+  # 头像列（附件类型）；留空则自动取任意「人员」类型字段的飞书头像
+  field-avatar: ${ORG_CHART_FIELD_AVATAR:}
+  # false = 只读展示，禁止在系统里改表
+  writable: ${ORG_CHART_WRITABLE:true}

@@ -76,6 +76,9 @@ final class PpExportZipPost {
         if (workbookXml != null) {
             String wb = new String(workbookXml, StandardCharsets.UTF_8);
             String cleanedWb = wb.replaceAll("<externalReferences>[\\s\\S]*?</externalReferences>", "");
+            // 删掉外链/透视表后，definedNames 里指向已不存在目标的命名区域会让 Excel 报
+            // 「已删除的命名区域（工作簿）」。按现存 sheet 名过滤。
+            cleanedWb = dropOrphanDefinedNames(cleanedWb);
             if (!cleanedWb.equals(wb)) {
                 zip.put("xl/workbook.xml", cleanedWb.getBytes(StandardCharsets.UTF_8));
             }
@@ -268,11 +271,72 @@ final class PpExportZipPost {
         return out.equals(s) ? xml : out.getBytes(StandardCharsets.UTF_8);
     }
 
-    /** æ å¬å¼çå·¥ä½è¡¨è·³è¿ OOXML æ«æï¼å¤§æä»¶å¯¼åºå¯çæ°ç§ï½æ°åç§ã */
-    /**
-     * Excel replaces a sheet whose row spans do not cover every cell (XML error, then a blank sheet).
+    /*
+     * Excel replaces a sheet whose row spans do not cover every cell.
      * ignoredErrors left over from the template still point at deleted rows.
+     * 过滤 workbook.xml 的 definedNames：删掉引用已不存在 sheet 或外部工作簿的命名区域。
+     * 不清的话 Excel 打开会报「已删除的记录: /xl/workbook.xml 部分的 命名区域（工作簿）」。
      */
+    static String dropOrphanDefinedNames(String wbXml) {
+        if (wbXml == null || !wbXml.contains("<definedName")) {
+            return wbXml;
+        }
+        java.util.Set<String> sheets = new java.util.LinkedHashSet<>();
+        java.util.regex.Matcher sm = java.util.regex.Pattern
+                .compile("<sheet\\b[^>]*\\bname=\"([^\"]*)\"").matcher(wbXml);
+        while (sm.find()) {
+            sheets.add(sm.group(1).replace("&amp;", "&").replace("&lt;", "<")
+                    .replace("&gt;", ">").replace("&quot;", "\""));
+        }
+        java.util.regex.Matcher dn = java.util.regex.Pattern
+                .compile("<definedName\\b([^>]*)>(.*?)</definedName>",
+                        java.util.regex.Pattern.DOTALL).matcher(wbXml);
+        StringBuilder sb = new StringBuilder(wbXml.length());
+        int lastEnd = 0;
+        boolean dropped = false;
+        while (dn.find()) {
+            String body = dn.group(2) == null ? "" : dn.group(2);
+            sb.append(wbXml, lastEnd, dn.start());
+            if (isOrphanDefinedName(body, sheets)) {
+                dropped = true;
+            } else {
+                sb.append(dn.group(0));
+            }
+            lastEnd = dn.end();
+        }
+        if (!dropped) {
+            return wbXml;
+        }
+        sb.append(wbXml, lastEnd, wbXml.length());
+        String out = sb.toString();
+        if (!out.contains("<definedName ")) {
+            out = out.replaceAll("(?s)<definedNames\\b[^>]*/>", "")
+                    .replaceAll("(?s)<definedNames\\b[^>]*>\\s*</definedNames>", "");
+        }
+        return out;
+    }
+
+    private static boolean isOrphanDefinedName(String body, java.util.Set<String> sheets) {
+        if (body == null || body.isEmpty()) {
+            return false;
+        }
+        // 外部工作簿引用 [1]Sheet!$A$1
+        if (body.matches("(?s).*\\[\\d+\\].*")) {
+            return true;
+        }
+        java.util.regex.Matcher ref = java.util.regex.Pattern
+                .compile("(?:'([^']+)'|([A-Za-z0-9_\\u4e00-\\u9fa5]+))!").matcher(body);
+        while (ref.find()) {
+            String name = ref.group(1) != null ? ref.group(1) : ref.group(2);
+            if (name == null || name.isEmpty()) {
+                continue;
+            }
+            if (!sheets.contains(name)) {
+                return true;
+            }
+        }
+        return false;
+    }
     static String sanitizeWorksheetForExcel(String xml) {
         if (xml == null || xml.isEmpty()) {
             return xml;

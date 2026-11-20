@@ -53,7 +53,8 @@ public final class BnIntegrateExportData {
                 BnExportPrefetch.supplyAsync(() -> BnPeriodQtyValues.load(jdbc, uploadUser));
         CompletableFuture<BnSheetExtraStore> extrasFuture =
                 BnExportPrefetch.supplyAsync(() -> BnSheetExtraStore.load(jdbc, uploadUser));
-        CompletableFuture.allOf(ctxFuture, valuesFuture, demandFuture, periodFuture, extrasFuture).join();
+        CompletableFuture.allOf(ctxFuture, valuesFuture, demandFuture, periodFuture, extrasFuture)
+                .orTimeout(600, java.util.concurrent.TimeUnit.SECONDS).join();
         return new BnIntegrateExportData(
                 ctxFuture.join(), valuesFuture.join(), demandFuture.join(), periodFuture.join(),
                 extrasFuture.join());

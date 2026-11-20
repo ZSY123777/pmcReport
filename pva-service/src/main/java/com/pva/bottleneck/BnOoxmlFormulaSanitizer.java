@@ -244,7 +244,153 @@ final class BnOoxmlFormulaSanitizer {
         }
         byte[] fixed = BnWorksheetFormulaFixer.fixInjected(xml);
         byte[] cols = BnWorksheetColsFixer.fix(fixed);
-        return BnWorksheetDimensionFixer.fix(cols);
+        byte[] dim = BnWorksheetDimensionFixer.fix(cols);
+        // 1) 合并单元格内不能有 t="array" 数组公式，否则 Excel 删除整条公式记录
+        byte[] noArray = downgradeArrayFormulasInsideMerges(dim);
+        // 2) 合并区内「非左上角」也不能有公式（同上会被删除）—— 兜底，正常逻辑只写锚点行
+        return stripFormulasInsideMergedRegions(noArray);
+    }
+
+    /**
+     * 兜底：合并单元格内不能有 {@code t="array"} 数组公式，否则 Excel 会删除整条公式记录
+     * （症状：打开时提示「已删除的记录: /xl/worksheets/sheetN.xml 部分的 公式」）。
+     * <p>这里把这些冲突的 {@code t="array" ref="…" aca ca} 降级成普通 {@code <f>}。
+     * 尾部指标公式已改用 {@code SUMPRODUCT} 写法，普通公式即可正确按数组求值。</p>
+     */
+    static byte[] downgradeArrayFormulasInsideMerges(byte[] xml) {
+        if (xml == null || xml.length == 0) {
+            return xml;
+        }
+        String s = new String(xml, StandardCharsets.UTF_8);
+        if (!s.contains("<mergeCell") || !s.contains("t=\"array\"")) {
+            return xml;
+        }
+        java.util.Set<String> mergedAnchors = mergedAnchorCells(s);
+        if (mergedAnchors.isEmpty()) {
+            return xml;
+        }
+        java.util.regex.Matcher m = ARRAY_FORMULA_CELL.matcher(s);
+        StringBuilder out = new StringBuilder(s.length());
+        int last = 0;
+        boolean changed = false;
+        while (m.find()) {
+            String addr = m.group(1);
+            if (!mergedAnchors.contains(addr)) {
+                continue;
+            }
+            out.append(s, last, m.start());
+            out.append(m.group(0).replaceFirst(
+                    "<f t=\"array\"[^>]*>", "<f>"));
+            last = m.end();
+            changed = true;
+        }
+        if (!changed) {
+            return xml;
+        }
+        out.append(s.substring(last));
+        return out.toString().getBytes(StandardCharsets.UTF_8);
+    }
+
+    /** 数组公式单元格（带 t="array"）。 */
+    private static final java.util.regex.Pattern ARRAY_FORMULA_CELL = java.util.regex.Pattern.compile(
+            "<c r=\"([A-Z]+\\d+)\"[^>]*>\\s*(<f t=\"array\"[^>]*>)");
+
+    /** 所有合并区的左上角单元格地址。 */
+    private static java.util.Set<String> mergedAnchorCells(String xml) {
+        java.util.Set<String> out = new java.util.HashSet<>();
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("<mergeCell ref=\"([A-Z]+\\d+):[A-Z]+\\d+\"")
+                .matcher(xml);
+        while (m.find()) {
+            out.add(m.group(1));
+        }
+        return out;
+    }
+
+    /**
+     * 兜底：合并区内<b>非左上角</b>的单元格不能有公式，否则 Excel 打开时
+     * 会把整条公式当损坏记录删掉（「已删除的记录: 公式」，出现在 sheet12/13/14）。
+     *
+     * <p>这里把落在合并区内部的 {@code <c>} 节点里的 {@code <f>} 去掉，只保留样式，
+     * 避免因写法变化再次产生损坏文件。</p>
+     */
+    static byte[] stripFormulasInsideMergedRegions(byte[] xml) {
+        if (xml == null || xml.length == 0) {
+            return xml;
+        }
+        String s = new String(xml, StandardCharsets.UTF_8);
+        if (!s.contains("<mergeCell") || !s.contains("<f")) {
+            return xml;
+        }
+        java.util.Set<String> inside = mergedInnerCells(s);
+        if (inside.isEmpty()) {
+            return xml;
+        }
+        java.util.regex.Matcher m = CELL_WITH_BODY.matcher(s);
+        StringBuilder out = new StringBuilder(s.length());
+        int last = 0;
+        boolean changed = false;
+        while (m.find()) {
+            String addr = m.group(1) + m.group(2);
+            String body = m.group(4);
+            if (body == null || !body.contains("<f") || !inside.contains(addr)) {
+                continue;
+            }
+            out.append(s, last, m.start());
+            String stripped = FORMULA_TAG.matcher(body).replaceAll("");
+            out.append("<c r=\"").append(addr).append("\"")
+                    .append(m.group(3) == null ? "" : m.group(3)).append(">")
+                    .append(stripped).append("</c>");
+            last = m.end();
+            changed = true;
+        }
+        if (!changed) {
+            return xml;
+        }
+        out.append(s.substring(last));
+        return out.toString().getBytes(StandardCharsets.UTF_8);
+    }
+
+    /** 合并区内「非左上角」的所有单元格地址。 */
+    private static java.util.Set<String> mergedInnerCells(String xml) {
+        java.util.Set<String> out = new java.util.HashSet<>();
+        java.util.regex.Matcher m = MERGE_REGION.matcher(xml);
+        while (m.find()) {
+            int c1 = colIndexOf(m.group(1));
+            int r1 = Integer.parseInt(m.group(2));
+            int c2 = colIndexOf(m.group(3));
+            int r2 = Integer.parseInt(m.group(4));
+            // 大区域只处理紧邻的一小段，避免内存爆掉（块内合并最大也只有几十行）
+            if ((long) (c2 - c1 + 1) * (r2 - r1 + 1) > 2000) {
+                continue;
+            }
+            for (int r = r1; r <= r2; r++) {
+                for (int c = c1; c <= c2; c++) {
+                    if (r == r1 && c == c1) {
+                        continue;
+                    }
+                    out.add(BnExcelRef.addr(c, r));
+                }
+            }
+        }
+        return out;
+    }
+
+    private static final java.util.regex.Pattern MERGE_REGION = java.util.regex.Pattern.compile(
+            "<mergeCell ref=\"([A-Z]+)(\\d+):([A-Z]+)(\\d+)\"");
+
+    private static final java.util.regex.Pattern CELL_WITH_BODY = java.util.regex.Pattern.compile(
+            "<c r=\"([A-Z]+)(\\d+)\"([^>]*?)>(.*?)</c>", java.util.regex.Pattern.DOTALL);
+
+    private static final java.util.regex.Pattern FORMULA_TAG = java.util.regex.Pattern.compile(
+            "<f[^>]*/>|<f[^>]*>.*?</f>", java.util.regex.Pattern.DOTALL);
+
+    private static int colIndexOf(String letters) {
+        int c = 0;
+        for (int i = 0; i < letters.length(); i++) {
+            c = c * 26 + (letters.charAt(i) - 'A' + 1);
+        }
+        return c;
     }
 
     /** 原始数据 sheet（POI 直写公式）：去缓存值 + 公式 OOXML 规范化 + dimension。 */

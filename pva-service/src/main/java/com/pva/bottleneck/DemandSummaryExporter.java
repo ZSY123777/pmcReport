@@ -281,7 +281,10 @@ public class DemandSummaryExporter {
         }
     }
 
-    /** 第 1 行：每列都写分配类型（光学投产-DP / 瓶颈分配-物料 等），与原始模板一致不合并。 */
+    /**
+     * 第 1 行：每列写分配类型静态文字（光学投产-DP / 瓶颈分配-物料 等），与原始模板一致不合并。
+     * 下游汇总/分机种的公式按「这段文字 + 日期」动态定位列，因此这里保持可读文字，不写公式。
+     */
     private static void writeGroupRow(Sheet sheet, List<DemandSummaryExportLayout.ExportCol> layout,
                                       CellStyle style) {
         for (DemandSummaryExportLayout.ExportCol ec : layout) {
