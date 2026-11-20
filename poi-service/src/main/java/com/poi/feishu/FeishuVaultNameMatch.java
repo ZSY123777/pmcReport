@@ -13,7 +13,8 @@ import java.util.regex.Pattern;
 /**
  * 飞书姓名 ↔ 系统用户（file_vault_user.username）对齐。
  * <p>
- * 规则：飞书姓名与系统登录名一致（或去掉历史冲突后缀 {@code #十六进制} 后一致）则视为同一人；
+ * 规则：飞书姓名与系统登录名一致则视为同一人。比较前去掉姓名前的 {@code ★}，
+ * 以及历史撞名后缀 {@code #十六进制}。
  * <b>绝不</b>因飞书登录新建孤立账号。
  * </p>
  */
@@ -21,21 +22,24 @@ public final class FeishuVaultNameMatch {
 
     /** 历史撞名后缀：赖金荣#95b9d8 */
     private static final Pattern COLLISION_SUFFIX = Pattern.compile("#[0-9a-fA-F]{4,12}$");
+    /** 飞书通讯录姓名前的标记，如「★ 李敏」与系统账号「李敏」是同一人。 */
+    private static final Pattern LEADING_STAR = Pattern.compile("^[★☆]+[\\s\\u3000]*");
 
     private FeishuVaultNameMatch() {
     }
 
-    /** 去掉首尾空白，并去掉末尾 {@code #hex} 冲突后缀。 */
+    /** 去掉首尾空白、姓名前的 {@code ★}，以及末尾 {@code #hex} 冲突后缀。 */
     public static String canonicalName(String raw) {
         if (!StringUtils.hasText(raw)) {
             return "";
         }
         String t = raw.trim().replace('\u3000', ' ').trim();
+        t = LEADING_STAR.matcher(t).replaceFirst("").trim();
         return COLLISION_SUFFIX.matcher(t).replaceFirst("").trim();
     }
 
     /**
-     * 按飞书姓名找系统用户：精确 → 忽略大小写 → 去掉 #hex 后的本名。
+     * 按飞书姓名找系统用户：精确 → 忽略大小写 → 去掉 ★ 和 #hex 后的本名。
      * 多名命中时优先无后缀的本名、再按 id 升序。
      */
     public static FileVaultUser findVaultUserByFeishuName(FileVaultUserMapper mapper, String feishuName) {

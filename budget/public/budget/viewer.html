@@ -34,6 +34,31 @@
       height: calc(100vh - 42px);
       margin-top: 42px;
     }
+    #mps-view-note {
+      display: none;
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      z-index: 10000;
+      height: 36px;
+      line-height: 36px;
+      padding: 0 14px;
+      background: #fff6e8;
+      border-bottom: 1px solid #e4d8c4;
+      color: #6b4e16;
+      font-size: 13px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    body.mps-view #mps-view-note {
+      display: block;
+    }
+    body.mps-view #luckysheet {
+      height: calc(100vh - 36px);
+      margin-top: 36px;
+    }
     #mps-edit-bar {
       position: fixed;
       top: 0;
@@ -195,6 +220,7 @@
     <div id="error-message"></div>
     <button onclick="loadFile()">重试</button>
   </div>
+  <div id="mps-view-note">预览不能计算产销表里的 LET 公式。有缓存就显示缓存，没有就显示公式原文。列宽、隐藏列、冻结和算完的数，以下载的 Excel 为准。</div>
   <div id="mps-edit-bar">
     <span>第四步可修改。保存后写入「手改产销表」，没改过的公式仍留在原文件里。</span>
     <span id="mps-edit-status"></span>
@@ -243,6 +269,82 @@
       }
       const plain = header.match(/filename="?([^";]+)"?/i)
       return plain ? plain[1] : ''
+    }
+
+    function formulaOf(cell) {
+      if (!cell || typeof cell !== 'object') return ''
+      const inner = cell.v && typeof cell.v === 'object' ? cell.v : null
+      const raw = (inner && inner.f) || cell.f || ''
+      return raw ? String(raw) : ''
+    }
+
+    function luckysheetCanCalculate(formula) {
+      const text = String(formula || '').toUpperCase()
+      return text.indexOf('LET(') < 0
+        && text.indexOf('_XLFN') < 0
+        && text.indexOf('_XLPM') < 0
+    }
+
+    /** LET 公式 Luckysheet 会算崩。留下缓存值；没有缓存就显示公式原文。其余格式不动。 */
+    function holdUnsupportedFormula(cell) {
+      const formula = formulaOf(cell)
+      if (!formula || luckysheetCanCalculate(formula)) return false
+      const shown = formula.charAt(0) === '=' ? formula : '=' + formula
+      const inner = cell.v && typeof cell.v === 'object' ? cell.v : null
+      if (inner) {
+        const hasValue = inner.v !== undefined && inner.v !== null && inner.v !== ''
+        if (!hasValue) {
+          inner.v = shown
+          inner.m = shown
+          inner.ct = { fa: '@', t: 's' }
+        }
+        delete inner.f
+      } else if (cell.v === undefined || cell.v === null || cell.v === '') {
+        cell.v = { v: shown, m: shown, ct: { fa: '@', t: 's' } }
+      }
+      delete cell.f
+      return true
+    }
+
+    function prepareSheet(sheet, index) {
+      const next = sheet || {}
+      if (!Array.isArray(next.celldata)) next.celldata = []
+      const byPos = {}
+      next.celldata.forEach(function (cell) {
+        if (!cell || cell.r == null || cell.c == null) return
+        byPos[cell.r + '_' + cell.c] = cell
+      })
+      if (Array.isArray(next.calcChain)) {
+        next.calcChain.forEach(function (item) {
+          if (!item || item.r == null || item.c == null || !item.f) return
+          const cell = byPos[item.r + '_' + item.c]
+          if (!cell || formulaOf(cell)) return
+          if (cell.v && typeof cell.v === 'object') cell.v.f = item.f
+          else cell.f = item.f
+        })
+      }
+      next.celldata.forEach(function (cell) {
+        if (!cell || typeof cell !== 'object') return
+        holdUnsupportedFormula(cell)
+      })
+      next.celldata = next.celldata.filter(function (cell) {
+        return cell && typeof cell === 'object' && cell.r != null && cell.c != null
+      })
+      const liveFormula = {}
+      next.celldata.forEach(function (cell) {
+        const formula = formulaOf(cell)
+        if (formula) liveFormula[cell.r + '_' + cell.c] = formula
+      })
+      next.calcChain = (Array.isArray(next.calcChain) ? next.calcChain : []).filter(function (item) {
+        if (!item || item.r == null || item.c == null) return false
+        const formula = liveFormula[item.r + '_' + item.c] || ''
+        return formula && luckysheetCanCalculate(formula)
+      })
+      if (!next.name) next.name = 'Sheet' + (index + 1)
+      if (next.index == null || next.index === '') next.index = String(index)
+      if (next.status == null) next.status = 0
+      if (next.order == null) next.order = index
+      return next
     }
 
     function luckysheetCreateOptions(data, title) {
@@ -506,13 +608,14 @@
       const errorEl = document.getElementById('error')
       const luckysheetEl = document.getElementById('luckysheet')
       
+      const source = new URLSearchParams(window.location.search).get('source')
       if (previewEditable) document.body.classList.add('mps-edit')
+      else if (source === 'mps') document.body.classList.add('mps-view')
       loadingEl.style.display = 'flex'
       errorEl.style.display = 'none'
       luckysheetEl.style.display = 'none'
       
       try {
-        const source = new URLSearchParams(window.location.search).get('source')
         let blob
         let file_name = new URLSearchParams(window.location.search).get('name') || 'Excel文件'
 
@@ -607,92 +710,12 @@
               
               updateProgress(70, '正在初始化表格...')
               
-              // 步骤4: 清理和修复数据，避免公式错误
-              updateProgress(60, '正在清理数据...')
+              // 步骤4: 只拿掉 Luckysheet 算不了的 LET。列宽、边框、合并、能算的公式都留下。
+              updateProgress(60, '正在整理公式和格式...')
               const sheetsData = exportJson.sheets.map((sheet, index) => {
                 try {
-                  // 确保每个sheet都有必要的数据结构
-                  if (!sheet) {
-                    return null
-                  }
-                  
-                  // 如果sheet没有celldata，创建一个空的
-                  if (!sheet.celldata || !Array.isArray(sheet.celldata)) {
-                    sheet.celldata = []
-                  }
-                  
-                  // 清理calcChain中的null值（这是导致错误的主要原因）
-                  // 在只读模式下，我们可以直接移除calcChain，避免公式计算错误
-                  if (sheet.calcChain) {
-                    // 尝试清理calcChain
-                    if (Array.isArray(sheet.calcChain)) {
-                      // 深度清理：确保每个元素的所有字段都有效
-                      sheet.calcChain = sheet.calcChain.filter(item => {
-                        if (!item || typeof item !== 'object') {
-                          return false
-                        }
-                        // 检查必要字段是否存在且有效
-                        if (item.r === null || item.r === undefined || 
-                            item.c === null || item.c === undefined) {
-                          return false
-                        }
-                        // 如果公式字段为null或无效，移除该项
-                        if (item.f === null || item.f === undefined) {
-                          return false
-                        }
-                        // 确保公式字符串有效
-                        if (typeof item.f !== 'string' || item.f.trim() === '') {
-                          return false
-                        }
-                        return true
-                      })
-                    } else {
-                      // 如果不是数组，设置为空数组
-                      sheet.calcChain = []
-                    }
-                    
-                    // 如果清理后calcChain仍然很大且可能有问题，直接移除（只读模式不需要公式计算）
-                    if (sheet.calcChain.length > 1000) {
-                      console.warn('calcChain过大，在只读模式下移除以避免性能问题')
-                      sheet.calcChain = []
-                    }
-                  } else {
-                    sheet.calcChain = []
-                  }
-                  
-                  // 清理celldata中的null值和不合法数据
-                  if (Array.isArray(sheet.celldata)) {
-                    sheet.celldata = sheet.celldata.filter(cell => {
-                      if (!cell || typeof cell !== 'object') {
-                        return false
-                      }
-                      // 检查公式字段，如果为null则移除
-                      if (cell.f && cell.f === null) {
-                        delete cell.f
-                      }
-                      // 检查v字段，如果为null则设为空字符串
-                      if (cell.v === null || cell.v === undefined) {
-                        cell.v = ''
-                      }
-                      return true
-                    })
-                  }
-                  
-                  // 确保其他必要字段存在
-                  if (!sheet.name) {
-                    sheet.name = `Sheet${index + 1}`
-                  }
-                  if (!sheet.index) {
-                    sheet.index = index.toString()
-                  }
-                  if (!sheet.status) {
-                    sheet.status = 0
-                  }
-                  if (!sheet.order) {
-                    sheet.order = index
-                  }
-                  
-                  return sheet
+                  if (!sheet) return null
+                  return prepareSheet(sheet, index)
                 } catch (sheetError) {
                   console.warn(`处理工作表 ${index} 时出错:`, sheetError)
                   return null
@@ -712,17 +735,7 @@
                   
                   // 使用try-catch包装luckysheet.create，捕获初始化错误
                   try {
-                  // 在创建前，再次确保所有calcChain都被清理
-                  const finalSheetsData = sheetsData.map(sheet => {
-                    const cleanSheet = { ...sheet }
-                    // 完全移除calcChain，只读模式不需要公式计算
-                    delete cleanSheet.calcChain
-                    // 或者设置为空数组
-                    cleanSheet.calcChain = []
-                    return cleanSheet
-                  })
-                  
-                  luckysheet.create(luckysheetCreateOptions(finalSheetsData, file_name))
+                  luckysheet.create(luckysheetCreateOptions(sheetsData, file_name))
                     
                     updateProgress(100, '加载完成！')
                     setTimeout(() => {
@@ -732,35 +745,28 @@
                     }, 300)
                   } catch (createError) {
                     console.error('Luckysheet.create 失败:', createError)
-                    // 尝试使用更简单的配置重新初始化
-                    console.log('尝试使用简化配置重新初始化...')
+                    console.log('公式仍导致初始化失败，改为显示公式原文并保留格式...')
                     try {
-                      // 移除可能有问题的数据，只保留基本结构
-                      const simplifiedSheets = sheetsData.map(sheet => {
-                        const simplified = {
-                          name: sheet.name || 'Sheet1',
-                          index: sheet.index || '0',
-                          status: sheet.status || 0,
-                          order: sheet.order || 0,
-                          celldata: (sheet.celldata || []).map(cell => {
-                            // 只保留基本字段，移除公式
-                            const simpleCell = {
-                              r: cell.r,
-                              c: cell.c,
-                              v: cell.v || ''
+                      sheetsData.forEach(function (sheet) {
+                        ;(sheet.celldata || []).forEach(function (cell) {
+                          const formula = formulaOf(cell)
+                          if (!formula) return
+                          const shown = formula.charAt(0) === '=' ? formula : '=' + formula
+                          const inner = cell.v && typeof cell.v === 'object' ? cell.v : null
+                          if (inner) {
+                            const hasValue = inner.v !== undefined && inner.v !== null && inner.v !== ''
+                            if (!hasValue) {
+                              inner.v = shown
+                              inner.m = shown
+                              inner.ct = inner.ct || { fa: '@', t: 's' }
                             }
-                            // 如果有m（显示值），也保留
-                            if (cell.m !== undefined) {
-                              simpleCell.m = cell.m
-                            }
-                            return simpleCell
-                          }),
-                          calcChain: [] // 明确设置为空数组
-                        }
-                        return simplified
+                            delete inner.f
+                          }
+                          delete cell.f
+                        })
+                        sheet.calcChain = []
                       })
-                      
-                      luckysheet.create(luckysheetCreateOptions(simplifiedSheets, file_name))
+                      luckysheet.create(luckysheetCreateOptions(sheetsData, file_name))
                       
                       updateProgress(100, '加载完成！')
                       setTimeout(() => {

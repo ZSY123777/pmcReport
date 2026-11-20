@@ -19,6 +19,10 @@ class FeishuVaultNameMatchTest {
         assertEquals("Tom", FeishuVaultNameMatch.canonicalName("Tom#abcd12"));
         assertEquals("A#B", FeishuVaultNameMatch.canonicalName("A#B")); // 非 hex 后缀保留
         assertEquals("", FeishuVaultNameMatch.canonicalName("  "));
+        assertEquals("李敏", FeishuVaultNameMatch.canonicalName("★ 李敏"));
+        assertEquals("李敏", FeishuVaultNameMatch.canonicalName("★李敏"));
+        assertEquals("胡耀", FeishuVaultNameMatch.canonicalName("★ 胡耀"));
+        assertEquals("李敏", FeishuVaultNameMatch.canonicalName("★ 李敏#95b9d8"));
     }
 
     @Test
