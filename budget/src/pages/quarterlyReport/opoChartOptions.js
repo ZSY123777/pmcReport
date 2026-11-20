@@ -3,6 +3,15 @@ import * as echarts from 'echarts'
 /** 与 PPT slide3 一致 */
 export const OPO_PIE_COLORS = ['#3A8898', '#E07B00', '#6B9B37', '#6FAAD6', '#7E5FA5']
 
+/** 饼图图例固定最多两行：上行 ceil(n/2)，下行其余 */
+export function splitOpoPieLegendRows(items) {
+  const list = Array.isArray(items) ? items : []
+  const n = list.length
+  if (n <= 1) return [list]
+  const split = Math.ceil(n / 2)
+  return [list.slice(0, split), list.slice(split)]
+}
+
 function shadeHex(hex, amount) {
   const raw = String(hex || '').replace('#', '')
   if (raw.length !== 6) return hex
@@ -52,6 +61,18 @@ function pctText(ratio) {
   const n = ratio * 100
   if (n < 1) return `${n.toFixed(1)}%`
   return `${Math.round(n)}%`
+}
+
+function getOpoPieLayout(w, h) {
+  const legendH = 6
+  const plotH = Math.max(h - legendH, 132)
+  const cx = w * 0.5
+  const labelW = 34
+  const rx = Math.min(w * 0.5 - labelW * 1.9, plotH * 0.48)
+  const ry = rx * 0.58
+  const cy = plotH * 0.5
+  const thick = Math.max(18, rx * 0.3)
+  return { w, h, plotH, cx, cy, rx, ry, thick, labelW }
 }
 
 /**
@@ -144,52 +165,23 @@ export function buildOpoPieOption(pieItems) {
     tooltip: {
       trigger: 'item',
       formatter: (p) => {
-        const hit = sectors[p.dataIndex]
-        if (!hit) return ''
-        return `${hit.name}<br/>${Number(hit.value).toLocaleString('en-US')}（${pctText(hit.ratio)}）`
+        if (p.seriesType !== 'custom' || p.seriesName !== 'opo-pie-hit' || !p.name) return ''
+        const ratio = sum > 0 ? Number(p.value) / sum : 0
+        return `${p.name}<br/>${Number(p.value).toLocaleString('en-US')}（${pctText(ratio)}）`
       }
     },
-    legend: {
-      show: true,
-      orient: 'horizontal',
-      left: 'center',
-      bottom: 0,
-      width: '98%',
-      itemWidth: 14,
-      itemHeight: 8,
-      itemGap: 8,
-      textStyle: { fontSize: 10, color: '#333333' },
-      data: pieData.map((d) => d.name)
-    },
+    legend: { show: false },
     series: [
-      {
-        type: 'pie',
-        radius: 0,
-        center: ['50%', '200%'],
-        silent: true,
-        label: { show: false },
-        labelLine: { show: false },
-        data: pieData,
-        tooltip: { show: false }
-      },
       {
         type: 'custom',
         coordinateSystem: 'none',
-        silent: false,
+        silent: true,
+        z: 1,
         data: [{ value: 1 }],
         renderItem(_params, api) {
           const w = Math.max(api.getWidth(), 260)
           const h = Math.max(api.getHeight(), 252)
-          const titleH = 18
-          const legendH = 34
-          const plotH = Math.max(h - titleH - legendH, 120)
-          const cx = w * 0.5
-          // 左右各留出引线 + 百分比的宽度，避免折线标签被裁
-          const labelW = 34
-          const rx = Math.min(w * 0.5 - labelW * 1.9, plotH * 0.44)
-          const ry = rx * 0.58
-          const cy = titleH + plotH * 0.48
-          const thick = Math.max(18, rx * 0.3)
+          const { cx, cy, rx, ry, thick } = getOpoPieLayout(w, h)
           const children = []
           sectors.forEach((s) => {
             frontSpans(s.a0, s.a1).forEach(([a0, a1]) => {
@@ -238,6 +230,45 @@ export function buildOpoPieOption(pieItems) {
             })
           })
           return { type: 'group', children }
+        }
+      },
+      {
+        type: 'custom',
+        name: 'opo-pie-hit',
+        coordinateSystem: 'none',
+        z: 10,
+        data: sectors.map((s) => ({
+          name: s.name,
+          value: s.value,
+          a0: s.a0,
+          a1: s.a1,
+          color: s.color
+        })),
+        emphasis: {
+          focus: 'self',
+          itemStyle: { opacity: 0.15 }
+        },
+        renderItem(params, api) {
+          const w = Math.max(api.getWidth(), 260)
+          const h = Math.max(api.getHeight(), 252)
+          const { cx, cy, rx, ry } = getOpoPieLayout(w, h)
+          const s = sectors[params.dataIndex]
+          if (!s) return
+          const topArc = arcPoints(cx, cy, rx, ry, s.a0, s.a1)
+          return {
+            type: 'path',
+            shape: { pathData: pathFrom([[cx, cy]].concat(topArc)) },
+            style: {
+              fill: s.color,
+              opacity: 0.01
+            },
+            emphasis: {
+              style: {
+                fill: s.color,
+                opacity: 0.12
+              }
+            }
+          }
         }
       }
     ]

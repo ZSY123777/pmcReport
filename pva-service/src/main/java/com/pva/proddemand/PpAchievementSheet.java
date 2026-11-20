@@ -86,7 +86,7 @@ final class PpAchievementSheet {
             }
             debugPairs++;
             for (int col0 : weeks) {
-                LocalDate day = PpExportSheetStyles.dateAt(detail.getRow(2).getCell(col0));
+                LocalDate day = PpExportSheetStyles.dateAt(detail.getRow(PpPlanSheetRows.HEADER_ROW_0).getCell(col0));
                 if (previousWeek != null && (day == null || !day.equals(previousWeek))) {
                     continue;
                 }
@@ -317,7 +317,7 @@ final class PpAchievementSheet {
 
     private static List<Integer> weekColumns(Sheet detail, PpSheetLayout layout) {
         List<Integer> cols = new ArrayList<>();
-        Row header = detail.getRow(2);
+        Row header = detail.getRow(PpPlanSheetRows.HEADER_ROW_0);
         if (header == null) {
             return cols;
         }

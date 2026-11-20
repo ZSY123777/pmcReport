@@ -81,6 +81,15 @@ public final class BnExportSession {
         if (reg != null) {
             lastFormulaCount = reg.totalCount();
         }
+        // 每次导出打一行阶段耗时，卡住时直接看日志知道慢在哪一段
+        org.slf4j.LoggerFactory.getLogger(BnExportSession.class).info(
+                "bn export timings: total={}ms fill={}ms rawPrefetchWait={}ms rawSheets={}ms "
+                        + "integratePrefetchWait={}ms integrateWrite={}ms modelSheets={}ms "
+                        + "poiWrite={}ms zipInject={}ms formulas={}",
+                lastFillMs + lastPoiWriteMs + lastZipInjectMs,
+                lastFillMs, lastRawPrefetchWaitMs, lastRawSheetsMs,
+                lastIntegratePrefetchWaitMs, lastIntegrateWriteMs, lastModelSheetsWriteMs,
+                lastPoiWriteMs, lastZipInjectMs, lastFormulaCount);
     }
 
     public static int lastFormulaCount() {

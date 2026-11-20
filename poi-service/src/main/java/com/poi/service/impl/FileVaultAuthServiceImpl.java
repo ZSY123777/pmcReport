@@ -282,8 +282,18 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
       try {
         tokenMapper.insert(row);
       } catch (Exception e) {
+        String detail = e.getMessage();
+        Throwable root = e;
+        while (root.getCause() != null) {
+          root = root.getCause();
+        }
+        if (root.getMessage() != null && !root.getMessage().isBlank()) {
+          detail = root.getMessage();
+        }
+        log.warn("配置超管写入 token 失败: {}", detail, e);
         throw new IllegalArgumentException(
-            "配置超管登录失败：请先执行 sql/file_vault_config_admin.sql（允许 token.user_id 为空）");
+            "配置超管登录失败：请先执行 poi-service/sql/file_vault_config_admin.sql"
+                + "（file_vault_token.user_id 须可空）。详情: " + detail);
       }
       tokenRuntimeCache.putFromEntity(row);
       writeLoginLog(null, bootstrapUsername(), ACTION_LOGIN_SUCCESS, true, token, ip, ua, uri, "配置超管登录成功");

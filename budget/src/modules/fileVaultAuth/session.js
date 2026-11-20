@@ -433,7 +433,9 @@ export function watchAuthExpired(client) {
   client.interceptors.response.use(
     (response) => response,
     (error) => {
-      if (error?.response?.status === 401) {
+      // 首页项目清单等探测请求带 skipAuthExpire，401 不能把刚登录的会话清掉；
+      // 其余 401 还需确认是「当前会话失效」（排除校准期间换了新 token 的场景）
+      if (error?.response?.status === 401 && !error?.config?.skipAuthExpire) {
         if (!isCurrentSessionRejected(error)) {
           return Promise.reject(error)
         }

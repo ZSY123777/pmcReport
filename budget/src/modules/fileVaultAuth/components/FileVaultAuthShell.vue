@@ -101,11 +101,7 @@
         <div class="auth-gate-orb auth-gate-orb-b" />
         <div class="auth-gate-scan" />
       </div>
-      <div v-if="sessionRestoring" class="auth-restoring auth-gate-card">
-        <el-icon class="is-loading"><Loading /></el-icon>
-        <span>正在同步会话与权限…</span>
-      </div>
-      <div v-else class="auth-gate-card">
+      <div class="auth-gate-card">
         <div class="auth-gate-brand">
           <div class="auth-gate-mark" aria-hidden="true">
             <img class="auth-gate-mark-img" src="/brand/logo-128.png" alt="" width="56" height="56" draggable="false" />
@@ -257,7 +253,6 @@
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { Loading } from '@element-plus/icons-vue'
 import {
   alignInFlight,
   clearAuth,
@@ -319,7 +314,7 @@ const isManager = defineModel('isManager', { type: Boolean, default: false })
 
 const emit = defineEmits(['ready', 'logout', 'audit', 'page-admin'])
 
-const sessionRestoring = ref(true)
+const sessionRestoring = ref(false)
 const authUsername = ref(getUsername())
 const authIsManager = ref(readIsManager())
 const authRoleLabel = ref(getRoleLabel() || (readIsManager() ? '超级管理员' : '普通用户'))
@@ -420,7 +415,7 @@ async function applyParentAuthMessage(auth) {
   const seq = ++restoreSeq
   sessionRestoring.value = true
   try {
-    const data = await fetchCurrentUser()
+    const data = await fetchMeForRestore()
     if (seq !== restoreSeq) return false
     acceptRestoredUser(data, auth.username)
     sessionRestoring.value = false
@@ -653,9 +648,10 @@ async function submitLogin() {
   }
   loginLoading.value = true
   loginError.value = ''
+  restoreSeq += 1
+  sessionRestoring.value = false
   try {
     const data = await login(name, pwd)
-    restoreSeq += 1
     authUsername.value = data.username || name
     authIsManager.value = !!data.isManager
     authRoleLabel.value = data?.roleLabel || (authIsManager.value ? '超级管理员' : '普通用户')
@@ -981,6 +977,25 @@ async function consumeFeishuCallbackIfAny() {
   }
 }
 
+function hasFeishuCallbackParams() {
+  if (typeof window === 'undefined') return false
+  try {
+    const url = new URL(window.location.href)
+    return url.searchParams.has('feishu_ticket') || url.searchParams.has('feishu_error')
+  } catch {
+    return false
+  }
+}
+
+function needsServerSessionProbe() {
+  if (embedInParent || hasFeishuCallbackParams()) return true
+  return isLoggedIn() || !!String(getToken() || '').trim()
+}
+
+function fetchMeForRestore() {
+  return fetchCurrentUser({ skipAuthExpire: true, transport: 'fetch' })
+}
+
 async function tryRestoreSession() {
   const seq = ++restoreSeq
   sessionRestoring.value = true
@@ -990,25 +1005,24 @@ async function tryRestoreSession() {
     if (seq !== restoreSeq) return false
     if (feishuOk) return true
 
-    // embed：先等父页下发并完成 /me 校验
     if (embedInParent) {
       const handed = await waitForParentAuth(2000)
       if (seq !== restoreSeq) return false
       if (handed && authenticated.value) return true
     }
 
-    // 乐观恢复：本地已有飞书/密码会话时先放行，避免刷新/新标签又跳飞书授权页
-    const local = readLocalAuthSnapshot()
-    if (local && !authenticated.value) {
-      acceptRestoredUser(local)
+    if (!needsServerSessionProbe()) {
+      return false
     }
 
-    const data = await fetchCurrentUser()
-    if (seq !== restoreSeq) return false
-    acceptRestoredUser(data)
-    return true
+    const data = await fetchMeForRestore()
+    if (!loginLoading.value && !authenticated.value && data?.username) {
+      acceptRestoredUser(data)
+      return true
+    }
+    return !!authenticated.value
   } catch (e) {
-    if (seq !== restoreSeq) return false
+    if (seq !== restoreSeq) return !!authenticated.value
     const status = e?.response?.status
     const code = Number(e?.code ?? e?.response?.data?.code)
     const msg = String(e?.message || e?.serverMessage || '')
@@ -1038,17 +1052,11 @@ async function tryRestoreSession() {
       if (embedInParent) notifyParentAuthExpired()
       return false
     }
-    if (authenticated.value) {
-      return true
-    }
-    clearModels()
     return false
   } finally {
-    if (seq === restoreSeq) {
-      sessionRestoring.value = false
-      if (!authenticated.value) {
-        loadUsernames(true)
-      }
+    sessionRestoring.value = false
+    if (seq === restoreSeq && !authenticated.value) {
+      loadUsernames(true)
     }
   }
 }
@@ -1147,9 +1155,10 @@ onMounted(() => {
     window.addEventListener(FV_AUTH_ALIGNED_EVENT, onAuthAligned)
   }
   unsubscribeAuthSync = subscribeAuthSync(onAuthSyncFromOtherTab)
+  classicOpen.value = true
+  loadUsernames(true)
   loadFeishuLoginStatus()
-  // 有本地会话时先转圈校验 /me，成功则进页；失败再弹登录并拉用户列表
-  tryRestoreSession()
+  void tryRestoreSession()
 })
 
 onUnmounted(() => {
@@ -1169,7 +1178,7 @@ onUnmounted(() => {
   settleParentAuthWaiters(false)
 })
 
-defineExpose({ tryRestoreSession, handleLogout })
+defineExpose({ tryRestoreSession, handleLogout, onUserCommand })
 </script>
 
 <style scoped>

@@ -22,6 +22,16 @@ final class BnExcelFormula {
         cell.setCellFormula(normalize(formula));
     }
 
+    /**
+     * 已规范化（含 {@code _xlfn.} / {@code _xlpm.}）的公式直接落 POI。
+     * POI 写 XML 时不会改写函数名，所以必须由调用方先 {@link #forStorage}。
+     */
+    static void writeStored(Sheet sheet, int row1, int col1, String storedFormula) {
+        Cell cell = cell(sheet, row1, col1);
+        String f = storedFormula == null ? "" : storedFormula;
+        cell.setCellFormula(f.isEmpty() ? "\"\"" : f);
+    }
+
     static void writeRaw(XSSFCell cell, String stored) {
         stored = BnOoxmlFormulaSanitizer.prepareForStorage(normalize(stored));
         if (stored == null || stored.isEmpty()) {
@@ -57,6 +67,19 @@ final class BnExcelFormula {
             f = f.substring(1);
         }
         return f;
+    }
+
+    /**
+     * 公式字符串 → 落盘 OOXML 前的最终形态（逻辑态）。
+     * <p>必须保证：新函数一律带 {@code _xlfn.} 前缀、LET 变量带 {@code _xlpm.}，
+     * 否则 Excel 打开时按「公式非法」删掉整张 sheet 的公式（表现为导出后全是 0 / 空）。</p>
+     */
+    static String forStorage(String formula) {
+        String f = normalize(formula);
+        if (f.isEmpty()) {
+            return f;
+        }
+        return BnOoxmlFormulaSanitizer.prepareForStorage(f);
     }
 
     private static Cell cell(Sheet sheet, int row1, int col1) {

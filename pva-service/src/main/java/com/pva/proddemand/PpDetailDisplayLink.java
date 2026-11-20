@@ -22,6 +22,47 @@ final class PpDetailDisplayLink {
 
     @SuppressWarnings("unchecked")
     static void apply(Map<String, Object> grid, String versionNo) {
+        applyForExport(grid, versionNo);
+    }
+
+    /**
+     * 导出复用同一套联动：构造与页面等价的 rows/periodColumns，算完再落格。
+     * @return key = rowNo|Item → key = periodKey → 展示值（已按页面规则算好，含 "-"）
+     */
+    static Map<String, Map<String, String>> computedValues(List<Map<String, Object>> rows,
+                                                           List<Map<String, Object>> periodColumns,
+                                                           Map<String, BigDecimal> yields, String versionNo) {
+        Map<String, Map<String, String>> out = new LinkedHashMap<>();
+        if (rows == null || rows.isEmpty()) {
+            return out;
+        }
+        Map<String, Object> grid = new LinkedHashMap<>();
+        grid.put("rows", rows);
+        grid.put("periodColumns", periodColumns);
+        Map<String, String> rawYields = new LinkedHashMap<>();
+        for (Map.Entry<String, BigDecimal> e : yields.entrySet()) {
+            if (e.getValue() != null) {
+                rawYields.put(e.getKey(), e.getValue().stripTrailingZeros().toPlainString());
+            }
+        }
+        grid.put("yieldRates", rawYields);
+        applyForExport(grid, versionNo);
+        for (Map<String, Object> row : rows) {
+            String id = str(row.get("rowNo")) + "|" + str(row.get("Item"));
+            Map<String, String> cells = new LinkedHashMap<>();
+            for (Map<String, Object> col : periodColumns) {
+                String key = str(col.get("key"));
+                Object v = row.get(key);
+                if (v != null) {
+                    cells.put(key, str(v));
+                }
+            }
+            out.put(id, cells);
+        }
+        return out;
+    }
+
+    private static void applyForExport(Map<String, Object> grid, String versionNo) {
         if (grid == null || versionNo == null) {
             return;
         }
@@ -135,15 +176,15 @@ final class PpDetailDisplayLink {
                     continue;
                 }
                 Object val = "-";
+                // 规则：OUTPUT = 输入 × 良率。输入按源周是否已发生选择：
+                // 已发生用 Real Input，未发生用 Plan Input；两者都要乘良率。
+                BigDecimal y = PpYieldMatch.lookup(yields, po, shifted);
                 if (!shifted.isAfter(today)) {
                     BigDecimal n = ri == null ? null : qtyAt(ri, srcCol.key);
-                    val = n == null ? "-" : formatNum(n);
+                    val = (n == null || y == null) ? "-" : formatNum(n.multiply(y));
                 } else {
                     BigDecimal n = pi == null ? null : qtyAt(pi, srcCol.key);
-                    BigDecimal y = PpYieldMatch.lookup(yields, po, shifted);
-                    if (n != null && y != null) {
-                        val = formatNum(n.multiply(y));
-                    }
+                    val = (n == null || y == null) ? "-" : formatNum(n.multiply(y));
                 }
                 setIfFormula(po, col.key, val, manual);
             }

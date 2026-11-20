@@ -1,6 +1,7 @@
 import axios from 'axios'
 import {
   attachAuthRequest,
+  authHeaders,
   clearAuth,
   getToken,
   getUsername,
@@ -16,12 +17,13 @@ import {
   trackAlign,
   watchAuthAlign,
   currentAuthEpoch,
-  FV_AUTH_ALIGNED_EVENT
+  FV_AUTH_ALIGNED_EVENT,
+  AUTH_WITH_CREDENTIALS
 } from './session'
 import { pickServerMessage } from './apiError'
 import { createAuthAxios } from './createAuthAxios'
 
-const authAxios = createAuthAxios()
+const authAxios = createAuthAxios({ timeout: 20000 })
 
 const POI_BASE_URL = process.env.VUE_APP_API_BASE_URL || '/poi-api'
 
@@ -122,10 +124,15 @@ export function feishuAuthorizeUrl() {
 }
 
 export async function fetchFeishuLoginStatus() {
-  return callAuthApi(
-    authAxios.get(`${POI_BASE_URL}/file-vault/auth/feishu/status`),
-    '查询飞书登录配置失败'
-  )
+  // 公开配置：不走鉴权 axios，避免本地过期 token 导致查询失败、登录页误隐藏飞书入口
+  try {
+    const res = await axios.get(`${POI_BASE_URL}/file-vault/auth/feishu/status`, {
+      withCredentials: true
+    })
+    return unwrap(res.data, '查询飞书登录配置失败')
+  } catch (e) {
+    throw normalizeTransportError(e, '查询飞书登录配置失败')
+  }
 }
 
 /** 用回调页带回的一次性票据完成本系统登录 */
@@ -211,22 +218,60 @@ export async function alignSession(reason = 'interval') {
   })
 }
 
-export async function fetchCurrentUser() {
-  const data = await callAuthApi(
-    authAxios.get(`${POI_BASE_URL}/file-vault/auth/me`),
-    '获取登录信息失败'
-  )
-  // /me 会回写 Cookie + token；本地合并保存，供刷新/新标签直接复用
-  saveAuth(pickAuthSave({
-    ...data,
-    token: data?.token || getToken() || undefined,
-    loginMethod: data?.loginMethod || getLoginMethod() || undefined,
-    avatarUrl: data?.avatarUrl || getAvatarUrl() || undefined,
-    pageKeys: Array.isArray(data?.pageKeys) ? data.pageKeys : getPageKeys(),
-    roleIds: Array.isArray(data?.roleIds) ? data.roleIds : getRoleIds(),
-    accessMode: data?.accessMode || data?.mode || getAccessMode() || undefined
-  }))
-  return data
+async function fetchCurrentUserViaFetch(fallback = '获取登录信息失败') {
+  const res = await fetch(`${POI_BASE_URL}/file-vault/auth/me`, {
+    ...AUTH_WITH_CREDENTIALS,
+    headers: {
+      Accept: 'application/json',
+      ...authHeaders()
+    }
+  })
+  let body
+  try {
+    body = await res.json()
+  } catch {
+    throw new Error(fallback)
+  }
+  if (res.status === 401) {
+    const err = new Error(body?.message || body?.msg || '请先登录')
+    err.response = { status: 401, data: body }
+    throw err
+  }
+  return unwrap(body, fallback)
+}
+
+export async function fetchCurrentUser(options = {}) {
+  const pickMe = (data) => {
+    saveAuth(pickAuthSave({
+      ...data,
+      token: data?.token || getToken() || undefined,
+      loginMethod: data?.loginMethod || getLoginMethod() || undefined,
+      avatarUrl: data?.avatarUrl || getAvatarUrl() || undefined,
+      pageKeys: Array.isArray(data?.pageKeys) ? data.pageKeys : getPageKeys(),
+      roleIds: Array.isArray(data?.roleIds) ? data.roleIds : getRoleIds(),
+      accessMode: data?.accessMode || data?.mode || getAccessMode() || undefined
+    }))
+    return data
+  }
+  if (options.transport === 'fetch') {
+    return pickMe(await fetchCurrentUserViaFetch())
+  }
+  let data
+  try {
+    data = await callAuthApi(
+      authAxios.get(`${POI_BASE_URL}/file-vault/auth/me`, {
+        skipAuthExpire: !!options.skipAuthExpire
+      }),
+      '获取登录信息失败'
+    )
+  } catch (e) {
+    if (options.fallbackFetch && !e?.response) {
+      data = await fetchCurrentUserViaFetch()
+    } else {
+      throw e
+    }
+  }
+  return pickMe(data)
 }
 
 /** 不强制登录：本地有 admin 或 Cookie/me 能认出 admin 则 true，失败当未登录 */

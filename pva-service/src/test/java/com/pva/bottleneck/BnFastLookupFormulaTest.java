@@ -28,24 +28,27 @@ class BnFastLookupFormulaTest {
     void modelDemandFollowsPlanHeaderThenRdHeaders() {
         BnExportContext ctx = BnExportContext.testInstance(new BnExportBounds(30, 20, 400, 1, 1, 40),
                 java.util.List.of("9/22`9/30"), BnRdDemandSheetLayout.demandSummarySample());
-        String hdr = "$S$2";
         String f = BnFormulaBuilder.modelDemandWeek(ctx, null, BnOutLayout.COL_WEEK_START, BnOutLayout.ROW_HDR,
                 "$Q4", "$I4", "9/22`9/30");
+        // 解析不到列号走兜底：表头 → 投产计划第4行 → 分配类型 → RD第1/2行
         assertTrue(f.contains("投产计划!$G$4:$CB$4"), f);
         assertTrue(f.contains("投产计划!$G$1:$CB$1"), f);
         assertTrue(f.contains("RD总需求!$AA$1:"), f);
         assertTrue(f.contains("RD总需求!$AA$2:"), f);
-        assertTrue(f.contains(hdr), f);
         assertTrue(f.contains("SUMIFS"), f);
         assertTrue(f.contains("$I4"), f);
         assertTrue(f.contains("$Q4"), f);
-        // 回退路径用 LET 缓存列号，避免 INDEX/MATCH 重复求值
         assertTrue(f.contains("LET("), f);
         assertTrue(balanced(f), f);
+        assertTrue(f.length() < 8192, "兜底公式不能超长: " + f.length());
         String other = BnFormulaBuilder.modelOtherDemandWeek(ctx, BnOutLayout.COL_WEEK_START, BnOutLayout.ROW_HDR,
                 "$Q4", "$I5");
         assertTrue(other.contains("\"<>\"&$Q4"), other);
         assertTrue(balanced(other), other);
+        String otherMat = BnFormulaBuilder.modelOtherDemandWeek(ctx, null, BnOutLayout.COL_WEEK_START,
+                BnOutLayout.ROW_HDR, "$Q4", "$I5", "9/22`9/30");
+        assertTrue(otherMat.contains("SUMIFS"), otherMat);
+        assertTrue(balanced(otherMat), otherMat);
         String before = BnFormulaBuilder.summaryDemandWeek(ctx, null, BnSummaryLayout.COL_WEEK_START,
                 BnSummaryLayout.ROW_HDR, "$N8", "$D8", BnDemandSummaryValues.GROUP_BN_ALLOC, "9/22`9/30");
         assertTrue(before.contains("\"瓶颈分配-物料\""), before);

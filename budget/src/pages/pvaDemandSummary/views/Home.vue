@@ -25,6 +25,9 @@
         >
           <el-button type="primary">选择 Excel</el-button>
         </el-upload>
+        <el-button :loading="templateLoading" :disabled="importing || exporting" @click="doDownloadTemplate">
+          下载模板
+        </el-button>
         <el-button type="success" :loading="importing" :disabled="!selectedFile" @click="doImport">
           {{ importing ? '导入中…' : '上传并全表替换' }}
         </el-button>
@@ -53,7 +56,14 @@
 
 <script>
 import { ElLoading, ElMessage, ElMessageBox } from 'element-plus'
-import { checkPvaHealth, exportDemandSummaryExcel, getDemandSummaryStats, importDemandSummaryExcel, readPvaError } from '../api/pva'
+import {
+  checkPvaHealth,
+  downloadDemandSummaryTemplate,
+  exportDemandSummaryExcel,
+  getDemandSummaryStats,
+  importDemandSummaryExcel,
+  readPvaError
+} from '../api/pva'
 
 export default {
   name: 'PvaDemandSummaryHome',
@@ -64,6 +74,7 @@ export default {
       selectedFile: null,
       importing: false,
       exporting: false,
+      templateLoading: false,
       lastImport: '',
       lastError: ''
     }
@@ -91,6 +102,18 @@ export default {
     },
     onFileRemove() {
       this.selectedFile = null
+    },
+    async doDownloadTemplate() {
+      this.templateLoading = true
+      this.lastError = ''
+      try {
+        await downloadDemandSummaryTemplate()
+        ElMessage.success('模板已开始下载')
+      } catch (e) {
+        this.showErrorDialog('下载模板失败', readPvaError(e))
+      } finally {
+        this.templateLoading = false
+      }
     },
     showErrorDialog(title, message) {
       const text = message || '操作失败'

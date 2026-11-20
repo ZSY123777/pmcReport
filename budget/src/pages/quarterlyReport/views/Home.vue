@@ -169,8 +169,24 @@
             <!-- PPT slide3：左上饼图 | 右上 KPI 灰框；其下 主要分布表 + 右侧说明 -->
             <div class="opo-upper">
               <div class="opo-pie-panel">
-                <div class="opo-pie-title">饼图</div>
                 <div ref="opoPie" class="opo-pie-chart" />
+                <div v-if="opoPieLegend.length" class="opo-pie-legend">
+                  <div
+                    v-for="(row, ri) in opoPieLegendRows"
+                    :key="'lr' + ri"
+                    class="opo-pie-legend-row"
+                  >
+                    <span
+                      v-for="(item, li) in row"
+                      :key="item.name + '-' + li"
+                      class="opo-pie-legend-item"
+                      :style="{ color: opoPieColor(item._idx) }"
+                    >
+                      <i class="opo-pie-legend-swatch" :style="{ background: opoPieColor(item._idx) }" aria-hidden="true" />
+                      {{ item.name }}
+                    </span>
+                  </div>
+                </div>
               </div>
               <div class="opo-right-block">
                 <div class="slide-kpi-bar opo-kpi-box">
@@ -190,12 +206,18 @@
                   </div>
                 </div>
                 <div class="opo-detail-row">
-                  <div class="opo-block-title">主要分布：</div>
-                  <div class="opo-table-shell">
+                  <div class="opo-dist-frame">
+                    <div class="opo-block-title">主要分布：</div>
+                    <div class="opo-table-shell">
                       <table
                         class="ppt-table opo-dist-table"
-                        :style="{ '--opo-body-rows': Math.max((opo.table || []).length, 1) }"
+                        :style="{ '--opo-body-rows': opoDistBodyRows }"
                       >
+                        <colgroup>
+                          <col class="opo-col-strat" />
+                          <col class="opo-col-cat" />
+                          <col class="opo-col-amt" />
+                        </colgroup>
                         <thead>
                           <tr>
                             <th>是否策略</th>
@@ -204,14 +226,20 @@
                           </tr>
                         </thead>
                         <tbody>
-                          <tr v-for="(row, idx) in opo.table" :key="idx">
-                            <td v-if="idx === 0" class="opo-strategy-cell" :rowspan="3">策略 98%</td>
-                            <td v-if="idx === 3" class="opo-strategy-cell" :rowspan="5">非策略 2%</td>
-                            <td>{{ row.category }}</td>
-                            <td class="col-amt">{{ fmt(row.amount) }}</td>
-                          </tr>
+                          <template v-for="(group, gi) in opoDistGroups" :key="'g' + gi">
+                            <tr v-for="(row, ri) in group.rows" :key="gi + '-' + ri">
+                              <td
+                                v-if="ri === 0"
+                                class="opo-strategy-cell"
+                                :rowspan="group.rows.length"
+                              >{{ group.label }}</td>
+                              <td>{{ row.category }}</td>
+                              <td class="col-amt">{{ fmt(row.amount) }}</td>
+                            </tr>
+                          </template>
                         </tbody>
                       </table>
+                    </div>
                   </div>
                   <div class="opo-notes-panel">
                     <p v-for="(line, idx) in opoNoteLines" :key="idx" class="opo-note-line">{{ line }}</p>
@@ -434,12 +462,13 @@ import {
   fgSlide,
   wipSlide
 } from '../mockData'
-import { buildOpoBarOption, buildOpoPieOption } from '../opoChartOptions'
+import { buildOpoBarOption, buildOpoPieOption, OPO_PIE_COLORS, splitOpoPieLegendRows } from '../opoChartOptions'
+import { buildOpoDistGroups } from '../opoDistGroups'
 import { normalizeValueLine } from '../valueLineOrder'
 import { fetchReportPack } from '../api/quarterlyReport'
 import { buildEditableQuarterlyPpt, savePptxBlob } from '../exportQuarterlyPptStructured'
 import { applyReportPackToSlides } from '../applyReportPack'
-import { feeDistYScaleForBlock } from '../quarterlyPptCharts'
+import { feeDistYScale } from '../quarterlyPptCharts'
 import { QUARTERLY_PAGE_BG_URL } from '../quarterlyPageBg.js'
 
 const REPORT_BUDGET_YEAR = 2026
@@ -501,6 +530,27 @@ export default {
         .split(/[；;]/)
         .map((s) => s.trim())
         .filter(Boolean)
+    },
+    opoDistGroups() {
+      return buildOpoDistGroups(this.opo.table, this.opo.strategy, this.opo.nonStrategy)
+    },
+    opoPieLegend() {
+      return (this.opo.pie || []).filter((d) => Number(d.value) > 0)
+    },
+    opoPieLegendRows() {
+      const base = this.opoPieLegend
+      let idx = 0
+      return splitOpoPieLegendRows(base).map((row) =>
+        row.map((item) => {
+          const rowItem = { ...item, _idx: idx }
+          idx += 1
+          return rowItem
+        })
+      )
+    },
+    opoDistBodyRows() {
+      const n = (this.opoDistGroups || []).reduce((sum, g) => sum + (g.rows?.length || 0), 0)
+      return Math.max(n, 1)
     },
     valueNoteLines() {
       return (this.value.note || '')
@@ -572,6 +622,9 @@ export default {
       const n = Number(v)
       if (Number.isNaN(n)) return String(v)
       return n.toLocaleString('en-US')
+    },
+    opoPieColor(index) {
+      return OPO_PIE_COLORS[Number(index) % OPO_PIE_COLORS.length]
     },
     reasonParts(text) {
       const raw = String(text == null ? '' : text).replace(/\\n/g, '\n').trim()
@@ -809,8 +862,12 @@ export default {
       const cw = chart.getWidth() || el.clientWidth || 1
       const ch = chart.getHeight() || el.clientHeight || 1
       const gap = 0.8
-      const edge = 2.6
-      const usable = 100 - edge * 2 - gap * (n - 1)
+      const yGutterPx = 54
+      const yGutterPct = (yGutterPx / cw) * 100
+      const edgePad = 0.8
+      const edgeL = edgePad + yGutterPct
+      const edgeR = edgePad + yGutterPct
+      const usable = 100 - edgeL - edgeR - gap * (n - 1)
       const w = usable / n
       let maxLabelLines = 2
       blocks.forEach((block) => {
@@ -821,10 +878,14 @@ export default {
       })
       const gridTop = Math.max(46, Math.round(ch * 0.09))
       const gridBottom = Math.max(76, Math.min(Math.round(ch * 0.4), 24 + maxLabelLines * 13))
+      const plotSpanPx = ch - gridTop - gridBottom
       const grids = []
       const xAxes = []
       const yAxes = []
       const series = []
+      const yScale = feeDistYScale(blocks)
+      const yMax = yScale.max
+      const yInterval = yScale.interval
       const graphics = [
         {
           type: 'text',
@@ -858,11 +919,10 @@ export default {
       }
 
       blocks.forEach((block, i) => {
-        const left = edge + i * (w + gap)
+        const left = edgeL + i * (w + gap)
         const right = 100 - left - w
         const last = block.items.length - 1
         const labelCount = (block.items || []).length
-        const { max: yMax, interval: yInterval } = feeDistYScaleForBlock(block)
         grids.push({
           left: `${left}%`,
           right: `${right}%`,
@@ -891,29 +951,17 @@ export default {
             formatter: (val) => this.feeDistAxisLabel(val)
           }
         })
-        const showY = i === 0 || i === n - 1
-        const yOnRight = i === n - 1
         yAxes.push({
           gridIndex: i,
           type: 'value',
           min: 0,
           max: yMax,
           interval: yInterval,
-          position: yOnRight ? 'right' : 'left',
-          show: showY,
+          show: false,
           axisLine: { show: false },
           axisTick: { show: false },
           splitLine: { show: false },
-          axisLabel: {
-            show: showY,
-            fontSize: 9,
-            color: '#8A94A0',
-            width: 44,
-            margin: 8,
-            overflow: 'none',
-            align: yOnRight ? 'left' : 'right',
-            formatter: (val) => Math.round(Number(val) || 0).toLocaleString('en-US')
-          }
+          axisLabel: { show: false }
         })
         series.push({
           type: 'bar',
@@ -989,6 +1037,33 @@ export default {
         )
       })
 
+      const labelStyle = {
+        fill: '#8A94A0',
+        font: '9px Microsoft YaHei, sans-serif',
+        textVerticalAlign: 'middle'
+      }
+      const fmtTick = (v) => Math.round(Number(v) || 0).toLocaleString('en-US')
+      for (let tick = 0; tick <= yMax + yInterval * 0.01; tick += yInterval) {
+        const y = gridTop + plotSpanPx * (1 - tick / yMax)
+        const text = fmtTick(tick)
+        graphics.push(
+          {
+            type: 'text',
+            silent: true,
+            left: 2,
+            top: y,
+            style: { ...labelStyle, text, textAlign: 'right', width: yGutterPx - 6 }
+          },
+          {
+            type: 'text',
+            silent: true,
+            right: 2,
+            top: y,
+            style: { ...labelStyle, text, textAlign: 'left', width: yGutterPx - 6 }
+          }
+        )
+      }
+
       chart.setOption({
         animation: false,
         legend: { show: false },
@@ -1000,21 +1075,35 @@ export default {
       }, true)
       chart.resize()
     },
+    /** 绿 OPO 在上、蓝库存在下、橙 WIP 再靠下，固定错开不叠字 */
+    valueLineLabelStyle(seriesName) {
+      if (seriesName === 'OPO') {
+        return { position: 'top', distance: 28 }
+      }
+      if (seriesName === '库存') {
+        return { position: 'bottom', distance: 10 }
+      }
+      // WIP
+      return { position: 'bottom', distance: 26 }
+    },
     renderValue() {
       const chart = this.ensureChart('valueLine', this.$refs.valueLine)
       if (!chart) return
       const line = this.valueLineDisplay
+      const seriesList = line.series || []
       chart.setOption({
-        color: (line.series || []).map((s) => s.color),
+        color: seriesList.map((s) => s.color),
         legend: {
           show: true,
-          left: 8,
+          left: 'center',
           top: 2,
           itemWidth: 16,
           itemHeight: 8,
+          itemGap: 18,
           textStyle: { color: C.text, fontSize: 11 }
         },
-        grid: { left: 56, right: 12, top: 28, bottom: 18 },
+        // 图略上移：加大 bottom，给库存/WIP 下方数字留空
+        grid: { left: 56, right: 12, top: 40, bottom: 48 },
         tooltip: { trigger: 'axis' },
         xAxis: {
           type: 'category',
@@ -1032,28 +1121,31 @@ export default {
           axisTick: { show: false },
           axisLabel: { color: C.muted, fontSize: 10 }
         },
-        series: (line.series || []).map((s) => ({
-          name: s.name,
-          type: 'line',
-          // 与 PPT 一致：直线段折线，不用平滑曲线
-          smooth: false,
-          symbol: 'circle',
-          symbolSize: 6,
-          data: s.data,
-          lineStyle: { width: 2.4 },
-          label: {
-            show: true,
-            position: s.name === 'WIP' ? 'bottom' : 'top',
-            distance: s.name === 'OPO' ? 14 : s.name === '库存' ? 26 : 18,
-            fontSize: 10,
-            fontWeight: 600,
-            color: s.color,
-            textBorderColor: '#ffffff',
-            textBorderWidth: 3,
-            formatter: (p) => this.fmt(p.value)
-          },
-          labelLayout: { hideOverlap: false }
-        }))
+        series: seriesList.map((s) => {
+          const place = this.valueLineLabelStyle(s.name)
+          return {
+            name: s.name,
+            type: 'line',
+            // 与 PPT 一致：直线段折线，不用平滑曲线
+            smooth: false,
+            symbol: 'circle',
+            symbolSize: 6,
+            data: s.data,
+            lineStyle: { width: 2.4 },
+            label: {
+              show: true,
+              position: place.position,
+              distance: place.distance,
+              fontSize: 10,
+              fontWeight: 600,
+              color: s.color,
+              textBorderColor: '#ffffff',
+              textBorderWidth: 3,
+              formatter: (p) => this.fmt(p.value)
+            },
+            labelLayout: { hideOverlap: false }
+          }
+        })
       }, true)
     },
     renderOpo() {
@@ -1742,11 +1834,12 @@ export default {
   font-weight: 700;
 }
 
-/* 小表列宽：名称列固定，其余四列均分 */
+/* 小表名称列（库存/OPO/WIP）与图例一致居中 */
 .value-chart-table th.name-col,
 .value-chart-table td.name-col {
-  text-align: left;
-  padding-left: 8px;
+  text-align: center;
+  padding-left: 4px;
+  padding-right: 4px;
   font-weight: 600;
   width: 56px;
 }
@@ -1840,9 +1933,13 @@ export default {
   border-right: 1px solid #DCE4EB;
 }
 
-/* 价值分布大表：所有表头和内容统一居中 */
+/* 价值分布大表：表头（含库存/OPO/WIP）与数值居中；项目列正文仍左对齐见下方 */
 .qr-slide .value-detail-table th,
 .qr-slide .value-detail-table td {
+  text-align: center;
+}
+
+.qr-slide .value-detail-table thead tr:nth-child(2) th {
   text-align: center;
 }
 
@@ -2032,18 +2129,17 @@ export default {
   max-width: 100%;
   overflow: hidden;
   display: grid;
-  grid-template-rows: minmax(252px, 1.15fr) minmax(100px, 0.85fr);
-  gap: 4px;
+  grid-template-rows: minmax(0, 1.02fr) minmax(200px, 0.98fr);
+  gap: 12px;
   box-sizing: border-box;
 }
 
-/* 上：饼图+KPI+表；下：TOP10（按比例分高，避免 Q1 等季度上区被 max-height 裁切） */
+/* 上：饼图+KPI+表；下：TOP10（上区不溢出，避免压住 TOP10） */
 .opo-slide .opo-upper {
   grid-row: 1;
   min-height: 0;
-  max-height: none;
-  overflow-x: hidden;
-  overflow-y: auto;
+  max-height: 100%;
+  overflow: hidden;
   display: grid;
   grid-template-columns: minmax(0, 34%) minmax(0, 1fr);
   gap: 8px;
@@ -2051,7 +2147,7 @@ export default {
   min-width: 0;
   width: 100%;
   max-width: 100%;
-  padding-bottom: 8px;
+  padding-bottom: 2px;
   box-sizing: border-box;
 }
 
@@ -2066,23 +2162,49 @@ export default {
   gap: 2px;
 }
 
-.opo-slide .opo-pie-title {
-  flex: 0 0 auto;
-  margin: 0;
-  font-size: 13px;
-  font-weight: 700;
-  color: #2D4F6E;
-  text-align: center;
-  line-height: 1.3;
-}
-
 .opo-slide .opo-pie-chart {
   flex: 1 1 auto;
   width: 100%;
   height: 100%;
-  min-height: 132px;
+  min-height: 148px;
   background: transparent;
   border: none;
+}
+
+.opo-slide .opo-pie-legend {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  padding: 4px 2px 8px;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.opo-slide .opo-pie-legend-row {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 14px;
+}
+
+.opo-slide .opo-pie-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.opo-slide .opo-pie-legend-swatch {
+  display: inline-block;
+  width: 11px;
+  height: 7px;
+  border-radius: 1px;
+  flex-shrink: 0;
 }
 
 .opo-slide .opo-right-block {
@@ -2091,20 +2213,26 @@ export default {
   min-height: 0;
   height: 100%;
   align-self: stretch;
-  overflow-x: hidden;
-  overflow-y: visible;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
 }
 
-.opo-slide .opo-kpi-box {
-  margin-bottom: 0;
-  padding: 6px 10px;
+.opo-slide .opo-kpi-box.slide-kpi-bar {
+  flex: 0 0 auto;
+  margin-bottom: 4px;
+  padding: 5px 8px;
+  max-height: 72px;
 }
 
 .opo-slide .opo-kpi-box .opo-kpi b {
-  font-size: 22px;
+  font-size: 19px;
+  line-height: 1.15;
+}
+
+.opo-slide .opo-kpi-box .opo-kpi em {
+  font-size: 11px;
 }
 
 .opo-slide .opo-detail-row {
@@ -2113,39 +2241,52 @@ export default {
   min-width: 0;
   width: 100%;
   max-width: 100%;
-  margin-top: -4px;
+  margin-top: 6px;
   display: grid;
   grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   column-gap: 10px;
-  row-gap: 4px;
   align-items: stretch;
-  overflow-x: hidden;
-  overflow-y: visible;
+  overflow: hidden;
 }
 
-.opo-slide .opo-detail-row .opo-block-title {
-  grid-column: 1 / -1;
+.opo-slide .opo-dist-frame {
+  grid-column: 1;
   grid-row: 1;
-  margin-bottom: 0;
+  min-height: 0;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  padding: 6px 8px 8px;
+  border: 1px solid #b4c6d6;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.96);
+  box-shadow: 0 1px 3px rgba(45, 79, 110, 0.06);
+}
+
+.opo-slide .opo-dist-frame .opo-block-title {
+  flex: 0 0 auto;
+  margin: 0 0 4px;
 }
 
 .opo-slide .opo-detail-row .opo-table-shell {
-  grid-column: 1;
-  grid-row: 2;
-  height: 100%;
+  flex: 1 1 auto;
   min-height: 0;
   min-width: 0;
+  width: 100%;
   max-width: 100%;
   padding: 0;
-  overflow: visible;
-  display: block;
-  background: #fff;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  background: transparent;
 }
 
 .opo-slide .opo-detail-row .opo-notes-panel {
   grid-column: 2;
-  grid-row: 2;
+  grid-row: 1;
   height: 100%;
   min-height: 0;
   margin-top: 0;
@@ -2168,9 +2309,16 @@ export default {
   color: #2D4F6E;
 }
 
-.opo-slide .opo-table-shell {
-  box-sizing: border-box;
-  border-radius: 2px;
+.opo-col-strat {
+  width: 24%;
+}
+
+.opo-col-cat {
+  width: 46%;
+}
+
+.opo-col-amt {
+  width: 30%;
 }
 
 /* 策略列合并单元格，垂直居中 */
@@ -2183,13 +2331,15 @@ export default {
 
 .opo-slide .opo-table-shell .opo-dist-table {
   width: 100%;
+  flex: 1 1 auto;
   height: 100%;
+  min-height: 120px;
   margin: 0;
   table-layout: fixed;
   border-collapse: collapse;
-  border: 1px solid #b8c5d4;
+  border: 1px solid #c8d5e0;
   box-sizing: border-box;
-  font-size: 11px;
+  font-size: 10px;
 }
 
 .opo-slide .opo-dist-table th,
@@ -2216,11 +2366,6 @@ export default {
   height: 28px;
 }
 
-.opo-slide .opo-dist-table th:first-child,
-.opo-slide .opo-dist-table .opo-strategy-cell {
-  width: 22%;
-}
-
 .opo-slide .opo-dist-table td:nth-child(2) {
   white-space: normal;
   word-break: break-word;
@@ -2232,14 +2377,15 @@ export default {
 }
 
 .opo-slide .opo-dist-table td.col-amt {
-  width: 28%;
   white-space: nowrap;
   font-weight: 700;
 }
 
-/* 表体撑满外壳剩余高度，行均分 */
+/* 表体在格内均分/可滚，不撑破上区 */
 .opo-slide .opo-dist-table tbody tr {
-  height: calc((100% - 28px) / var(--opo-body-rows, 8));
+  height: auto;
+  min-height: 22px;
+  max-height: calc((100% - 28px) / var(--opo-body-rows, 8));
 }
 
 .opo-slide .opo-notes-panel {
@@ -2273,6 +2419,8 @@ export default {
   width: 100%;
   max-width: 100%;
   margin-top: 0;
+  position: relative;
+  z-index: 1;
   padding: 6px 8px 8px;
   overflow: hidden;
   box-sizing: border-box;

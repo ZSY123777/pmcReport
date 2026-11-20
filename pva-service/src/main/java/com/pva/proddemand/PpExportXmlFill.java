@@ -29,8 +29,8 @@ import java.util.zip.ZipOutputStream;
  */
 final class PpExportXmlFill {
 
-    private static final int HEADER_DETAIL = 3;
-    private static final int DATA_DETAIL = 4;
+    private static final int HEADER_DETAIL = PpPlanSheetRows.HEADER_ROW_1;
+    private static final int DATA_DETAIL = PpPlanSheetRows.DATA_START_ROW_1;
     /** 良率「填写规则」合并区 E~N、第 1~2 行（与 2026 投产需求计划模版一致）。 */
     private static final int YIELD_RULE_COL_START = 5;
     private static final int YIELD_RULE_COL_END = 14;
@@ -47,7 +47,48 @@ final class PpExportXmlFill {
             "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"
     };
 
+    private static final LocalDate EXCEL_EPOCH = LocalDate.of(1899, 12, 30);
+
     private PpExportXmlFill() {
+    }
+
+    /**
+     * 只改模版里已经是周列的格子的年份。列号跟表头走，避免按理论列号覆盖 Item / Total。
+     */
+    private static void writeWeekHeadersFromVersion(SheetXml xml, String versionNo) {
+        if (xml == null || versionNo == null || versionNo.isBlank()) {
+            return;
+        }
+        int baseYear = PpVersionPeriodLayout.fromVersion(versionNo).baseYear;
+        int headerRow = HEADER_DETAIL;
+        Map<Integer, String> labels = xml.rowLabels(headerRow);
+        int templateYear = 0;
+        List<Integer> cols = new ArrayList<>();
+        List<LocalDate> dates = new ArrayList<>();
+        for (Map.Entry<Integer, String> e : labels.entrySet()) {
+            LocalDate d = PpPeriodHeader.parseWeekLabel(e.getValue());
+            if (d == null) {
+                continue;
+            }
+            int dom = d.getDayOfMonth();
+            if (dom != 1 && dom != 8 && dom != 15 && dom != 22) {
+                continue;
+            }
+            cols.add(e.getKey());
+            dates.add(d);
+            if (templateYear == 0 || d.getYear() < templateYear) {
+                templateYear = d.getYear();
+            }
+        }
+        if (cols.isEmpty() || templateYear <= 0 || templateYear == baseYear) {
+            return;
+        }
+        int shift = baseYear - templateYear;
+        for (int i = 0; i < cols.size(); i++) {
+            LocalDate d = dates.get(i).plusYears(shift);
+            long serial = d.toEpochDay() - EXCEL_EPOCH.toEpochDay();
+            xml.setNumberPreserve(headerRow, cols.get(i), BigDecimal.valueOf(serial));
+        }
     }
 
     static byte[] fill(byte[] xlsx, JdbcTemplate jdbc, String uploadUser, String versionNo, String projectType)
@@ -129,11 +170,13 @@ final class PpExportXmlFill {
                 "SELECT RowNo, JoinColA, JoinColB, JoinColC, JoinColD, PC, ProductFamily, PM, ProjectName, "
                         + "ProjectCode, BatchQty, LineType, ProcessStage, ProcessSub, PriorityLevel, Item, PeriodColNo, "
                         + "PeriodKind, PeriodDate, QtyValue, NoteText FROM dbo.PP_ProdDetail WHERE UploadUser=? AND VersionNo=? "
-                        + "ORDER BY RowNo, PeriodColNo", user, version);
+                        + "ORDER BY RowNo, PeriodColNo",                 user, version);
+        SheetXml xml = SheetXml.parse(new String(zip.get(sheet.path), StandardCharsets.UTF_8), shared);
+        writeWeekHeadersFromVersion(xml, version);
         if (rows.isEmpty()) {
+            zip.put(sheet.path, xml.toXml().getBytes(StandardCharsets.UTF_8));
             return;
         }
-        SheetXml xml = SheetXml.parse(new String(zip.get(sheet.path), StandardCharsets.UTF_8), shared);
         PpSheetLayout layout = PpSheetLayout.forNameMap(xml.headerNames(HEADER_DETAIL), true);
         Grouped grouped = group(rows, true, version);
         List<Integer> weekCols = xml.weekColumns(HEADER_DETAIL, layout.itemCol + 1);
@@ -193,7 +236,7 @@ final class PpExportXmlFill {
                     continue;
                 }
                 String note = rowNotes.getOrDefault(pe.getKey(), "");
-                boolean past = PpWeekWindow.isHistoricalWeek(pe.getKey());
+                boolean past = PpAchievementQuery.isHistoricalForVersion(pe.getKey(), version);
                 if (past && v.signum() == 0 && note.isEmpty()) {
                     continue;
                 }
@@ -207,7 +250,7 @@ final class PpExportXmlFill {
                     continue;
                 }
                 LocalDate wd = colToDate.get(col);
-                boolean past = PpWeekWindow.isHistoricalWeek(wd);
+                boolean past = PpAchievementQuery.isHistoricalForVersion(wd, version);
                 if (past) {
                     if (!manualCols.contains(col)) {
                         xml.clearDash(excelRow, col);
@@ -232,7 +275,7 @@ final class PpExportXmlFill {
                 if (manuals.get(i).contains(col)) {
                     continue;
                 }
-                if (PpWeekWindow.isHistoricalWeek(colToDate.get(col))) {
+                if (PpAchievementQuery.isHistoricalForVersion(colToDate.get(col), version)) {
                     continue;
                 }
                 String f = PpModuleInputFormulas.formula(self, col, placed, weekCols);
@@ -292,12 +335,14 @@ final class PpExportXmlFill {
                         + "ProjectCode, BatchQty, LineType, ProcessStage, ProcessSub, Item, PeriodColNo, YieldValue "
                         + "FROM dbo.PP_Yield WHERE UploadUser=? AND VersionNo=? ORDER BY RowNo, PeriodColNo",
                 user, version);
+        SheetXml xml = SheetXml.parse(new String(zip.get(sheet.path), StandardCharsets.UTF_8), shared);
+        writeWeekHeadersFromVersion(xml, version);
         if (rows.isEmpty()) {
+            zip.put(sheet.path, xml.toXml().getBytes(StandardCharsets.UTF_8));
             return;
         }
-        SheetXml xml = SheetXml.parse(new String(zip.get(sheet.path), StandardCharsets.UTF_8), shared);
         PpSheetLayout layout = PpSheetLayout.forNameMap(xml.headerNames(HEADER_DETAIL), false);
-        Grouped grouped = group(rows, false);
+        Grouped grouped = group(rows, false, version);
         Map<String, Map<String, Object>> lineCanon = PpProjectLineCanon.index(grouped.meta.values());
         List<Map<String, Object>> yieldRows = new ArrayList<>(lineCanon.values());
         yieldRows.sort(java.util.Comparator.comparing(PpProjectLineCanon::projectProcessKey));
@@ -363,7 +408,7 @@ final class PpExportXmlFill {
     private static final int DIFF_TITLE_ROW = 1;
     private static final int DIFF_DATE_ROW = 2;
     private static final int DIFF_VER_ROW = 3;
-    private static final int DIFF_DATA_ROW = 4;
+    private static final int DIFF_DATA_ROW = PpPlanSheetRows.DATA_START_ROW_1;
 
     @SuppressWarnings("unchecked")
     private static void writeDiff(Map<String, byte[]> zip, SheetRef sheet, String[] shared, JdbcTemplate jdbc,
@@ -779,11 +824,11 @@ final class PpExportXmlFill {
         if (cols1 == null || cols1.isEmpty()) {
             return null;
         }
-        java.util.TreeSet<Integer> cols = new java.util.TreeSet<>(cols1);
-        return rangeSumFormula(excelRow, cols);
+        // 一律连续段 SUM(K4:N4)：空串当 0（避免 A+B→#VALUE!），公式短，断档才逗号拼接
+        return rangeSumFormula(excelRow, new java.util.TreeSet<>(cols1));
     }
 
-    /** 连续周列：SUM(O4:BJ4)。原表 2026 Total 就是这一段，不要写成逐格相加。 */
+    /** 连续周列：SUM(O4:BJ4)；断档用逗号。 */
     private static String rangeSumFormula(int excelRow, java.util.TreeSet<Integer> cols1) {
         StringBuilder sb = new StringBuilder("SUM(");
         Integer start = null;
@@ -953,7 +998,7 @@ final class PpExportXmlFill {
 
     private static Grouped group(List<Map<String, Object>> rows, boolean detailQty, String versionNo) {
         Grouped g = new Grouped();
-        PpVersionPeriodLayout.Context layout = detailQty && versionNo != null
+        PpVersionPeriodLayout.Context layout = versionNo != null
                 ? PpVersionPeriodLayout.fromVersion(versionNo) : null;
         for (Map<String, Object> r : rows) {
             int rowNo = intVal(r.get("RowNo"));
@@ -966,7 +1011,9 @@ final class PpExportXmlFill {
                     weekDate = PpPeriodHeader.parseWeekLabel(str(r.get("PeriodLabel")));
                 }
                 if (layout != null && weekDate != null) {
-                    int canon = layout.resolveWeekColNo(weekDate);
+                    int canon = detailQty
+                            ? layout.resolveWeekColNo(weekDate)
+                            : layout.resolveWeekColNoYield(weekDate);
                     if (canon > 0) {
                         colNo = canon;
                     }
@@ -1450,6 +1497,9 @@ final class PpExportXmlFill {
         }
 
         void addMerge(int col1, int rowStart1, int rowEnd1) {
+            if (rowEnd1 <= rowStart1) {
+                return;
+            }
             String a = PpExportTemplateTrim.columnName(col1);
             String ref = a + rowStart1 + ":" + a + rowEnd1;
             Matcher old = Pattern.compile("<mergeCell ref=\"" + a + "(\\d+):" + a + "(\\d+)\"/>").matcher(after);
@@ -1588,7 +1638,7 @@ final class PpExportXmlFill {
 
         /** 恢复良率表头：填写规则 E1:N2 横合并（居左由模版 xf 决定），月份带合并不被数据区裁剪误伤。 */
         void ensureYieldHeaderLayout() {
-            ensureMergeRect(YIELD_RULE_COL_START, 1, YIELD_RULE_COL_END, 2);
+            ensureMergeRect(YIELD_RULE_COL_START, 1, YIELD_RULE_COL_END, 1);
         }
 
         private void ensureMergeRect(int colStart1, int rowStart1, int colEnd1, int rowEnd1) {

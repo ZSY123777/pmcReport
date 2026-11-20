@@ -51,6 +51,14 @@ public final class BnOutSheetTheme {
     public final CellStyle weekOrdGapLt;
     /** 订单缺口周列：L/T 范围外。 */
     public final CellStyle weekOrdGapBeyondLt;
+    /** 投产缺口周列：L/T 范围内。 */
+    public final CellStyle weekProdGapLt;
+    /** 投产缺口周列：L/T 范围外。 */
+    public final CellStyle weekProdGapBeyondLt;
+    /** 订单缺口行：共享~L/T 与项目列浅绿（不含用量）。 */
+    public final CellStyle identityOrdGap;
+    /** 投产缺口行：共享~L/T 浅黄。 */
+    public final CellStyle identityProdGap;
     public final CellStyle pcbaRow;
 
     private final BnRiskTheme riskTheme;
@@ -66,6 +74,8 @@ public final class BnOutSheetTheme {
                             CellStyle metaMergeTopQty, CellStyle metaMergeTopGapDays,
                             CellStyle metaMergeTopLtRatio, CellStyle weekFormula, CellStyle weekGap,
                             CellStyle weekOrdGap, CellStyle weekOrdGapLt, CellStyle weekOrdGapBeyondLt,
+                            CellStyle weekProdGapLt, CellStyle weekProdGapBeyondLt,
+                            CellStyle identityOrdGap, CellStyle identityProdGap,
                             CellStyle pcbaRow) {
         this.workbook = workbook;
         this.yahei10 = yahei10;
@@ -88,12 +98,58 @@ public final class BnOutSheetTheme {
         this.weekOrdGap = weekOrdGap;
         this.weekOrdGapLt = weekOrdGapLt;
         this.weekOrdGapBeyondLt = weekOrdGapBeyondLt;
+        this.weekProdGapLt = weekProdGapLt;
+        this.weekProdGapBeyondLt = weekProdGapBeyondLt;
+        this.identityOrdGap = identityOrdGap;
+        this.identityProdGap = identityProdGap;
         this.pcbaRow = pcbaRow;
     }
 
     public CellStyle weekOrdGapWeekCell(int weekIndex, int ltDays, java.util.List<String> periodLabels) {
         return BnOrdGapWeekStyle.withinLt(weekIndex, ltDays, periodLabels, java.time.LocalDate.now())
                 ? weekOrdGapLt : weekOrdGapBeyondLt;
+    }
+
+    public CellStyle weekProdGapWeekCell(int weekIndex, int ltDays, java.util.List<String> periodLabels) {
+        return BnOrdGapWeekStyle.withinLt(weekIndex, ltDays, periodLabels, java.time.LocalDate.now())
+                ? weekProdGapLt : weekProdGapBeyondLt;
+    }
+
+    private CellStyle titleHeader;
+    private CellStyle titleMonthHeader;
+    private CellStyle daysPlain;
+
+    /**
+     * 天数行（周列表头上方）：不带任何背景色，仅保留居中加粗文字。
+     * 汇总与分机种共用，用户明确要求该行不要底色。
+     */
+    CellStyle daysPlain() {
+        if (daysPlain == null) {
+            daysPlain = cell(workbook, yahei10, 255, 255, 255, HorizontalAlignment.CENTER, null,
+                    BorderStyle.NONE, VerticalAlignment.CENTER);
+        }
+        return daysPlain;
+    }
+
+    /** 列名标题行（仅一行）：#0070C0，白字。天数行仍用 {@link #header}。 */
+    CellStyle titleHeader() {
+        if (titleHeader == null) {
+            XSSFFont font = font(workbook, "微软雅黑", 10, true);
+            font.setColor(IndexedColors.WHITE.getIndex());
+            titleHeader = cell(workbook, font, 0, 112, 192, HorizontalAlignment.CENTER, null,
+                    BorderStyle.THIN, VerticalAlignment.CENTER);
+        }
+        return titleHeader;
+    }
+
+    CellStyle titleMonthHeader() {
+        if (titleMonthHeader == null) {
+            XSSFFont font = font(workbook, "微软雅黑", 10, true);
+            font.setColor(IndexedColors.WHITE.getIndex());
+            titleMonthHeader = cell(workbook, font, 0, 112, 192, HorizontalAlignment.CENTER,
+                    BnSummarySheetTheme.FMT_MONTH, BorderStyle.THIN, VerticalAlignment.CENTER);
+        }
+        return titleMonthHeader;
     }
 
     CellStyle remarkBorder(int edges) {
@@ -124,7 +180,7 @@ public final class BnOutSheetTheme {
     CellStyle weekBlockBorder(int blockLine, int weekOneBased, int edges, int ltDays, List<String> periodLabels) {
         CellStyle base = weekFormula;
         if (blockLine == 3) {
-            base = weekGap;
+            base = weekProdGapWeekCell(weekOneBased - 1, ltDays, periodLabels);
         } else if (blockLine == 4) {
             base = weekOrdGapWeekCell(weekOneBased - 1, ltDays, periodLabels);
         }
@@ -155,14 +211,17 @@ public final class BnOutSheetTheme {
                 : (XSSFWorkbook) wb;
         XSSFFont yahei10 = font(xssf, "微软雅黑", 10, false);
         XSSFFont yahei10Bold = font(xssf, "微软雅黑", 10, true);
+        // 标题行蓝底（#0070C0）需要白字
+        XSSFFont yahei10BoldWhite = font(xssf, "微软雅黑", 10, true);
+        yahei10BoldWhite.setColor(IndexedColors.WHITE.getIndex());
         BnRiskTheme riskTheme = new BnRiskTheme(xssf, yahei10);
         return new BnOutSheetTheme(
                 xssf,
                 yahei10,
                 riskTheme,
-                cell(xssf, yahei10Bold, 217, 217, 217, HorizontalAlignment.CENTER, null, BorderStyle.THIN,
+                cell(xssf, yahei10BoldWhite, 0, 112, 192, HorizontalAlignment.CENTER, null, BorderStyle.THIN,
                         VerticalAlignment.CENTER),
-                cell(xssf, yahei10Bold, 217, 217, 217, HorizontalAlignment.CENTER,
+                cell(xssf, yahei10BoldWhite, 0, 112, 192, HorizontalAlignment.CENTER,
                         BnSummarySheetTheme.FMT_MONTH, BorderStyle.THIN, VerticalAlignment.CENTER),
                 cell(xssf, yahei10, 242, 242, 242, HorizontalAlignment.LEFT, null, BorderStyle.THIN,
                         VerticalAlignment.CENTER),
@@ -184,9 +243,11 @@ public final class BnOutSheetTheme {
                 mergeTopBorderCell(xssf, yahei10, 255, 255, 255, FMT_LT_RATIO),
                 cell(xssf, yahei10, 255, 255, 255, HorizontalAlignment.LEFT, FMT_STOCK, BorderStyle.THIN,
                         VerticalAlignment.CENTER),
-                cell(xssf, yahei10, 255, 255, 255, HorizontalAlignment.LEFT, FMT_STOCK, BorderStyle.THIN,
+                cell(xssf, yahei10, BnOrdGapWeekStyle.PROD_GAP_LT_R, BnOrdGapWeekStyle.PROD_GAP_LT_G,
+                        BnOrdGapWeekStyle.PROD_GAP_LT_B, HorizontalAlignment.LEFT, FMT_STOCK, BorderStyle.THIN,
                         VerticalAlignment.CENTER),
-                cell(xssf, yahei10, 255, 242, 204, HorizontalAlignment.LEFT, FMT_STOCK, BorderStyle.THIN,
+                cell(xssf, yahei10, BnOrdGapWeekStyle.LT_GREEN_R, BnOrdGapWeekStyle.LT_GREEN_G,
+                        BnOrdGapWeekStyle.LT_GREEN_B, HorizontalAlignment.LEFT, FMT_STOCK, BorderStyle.THIN,
                         VerticalAlignment.CENTER),
                 cell(xssf, yahei10, BnOrdGapWeekStyle.LT_GREEN_R, BnOrdGapWeekStyle.LT_GREEN_G,
                         BnOrdGapWeekStyle.LT_GREEN_B, HorizontalAlignment.LEFT, FMT_STOCK, BorderStyle.THIN,
@@ -194,16 +255,39 @@ public final class BnOutSheetTheme {
                 cell(xssf, yahei10, BnOrdGapWeekStyle.BEYOND_LT_GRAY, BnOrdGapWeekStyle.BEYOND_LT_GRAY,
                         BnOrdGapWeekStyle.BEYOND_LT_GRAY, HorizontalAlignment.LEFT, FMT_STOCK, BorderStyle.THIN,
                         VerticalAlignment.CENTER),
+                cell(xssf, yahei10, BnOrdGapWeekStyle.PROD_GAP_LT_R, BnOrdGapWeekStyle.PROD_GAP_LT_G,
+                        BnOrdGapWeekStyle.PROD_GAP_LT_B, HorizontalAlignment.LEFT, FMT_STOCK, BorderStyle.THIN,
+                        VerticalAlignment.CENTER),
+                cell(xssf, yahei10, BnOrdGapWeekStyle.BEYOND_LT_GRAY, BnOrdGapWeekStyle.BEYOND_LT_GRAY,
+                        BnOrdGapWeekStyle.BEYOND_LT_GRAY, HorizontalAlignment.LEFT, FMT_STOCK, BorderStyle.THIN,
+                        VerticalAlignment.CENTER),
+                cell(xssf, yahei10, BnOrdGapWeekStyle.LT_GREEN_R, BnOrdGapWeekStyle.LT_GREEN_G,
+                        BnOrdGapWeekStyle.LT_GREEN_B, HorizontalAlignment.LEFT, null, BorderStyle.THIN,
+                        VerticalAlignment.CENTER),
+                cell(xssf, yahei10, BnOrdGapWeekStyle.PROD_GAP_LT_R, BnOrdGapWeekStyle.PROD_GAP_LT_G,
+                        BnOrdGapWeekStyle.PROD_GAP_LT_B, HorizontalAlignment.LEFT, null, BorderStyle.THIN,
+                        VerticalAlignment.CENTER),
                 cell(xssf, yahei10Bold, 255, 255, 0, HorizontalAlignment.LEFT, FMT_STOCK, BorderStyle.THIN,
                         VerticalAlignment.CENTER));
     }
 
+    /** 分机种列宽（1/256 字符），顺序对齐 {@link BnOutLayout}：A~G 辅助列 + H~V 主表 15 列。 */
+    private static final int[] MODEL_COL_WIDTHS = {
+            // A~G：订单风险/品类/RD库存-5000/RD库存-2000/MFG-5000/MFG-2000/MFG-1000
+            3200, 3200, 3600, 3600, 3600, 3600, 3600,
+            // H~V：风险/备注/专&公用/超领/ICORD/采购/物料号/版本/描述/供应商/L-T/库存-SZ/未清/项目/用量
+            3200, 3600, 3200, 3200, 3600, 3600, 4200, 3600, 4200, 3600, 2800,
+            3200, 3200, 2800, 2800};
+
+    /** 分机种元数据列宽（单位 1/256 字符）；供折叠时新建 col 定义使用。 */
+    static int modelMetaColWidth(int col1) {
+        return col1 >= 1 && col1 <= MODEL_COL_WIDTHS.length ? MODEL_COL_WIDTHS[col1 - 1] : 2800;
+    }
+
     public static void applyLayout(Sheet sheet, int weekCount) {
         sheet.setDisplayGridlines(false);
-        int[] widths = {3200, 3600, 3200, 3200, 3200, 3600, 3600, 3600, 2800, 4200, 2800, 5200, 3600, 2800, 2800,
-                3600, 3600, 3200, 2800};
-        for (int i = 0; i < widths.length; i++) {
-            sheet.setColumnWidth(i, widths[i]);
+        for (int i = 0; i < MODEL_COL_WIDTHS.length; i++) {
+            sheet.setColumnWidth(i, MODEL_COL_WIDTHS[i]);
         }
         int tailGap = BnOutLayout.tailGapCol(weekCount);
         int tailStart = BnOutLayout.tailStartCol(weekCount);

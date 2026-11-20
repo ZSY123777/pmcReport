@@ -42,6 +42,30 @@ final class BnOoxmlFormulaSanitizer {
     private BnOoxmlFormulaSanitizer() {
     }
 
+    /**
+     * 落盘正文已转义（含 {@code _xlfn.}）时，是否须写成 {@code <f t="array" ref="…">}。
+     * Excel 365 的 LET/FILTER 等不能标 {@code t="normal"}，否则打开时会删整张 sheet 的公式。
+     */
+    static boolean storedFormulaNeedsDynamicArray(String storageBody) {
+        if (storageBody == null || storageBody.isEmpty()) {
+            return false;
+        }
+        return storageBody.contains("_xlfn.LET")
+                || storageBody.contains("_xlfn.FILTER");
+    }
+
+    /**
+     * 落盘 {@code <f>} 开标签。
+     * LET/FILTER 与 11/05 可打开导出一致：普通 {@code <f>}，不用 {@code t=array}+{@code cm}（否则 Excel 删整表公式）。
+     * 仅分机种尾列 MIN(IF)/SUMPRODUCT 等保留 {@code t=array aca ca}。
+     */
+    static String formulaElementOpenTag(String cellAddr, boolean legacyArray, String storageBody) {
+        if (legacyArray) {
+            return "<f t=\"array\" ref=\"" + cellAddr + "\" aca=\"1\" ca=\"1\">";
+        }
+        return "<f>";
+    }
+
     /** 从 worksheet.xml 读出或内存中的公式 → 落盘 {@code <f>} 内文本（先逻辑清洗再 XML 转义，可重复调用）。 */
     static String formatFormulaBodyForXmlStorage(String xmlOrLogicalBody) {
         if (xmlOrLogicalBody == null || xmlOrLogicalBody.isEmpty()) {
@@ -101,6 +125,8 @@ final class BnOoxmlFormulaSanitizer {
             return formula;
         }
         String f = stripFormulaAtPrefixes(formula);
+        // 必须无条件执行：XLFN_FUNC_PATTERN 负责把 LET/FILTER/XLOOKUP 等补成 _xlfn.*，
+        // 漏掉会让 Excel 打开后整片 #NAME?（不要为省正则而加 contains 判断）
         f = f.replace("_xlfn._xlfn.", "_xlfn.");
         f = XLFN_FUNC_PATTERN.matcher(f).replaceAll(
                 mr -> "_xlfn." + mr.group(1).toUpperCase(Locale.ROOT));
@@ -216,7 +242,7 @@ final class BnOoxmlFormulaSanitizer {
         if (xml == null || xml.length == 0) {
             return xml;
         }
-        byte[] fixed = BnWorksheetFormulaFixer.fix(xml);
+        byte[] fixed = BnWorksheetFormulaFixer.fixInjected(xml);
         byte[] cols = BnWorksheetColsFixer.fix(fixed);
         return BnWorksheetDimensionFixer.fix(cols);
     }

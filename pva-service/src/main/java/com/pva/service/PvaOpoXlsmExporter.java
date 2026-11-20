@@ -19,7 +19,7 @@ import java.util.Set;
 @Service
 public class PvaOpoXlsmExporter {
 
-    public static final String MACRO_VERSION = "submit-opo-v14";
+    public static final String MACRO_VERSION = "submit-opo-v16";
     private static final String TEMPLATE = "/templates/PVA_OpoSubmit.zip";
     private static final String DATA_SHEET = "PVA_Opo";
     private static final String PROJECT_LIST_SHEET = "项目清单";

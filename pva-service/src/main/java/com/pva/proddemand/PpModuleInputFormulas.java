@@ -6,7 +6,7 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * 同一机种、同一线别。没有手填数才写公式。
+ * 同一机种（项目名称+项目代码），不看线别。没有手填数才写公式。
  * 只有一个厂区的 Module：同厂等于同周光学 Plan Output，不再偏移。
  * 不同厂才按制程周期列偏移（-4 往前四周，-1 往前一周），周期取该制程 Plan Output 行。
  * 两个厂区：另一个厂的空 Plan Input = 光学 Plan Output − 1000 厂 Module Plan Input。
@@ -19,22 +19,31 @@ final class PpModuleInputFormulas {
         final int excelRow1;
         final String projectKey;
         final String factory;
-        final String line;
         final String process;
         final String item;
         final Set<Integer> manualWeekCols;
         /** 制程周期列（1-based），用于 OFFSET 列偏移。 */
         final int kCol1;
+        /** 本行制程周期值（负数表示回推周数，没有则 0）。 */
+        final int cycle;
+        /** 业务行号（RowNo），用于与页面联动结果对齐。 */
+        final int exportRowNo;
 
         RowRef(int excelRow1, Map<String, Object> meta, Set<Integer> manualWeekCols, int kCol1) {
+            this(excelRow1, meta, manualWeekCols, kCol1, 0);
+        }
+
+        RowRef(int excelRow1, Map<String, Object> meta, Set<Integer> manualWeekCols, int kCol1, int exportRowNo) {
             this.excelRow1 = excelRow1;
             this.projectKey = projectKey(meta);
             this.factory = PpFactoryField.factoryKey(meta == null ? null : meta.get("BatchQty"));
-            this.line = str(meta == null ? null : meta.get("LineType")).toLowerCase();
             this.process = processKind(meta == null ? null : meta.get("ProcessStage"));
             this.item = itemKind(meta == null ? null : meta.get("Item"));
             this.manualWeekCols = manualWeekCols == null ? Set.of() : manualWeekCols;
             this.kCol1 = kCol1 > 0 ? kCol1 : 11;
+            Integer c = PpModulePlanInputCalc.cycleOf(meta == null ? null : meta.get("ProcessSub"));
+            this.cycle = c == null ? 0 : c;
+            this.exportRowNo = exportRowNo;
         }
     }
 
@@ -45,14 +54,14 @@ final class PpModuleInputFormulas {
         if (self == null || !"PI".equals(self.item) || !"MOD".equals(self.process)) {
             return null;
         }
-        if (self.manualWeekCols.contains(weekCol1) || self.projectKey.isEmpty() || self.line.isEmpty()) {
+        if (self.manualWeekCols.contains(weekCol1) || self.projectKey.isEmpty()) {
             return null;
         }
         List<RowRef> modules = new ArrayList<>();
         RowRef optical = null;
         RowRef baseModule = null;
         for (RowRef row : rows) {
-            if (!self.projectKey.equals(row.projectKey) || !self.line.equals(row.line)) {
+            if (!self.projectKey.equals(row.projectKey)) {
                 continue;
             }
             if ("OPT".equals(row.process) && "PO".equals(row.item)
@@ -119,7 +128,7 @@ final class PpModuleInputFormulas {
     /** 周期写在 Plan Output 行；Plan Input 行通常是空的。 */
     private static int cycleRow(RowRef self, List<RowRef> rows, RowRef optical) {
         for (RowRef row : rows) {
-            if (!self.projectKey.equals(row.projectKey) || !self.line.equals(row.line)) {
+            if (!self.projectKey.equals(row.projectKey)) {
                 continue;
             }
             if ("MOD".equals(row.process) && "PO".equals(row.item) && sameFactory(self.factory, row.factory)) {

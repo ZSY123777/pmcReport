@@ -57,12 +57,19 @@ public final class BnSummarySheetTheme {
     public final CellStyle aggArrival;
     public final CellStyle aggGap;
     public final CellStyle aggOrderGap;
+    /** 订单缺口行：A~L 身份列浅绿（与 LT 内周列同色）。 */
+    public final CellStyle identityOrderGap;
     public final CellStyle riskEmergency;
     public final CellStyle riskHigh;
     public final CellStyle riskPotential;
     public final CellStyle riskNew;
     /** 汇总行空白格：纯白、无边框，避免出现虚线网格。 */
     public final CellStyle blankWhite;
+    /** 折叠的其他机种明细：与正文一致，无浅蓝底。 */
+    private CellStyle otherDetail;
+    private CellStyle otherDetailQty;
+    private CellStyle otherDetailPct;
+    private CellStyle otherDetailWeek;
 
     private final XSSFWorkbook workbook;
     private final XSSFFont yahei10;
@@ -81,7 +88,7 @@ public final class BnSummarySheetTheme {
                                   CellStyle weekTotalDemand, CellStyle weekArrival, CellStyle weekGap,
                                   CellStyle weekOrderGap, CellStyle weekOrderGapLt, CellStyle weekOrderGapBeyondLt,
                                   CellStyle aggTotalDemand, CellStyle aggArrival,
-                                  CellStyle aggGap, CellStyle aggOrderGap,
+                                  CellStyle aggGap, CellStyle aggOrderGap, CellStyle identityOrderGap,
                                   CellStyle riskEmergency, CellStyle riskHigh,
                                   CellStyle riskPotential, CellStyle riskNew, CellStyle blankWhite) {
         this.workbook = workbook;
@@ -111,6 +118,7 @@ public final class BnSummarySheetTheme {
         this.aggArrival = aggArrival;
         this.aggGap = aggGap;
         this.aggOrderGap = aggOrderGap;
+        this.identityOrderGap = identityOrderGap;
         this.riskEmergency = riskEmergency;
         this.riskHigh = riskHigh;
         this.riskPotential = riskPotential;
@@ -118,9 +126,76 @@ public final class BnSummarySheetTheme {
         this.blankWhite = blankWhite;
     }
 
+    CellStyle otherDetail() {
+        if (otherDetail == null) {
+            otherDetail = cell(workbook, yahei10, 255, 255, 255,
+                    HorizontalAlignment.LEFT, null, BorderMode.ALL);
+        }
+        return otherDetail;
+    }
+
+    CellStyle otherDetailQty() {
+        if (otherDetailQty == null) {
+            otherDetailQty = cell(workbook, yahei10, 255, 255, 255,
+                    HorizontalAlignment.LEFT, FMT_STOCK, BorderMode.ALL);
+        }
+        return otherDetailQty;
+    }
+
+    CellStyle otherDetailPct() {
+        if (otherDetailPct == null) {
+            otherDetailPct = cell(workbook, yahei10, 255, 255, 255,
+                    HorizontalAlignment.LEFT, FMT_PERCENT, BorderMode.ALL);
+        }
+        return otherDetailPct;
+    }
+
+    CellStyle otherDetailWeek() {
+        if (otherDetailWeek == null) {
+            otherDetailWeek = cell(workbook, yahei10, 255, 255, 255,
+                    HorizontalAlignment.LEFT, FMT_STOCK, BorderMode.ALL);
+        }
+        return otherDetailWeek;
+    }
+
     public CellStyle weekOrderGapWeekCell(int weekIndex, int ltDays, java.util.List<String> periodLabels) {
         return BnOrdGapWeekStyle.withinLt(weekIndex, ltDays, periodLabels, java.time.LocalDate.now())
                 ? weekOrderGapLt : weekOrderGapBeyondLt;
+    }
+
+    private CellStyle titleHeader;
+    private CellStyle titleMonthHeader;
+    private CellStyle daysPlain;
+
+    /**
+     * 天数行（周列表头上方）：不带任何背景色，仅保留居中文字。
+     * 汇总与分机种共用，用户明确要求该行不要底色。
+     */
+    CellStyle daysPlain() {
+        if (daysPlain == null) {
+            daysPlain = cell(workbook, yahei10, 255, 255, 255, HorizontalAlignment.CENTER, null,
+                    BorderMode.NONE);
+        }
+        return daysPlain;
+    }
+
+    /** 列名标题行（仅一行）：#0070C0，白字。 */
+    CellStyle titleHeader() {
+        if (titleHeader == null) {
+            XSSFFont font = font(workbook, "微软雅黑", 10, true);
+            font.setColor(IndexedColors.WHITE.getIndex());
+            titleHeader = cell(workbook, font, 0, 112, 192, HorizontalAlignment.LEFT, null, BorderMode.ALL);
+        }
+        return titleHeader;
+    }
+
+    CellStyle titleMonthHeader() {
+        if (titleMonthHeader == null) {
+            XSSFFont font = font(workbook, "微软雅黑", 10, true);
+            font.setColor(IndexedColors.WHITE.getIndex());
+            titleMonthHeader = cell(workbook, font, 0, 112, 192, HorizontalAlignment.LEFT, FMT_MONTH, BorderMode.ALL);
+        }
+        return titleMonthHeader;
     }
 
     private enum BorderMode {
@@ -137,13 +212,16 @@ public final class BnSummarySheetTheme {
         yahei10Red.setColor(IndexedColors.RED.getIndex());
         XSSFFont yahei10White = font(xssf, "微软雅黑", 10, false);
         yahei10White.setColor(IndexedColors.WHITE.getIndex());
+        // 标题行蓝底（#0070C0）需要白字粗体
+        XSSFFont yahei10BoldWhite = font(xssf, "微软雅黑", 10, true);
+        yahei10BoldWhite.setColor(IndexedColors.WHITE.getIndex());
         CellStyle bodyBuyFilterGhost = verticalBorderCell(xssf, yahei10White, 255, 255, 255,
                 HorizontalAlignment.LEFT, null, VerticalAlignment.TOP, false, false);
         return new BnSummarySheetTheme(
                 xssf,
                 yahei10,
-                cell(xssf, yahei10Bold, 217, 217, 217, HorizontalAlignment.LEFT, null, BorderMode.ALL),
-                cell(xssf, yahei10Bold, 217, 217, 217, HorizontalAlignment.LEFT, FMT_MONTH, BorderMode.ALL),
+                cell(xssf, yahei10BoldWhite, 0, 112, 192, HorizontalAlignment.LEFT, null, BorderMode.ALL),
+                cell(xssf, yahei10BoldWhite, 0, 112, 192, HorizontalAlignment.LEFT, FMT_MONTH, BorderMode.ALL),
                 cell(xssf, yahei10, 255, 255, 255, HorizontalAlignment.LEFT, null, BorderMode.NONE),
                 cell(xssf, yahei10, 255, 255, 255, HorizontalAlignment.LEFT, null, BorderMode.ALL),
                 cell(xssf, yahei10, 255, 255, 255, HorizontalAlignment.LEFT, FMT_STOCK, BorderMode.ALL),
@@ -157,18 +235,22 @@ public final class BnSummarySheetTheme {
                 gridCell(xssf, yahei10, 255, 255, 255, HorizontalAlignment.LEFT, null, VerticalAlignment.TOP),
                 gridCell(xssf, yahei10, 255, 255, 255, HorizontalAlignment.LEFT, null, VerticalAlignment.TOP),
                 cell(xssf, yahei10, 255, 255, 255, HorizontalAlignment.LEFT, FMT_STOCK, BorderMode.ALL),
-                cell(xssf, yahei10, 242, 242, 204, HorizontalAlignment.LEFT, FMT_STOCK, BorderMode.ALL),
-                cell(xssf, yahei10, 252, 228, 214, HorizontalAlignment.LEFT, FMT_STOCK, BorderMode.ALL),
+                cell(xssf, yahei10, 208, 206, 206, HorizontalAlignment.LEFT, FMT_STOCK, BorderMode.ALL),
                 cell(xssf, yahei10, 255, 255, 255, HorizontalAlignment.LEFT, FMT_STOCK, BorderMode.ALL),
-                cell(xssf, yahei10, 255, 242, 204, HorizontalAlignment.LEFT, FMT_STOCK, BorderMode.ALL),
+                cell(xssf, yahei10, 255, 243, 202, HorizontalAlignment.LEFT, FMT_STOCK, BorderMode.ALL),
+                cell(xssf, yahei10, BnOrdGapWeekStyle.LT_GREEN_R, BnOrdGapWeekStyle.LT_GREEN_G,
+                        BnOrdGapWeekStyle.LT_GREEN_B, HorizontalAlignment.LEFT, FMT_STOCK, BorderMode.ALL),
                 cell(xssf, yahei10, BnOrdGapWeekStyle.LT_GREEN_R, BnOrdGapWeekStyle.LT_GREEN_G,
                         BnOrdGapWeekStyle.LT_GREEN_B, HorizontalAlignment.LEFT, FMT_STOCK, BorderMode.ALL),
                 cell(xssf, yahei10, BnOrdGapWeekStyle.BEYOND_LT_GRAY, BnOrdGapWeekStyle.BEYOND_LT_GRAY,
                         BnOrdGapWeekStyle.BEYOND_LT_GRAY, HorizontalAlignment.LEFT, FMT_STOCK, BorderMode.ALL),
-                cell(xssf, yahei10, 242, 242, 204, HorizontalAlignment.LEFT, null, BorderMode.ALL),
-                cell(xssf, yahei10, 252, 228, 214, HorizontalAlignment.LEFT, null, BorderMode.ALL),
+                cell(xssf, yahei10, 208, 206, 206, HorizontalAlignment.LEFT, null, BorderMode.ALL),
                 cell(xssf, yahei10, 255, 255, 255, HorizontalAlignment.LEFT, null, BorderMode.ALL),
-                cell(xssf, yahei10, 255, 192, 0, HorizontalAlignment.LEFT, null, BorderMode.ALL),
+                cell(xssf, yahei10, 255, 243, 202, HorizontalAlignment.LEFT, null, BorderMode.ALL),
+                cell(xssf, yahei10, BnOrdGapWeekStyle.LT_GREEN_R, BnOrdGapWeekStyle.LT_GREEN_G,
+                        BnOrdGapWeekStyle.LT_GREEN_B, HorizontalAlignment.LEFT, null, BorderMode.ALL),
+                cell(xssf, yahei10, BnOrdGapWeekStyle.LT_GREEN_R, BnOrdGapWeekStyle.LT_GREEN_G,
+                        BnOrdGapWeekStyle.LT_GREEN_B, HorizontalAlignment.LEFT, null, BorderMode.ALL),
                 cell(xssf, yahei10, 255, 0, 0, HorizontalAlignment.LEFT, null, BorderMode.NONE),
                 cell(xssf, yahei10, 255, 255, 0, HorizontalAlignment.LEFT, null, BorderMode.NONE),
                 cell(xssf, yahei10, 146, 208, 80, HorizontalAlignment.LEFT, null, BorderMode.NONE),

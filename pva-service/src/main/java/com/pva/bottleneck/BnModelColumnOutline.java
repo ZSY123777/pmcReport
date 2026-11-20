@@ -7,21 +7,16 @@ import org.apache.poi.xssf.streaming.SXSSFSheet;
 import org.apache.poi.xssf.streaming.SXSSFWorkbook;
 import org.apache.poi.xssf.usermodel.XSSFSheet;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import org.openxmlformats.schemas.spreadsheetml.x2006.main.CTCol;
+import org.openxmlformats.schemas.spreadsheetml.x2006.main.CTCols;
 import org.openxmlformats.schemas.spreadsheetml.x2006.main.CTOutlinePr;
 import org.openxmlformats.schemas.spreadsheetml.x2006.main.CTSheetFormatPr;
 import org.openxmlformats.schemas.spreadsheetml.x2006.main.CTSheetPr;
 import org.openxmlformats.schemas.spreadsheetml.x2006.main.CTWorksheet;
 
 /**
- * 分机种 Sheet 横向列折叠（对齐用户模板默认态）：
- * <ul>
- *   <li>RD库存-5000/2000 保持可见</li>
- *   <li>MFG 三列默认折叠</li>
- *   <li>版本~供应商默认折叠</li>
- *   <li>超领默认折叠</li>
- *   <li>RD库存-1000 / RD未清 / RD OPO / 项目 / 用量保持可见</li>
- * </ul>
- * 周/月列与尾部指标不做分组。
+ * 分机种 Sheet 列横向布局：A~G 辅助列（订单风险/品类/库存）默认折叠成一个「+」；
+ * H~V 为用户指定的 15 列，保持可见；W 起为日期列。
  */
 final class BnModelColumnOutline {
 
@@ -85,14 +80,27 @@ final class BnModelColumnOutline {
         if (sheet == null) {
             return;
         }
+        // 只折叠挪到前面的辅助列 A~G（品类/库存等），减少冻结列宽；
+        // 图上 15 列（H~V）保持可见不折叠，紧贴 W 列日期。
+        groupAndCollapse(sheet, BnOutLayout.COL_ORD_RISK, BnOutLayout.COL_MFG_STK_M1000);
+    }
+
+    /**
+     * 折叠一组列：直接写底层 {@code CTCol}（outlineLevel + hidden + collapsed），
+     * 不用 {@code setColumnGroupCollapsed}——它会重写组内 hidden，实际只剩起始列被隐藏。
+     */
+    private static void groupAndCollapse(XSSFSheet sheet, int colStart1, int colEnd1) {
+        if (colEnd1 < colStart1) {
+            return;
+        }
         sheet.setDisplayGuts(true);
         ensureOutlinePr(sheet);
-        // MFG库存-5000/2000/1000 → 采购左侧「+」
-        groupAndCollapse(sheet, BnOutLayout.COL_MFG_STK_M5000, BnOutLayout.COL_MFG_STK_M1000);
-        // 版本~供应商 → L/T 左侧「+」
-        groupAndCollapse(sheet, BnOutLayout.COL_VER, BnOutLayout.COL_SUPP);
-        // 超领 → RD库存-1000 左侧「+」
-        groupAndCollapse(sheet, BnOutLayout.COL_OVER_ISSUE, BnOutLayout.COL_OVER_ISSUE);
+        for (int c = colStart1; c <= colEnd1; c++) {
+            CTCol col = columnFor(sheet, c);
+            col.setOutlineLevel((short) 1);
+            col.setHidden(true);
+            col.setCollapsed(c == colEnd1);
+        }
     }
 
     private static void ensureOutlinePr(XSSFSheet sheet) {
@@ -105,17 +113,26 @@ final class BnModelColumnOutline {
         outline.setSummaryRight(true);
     }
 
-    private static void groupAndCollapse(XSSFSheet sheet, int colStart1, int colEnd1) {
-        if (colEnd1 < colStart1) {
-            return;
+    /** 取（或创建）覆盖第 {@code col1} 列的 {@code <col>} 定义；宽度沿用原有定义，没有则给默认值。 */
+    private static CTCol columnFor(XSSFSheet sheet, int col1) {
+        CTWorksheet ct = sheet.getCTWorksheet();
+        CTCols cols;
+        if (ct.sizeOfColsArray() > 0) {
+            cols = ct.getColsArray(0);
+        } else {
+            cols = ct.addNewCols();
         }
-        int start0 = colStart1 - 1;
-        int end0 = colEnd1 - 1;
-        sheet.groupColumn(start0, end0);
-        sheet.setColumnGroupCollapsed(start0, true);
-        for (int c = start0; c <= end0; c++) {
-            sheet.setColumnHidden(c, true);
+        for (CTCol existing : cols.getColArray()) {
+            if (col1 >= existing.getMin() && col1 <= existing.getMax()) {
+                return existing;
+            }
         }
+        CTCol col = cols.addNewCol();
+        col.setMin(col1);
+        col.setMax(col1);
+        col.setWidth(BnOutSheetTheme.modelMetaColWidth(col1) / 256d);
+        col.setCustomWidth(true);
+        return col;
     }
 
     private static XSSFSheet toXssfSheet(Sheet sheet) {

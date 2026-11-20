@@ -254,7 +254,6 @@ public final class PvaOriginalLayout {
                 c("投料季度", "IssueQuarter"),
                 c("投料月份", "IssueMonth"),
                 c("项目代码", "ProjectCode"),
-                c("项目号", "项目号"),
                 c("项目名称", "ProjectName"),
                 c("工单类型", "WoType"),
                 c("工单编号", "WoNo"),

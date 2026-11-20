@@ -69,6 +69,9 @@ export function getPvaStats() {
   return request.get('/stats')
 }
 
-export function listProjectList() {
-  return request.get('/project-list', { params: withMc() })
+export function listProjectList(options = {}) {
+  return request.get('/project-list', {
+    params: withMc(),
+    skipAuthExpire: !!options.skipAuthExpire
+  })
 }

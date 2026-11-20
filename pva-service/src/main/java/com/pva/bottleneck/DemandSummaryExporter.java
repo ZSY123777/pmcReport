@@ -378,6 +378,15 @@ public class DemandSummaryExporter {
                     + "FROM dbo.BN_DemandSummary ";
 
     ExportPayload loadPayload() {
+        return loadPayloadForRowNos(null);
+    }
+
+    /**
+     * 只读列结构 + 指定行；{@code rowNos} 为空表示全部行（独立「需求汇总导出」用）。
+     * <p>瓶颈导出的 RD总需求只需要「投产计划机种 → BOM 料号」对应的行，
+     * 不能把 BN_DemandSummary 整表（百万行）读进内存。</p>
+     */
+    private ExportPayload loadPayloadForRowNos(Set<Integer> rowNos) {
         List<Map<String, Object>> columns = jdbcTemplate.queryForList(
                 "SELECT PeriodColNo, PeriodGroup, PeriodLabel, ColKind FROM dbo.BN_DemandSummary_Column "
                         + "WHERE ColKind<>'FIXED' ORDER BY PeriodColNo");
@@ -390,22 +399,31 @@ public class DemandSummaryExporter {
         List<DemandSummaryFixedColumns.FixedCol> fixedCols =
                 DemandSummaryFixedColumns.fromDbRows(fixedColumnRows);
         int lastFixedCol = DemandSummaryFixedColumns.lastCol(fixedCols);
-        List<Map<String, Object>> baseRows = jdbcTemplate.queryForList(BASE_ROW_SELECT + "ORDER BY RowNo");
         List<DemandSummaryExportLayout.ExportCol> layout = DemandSummaryExportLayout.build(columns);
         Map<Integer, BnPeriodLayout.ClassifiedPeriod> classifiedByCol = classifyPeriodColumns(layout);
+        if (rowNos == null || rowNos.isEmpty()) {
+            List<Map<String, Object>> baseRows = jdbcTemplate.queryForList(BASE_ROW_SELECT + "ORDER BY RowNo");
+            return new ExportPayload(baseRows, layout, fixedCols, lastFixedCol, classifiedByCol,
+                    loadQtyMap(), loadMcMap());
+        }
+        List<Map<String, Object>> baseRows = loadBaseRowsByRowNos(rowNos);
         return new ExportPayload(baseRows, layout, fixedCols, lastFixedCol, classifiedByCol,
-                loadQtyMap(), loadMcMap());
+                loadQtyMapForRowNos(rowNos), loadMcMapForRowNos(rowNos));
     }
 
+    /**
+     * RD总需求行范围：投产计划机种 → BOM 料号 → 需求汇总里这些料号的行。
+     * 料号索引只在 SQL 侧取 (RowNo, BomMaterialNo) 两列，不拉整行。
+     */
     private ExportPayload loadRdPayload(String uploadUser) {
-        ExportPayload meta = loadPayload();
         Set<String> planModels = BnProdPlanDemandScope.planModelNames(jdbcTemplate, uploadUser);
         Set<String> bomPns = BnProdPlanDemandScope.bomMaterialNosForPlanModels(jdbcTemplate, uploadUser, planModels);
         if (bomPns.isEmpty()) {
             throw new IllegalStateException("无投产 BOM 料号");
         }
         List<Map<String, Object>> index = jdbcTemplate.queryForList(
-                "SELECT DISTINCT RowNo, BomMaterialNo FROM dbo.BN_DemandSummary ORDER BY RowNo");
+                "SELECT DISTINCT RowNo, BomMaterialNo FROM dbo.BN_DemandSummary "
+                        + "WHERE BomMaterialNo IS NOT NULL AND LTRIM(RTRIM(BomMaterialNo))<>'' ORDER BY RowNo");
         Set<Integer> rowNos = new LinkedHashSet<>();
         for (Map<String, Object> row : index) {
             String pn = string(row.get("BomMaterialNo"));
@@ -419,10 +437,7 @@ public class DemandSummaryExporter {
         if (rowNos.isEmpty()) {
             throw new IllegalStateException("需求汇总无匹配 BOM 行");
         }
-        List<Map<String, Object>> baseRows = loadBaseRowsByRowNos(rowNos);
-        Map<String, BigDecimal> qty = loadQtyMapForRowNos(rowNos);
-        Map<String, String> mc = loadMcMapForRowNos(rowNos);
-        return new ExportPayload(baseRows, meta.layout, meta.fixedCols, meta.lastFixedCol, meta.classifiedByCol, qty, mc);
+        return loadPayloadForRowNos(rowNos);
     }
 
     private List<Map<String, Object>> loadBaseRowsByRowNos(Set<Integer> rowNos) {

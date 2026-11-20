@@ -34,6 +34,26 @@ function saveBlob(data, filename) {
   URL.revokeObjectURL(url)
 }
 
+export async function downloadDemandSummaryTemplate() {
+  const res = await pvaRequest.get('/demand-summary/template', {
+    responseType: 'blob',
+    timeout: 60000
+  })
+  const blob = res.data
+  const contentType = String(res.headers?.['content-type'] || blob?.type || '')
+  if (contentType.includes('application/json')) {
+    const text = await blob.text()
+    try {
+      const json = JSON.parse(text)
+      throw new Error(json.message || json.msg || text)
+    } catch (e) {
+      if (e instanceof Error && e.message && !e.message.startsWith('{')) throw e
+      throw new Error(text || '下载模板失败')
+    }
+  }
+  saveBlob(blob, 'RD需求汇总_上传模板.xlsx')
+}
+
 export async function exportDemandSummaryExcel() {
   const res = await pvaRequest.get('/demand-summary/export', {
     responseType: 'blob',

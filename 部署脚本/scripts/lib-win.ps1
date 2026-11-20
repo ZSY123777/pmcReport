@@ -191,6 +191,13 @@ function Wait-HttpOk {
         try {
             $r = Invoke-WebRequest -Uri $Url -TimeoutSec 5 -UseBasicParsing
             if ($r.StatusCode -ge 200 -and $r.StatusCode -lt 400) {
+                $body = [string]$r.Content
+                if ($body -match 'Cannot GET' -or $body -match 'listing directory') {
+                    throw "bad body (not app html)"
+                }
+                if ($Url -match '/main/?$' -and $body -notmatch 'id="app"') {
+                    throw "main page html missing #app"
+                }
                 Write-Host "[ok] $Name" -ForegroundColor Green
                 return $r
             }
@@ -445,10 +452,19 @@ function Start-FrontendDevProcess {
         }
     }
 
-    Start-HiddenWithLog -FilePath $npm `
-        -ArgumentList @("run", "dev") `
+    # npm run dev 必须编译全部 MPA；勿继承 shell 里残留的 VUE_CLI_SERVICE_PAGE（否则 /main/ 404）
+    $feLog = Join-Path $LogDir "frontend-dev.log"
+    $feStartPs1 = Join-Path $LogDir ".start-frontend-dev.ps1"
+    @"
+Remove-Item Env:VUE_CLI_SERVICE_PAGE -ErrorAction SilentlyContinue
+Remove-Item Env:npm_config_page -ErrorAction SilentlyContinue
+Set-Location -LiteralPath '$($frontendDir.Replace("'", "''"))'
+& '$($npm.Replace("'", "''"))' run dev *> '$($feLog.Replace("'", "''"))'
+"@ | Set-Content -LiteralPath $feStartPs1 -Encoding UTF8
+    Start-HiddenWithLog -FilePath "powershell.exe" `
+        -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $feStartPs1) `
         -WorkingDirectory $frontendDir `
-        -LogPath (Join-Path $LogDir "frontend-dev.log")
+        -LogPath (Join-Path $LogDir "frontend-dev-launcher.log")
 }
 
 function Start-FrontendDevSilent {

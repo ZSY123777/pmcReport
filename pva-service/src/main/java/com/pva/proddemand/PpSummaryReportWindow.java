@@ -3,7 +3,7 @@ package com.pva.proddemand;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 
-/** 总结 / 投产汇总-周：导出可见周列 = 上上个月 1 号起至当天（含）。 */
+/** 总结 / 投产汇总-周：导出可见周列 = 上个月 1 号起至下个月最后一天（含）。 */
 final class PpSummaryReportWindow {
 
     private static final DateTimeFormatter LABEL = DateTimeFormatter.ofPattern("yyyy/M/d");
@@ -11,13 +11,16 @@ final class PpSummaryReportWindow {
     private PpSummaryReportWindow() {
     }
 
+    /** 上个月 1 号。 */
     static LocalDate start() {
         LocalDate today = PpWeekWindow.today();
-        return today.withDayOfMonth(1).minusMonths(2);
+        return today.withDayOfMonth(1).minusMonths(1);
     }
 
+    /** 下个月最后一天。 */
     static LocalDate end() {
-        return PpWeekWindow.today();
+        LocalDate today = PpWeekWindow.today();
+        return today.withDayOfMonth(1).plusMonths(2).minusDays(1);
     }
 
     static boolean contains(LocalDate weekDate) {

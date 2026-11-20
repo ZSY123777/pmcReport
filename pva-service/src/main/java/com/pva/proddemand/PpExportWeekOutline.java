@@ -20,7 +20,7 @@ import java.util.regex.Pattern;
 final class PpExportWeekOutline {
 
     private static final Logger log = LoggerFactory.getLogger(PpExportWeekOutline.class);
-    private static final int HEADER_ROW = 3;
+    private static final int HEADER_ROW = PpPlanSheetRows.HEADER_ROW_1;
     private static final Pattern SHEET_PR_EMPTY = Pattern.compile("<sheetPr\\b([^>]*?)/>");
     private static final Pattern SHEET_PR_OPEN = Pattern.compile("<sheetPr\\b([^>]*?)>");
     private static final Pattern OUTLINE_PR_TAG = Pattern.compile("<outlinePr\\b[^>]*?/?>");
@@ -81,7 +81,38 @@ final class PpExportWeekOutline {
         apply(zip, PpWeekWindow.editableFrom(PpWeekWindow.today()));
     }
 
+    /** 与页面一致：按版本周界折叠历史周列（W1/W2 不折叠）。 */
+    static void applyForVersion(Map<String, byte[]> zip, String versionNo) {
+        if (zip == null || zip.isEmpty()) {
+            return;
+        }
+        if (versionNo == null || versionNo.isBlank()) {
+            apply(zip, PpWeekWindow.editableFrom(PpWeekWindow.today()));
+            return;
+        }
+        PpVersionPeriodLayout.Context ctx = PpVersionPeriodLayout.fromVersion(versionNo);
+        if (!ctx.periodFoldEnabled()) {
+            return;
+        }
+        // 与页面 periodFoldCutMs 一致：取「今天」的可填起点，不是版本日，否则边界会差一周。
+        LocalDate keepFrom = PpWeekWindow.editableFrom(PpWeekWindow.today());
+        if (keepFrom == null) {
+            keepFrom = ctx.periodFoldFrom();
+        }
+        if (keepFrom == null) {
+            return;
+        }
+        apply(zip, keepFrom, ctx.periodFoldEnabled());
+    }
+
     static void apply(Map<String, byte[]> zip, LocalDate keepFrom) {
+        apply(zip, keepFrom, true);
+    }
+
+    /**
+     * @param foldWeeks false 时只清掉旧大纲，不折叠（W1/W2 页面本来就不折叠）。
+     */
+    static void apply(Map<String, byte[]> zip, LocalDate keepFrom, boolean foldWeeks) {
         if (zip == null || zip.isEmpty() || keepFrom == null) {
             return;
         }
@@ -95,17 +126,20 @@ final class PpExportWeekOutline {
                 continue;
             }
             String s = new String(xml, StandardCharsets.UTF_8);
+            if (!foldWeeks) {
+                zip.put(sheet.path, clearOutline(s).getBytes(StandardCharsets.UTF_8));
+                continue;
+            }
             Range range = plan(s, shared, keepFrom);
             if (range == null) {
                 log.info("pp export week outline skip {} keepFrom={} dates={}", sheet.name, keepFrom,
                         headerDates(s, shared).size());
                 continue;
             }
-            byte[] patched = rewrite(s, range, isDetailFillSheet(sheet.name) ? 4 : 0);
+            byte[] patched = rewrite(s, range, 0);
             zip.put(sheet.path, patched);
-            log.info("pp export week outline {} hideCols={}..{} keepCol={} keepFrom={} hideColD={}",
-                    sheet.name, range.fromCol1, range.toCol1, range.keepCol1, keepFrom,
-                    isDetailFillSheet(sheet.name));
+            log.info("pp export week outline {} hideCols={}..{} keepCol={} keepFrom={}",
+                    sheet.name, range.fromCol1, range.toCol1, range.keepCol1, keepFrom);
         }
     }
 
@@ -126,6 +160,22 @@ final class PpExportWeekOutline {
         out = ensureOutlineLevelCol(out);
         out = rewriteCols(out, range.fromCol1, range.toCol1, range.keepCol1, helperKeepCol1);
         return out.getBytes(StandardCharsets.UTF_8);
+    }
+
+    /** 清掉模版自带的列大纲（W1/W2 页面不折叠，导出也不该有「+」）。 */
+    static String clearOutline(String xml) {
+        if (xml == null || !xml.contains("<cols>")) {
+            return xml;
+        }
+        Matcher block = COLS_BLOCK.matcher(xml);
+        if (!block.find()) {
+            return xml;
+        }
+        String inner = block.group(1)
+                .replaceAll("\\s+outlineLevel=\"\\d+\"", "")
+                .replaceAll("\\s+collapsed=\"1\"", "");
+        String rebuilt = "<cols>" + inner + "</cols>";
+        return COLS_BLOCK.matcher(xml).replaceFirst(Matcher.quoteReplacement(rebuilt));
     }
 
     static Range plan(String sheetXml, List<String> shared, LocalDate keepFrom) {
@@ -204,7 +254,7 @@ final class PpExportWeekOutline {
             Matcher v = V_TAG.matcher(inner);
             String raw = v.find() ? v.group(1).trim() : "";
             if (raw.length() >= 10) {
-                return PpSummaryFormulas.parseLooseDate(raw.substring(0, 10), null);
+                return anchorOrNull(PpSummaryFormulas.parseLooseDate(raw.substring(0, 10), null));
             }
             text = raw;
         } else {
@@ -216,14 +266,27 @@ final class PpExportWeekOutline {
             try {
                 double n = Double.parseDouble(raw);
                 if (n >= 20000 && n <= 80000) {
-                    return LocalDate.of(1899, 12, 30).plusDays((long) n);
+                    LocalDate d = LocalDate.of(1899, 12, 30).plusDays((long) n);
+                    return isWeekAnchorDay(d) ? d : null;
                 }
             } catch (NumberFormatException ignored) {
                 // fall through
             }
             text = raw;
         }
-        return PpSummaryFormulas.parseLooseDate(text == null ? "" : text.replace("//", "/"), null);
+        return anchorOrNull(PpSummaryFormulas.parseLooseDate(text == null ? "" : text.replace("//", "/"), null));
+    }
+
+    private static LocalDate anchorOrNull(LocalDate d) {
+        return isWeekAnchorDay(d) ? d : null;
+    }
+
+    private static boolean isWeekAnchorDay(LocalDate d) {
+        if (d == null) {
+            return false;
+        }
+        int dom = d.getDayOfMonth();
+        return dom == 1 || dom == 8 || dom == 15 || dom == 22;
     }
 
     private static List<String> parseSharedStrings(byte[] xml) {
@@ -323,7 +386,8 @@ final class PpExportWeekOutline {
         }
         Matcher open = SHEET_PR_OPEN.matcher(xml);
         if (open.find()) {
-            return open.replaceFirst("<sheetPr$1>" + Matcher.quoteReplacement(tag));
+            // tabColor 必须在 outlinePr 前面，否则 Excel 整表判定 XML 错误并换成空白表。
+            return xml.replaceFirst("</sheetPr>", Matcher.quoteReplacement(tag) + "</sheetPr>");
         }
         return xml.replaceFirst("(<worksheet\\b[^>]*>)",
                 "$1<sheetPr>" + Matcher.quoteReplacement(tag) + "</sheetPr>");
@@ -368,7 +432,7 @@ final class PpExportWeekOutline {
         while (tag.find()) {
             applyExisting(cols, tag.group(1), max);
         }
-        for (int c = fromCol1; c <= max; c++) {
+        for (int c = 1; c <= max; c++) {
             if (cols[c] == null) {
                 continue;
             }
@@ -377,6 +441,20 @@ final class PpExportWeekOutline {
             clear.collapsed = false;
             cols[c] = clear;
         }
+        // 折叠区间必须在最后确认：先放开左侧非折叠列，再隐藏折叠列，
+        // 否则「保持可见」的循环会把刚隐藏的周列又显示出来（表现为折叠自动展开）。
+        ColProps keep = copy(cols[keepCol1]);
+        keep.collapsed = true;
+        keep.hidden = false;
+        keep.outlineLevel = null;
+        cols[keepCol1] = keep;
+        for (int c = 1; c < fromCol1; c++) {
+            ColProps vis = copy(cols[c]);
+            vis.hidden = false;
+            vis.collapsed = false;
+            vis.outlineLevel = null;
+            cols[c] = vis;
+        }
         for (int c = fromCol1; c <= toCol1; c++) {
             ColProps p = copy(cols[c]);
             p.hidden = true;
@@ -384,11 +462,6 @@ final class PpExportWeekOutline {
             p.collapsed = false;
             cols[c] = p;
         }
-        ColProps keep = copy(cols[keepCol1]);
-        keep.collapsed = true;
-        keep.hidden = false;
-        keep.outlineLevel = null;
-        cols[keepCol1] = keep;
         if (helperKeepCol1 > 0) {
             for (int c = 1; c <= helperKeepCol1; c++) {
                 ColProps hide = copy(cols[c]);

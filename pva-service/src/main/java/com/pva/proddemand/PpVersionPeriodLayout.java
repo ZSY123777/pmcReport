@@ -40,7 +40,11 @@ final class PpVersionPeriodLayout {
         }
 
         int resolveWeekColNo(LocalDate date) {
-            return PpFixedPeriodLayout.colNoForWeekDate(date, baseYear, prependPriorDec22);
+            return PpFixedPeriodLayout.colNoForWeekDate(date, baseYear, prependPriorDec22, false);
+        }
+
+        int resolveWeekColNoYield(LocalDate date) {
+            return PpFixedPeriodLayout.colNoForWeekDate(date, baseYear, prependPriorDec22, true);
         }
     }
 

@@ -82,15 +82,24 @@ final class BnZipXlsxFinisher {
                     changed = true;
                     continue;
                 }
-                byte[] patched = patchedByEntry.get(name);
-                if (patched != null) {
+                byte[] replaced = replacementEntry(zf, entry, name, patchedByEntry);
+                if (replaced != null) {
                     changed = true;
                     ZipArchiveEntry outEntry = new ZipArchiveEntry(name);
                     zos.putArchiveEntry(outEntry);
-                    zos.write(patched);
+                    zos.write(replaced);
                     zos.closeArchiveEntry();
                 } else {
-                    zos.addRawArchiveEntry(entry, zf.getRawInputStream(entry));
+                    byte[] patched = patchedByEntry.get(name);
+                    if (patched != null) {
+                        changed = true;
+                        ZipArchiveEntry outEntry = new ZipArchiveEntry(name);
+                        zos.putArchiveEntry(outEntry);
+                        zos.write(patched);
+                        zos.closeArchiveEntry();
+                    } else {
+                        zos.addRawArchiveEntry(entry, zf.getRawInputStream(entry));
+                    }
                 }
             }
         }
@@ -139,9 +148,10 @@ final class BnZipXlsxFinisher {
             PatchJob job = en.getValue();
             byte[] patched = BnWorksheetFormulaInjector.inject(job.xml, job.formulas);
             byte[] fixed = needsSharedFormulaFix(patched)
-                    ? BnWorksheetFormulaFixer.fix(patched)
+                    ? BnWorksheetFormulaFixer.fixInjected(patched)
                     : patched;
-            out.put(en.getKey(), BnOoxmlFormulaSanitizer.sanitizeSheetXml(fixed));
+            // 登记公式注入时已 formatFormulaBodyForXmlStorage；勿再全表 LET 变换（易损坏分机种 sheet）
+            out.put(en.getKey(), BnOoxmlFormulaSanitizer.patchInjectedFormulaWorksheetXml(fixed));
         });
         return out;
     }
@@ -154,6 +164,30 @@ final class BnZipXlsxFinisher {
             this.xml = xml;
             this.formulas = formulas;
         }
+    }
+
+    private static byte[] replacementEntry(ZipFile zf, ZipArchiveEntry entry, String name,
+                                           Map<String, byte[]> patchedByEntry) throws IOException {
+        if (patchedByEntry.containsKey(name)) {
+            return null;
+        }
+        if ("xl/styles.xml".equals(name)) {
+            byte[] raw = readEntry(zf, entry);
+            byte[] patched = BnStylesXmlNormalizer.normalize(raw);
+            return java.util.Arrays.equals(patched, raw) ? null : patched;
+        }
+        if (BnOfficeOpenXmlPackaging.CONTENT_TYPES.equals(name)
+                || BnOfficeOpenXmlPackaging.WORKBOOK_RELS.equals(name)) {
+            byte[] raw = readEntry(zf, entry);
+            byte[] patched = BnOfficeOpenXmlPackaging.CONTENT_TYPES.equals(name)
+                    ? BnOfficeOpenXmlPackaging.patchContentTypes(raw, false, true)
+                    : BnOfficeOpenXmlPackaging.patchWorkbookRels(raw, false, true);
+            if (patched == null || java.util.Arrays.equals(patched, raw)) {
+                return null;
+            }
+            return patched;
+        }
+        return null;
     }
 
     /** 登记簿注入的公式无 POI 共享公式；无 {@code si=} 时跳过整表 fixer 扫描。 */

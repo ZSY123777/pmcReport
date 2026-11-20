@@ -241,7 +241,8 @@ export default {
 .th-MaterialCategory, .td-MaterialCategory { width: 88px; min-width: 88px; }
 .th-StorageLocation, .td-StorageLocation { width: 68px; min-width: 68px; }
 .th-StockQty, .td-StockQty { width: 88px; min-width: 88px; }
-.th-GroupTotalAmt, .td-GroupTotalAmt { width: 100px; min-width: 100px; }
+.th-LocalCurrencyTotalAmt, .td-LocalCurrencyTotalAmt { width: 100px; min-width: 100px; }
+.th-ProjectNo, .td-ProjectNo { width: 88px; min-width: 88px; }
 .th-ProjectName, .td-ProjectName { width: 180px; min-width: 180px; max-width: 320px; }
 .th-MaterialBelong, .td-MaterialBelong,
 .th-Advice, .td-Advice,
@@ -249,7 +250,6 @@ export default {
 .th-Remark, .td-Remark,
 .th-ConsumeRemark, .td-ConsumeRemark { width: 96px; min-width: 96px; max-width: 140px; }
 .th-ConsumeRule, .td-ConsumeRule { width: 108px; min-width: 108px; }
-.th-ProjectNo, .td-ProjectNo { width: 88px; min-width: 88px; }
 .th-LastSubmitUser, .td-LastSubmitUser { width: 88px; min-width: 88px; }
 .th-LastSubmitTime, .td-LastSubmitTime { width: 148px; min-width: 148px; }
 

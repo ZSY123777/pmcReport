@@ -27,6 +27,7 @@ import java.util.Set;
 public class PvaOpoEditService {
 
     private static final char KEY_SEP = '\u001E';
+    private static final long PROJECT_LOOKUP_CACHE_MS = 60_000L;
 
     private static final String[][] EDITABLE = {
             {"ProjectName", "项目"},
@@ -60,6 +61,7 @@ public class PvaOpoEditService {
             {"MaterialCategory", "物料分类", "false"},
             {"OpenQty", "未清数量", "false"},
             {"LocalCurrencyTotalAmt", "本位币总额", "false"},
+            {"ProjectNo", "项目号", "false"},
             {"ProjectName", "项目", "true"},
             {"CancelFlag", "是否取消", "true"},
             {"McRemark", "备注", "true"},
@@ -67,13 +69,14 @@ public class PvaOpoEditService {
             {"Pm", "PM", "false"},
             {"Mc", "MC", "false"},
             {"Pc", "PC", "false"},
-            {"ProjectNo", "项目号", "false"},
             {"LastSubmitUser", "提交人", "false"},
             {"LastSubmitTime", "提交时间", "false"},
             {"UpdatedFlag", "是否已完成更新", "false"}
     };
 
     private final JdbcTemplate jdbcTemplate;
+    private volatile Map<String, String[]> cachedProjectListLookup;
+    private volatile long cachedProjectListLookupAt;
     private final PvaViewAllService viewAllService;
     private final PvaReportService reportService;
     private final PvaImportService importService;
@@ -176,6 +179,7 @@ public class PvaOpoEditService {
             throw new IllegalArgumentException("没有可更新的字段");
         }
         assertCancelFlagValues(editable);
+        assertSubmitProjectName(editable);
 
         String projectName = editable.get("ProjectName");
         String projectNo = null;
@@ -280,6 +284,7 @@ public class PvaOpoEditService {
         String version = normalizeVersion(versionNo);
         assertCanEdit(viewer);
         assertEditableVersion(version);
+        preflightWebSubmitProjectNames(rows);
         Map<String, Identity> allowed = scopedIdentities(viewer, version);
         int matched = 0;
         int updated = 0;
@@ -324,7 +329,7 @@ public class PvaOpoEditService {
             Map<String, Object> fields = (Map<String, Object>) pending.get("fields");
             submitStampRows.add(id);
             try {
-                applyImportRowUpdate(viewer, version, id, fields, transfers);
+                applyImportRowUpdate(viewer, version, id, fields, transfers, "", false, true);
                 updated++;
             } catch (Exception ex) {
                 errors.add("第 " + (i + 1) + " 行: " + ex.getMessage());
@@ -360,6 +365,7 @@ public class PvaOpoEditService {
         String version = normalizeVersion(versionNo);
         assertCanEdit(viewer);
         assertEditableVersion(version);
+        preflightWebSubmitProjectNames(rows);
         Map<String, Identity> allowed = scopedIdentities(viewer, version);
         int matched = 0;
         int updated = 0;
@@ -459,14 +465,24 @@ public class PvaOpoEditService {
 
     private void applyImportRowUpdate(String viewer, String version, Identity id, Map<String, Object> fields,
                                       List<PvaInventoryProjectNotifyService.McTransferItem> transfersOut) {
-        applyImportRowUpdate(viewer, version, id, fields, transfersOut, "", false);
+        applyImportRowUpdate(viewer, version, id, fields, transfersOut, "", false, true);
     }
 
     private void applyImportRowUpdate(String viewer, String version, Identity id, Map<String, Object> fields,
                                       List<PvaInventoryProjectNotifyService.McTransferItem> transfersOut,
                                       String snapProject, boolean hasSnap) {
+        applyImportRowUpdate(viewer, version, id, fields, transfersOut, snapProject, hasSnap, true);
+    }
+
+    private void applyImportRowUpdate(String viewer, String version, Identity id, Map<String, Object> fields,
+                                      List<PvaInventoryProjectNotifyService.McTransferItem> transfersOut,
+                                      String snapProject, boolean hasSnap,
+                                      boolean enforceProjectListCheck) {
         Map<String, String> editable = normalizeEditable(fields);
         assertCancelFlagValues(editable);
+        if (enforceProjectListCheck) {
+            assertSubmitProjectName(editable);
+        }
         if (editable.isEmpty()) {
             return;
         }
@@ -552,6 +568,45 @@ public class PvaOpoEditService {
         }
     }
 
+    private void preflightWebSubmitProjectNames(List<Map<String, Object>> rows) {
+        if (rows == null || rows.isEmpty()) {
+            return;
+        }
+        Map<String, String[]> lookup = loadProjectListLookupCached();
+        List<String> errors = new ArrayList<String>();
+        for (int i = 0; i < rows.size(); i++) {
+            Map<String, Object> raw = rows.get(i);
+            String material = text(raw == null ? null : raw.get("MaterialNo"));
+            String name = text(first(raw, "ProjectName", "项目"));
+            if (name.isEmpty()) {
+                continue;
+            }
+            String err = PvaProjectListLookupUtil.validateKnownProjectName(name, lookup);
+            if (err != null) {
+                String rowLabel = material.isEmpty() ? ("第 " + (i + 2) + " 行") : ("物料号 " + material);
+                errors.add(rowLabel + "：" + err);
+            }
+        }
+        if (!errors.isEmpty()) {
+            throw new IllegalArgumentException(formatOpoSubmitValidationErrors(errors));
+        }
+    }
+
+    private static String formatOpoSubmitValidationErrors(List<String> errors) {
+        StringBuilder sb = new StringBuilder("提交校验失败：");
+        int limit = Math.min(errors.size(), 8);
+        for (int i = 0; i < limit; i++) {
+            if (i > 0) {
+                sb.append('\n');
+            }
+            sb.append(errors.get(i));
+        }
+        if (errors.size() > limit) {
+            sb.append('\n').append("…共 ").append(errors.size()).append(" 条");
+        }
+        return sb.toString();
+    }
+
     /** 网页「提交修改」：仅 payload 行落库并标 Y（不经导出白名单校验）。 */
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> submitModifiedRows(String viewer, String versionNo, List<Map<String, Object>> rows) {
@@ -561,6 +616,7 @@ public class PvaOpoEditService {
         if (rows == null || rows.isEmpty()) {
             throw new IllegalArgumentException("没有可提交的修改");
         }
+        preflightWebSubmitProjectNames(rows);
         Map<String, Identity> allowed = scopedIdentities(viewer, version);
         int updated = 0;
         int skipped = 0;
@@ -654,7 +710,8 @@ public class PvaOpoEditService {
             }
             return out;
         }
-        out.put("import", importJsonRows(viewer, version, rows));
+        preflightWebSubmitProjectNames(rows);
+        out.put("import", importJsonRowsWeb(viewer, versionNo, rows));
         List<Identity> targets = listScopedIdentities(viewer, version);
         String user = viewer == null ? "" : viewer.trim();
         int updated = 0;
@@ -1268,6 +1325,7 @@ public class PvaOpoEditService {
         }
         out.put("OpenQty", first(row, "未清数量", "OpenQty"));
         out.put("LocalCurrencyTotalAmt", first(row, "本位币总额", "LocalCurrencyTotalAmt"));
+        out.put("ProjectNo", first(row, "项目号", "ProjectNo"));
         out.put("ProjectName", first(row, "项目", "ProjectName"));
         String cancelFlag = text(first(row, "是否取消", "CancelFlag"));
         if (cancelFlag.isEmpty() || "NA".equalsIgnoreCase(cancelFlag)) {
@@ -1281,12 +1339,34 @@ public class PvaOpoEditService {
         out.put("Pm", first(row, "PM", "Pm"));
         out.put("Mc", first(row, "MC", "Mc"));
         out.put("Pc", first(row, "PC", "Pc"));
-        out.put("ProjectNo", first(row, "项目号", "ProjectNo"));
         out.put("LastSubmitUser", first(row, "提交人", "LastSubmitUser"));
         out.put("LastSubmitTime", PvaDateTimes.formatDateTime(first(row, "提交时间", "LastSubmitTime")));
         out.put("UpdatedFlag", first(row, "是否已完成更新", "UpdatedFlag"));
         out.put("foreignSubmit", Boolean.valueOf(PvaInventoryEditService.isForeignSubmitRow(out)));
         return out;
+    }
+
+    private Map<String, String[]> loadProjectListLookupCached() {
+        long now = System.currentTimeMillis();
+        Map<String, String[]> cached = cachedProjectListLookup;
+        if (cached != null && now - cachedProjectListLookupAt < PROJECT_LOOKUP_CACHE_MS) {
+            return cached;
+        }
+        Map<String, String[]> fresh = PvaProjectListLookupUtil.buildLookup(jdbcTemplate);
+        cachedProjectListLookup = fresh;
+        cachedProjectListLookupAt = now;
+        return fresh;
+    }
+
+    private void assertSubmitProjectName(Map<String, String> editable) {
+        if (editable == null || !editable.containsKey("ProjectName")) {
+            return;
+        }
+        String err = PvaProjectListLookupUtil.validateKnownProjectName(
+                editable.get("ProjectName"), loadProjectListLookupCached());
+        if (err != null) {
+            throw new IllegalArgumentException(err);
+        }
     }
 
     private String[] resolveProject(String projectNo, String projectName) {

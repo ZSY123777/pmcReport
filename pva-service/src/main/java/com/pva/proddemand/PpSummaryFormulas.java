@@ -1,6 +1,7 @@
 package com.pva.proddemand;
 
 import org.apache.poi.ss.usermodel.Cell;
+import org.apache.poi.ss.usermodel.CellStyle;
 import org.apache.poi.ss.usermodel.CellType;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
@@ -71,13 +72,14 @@ final class PpSummaryFormulas {
             }
             Row header = summary.getRow(SUMMARY_HEADER_ROW_0);
             short headerLast = header == null ? 0 : header.getLastCellNum();
+            CellStyle rowStyle = styleOf(row.getCell(weekFrom0));
             for (int c = weekFrom0; c < headerLast; c++) {
                 Cell headCell = header == null ? null : header.getCell(c);
                 if (PpExportSummarySheets.isSummaryJunkHeaderText(text(header, c))) {
                     continue;
                 }
                 LocalDate day = headerDate(headCell, headerYear, c, weekFrom0);
-                if (day != null && !PpSummaryReportWindow.contains(day)) {
+                if (day == null) {
                     continue;
                 }
                 Integer detailCol1 = matchDetailWeekColumn(day, detailWeeks);
@@ -87,6 +89,9 @@ final class PpSummaryFormulas {
                 Cell cell = row.getCell(c);
                 if (cell == null) {
                     cell = row.createCell(c);
+                }
+                if (rowStyle != null && (cell.getCellStyle() == null || cell.getCellStyle().getIndex() == 0)) {
+                    cell.setCellStyle(rowStyle);
                 }
                 cell.setCellFormula(sumifs(quoted, r + 1, itemCol0, detailDataStart1, detailDataEnd1,
                         detailCol1, layout, section, key[0], key[1], key[2]));
@@ -151,7 +156,7 @@ final class PpSummaryFormulas {
         if (raw == null) {
             return null;
         }
-        String t = raw.trim();
+        String t = raw.trim().replace("//", "/");
         if (t.isEmpty()) {
             return null;
         }
@@ -201,9 +206,12 @@ final class PpSummaryFormulas {
         if (header == null) {
             return map;
         }
-        short last = header.getLastCellNum();
+        int last = Math.max(header.getLastCellNum(), 220);
         for (int c = 0; c < last; c++) {
-            LocalDate d = PpExportSheetStyles.dateAt(header.getCell(c));
+            LocalDate d = PpDetailExportFormulas.weekDateAtColumn(detail, headerRow1, c);
+            if (d == null) {
+                d = PpExportSheetStyles.dateAt(header.getCell(c));
+            }
             if (d == null) {
                 d = parseLooseDate(text(header, c), null);
             }
@@ -300,15 +308,24 @@ final class PpSummaryFormulas {
     private static void writeRate(Sheet summary, Row row, int excelRow1, int weekFrom0, int headerYear) {
         Row header = summary.getRow(SUMMARY_HEADER_ROW_0);
         int cols = header == null ? row.getLastCellNum() : Math.max(row.getLastCellNum(), header.getLastCellNum());
+        CellStyle rowStyle = styleOf(row.getCell(weekFrom0));
         for (int c = weekFrom0; c < cols; c++) {
-            if (header != null && PpExportSheetStyles.dateAt(header.getCell(c)) == null
-                    && parseLooseDate(text(header, c), headerYear) == null
-                    && text(header, c).isEmpty()) {
+            if (header == null) {
+                continue;
+            }
+            if (PpExportSummarySheets.isSummaryJunkHeaderText(text(header, c))) {
+                continue;
+            }
+            LocalDate day = headerDate(header.getCell(c), headerYear, c, weekFrom0);
+            if (day == null) {
                 continue;
             }
             Cell cell = row.getCell(c);
             if (cell == null) {
                 cell = row.createCell(c);
+            }
+            if (rowStyle != null && (cell.getCellStyle() == null || cell.getCellStyle().getIndex() == 0)) {
+                cell.setCellStyle(rowStyle);
             }
             String col = PpExportTemplateTrim.columnName(c + 1);
             cell.setCellFormula("IFERROR(" + col + (excelRow1 - 1) + "/" + col + (excelRow1 - 2) + ",\"-\")");
@@ -319,6 +336,10 @@ final class PpSummaryFormulas {
                 cell.setCellStyle(neu);
             }
         }
+    }
+
+    private static org.apache.poi.ss.usermodel.CellStyle styleOf(Cell cell) {
+        return cell == null ? null : cell.getCellStyle();
     }
 
     private static String range(String quotedSheet, int col1, int r0, int r1) {

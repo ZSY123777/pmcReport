@@ -22,10 +22,10 @@ import java.util.Date;
 
 final class BnExportCells {
 
-
+    /** Excel 单元格公式字符上限；超出会被 Excel 视为损坏并删除公式。 */
+    static final int EXCEL_FORMULA_MAX_LEN = 8192;
 
     private BnExportCells() {
-
     }
 
 
@@ -103,18 +103,22 @@ final class BnExportCells {
         // 仅占位样式；公式由 zip 注入 <f>（不写 <v>，避免 Excel 修复删公式）
         cell.setBlank();
         cell.setCellStyle(style);
+        if (formula == null || formula.isEmpty()) {
+            // 解析不到列号等场景：留空格，不登记公式
+            return;
+        }
+        if (formula.length() > EXCEL_FORMULA_MAX_LEN) {
+            org.slf4j.LoggerFactory.getLogger(BnExportCells.class).warn(
+                    "bn formula too long ({} chars) at {}!{}{} — Excel caps cell formulas at {} and will drop it",
+                    formula.length(), sheet.getSheetName(), BnExcelRef.colLetter(col1), row1,
+                    EXCEL_FORMULA_MAX_LEN);
+        }
         BnFormulaRegistry registry = BnExportSession.registry();
         if (registry != null) {
             registry.add(sheet, row1, col1, formula, arrayFormula);
         } else {
-            BnExcelFormula.write(sheet, row1, col1, formula);
+            BnExcelFormula.writeStored(sheet, row1, col1, BnExcelFormula.forStorage(formula));
         }
-    }
-
-    /** 简单公式（SUM/加减/拼接）直接经 POI 写出，避免百万级 zip 注入。 */
-    static void poiFormula(Sheet sheet, int row1, int col1, String formula, CellStyle style) {
-        BnExcelFormula.write(sheet, row1, col1, formula);
-        cell(sheet, row1, col1).setCellStyle(style);
     }
 
 

@@ -20,8 +20,12 @@ class BnFormulaBuilderTest {
 
     @Test
     void mainWeekQtyReferencesPlanRowAndQty() {
-        String f = BnFormulaBuilder.mainWeekQty(3, 5, 19);
-        assertTrue(f.contains("$S$3"), f);
+        // mainWeekQty(组头行, 用量行, 超领行, 输出列)
+        String f = BnFormulaBuilder.mainWeekQty(3, 5, 5, 19);
+        // 组头列不锁（S$3），行锁
+        assertTrue(f.contains("S$3"), f);
+        assertFalse(f.contains("$S$3"), "组头引用不应锁列: " + f);
+        // 用量列引用本行，列/行都锁
         assertTrue(f.contains(BnExcelRef.addrAbs(BnOutLayout.COL_QTY, 5)), f);
     }
 
@@ -33,6 +37,8 @@ class BnFormulaBuilderTest {
         assertFalse(coc.contains("\"COC\""), "非 PCBA 与汇总一样不按制程精确过滤: " + coc);
         String pcba = BnFormulaBuilder.bomQtySumForProcess(ctx, "$Q$5", "PCBA", "$I$5");
         assertTrue(pcba.contains("504-*"), pcba);
+        // BOM 的制程列可能写 504-xxxx，也可能写字面 PCBA，两种都要计入用量
+        assertTrue(pcba.contains("\"PCBA\""), "PCBA 段也要认字面 PCBA: " + pcba);
         String summary = BnFormulaBuilder.bomQtySum(ctx, "$Q$5", "COC", "$I$5");
         assertFalse(summary.contains("\"COC\""), summary);
         assertEquals(summary, coc);
@@ -114,8 +120,9 @@ class BnFormulaBuilderTest {
         String f = BnSummaryFormulaBuilder.totalDemandWeek(8, 121, 124, 22);
         assertTrue(f.contains("SUMPRODUCT"), f);
         assertTrue(f.contains("V8:V121"), f);
-        assertTrue(f.contains("P8:P121"), "must apply (1+超领): " + f);
-        assertTrue(f.contains("*(1+"), f);
+        assertTrue(f.contains("(S8:S121=S124)"), f);
+        assertTrue(!f.contains("P8:P121"), "周量已含用量与超领，总需求不再乘 P 列: " + f);
+        assertTrue(!f.contains("*(1+"), "总需求不再乘 (1+超领): " + f);
         assertTrue(!f.contains("O8:O121"), "周量已含用量，不应再乘用量列: " + f);
     }
 

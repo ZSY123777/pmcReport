@@ -18,8 +18,7 @@ final class PpCellWriter {
     private PpCellWriter() {
     }
 
-    static void set(Sheet sheet, int row1, int col1, Object value) {
-        Row row = sheet.getRow(row1 - 1);
+    static void set(Sheet sheet, int row1, int col1, Object value) {        Row row = sheet.getRow(row1 - 1);
         if (row == null) {
             row = sheet.createRow(row1 - 1);
         }
@@ -70,6 +69,52 @@ final class PpCellWriter {
         }
         if (style != null) {
             cell.setCellStyle(style);
+        }
+    }
+
+    /** 写公式 + 缓存值：Excel/Univer 打开立即显示数，公式栏仍是公式（与页面一致）。 */
+    static void setFormulaWithCachedValue(Sheet sheet, int row1, int col1, String formula, String display) {
+        Row row = sheet.getRow(row1 - 1);
+        if (row == null) {
+            row = sheet.createRow(row1 - 1);
+        }
+        Cell cell = row.getCell(col1 - 1);
+        boolean created = false;
+        if (cell == null) {
+            cell = row.createCell(col1 - 1);
+            created = true;
+            copyStyleFromNeighbor(sheet, row1, col1, cell);
+        }
+        CellStyle style = cell.getCellStyle();
+        String f = formula == null ? "" : formula.trim();
+        if (f.startsWith("=")) {
+            f = f.substring(1);
+        }
+        if (f.isEmpty()) {
+            set(sheet, row1, col1, display);
+            return;
+        }
+        cell.setCellFormula(f);
+        // POI 没有「公式+缓存值」API：先置公式，再用 XSSF 底层把 <v> 缓存写进去，
+        // 这样不重算也能显示数（Excel 打开会重算）。
+        if (display != null && !display.trim().isEmpty() && !"-".equals(display.trim())
+                && cell instanceof org.apache.poi.xssf.usermodel.XSSFCell) {
+            java.math.BigDecimal v = PpQtyTexts.parseQty(display.trim());
+            if (v != null) {
+                try {
+                    org.apache.poi.xssf.usermodel.XSSFCell xc = (org.apache.poi.xssf.usermodel.XSSFCell) cell;
+                    org.openxmlformats.schemas.spreadsheetml.x2006.main.CTCell ct = xc.getCTCell();
+                    ct.setV(v.stripTrailingZeros().toPlainString());
+                } catch (RuntimeException ignored) {
+                    // 缓存值写入失败不影响公式
+                }
+            }
+        }
+        if (style != null) {
+            cell.setCellStyle(style);
+        }
+        if (created && style == null) {
+            copyStyleFromNeighbor(sheet, row1, col1, cell);
         }
     }
 

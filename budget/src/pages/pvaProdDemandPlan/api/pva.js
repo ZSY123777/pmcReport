@@ -139,10 +139,10 @@ export function submitPpExcel(file, versionNo) {
   })
 }
 
-export function submitPpGrid(versionNo, sheetKind, changes) {
+export function submitPpGrid(versionNo, sheetKind, changes, newRows) {
   return request.post(
     '/prod-demand-plan/submit-grid',
-    { versionNo, sheetKind, changes },
+    { versionNo, sheetKind, changes, newRows: newRows || [] },
     { params: withMc() }
   )
 }

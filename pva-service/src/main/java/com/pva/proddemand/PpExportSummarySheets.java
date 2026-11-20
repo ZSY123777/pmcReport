@@ -1,6 +1,8 @@
 package com.pva.proddemand;
 
 import org.apache.poi.ss.usermodel.Cell;
+import org.apache.poi.ss.usermodel.CellStyle;
+import org.apache.poi.ss.usermodel.CellType;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 
@@ -8,6 +10,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -38,7 +41,8 @@ final class PpExportSummarySheets {
     }
 
     /**
-     * 总结周列表头写成与投产明细一致的 {@code yyyy/M/d}（如 2026/10/15），避免仅 M/D 导致 SUMIFS 对不齐明细列。
+     * 总结周列按明细周日期从左到右全量写出 {@code yyyy/M/d}（可超过模版 BW）。
+     * 非相干表头（约第 3 行）与相干表头（「相干产品」行）写成同一套日期，并清空右侧模版残留周列。
      */
     static void syncWeekHeadersFromDetail(Sheet summary, Sheet detail, int summaryHeaderRow1, int detailHeaderRow1) {
         if (summary == null || detail == null) {
@@ -48,26 +52,266 @@ final class PpExportSummarySheets {
         if (sumHeader == null) {
             return;
         }
-        Map<LocalDate, Integer> detailWeeks = PpSummaryFormulas.detailWeekColumnMap(detail, detailHeaderRow1);
-        if (detailWeeks.isEmpty()) {
+        List<LocalDate> weeks = listDetailWeekDates(detail, detailHeaderRow1);
+        if (weeks.isEmpty()) {
             return;
+        }
+        int weekFrom0 = detectWeekFromCol(sumHeader, summary, summaryHeaderRow1);
+        if (weekFrom0 < 0) {
+            weekFrom0 = fallbackWeekFromCol(sumHeader);
+        }
+        if (weekFrom0 < 0) {
+            return;
+        }
+        List<Integer> headerRows1 = findWeekHeaderRows1(summary, summaryHeaderRow1, weekFrom0);
+        CellStyle headerStyle = styleOf(sumHeader.getCell(weekFrom0));
+        int refWidth = summary.getColumnWidth(weekFrom0);
+        int oldLast = Math.max(0, (int) sumHeader.getLastCellNum());
+        for (Integer headerRow1 : headerRows1) {
+            Row header = summary.getRow(headerRow1 - 1);
+            if (header == null) {
+                header = summary.createRow(headerRow1 - 1);
+            }
+            int rowWeekFrom0 = detectWeekFromCol(header, summary, headerRow1);
+            if (rowWeekFrom0 < 0) {
+                rowWeekFrom0 = weekFrom0;
+            }
+            CellStyle rowHeaderStyle = styleOf(header.getCell(rowWeekFrom0));
+            if (rowHeaderStyle == null || rowHeaderStyle.getIndex() == 0) {
+                rowHeaderStyle = headerStyle;
+            }
+            for (int i = 0; i < weeks.size(); i++) {
+                int c = rowWeekFrom0 + i;
+                Cell cell = header.getCell(c);
+                if (cell == null) {
+                    cell = header.createCell(c);
+                } else {
+                    cell.setBlank();
+                }
+                cell.setCellValue(WEEK_HEADER.format(weeks.get(i)));
+                if (rowHeaderStyle != null) {
+                    cell.setCellStyle(rowHeaderStyle);
+                }
+                if (refWidth > 0) {
+                    summary.setColumnWidth(c, refWidth);
+                }
+            }
+            int newEnd = rowWeekFrom0 + weeks.size();
+            int rowOldLast = Math.max(oldLast, Math.max((int) header.getLastCellNum(), newEnd + 32));
+            for (int c = newEnd; c < rowOldLast; c++) {
+                Cell cell = header.getCell(c);
+                if (cell == null) {
+                    continue;
+                }
+                cell.setBlank();
+                if (headerRow1 == summaryHeaderRow1) {
+                    clearSummaryColumnData(summary, summaryHeaderRow1, c);
+                }
+                summary.setColumnHidden(c, true);
+            }
+        }
+    }
+
+    /** 明细第 3 行周列日期（跳过 Total / 月带），按时间排序。 */
+    static List<LocalDate> listDetailWeekDates(Sheet detail, int detailHeaderRow1) {
+        LinkedHashMap<LocalDate, Integer> ordered = new LinkedHashMap<>();
+        if (detail == null) {
+            return List.of();
+        }
+        int start0 = 0;
+        Row header = detail.getRow(detailHeaderRow1 - 1);
+        if (header != null) {
+            short last = header.getLastCellNum();
+            for (int c = 0; c < last; c++) {
+                String t = com.pva.excel.CellValues.rawCellText(header.getCell(c)).trim();
+                if ("Item".equalsIgnoreCase(t) || "AVG".equalsIgnoreCase(t)) {
+                    start0 = c + 1;
+                    break;
+                }
+            }
+        }
+        List<PpPeriodHeader> importWeeks = PpPeriodHeader.listImportWeeks(detail, detailHeaderRow1, start0);
+        for (PpPeriodHeader ph : importWeeks) {
+            if (ph != null && ph.periodDate != null) {
+                ordered.putIfAbsent(ph.periodDate, ph.colNo);
+            }
+        }
+        if (ordered.isEmpty()) {
+            Map<LocalDate, Integer> fallback = PpSummaryFormulas.detailWeekColumnMap(detail, detailHeaderRow1);
+            List<LocalDate> weeks = new ArrayList<>(fallback.keySet());
+            Collections.sort(weeks);
+            return weeks;
+        }
+        return new ArrayList<>(ordered.keySet());
+    }
+
+    /**
+     * 非相干主表头 + 「相干产品」段表头（1-based）。
+     * 只认区段标题，避免 Plan/Real/达成 公式行被当成表头覆写。
+     */
+    static List<Integer> findWeekHeaderRows1(Sheet summary, int primaryHeaderRow1, int weekFrom0) {
+        List<Integer> out = new ArrayList<>();
+        if (summary == null) {
+            return out;
+        }
+        out.add(primaryHeaderRow1);
+        int last = summary.getLastRowNum();
+        int scanTo = Math.max(weekFrom0 + 2, 12);
+        for (int r = 0; r <= last; r++) {
+            int row1 = r + 1;
+            if (row1 == primaryHeaderRow1) {
+                continue;
+            }
+            Row row = summary.getRow(r);
+            if (row == null) {
+                continue;
+            }
+            if (isCoherentSectionHeaderRow(row, scanTo)) {
+                out.add(row1);
+            }
+        }
+        return out;
+    }
+
+    private static boolean isCoherentSectionHeaderRow(Row row, int scanTo) {
+        for (int c = 0; c <= scanTo; c++) {
+            String t = com.pva.excel.CellValues.rawCellText(row.getCell(c)).trim()
+                    .replace(" ", "").replace("\u3000", "");
+            if (t.isEmpty()) {
+                continue;
+            }
+            String low = t.toLowerCase(java.util.Locale.ROOT);
+            if ((low.contains("plan") || low.contains("real")) && low.contains("input")) {
+                return false;
+            }
+            if (t.contains("达成")) {
+                return false;
+            }
+            if (t.contains("非相干")) {
+                continue;
+            }
+            if (t.contains("相干产品") || "相干".equals(t)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 表头找不到可解析周日期时：落在 Item/标签列之后的第一列。 */
+    private static int fallbackWeekFromCol(Row sumHeader) {
+        if (sumHeader == null) {
+            return -1;
+        }
+        short last = sumHeader.getLastCellNum();
+        for (int c = 0; c < last; c++) {
+            String t = com.pva.excel.CellValues.rawCellText(sumHeader.getCell(c)).trim();
+            if (t.isEmpty()) {
+                continue;
+            }
+            String low = t.toLowerCase(java.util.Locale.ROOT);
+            if (low.contains("item") || low.contains("plan") || low.contains("real")
+                    || t.contains("非相干") || t.contains("相干") || t.contains("达成")) {
+                continue;
+            }
+            if (PpSummaryFormulas.parseLooseDate(t, 2026) != null
+                    || PpExportSheetStyles.dateAt(sumHeader.getCell(c)) != null) {
+                return c;
+            }
+        }
+        for (int c = 0; c < Math.min(last, 16); c++) {
+            String t = com.pva.excel.CellValues.rawCellText(sumHeader.getCell(c)).trim();
+            if (t.contains("非相干") || t.contains("相干") || "Item".equalsIgnoreCase(t)) {
+                return c + 1;
+            }
+        }
+        return last > 3 ? 3 : -1;
+    }
+
+    /**
+     * 模版 BW 之后新扩的周列：逐行复制左侧样板列样式（表头蓝底、斑马纹、千分位、达成率%）。
+     * 在写完 SUMIFS / 达成率之后再调，否则新格子仍是无样式。
+     */
+    static void alignWeekColumnStyles(Sheet summary, int headerRow1) {
+        if (summary == null) {
+            return;
+        }
+        Row header = summary.getRow(headerRow1 - 1);
+        if (header == null) {
+            return;
+        }
+        int weekFrom0 = detectWeekFromCol(header, summary, headerRow1);
+        if (weekFrom0 < 0) {
+            return;
+        }
+        short lastCell = header.getLastCellNum();
+        int weekEnd0Exclusive = weekFrom0;
+        int headerYear = PpSummaryReportWindow.end().getYear();
+        for (int c = weekFrom0; c < lastCell; c++) {
+            if (weekHeaderDate(header.getCell(c), headerYear, c, summary, headerRow1) != null) {
+                weekEnd0Exclusive = c + 1;
+            }
+        }
+        if (weekEnd0Exclusive <= weekFrom0) {
+            return;
+        }
+        int styleRef0 = weekFrom0;
+        for (int c = weekFrom0; c < Math.min(weekEnd0Exclusive, weekFrom0 + 12); c++) {
+            CellStyle st = styleOf(header.getCell(c));
+            if (st != null && st.getIndex() != 0) {
+                styleRef0 = c;
+                break;
+            }
+        }
+        int refWidth = summary.getColumnWidth(styleRef0);
+        for (int c = weekFrom0; c < weekEnd0Exclusive; c++) {
+            if (refWidth > 0) {
+                summary.setColumnWidth(c, refWidth);
+            }
+        }
+        int last = summary.getLastRowNum();
+        for (int r = 0; r <= last; r++) {
+            Row row = summary.getRow(r);
+            if (row == null) {
+                continue;
+            }
+            CellStyle refStyle = styleOf(row.getCell(styleRef0));
+            if (refStyle == null) {
+                continue;
+            }
+            for (int c = weekFrom0; c < weekEnd0Exclusive; c++) {
+                Cell cell = row.getCell(c);
+                if (cell == null) {
+                    continue;
+                }
+                CellStyle cur = cell.getCellStyle();
+                if (cur == null || cur.getIndex() == 0) {
+                    cell.setCellStyle(refStyle);
+                }
+            }
+        }
+    }
+
+    private static CellStyle styleOf(Cell cell) {
+        return cell == null ? null : cell.getCellStyle();
+    }
+
+    /** 总结表头第一列周日期（跳过标签列）。 */
+    static int detectWeekFromCol(Row sumHeader, Sheet summary, int summaryHeaderRow1) {
+        if (sumHeader == null) {
+            return -1;
         }
         int headerYear = PpSummaryReportWindow.end().getYear();
         short last = sumHeader.getLastCellNum();
-        LocalDate prev = null;
         for (int c = 0; c < last; c++) {
             Cell cell = sumHeader.getCell(c);
             if (cell == null || isSummaryAuxDuplicateHeader(cell)) {
                 continue;
             }
-            LocalDate guess = weekHeaderDate(cell, headerYear, c, summary, summaryHeaderRow1);
-            if (guess == null) {
-                continue;
+            if (weekHeaderDate(cell, headerYear, c, summary, summaryHeaderRow1) != null) {
+                return c;
             }
-            LocalDate sequenced = sequenceWeekHeader(prev, guess);
-            cell.setCellValue(WEEK_HEADER.format(sequenced));
-            prev = sequenced;
         }
+        return -1;
     }
 
     /**
@@ -125,9 +369,59 @@ final class PpExportSummarySheets {
         if (summary == null) {
             return;
         }
+        alignWeekColumnStyles(summary, SUMMARY_HEADER_ROW_1);
         trimWeekColumns(summary, SUMMARY_HEADER_ROW_1);
+        applySummaryAutoFilter(summary, SUMMARY_HEADER_ROW_1);
     }
 
+    /** 总结行数少：非相干 + 相干两段都进筛选，周列扩到同步后的最后一列。 */
+    static void applySummaryAutoFilter(Sheet summary, int primaryHeaderRow1) {
+        if (summary == null) {
+            return;
+        }
+        Row header = summary.getRow(primaryHeaderRow1 - 1);
+        if (header == null) {
+            return;
+        }
+        int weekFrom0 = detectWeekFromCol(header, summary, primaryHeaderRow1);
+        if (weekFrom0 < 0) {
+            return;
+        }
+        int headerYear = PpSummaryReportWindow.end().getYear();
+        int weekEnd0 = weekFrom0;
+        short lastCell = header.getLastCellNum();
+        for (int c = weekFrom0; c < lastCell; c++) {
+            if (weekHeaderDate(header.getCell(c), headerYear, c, summary, primaryHeaderRow1) != null) {
+                weekEnd0 = c;
+            }
+        }
+        int lastRow0 = Math.max(primaryHeaderRow1 - 1, summary.getLastRowNum());
+        for (int r = summary.getLastRowNum(); r >= primaryHeaderRow1 - 1; r--) {
+            Row row = summary.getRow(r);
+            if (row == null) {
+                continue;
+            }
+            boolean any = false;
+            for (int c = 0; c <= weekEnd0; c++) {
+                Cell cell = row.getCell(c);
+                if (cell != null && cell.getCellType() != CellType.BLANK) {
+                    any = true;
+                    break;
+                }
+            }
+            if (any) {
+                lastRow0 = r;
+                break;
+            }
+        }
+        int filterFrom0 = Math.max(0, weekFrom0 - 2);
+        summary.setAutoFilter(new org.apache.poi.ss.util.CellRangeAddress(
+                primaryHeaderRow1 - 1, lastRow0, filterFrom0, weekEnd0));
+    }
+
+    /**
+     * 报告窗外的周列隐藏但保留数值/公式；仅残留脏表头列清空。
+     */
     private static void trimWeekColumns(Sheet sheet, int headerRow1) {
         Row header = sheet.getRow(headerRow1 - 1);
         if (header == null) {
@@ -146,11 +440,7 @@ final class PpExportSummarySheets {
             if (d == null) {
                 continue;
             }
-            if (PpSummaryReportWindow.contains(d)) {
-                sheet.setColumnHidden(c, false);
-            } else {
-                sheet.setColumnHidden(c, true);
-            }
+            sheet.setColumnHidden(c, !PpSummaryReportWindow.contains(d));
         }
     }
 

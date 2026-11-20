@@ -115,6 +115,7 @@ public class FeishuOauthLoginService {
 
     @Transactional(rollbackFor = Exception.class)
     public String completeLogin(String code, String state, HttpServletRequest request) {
+        long t0 = System.currentTimeMillis();
         if (!isEnabled()) {
             throw new IllegalStateException("飞书登录未启用或未配置");
         }
@@ -153,16 +154,23 @@ public class FeishuOauthLoginService {
         } else {
             auth = fileVaultAuthService.issueSessionForUser(vaultUser, request, remark.toString(), false);
         }
-        enrichAuthPayload(auth, profile, vaultUser);
+        // 门户角色查询延后到 consume，加快飞书回调 302 回前端
+        enrichAuthPayload(auth, profile, vaultUser, true);
         String ticket = randomHex(24);
         pendingTickets.put(ticket, new TicketPayload(
                 System.currentTimeMillis() + TICKET_TTL_MS,
                 auth
         ));
+        log.info("飞书登录回调完成 {}ms → {}", System.currentTimeMillis() - t0, statePayload.returnTo);
         return buildSuccessRedirect(ticket, statePayload.returnTo);
     }
 
     private void enrichAuthPayload(Map<String, Object> auth, FeishuOauthUser profile, FileVaultUser vaultUser) {
+        enrichAuthPayload(auth, profile, vaultUser, false);
+    }
+
+    private void enrichAuthPayload(Map<String, Object> auth, FeishuOauthUser profile, FileVaultUser vaultUser,
+                                    boolean deferPortalAccess) {
         if (auth == null) {
             return;
         }
@@ -183,10 +191,25 @@ public class FeishuOauthLoginService {
         if (vaultUser != null && vaultUser.getId() != null) {
             auth.put("userId", vaultUser.getId());
         }
-        // 门户角色 + 可见页面（与管理中心侧栏同一套）
         String uname = vaultUser != null ? vaultUser.getUsername() : String.valueOf(auth.get("username"));
+        if (deferPortalAccess) {
+            if (!auth.containsKey("roleLabel")) {
+                auth.put("roleLabel", manager ? "超级管理员" : "普通用户");
+            }
+        } else {
+            enrichPortalAccess(auth, uname, manager);
+        }
+    }
+
+    private void enrichPortalAccess(Map<String, Object> auth, String uname, boolean manager) {
+        if (auth == null || !StringUtils.hasText(uname)) {
+            if (auth != null && !auth.containsKey("roleLabel")) {
+                auth.put("roleLabel", manager ? "超级管理员" : "普通用户");
+            }
+            return;
+        }
         try {
-            Map<String, Object> access = portalAccessService.sessionAccessSummary(uname);
+            Map<String, Object> access = portalAccessService.sessionAccessSummary(uname.trim());
             if (access != null) {
                 auth.put("pageKeys", access.get("pageKeys"));
                 auth.put("roleIds", access.get("roleIds"));
@@ -213,7 +236,13 @@ public class FeishuOauthLoginService {
         if (payload == null || payload.expireAtMs < System.currentTimeMillis()) {
             throw new IllegalArgumentException("登录票据无效或已过期，请重新飞书登录");
         }
-        return payload.auth;
+        Map<String, Object> auth = payload.auth;
+        if (auth != null && !auth.containsKey("pageKeys")) {
+            boolean manager = Boolean.TRUE.equals(auth.get("isManager"));
+            String uname = auth.get("username") == null ? null : String.valueOf(auth.get("username"));
+            enrichPortalAccess(auth, uname, manager);
+        }
+        return auth;
     }
 
     private FeishuOauthUser upsertProfile(JSONObject info) {

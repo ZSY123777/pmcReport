@@ -275,6 +275,20 @@ const allPages = {
     title: 'RD需求汇总',
     chunks: ['chunk-vendors', 'chunk-common', 'pvaDemandSummary']
   },
+  pvaMpBomMaintain: {
+    entry: 'src/pages/pvaMpBomMaintain/main.js',
+    template: 'public/index.html',
+    filename: 'pvaMpBomMaintain/index.html',
+    title: 'BOM维护',
+    chunks: ['chunk-vendors', 'chunk-common', 'pvaMpBomMaintain']
+  },
+  pvaMpDemandSummary: {
+    entry: 'src/pages/pvaMpDemandSummary/main.js',
+    template: 'public/index.html',
+    filename: 'pvaMpDemandSummary/index.html',
+    title: '光学投产汇总',
+    chunks: ['chunk-vendors', 'chunk-common', 'pvaMpDemandSummary']
+  },
   pvaProdDemandPlan: {
     entry: 'src/pages/pvaProdDemandPlan/main.js',
     template: 'public/index.html',
@@ -332,6 +346,7 @@ const pages = targetPage && allPages[targetPage]
   : allPages
 
 module.exports = defineConfig({
+  transpileDependencies: [/@univerjs/, 'rxjs'],
   // ==================== 多页面配置 ====================
   pages: pages,
 
@@ -359,6 +374,11 @@ module.exports = defineConfig({
   
   devServer: {
     port: 8091,
+    static: {
+      directory: path.join(__dirname, 'public'),
+      publicPath: '/',
+      watch: true
+    },
     setupMiddlewares(middlewares, devServer) {
       devServer.app.get('/', (req, res) => {
         res.redirect(302, '/main/')
@@ -430,7 +450,9 @@ module.exports = defineConfig({
         { from: /^\/materialStockExport/, to: '/materialStockExport/index.html' },
         { from: /^\/rdDemandShare/, to: '/rdDemandShare/index.html' },
         { from: /^\/menuConfig/, to: '/menuConfig/index.html' },
-        { from: /^\/quarterlyReport/, to: '/quarterlyReport/index.html' }
+        { from: /^\/quarterlyReport/, to: '/quarterlyReport/index.html' },
+        { from: /^\/pvaProdDemandPlanPersonal/, to: '/pvaProdDemandPlanPersonal/index.html' },
+        { from: /^\/pvaProdDemandPlan/, to: '/pvaProdDemandPlan/index.html' }
       ]
     },
     proxy: {
@@ -491,6 +513,16 @@ module.exports = defineConfig({
       splitChunks: {
         chunks: 'all',
         cacheGroups: {
+          // Univer 体积很大（MB 级），必须留在各页自己的异步 chunk 内，
+          // 禁止抽到 chunk-vendors / chunk-common，避免拖慢主页与其它页面首屏。
+          univerLazy: {
+            name: false,
+            test: /[\\/]node_modules[\\/]@univerjs[\\/]/,
+            priority: 100,
+            chunks: 'async',
+            reuseExistingChunk: true,
+            enforce: true
+          },
           // 所有 node_modules 依赖
           vendors: {
             name: 'chunk-vendors',

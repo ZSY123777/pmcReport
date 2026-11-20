@@ -7,6 +7,7 @@ import org.apache.poi.ss.util.CellRangeAddress;
 import org.apache.poi.ss.util.RegionUtil;
 import org.apache.poi.ss.usermodel.BorderStyle;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -19,11 +20,38 @@ final class PpExportProjectMerge {
 
     /** 良率等 sheet：去掉数据区竖向合并，一行一格。 */
     static void clearMetaMerges(Sheet sheet, int dataStartRow1, int dataEndRow1, PpSheetLayout layout) {
-        if (sheet == null || layout == null || dataEndRow1 <= dataStartRow1) {
+        if (sheet == null || dataEndRow1 < dataStartRow1) {
+            return;
+        }
+        clearDataRowHMerge(sheet, dataStartRow1, dataEndRow1);
+        if (layout == null) {
             return;
         }
         clearDataMergesInColumns(sheet, dataStartRow1 - 1, dataEndRow1 - 1, layout.metaMergeColStart0(),
                 layout.metaMergeColEnd0());
+    }
+
+    /** 页面数据区一格一值：清掉数据行上的横向合并（如 BH2:BK2 这类月份带残留）。 */
+    static void clearDataRowHMerge(Sheet sheet, int dataStartRow1, int dataEndRow1) {
+        if (sheet == null || dataEndRow1 < dataStartRow1) {
+            return;
+        }
+        for (int i = sheet.getNumMergedRegions() - 1; i >= 0; i--) {
+            org.apache.poi.ss.util.CellRangeAddress rg = sheet.getMergedRegion(i);
+            if (rg == null) {
+                continue;
+            }
+            if (rg.getFirstRow() < dataStartRow1 - 1 || rg.getLastRow() > dataEndRow1 - 1) {
+                continue;
+            }
+            if (rg.getFirstColumn() != rg.getLastColumn()) {
+                try {
+                    sheet.removeMergedRegion(i);
+                } catch (RuntimeException ignored) {
+                    // 已移除
+                }
+            }
+        }
     }
 
     /** 投产明细：前列按 Plan Input / Real Input / Plan Output 三行合并；制程周期不合并。 */
@@ -37,9 +65,15 @@ final class PpExportProjectMerge {
         }
         clearDataMergesInColumns(sheet, dataStartRow1 - 1, dataEndRow1 - 1, layout.metaMergeColStart0(),
                 layout.metaMergeColEnd0());
-        PpDetailMerges.merge(layout, rowMetaInOrder, dataStartRow1,
-                (col0, r0, r1) -> sheet.addMergedRegion(new CellRangeAddress(r0 - 1, r1 - 1, col0, col0)));
+        PpDetailMerges.merge(layout, rowMetaInOrder, dataStartRow1, (col0, r0, r1) -> {
+            if (r1 <= r0) {
+                return;
+            }
+            sheet.addMergedRegion(new CellRangeAddress(r0 - 1, r1 - 1, col0, col0));
+        });
         writeMetaFollowFormulas(sheet, layout, dataStartRow1, rowMetaInOrder);
+        // 页面上制程周期 / 优先级整块合并（值可不同，取首行），这里按表头强制补一次。
+        forceMergeTextBlockColumns(sheet, layout, dataStartRow1, dataEndRow1, rowMetaInOrder);
     }
 
     /**
@@ -85,7 +119,7 @@ final class PpExportProjectMerge {
                     int row1 = dataStartRow1 + k;
                     int prevRow1 = row1 - 1;
                     for (int col0 = layout.metaMergeColStart0(); col0 <= layout.metaMergeColEnd0(); col0++) {
-                        if (col0 == layout.processSubCol) {
+                        if (col0 == layout.processSubCol || col0 == layout.priorityCol) {
                             continue;
                         }
                         String ref = PpExportTemplateTrim.columnName(col0 + 1) + prevRow1;
@@ -98,13 +132,14 @@ final class PpExportProjectMerge {
     }
 
     private static void setMetaFollowRowFormulas(Sheet sheet, PpSheetLayout layout, int excelRow1, int prevRow1) {
+        Row row = sheet.getRow(excelRow1 - 1);
+        if (row == null) {
+            row = sheet.createRow(excelRow1 - 1);
+        }
         for (int col0 = layout.metaMergeColStart0(); col0 <= layout.metaMergeColEnd0(); col0++) {
-            if (col0 == layout.processSubCol) {
+            // 制程周期 / 优先级是文本列：写 =上一行 会变成 0（首行为空时），保持空白。
+            if (isTextMetaColumn(sheet, col0, layout)) {
                 continue;
-            }
-            Row row = sheet.getRow(excelRow1 - 1);
-            if (row == null) {
-                row = sheet.createRow(excelRow1 - 1);
             }
             Cell cell = row.getCell(col0);
             if (cell == null) {
@@ -112,6 +147,49 @@ final class PpExportProjectMerge {
             }
             String ref = PpExportTemplateTrim.columnName(col0 + 1) + prevRow1;
             cell.setCellFormula(ref);
+        }
+        clearFollowFormulasOnTextColumns(sheet, layout);
+    }
+
+    /** 按表头文字判断制程周期 / 优先级（列号可能因删列而失效）。 */
+    private static boolean isTextMetaColumn(Sheet sheet, int col0, PpSheetLayout layout) {
+        if (col0 == layout.processSubCol || (layout.priorityCol >= 0 && col0 == layout.priorityCol)) {
+            return true;
+        }
+        Row header = sheet.getRow(PpPlanSheetRows.HEADER_ROW_0);
+        if (header == null) {
+            return false;
+        }
+        Cell cell = header.getCell(col0);
+        String label = cell == null ? "" : com.pva.excel.CellValues.rawCellText(cell).trim();
+        return label.contains("制程周期") || label.contains("制程细分") || label.contains("优先级")
+                || "ProcessSub".equalsIgnoreCase(label) || "PriorityLevel".equalsIgnoreCase(label);
+    }
+
+    /**
+     * 兜底：制程周期 / 优先级列一旦出现跟随公式，首行空时会被算成 0（页面是空白），一并清空。
+     */
+    static void clearFollowFormulasOnTextColumns(Sheet sheet, PpSheetLayout layout) {
+        Row header = sheet.getRow(PpPlanSheetRows.HEADER_ROW_0);
+        if (header == null) {
+            return;
+        }
+        int last = Math.min(header.getLastCellNum(), 40);
+        int lastRow0 = sheet.getLastRowNum();
+        for (int c = 0; c < last; c++) {
+            if (!isTextMetaColumn(sheet, c, layout)) {
+                continue;
+            }
+            for (int r = PpPlanSheetRows.DATA_START_ROW_0; r <= lastRow0; r++) {
+                Row row = sheet.getRow(r);
+                if (row == null) {
+                    continue;
+                }
+                Cell cell = row.getCell(c);
+                if (cell != null && cell.getCellType() == org.apache.poi.ss.usermodel.CellType.FORMULA) {
+                    cell.setBlank();
+                }
+            }
         }
     }
 
@@ -144,9 +222,90 @@ final class PpExportProjectMerge {
                     CellRangeAddress region = new CellRangeAddress(r0 - 1, r1 - 1, c, c);
                     sheet.addMergedRegion(region);
                 }
-            }
-            blockStart = blockEnd;
+            }            blockStart = blockEnd;
         }
+        // 页面上制程周期 / 优先级是整块合并的，按表头定位后强制补一次，
+        // 避免布局列号与删列后的物理列不一致导致漏合并。
+        forceMergeTextBlockColumns(sheet, layout, dataStartRow1, dataEndRow1, rowMetaInOrder);
+    }
+
+    private static void forceMergeTextBlockColumns(Sheet sheet, PpSheetLayout layout, int dataStartRow1,
+                                                   int dataEndRow1, List<Map<String, Object>> rowMetaInOrder) {
+        Row header = sheet.getRow(PpPlanSheetRows.HEADER_ROW_0);
+        if (header == null) {
+            return;
+        }
+        List<Integer> targets = new ArrayList<>();
+        int limit = Math.min(header.getLastCellNum(), 40);
+        for (int c = 0; c < limit; c++) {
+            Cell cell = header.getCell(c);
+            String label = cell == null ? "" : com.pva.excel.CellValues.rawCellText(cell).trim();
+            // 只合并优先级；制程周期页面不合并（每行各自的值）
+            if (label.contains("优先级") || "PriorityLevel".equalsIgnoreCase(label)) {
+                targets.add(c);
+            }
+        }
+        if (targets.isEmpty()) {
+            return;
+        }
+        for (int col0 : targets) {
+            int row = 0;
+            while (row < rowMetaInOrder.size()) {
+                String key = projectGroupKey(rowMetaInOrder.get(row));
+                int end = row + 1;
+                while (end < rowMetaInOrder.size()
+                        && key.equals(projectGroupKey(rowMetaInOrder.get(end)))) {
+                    end++;
+                }
+                if (end - row > 1) {
+                    int r0 = dataStartRow1 + row;
+                    int r1 = dataStartRow1 + end - 1;
+                    CellRangeAddress region = new CellRangeAddress(r0 - 1, r1 - 1, col0, col0);
+                    // 先清掉该区间已有的同列合并，再重建（避免 hasMerge 误判或与旧区间重叠）
+                    for (int i = sheet.getNumMergedRegions() - 1; i >= 0; i--) {
+                        CellRangeAddress rg = sheet.getMergedRegion(i);
+                        if (rg == null) {
+                            continue;
+                        }
+                        boolean sameColumn = rg.getFirstColumn() == col0 && rg.getLastColumn() == col0;
+                        boolean overlaps = rg.getFirstRow() <= region.getLastRow()
+                                && region.getFirstRow() <= rg.getLastRow();
+                        if (sameColumn && overlaps) {
+                            try {
+                                sheet.removeMergedRegion(i);
+                            } catch (RuntimeException ignored) {
+                                // continue
+                            }
+                        }
+                    }
+                    try {
+                        sheet.addMergedRegion(region);
+                        RegionUtil.setBorderTop(BorderStyle.THIN, region, sheet);
+                        RegionUtil.setBorderBottom(BorderStyle.THIN, region, sheet);
+                        RegionUtil.setBorderLeft(BorderStyle.THIN, region, sheet);
+                        RegionUtil.setBorderRight(BorderStyle.THIN, region, sheet);
+                    } catch (RuntimeException ignored) {
+                        // 与已有合并冲突时跳过
+                    }
+                }
+                row = end;
+            }
+        }
+    }
+
+    private static boolean hasMerge(Sheet sheet, CellRangeAddress want) {
+        for (int i = 0; i < sheet.getNumMergedRegions(); i++) {
+            CellRangeAddress rg = sheet.getMergedRegion(i);
+            if (rg == null) {
+                continue;
+            }
+            if (rg.getFirstRow() == want.getFirstRow() && rg.getLastRow() == want.getLastRow()
+                    && rg.getFirstColumn() == want.getFirstColumn()
+                    && rg.getLastColumn() == want.getLastColumn()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** 同一项目组（不含 Item）。组内相同的前列合并成一个值。 */
@@ -162,6 +321,21 @@ final class PpExportProjectMerge {
 
     private static boolean columnUniform(List<Map<String, Object>> rows, int from, int to, int col0,
                                          PpSheetLayout layout) {
+        // 页面上制程周期 / 优先级是整块合并的：组内只要有值就合并（保留首行值），
+        // 不要求每行相同（-4/-1 这种本来就不同）。
+        String v0 = valueAt(rows.get(from), col0, layout);
+        boolean textBlockCol = col0 == layout.processSubCol
+                || (layout.priorityCol >= 0 && col0 == layout.priorityCol)
+                || isCycleOrPriorityColumnByHeader(rows, col0, layout);
+        if (textBlockCol) {
+            for (int i = from; i < to; i++) {
+                String v = valueAt(rows.get(i), col0, layout);
+                if (v != null && !v.isEmpty()) {
+                    return true;
+                }
+            }
+            return v0 != null && !v0.isEmpty();
+        }
         String first = null;
         for (int i = from; i < to; i++) {
             String v = valueAt(rows.get(i), col0, layout);
@@ -172,6 +346,19 @@ final class PpExportProjectMerge {
             }
         }
         return first != null && !first.isEmpty();
+    }
+
+    /** 表头文字判定（列号可能因删列/重解析失效）：制程周期、优先级。 */
+    private static boolean isCycleOrPriorityColumnByHeader(List<Map<String, Object>> rows, int col0,
+                                                           PpSheetLayout layout) {
+        for (Map<String, Object> meta : rows) {
+            String label = str(meta.get("__header_" + col0));
+            if (!label.isEmpty()) {
+                return label.contains("制程周期") || label.contains("制程细分")
+                        || label.contains("优先级");
+            }
+        }
+        return false;
     }
 
     private static String valueAt(Map<String, Object> meta, int col0, PpSheetLayout layout) {

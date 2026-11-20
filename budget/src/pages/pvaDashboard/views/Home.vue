@@ -728,7 +728,7 @@ export default {
               const name = params[0] && params[0].name
               const item = items.find((x) => x.name === name)
               if (!item) return ''
-              return `${item.name}<br/>预算 ${this.formatYi(item.budget)} 亿<br/>已用 ${this.formatYi(item.used)} 亿<br/>使用率 ${rateOf(item).toFixed(1)}%`
+              return `${item.name}<br/>预算 ${this.formatYi(item.budget)} 亿<br/>已用 ${this.formatYi(item.used)} 亿<br/>使用率 ${Math.round(rateOf(item))}%`
             }
           },
           legend: { data: ['2026预算', '物耗已用'], top: 0, textStyle: { color: THEME.muted } },
@@ -762,7 +762,7 @@ export default {
             const name = params[0] && params[0].name
             const item = items.find((x) => x.name === name)
             if (!item) return ''
-            return `${item.name}<br/>预算 ${this.formatYi(item.budget)} 亿<br/>已用 ${this.formatYi(item.used)} 亿<br/>使用率 ${item.rate.toFixed(1)}%`
+            return `${item.name}<br/>预算 ${this.formatYi(item.budget)} 亿<br/>已用 ${this.formatYi(item.used)} 亿<br/>使用率 ${Math.round(item.rate)}%`
           }
         },
         grid: { left: 88, right: 48, top: 8, bottom: 8 },
@@ -778,7 +778,7 @@ export default {
         },
         series: [{
           type: 'bar',
-          data: items.map((x) => Number(x.rate.toFixed(1))),
+          data: items.map((x) => Math.round(x.rate)),
           barWidth: 10,
           label: {
             show: true,

@@ -15,6 +15,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Locale;
 import java.util.Set;
 import java.util.TreeMap;
 
@@ -70,6 +71,7 @@ final class PvaWorkbookLogic {
             "实验类-发料"
     };
     private static final BigDecimal USD_RATE = new BigDecimal("7.12");
+    private static final String CD_OTHER_LABEL = "CD-其他";
 
     private static final List<String> CLASS_COLUMNS = buildClassColumns();
     private static final List<String> ANALYSIS_COLUMNS = buildAnalysisColumns();
@@ -143,7 +145,7 @@ final class PvaWorkbookLogic {
 
     static PvaReportService.ReportData classification(String label, Facts facts, boolean forExport, String restrictMc) {
         return new PvaReportService.ReportData("classificationSummary", label, ANALYSIS_COLUMNS,
-                buildAnalysisRows(classificationRows(facts), false, restrictMc), ANALYSIS_FILTERS);
+                buildAnalysisRows(classificationRows(facts), false, restrictMc, true), ANALYSIS_FILTERS);
     }
 
     static PvaReportService.ReportData analysis(String label, Facts facts, boolean forExport) {
@@ -152,12 +154,13 @@ final class PvaWorkbookLogic {
 
     static PvaReportService.ReportData analysis(String label, Facts facts, boolean forExport, String restrictMc) {
         return new PvaReportService.ReportData("analysisSummary", label, ANALYSIS_COLUMNS,
-                buildAnalysisRows(classificationRows(facts), true, restrictMc), ANALYSIS_FILTERS);
+                buildAnalysisRows(classificationRows(facts), true, restrictMc, false), ANALYSIS_FILTERS);
     }
 
     private static List<Map<String, Object>> buildAnalysisRows(List<Map<String, Object>> classRows,
                                                                boolean mergeThaiPairs,
-                                                               String restrictMc) {
+                                                               String restrictMc,
+                                                               boolean expandCdOtherChildren) {
         List<Map<String, Object>> details = new ArrayList<Map<String, Object>>();
         for (Map<String, Object> row : classRows) {
             if (!isClassSectionRow(row)) {
@@ -173,10 +176,12 @@ final class PvaWorkbookLogic {
             }
             details = kept;
         }
+        // CD 部分行先抽出，避免与同名非 CD 行被 /TH 合并
+        List<Map<String, Object>> cdRollup = extractCdRollupFromDetails(details);
         if (mergeThaiPairs) {
             details = mergeThaiProjectGroups(details);
         }
-        return analysisRows(details);
+        return analysisRows(details, cdRollup, expandCdOtherChildren);
     }
 
     /**
@@ -221,6 +226,7 @@ final class PvaWorkbookLogic {
             combined.put("PDM", joinUniqueField(lines, "PDM"));
             combined.put("MC", joinUniqueField(lines, "MC"));
             combined.put("转产状态", joinUniqueField(lines, "转产状态"));
+            combined.remove("_cdRollup");
             applyClassFormulas(combined);
             compactZeros(combined);
             merged.add(combined);
@@ -325,22 +331,20 @@ final class PvaWorkbookLogic {
         allocateInventoryShares(facts.inventory, facts.versionNo, projectByKey,
                 stockByProject, consumeByProject);
         Map<String, BigDecimal> wipByProject = sumWipByProjectNo(facts.wip, facts.versionNo, projectByKey);
-        Map<String, BigDecimal> opoByProject = new LinkedHashMap<String, BigDecimal>();
-        List<Map<String, Object>> opoLines = uniqueOpoRows(facts.opo);
-        for (Map<String, Object> row : opoLines) {
-            if (!versionMatches(row, facts.versionNo)) {
-                continue;
-            }
-            String project = rowProjectKey(row, projectByKey);
-            opoByProject.put(project, nvl(opoByProject.get(project)).add(num(row.get("价值-本月"))));
-        }
-        Map<String, Map<Integer, BigDecimal>> rdMonths = rdConsumeMonths(facts.consume);
-        Map<String, Map<String, BigDecimal>> rdFees = rdConsumeFees(facts.consume);
+        // 与 OPO 明细一致：按行加总「价值-本月」，不再 uniqueOpoRows 丢同行年月旧快照
+        Map<String, BigDecimal> opoByProject = sumOpoByProject(facts.opo, facts.versionNo, projectByKey);
+        // 非 CD 留在原项目；SpecialAdj=CD 的物耗（含月份/费用列）单独归「CD-其他」
+        Map<String, Map<Integer, BigDecimal>> rdMonths = rdConsumeMonths(facts.consume, false);
+        Map<String, Map<Integer, BigDecimal>> rdMonthsCd = rdConsumeMonths(facts.consume, true);
+        Map<String, Map<String, BigDecimal>> rdFees = rdConsumeFees(facts.consume, false);
+        Map<String, Map<String, BigDecimal>> rdFeesCd = rdConsumeFees(facts.consume, true);
         Map<String, BigDecimal> sapByProject = sumSapWorkOrder(facts.workOrders, facts.versionNo);
         stockByProject = remapNestedOfficial(stockByProject, projectByKey);
         consumeByProject = remapNestedOfficial(consumeByProject, projectByKey);
         rdMonths = remapIntNested(rdMonths, projectByKey);
+        rdMonthsCd = remapIntNested(rdMonthsCd, projectByKey);
         rdFees = remapNested(rdFees, projectByKey);
+        rdFeesCd = remapNested(rdFeesCd, projectByKey);
         Map<String, BigDecimal> budgetByProject = indexBudgets(facts.budgets, projectByKey);
 
         Set<String> names = new LinkedHashSet<String>();
@@ -355,6 +359,8 @@ final class PvaWorkbookLogic {
         }
         names.addAll(opoByProject.keySet());
         names.addAll(rdMonths.keySet());
+        names.addAll(rdMonthsCd.keySet());
+        names.addAll(rdFeesCd.keySet());
         if (!stockByProject.containsKey("NA") && !opoByProject.containsKey("NA")
                 && !wipByProject.containsKey("NA")) {
             names.remove("NA");
@@ -387,6 +393,30 @@ final class PvaWorkbookLogic {
                 nonCoherent.add(row);
             }
         }
+        nonCoherent = PvaReportObMerge.mergeWorkbookDetailRows(nonCoherent);
+        coherent = PvaReportObMerge.mergeWorkbookDetailRows(coherent);
+
+        List<Map<String, Object>> cdPortions = new ArrayList<Map<String, Object>>();
+        Set<String> cdNames = new LinkedHashSet<String>();
+        cdNames.addAll(rdMonthsCd.keySet());
+        cdNames.addAll(rdFeesCd.keySet());
+        for (String name : uniqueProjectNames(cdNames, projectByKey)) {
+            if (!hasCdConsumeAmounts(name, rdMonthsCd, rdFeesCd)) {
+                continue;
+            }
+            Map<String, Object> cdRow = classCdPortionRow(name, projectByKey, rdMonthsCd, rdFeesCd);
+            cdRow.put("_cdRollup", Boolean.TRUE);
+            cdPortions.add(cdRow);
+        }
+        cdPortions = PvaReportObMerge.mergeWorkbookDetailRows(cdPortions);
+        for (Map<String, Object> cdRow : cdPortions) {
+            cdRow.put("_cdRollup", Boolean.TRUE);
+            if (isCoherentGroup(text(cdRow.get("产品组")))) {
+                coherent.add(cdRow);
+            } else {
+                nonCoherent.add(cdRow);
+            }
+        }
         List<Map<String, Object>> rows = new ArrayList<Map<String, Object>>();
         List<Map<String, Object>> sectionRows = new ArrayList<Map<String, Object>>();
         appendClassSection(rows, sectionRows, "非相干", "non-coherent", nonCoherent);
@@ -417,7 +447,7 @@ final class PvaWorkbookLogic {
      * 分类/分析明细去重键：正常项目号只按号；占位号（如 TBD）同一号对应多个清单名，必须「项目号+清单名」各一行。
      */
     private static String projectRollupKey(Map<String, String> project, String displayName) {
-        String no = text(project.get("projectNo"));
+        String no = PvaProjectText.stripObProjectNoSuffix(text(project.get("projectNo")));
         String display = text(displayName);
         if (no.isEmpty()) {
             return ":" + display;
@@ -489,7 +519,7 @@ final class PvaWorkbookLogic {
             putAmt(row, "库存 缓慢消耗", get(consume, "缓慢消耗"));
             putAmt(row, "库存 正常消耗", get(consume, "正常消耗"));
             putAmt(row, "WIP价值", getAmt(wipByProject, firstNonEmpty(project.get("projectNo"), name)));
-            putAmt(row, "OPO价值", getAmt(opoByProject, name));
+            putAmt(row, "OPO价值", lookupOpoAmt(opoByProject, name, project));
             Map<Integer, BigDecimal> months = lookupRdMonths(rdMonths, name, project);
             if (months != null) {
                 for (int i = 0; i < MONTHS.length; i++) {
@@ -510,10 +540,15 @@ final class PvaWorkbookLogic {
             return row;
     }
 
-    private static List<Map<String, Object>> analysisRows(List<Map<String, Object>> classRows) {
+    private static List<Map<String, Object>> analysisRows(List<Map<String, Object>> classRows,
+                                                          List<Map<String, Object>> cdRollup,
+                                                          boolean expandCdOtherChildren) {
         Map<String, List<Map<String, Object>>> byGroup = new TreeMap<String, List<Map<String, Object>>>(groupComparator());
         for (Map<String, Object> row : classRows) {
             if (isClassSectionRow(row)) {
+                continue;
+            }
+            if (Boolean.TRUE.equals(row.get("_cdRollup"))) {
                 continue;
             }
             String group = text(row.get("产品组"));
@@ -522,12 +557,19 @@ final class PvaWorkbookLogic {
             }
             byGroup.get(group).add(row);
         }
+        if (cdRollup == null) {
+            cdRollup = Collections.emptyList();
+        }
+        Map<String, Object> cdOtherClass = cdRollup.isEmpty() ? null : buildCdOtherClassRow(cdRollup);
         List<Map<String, Object>> rows = new ArrayList<Map<String, Object>>();
         List<Map<String, Object>> nonCoherent = new ArrayList<Map<String, Object>>();
         for (Map.Entry<String, List<Map<String, Object>>> entry : byGroup.entrySet()) {
             if (!"相干".equals(entry.getKey())) {
                 nonCoherent.addAll(entry.getValue());
             }
+        }
+        if (cdOtherClass != null) {
+            nonCoherent.add(cdOtherClass);
         }
         List<Map<String, Object>> layerTotals = new ArrayList<Map<String, Object>>();
         if (!nonCoherent.isEmpty()) {
@@ -540,7 +582,13 @@ final class PvaWorkbookLogic {
             if (isCoherentGroup(entry.getKey())) {
                 continue;
             }
-            addGroupBlock(rows, entry.getKey(), entry.getValue(), 2, "non-coherent");
+            if ("其他".equals(entry.getKey())) {
+                addGroupBlock(rows, entry.getKey(), entry.getValue(), 2, "non-coherent", cdRollup,
+                        expandCdOtherChildren);
+            } else {
+                addGroupBlock(rows, entry.getKey(), entry.getValue(), 2, "non-coherent", null,
+                        expandCdOtherChildren);
+            }
         }
         List<Map<String, Object>> coherent = byGroup.get("相干");
         if (coherent != null && !coherent.isEmpty()) {
@@ -568,9 +616,15 @@ final class PvaWorkbookLogic {
     }
 
     private static void addGroupBlock(List<Map<String, Object>> rows, String group,
-                                      List<Map<String, Object>> details, int groupLevel, String parent) {
+                                      List<Map<String, Object>> details, int groupLevel, String parent,
+                                      List<Map<String, Object>> cdRollup,
+                                      boolean expandCdOtherChildren) {
         String groupId = "group:" + group;
-        Map<String, Object> sum = summaryRow(group + "汇总", group + "汇总", details);
+        List<Map<String, Object>> sumSources = new ArrayList<Map<String, Object>>(details);
+        if ("其他".equals(group) && cdRollup != null && !cdRollup.isEmpty()) {
+            sumSources.add(buildCdOtherClassRow(cdRollup));
+        }
+        Map<String, Object> sum = summaryRow(group + "汇总", group + "汇总", sumSources);
         markOutline(sum, groupLevel, groupId, parent);
         rows.add(sum);
         for (Map<String, Object> detail : details) {
@@ -578,6 +632,131 @@ final class PvaWorkbookLogic {
             markOutline(line, groupLevel + 1, groupId + ":" + text(detail.get("项目清单")), groupId);
             rows.add(line);
         }
+        if ("其他".equals(group) && cdRollup != null && !cdRollup.isEmpty()) {
+            appendCdOtherBlock(rows, groupId, groupLevel, cdRollup, expandCdOtherChildren);
+        }
+    }
+
+    private static List<Map<String, Object>> extractCdRollupFromDetails(List<Map<String, Object>> details) {
+        List<Map<String, Object>> cd = new ArrayList<Map<String, Object>>();
+        if (details == null || details.isEmpty()) {
+            return cd;
+        }
+        Iterator<Map<String, Object>> it = details.iterator();
+        while (it.hasNext()) {
+            Map<String, Object> row = it.next();
+            if (Boolean.TRUE.equals(row.get("_cdRollup"))) {
+                cd.add(row);
+                it.remove();
+            }
+        }
+        cd.sort(new Comparator<Map<String, Object>>() {
+            public int compare(Map<String, Object> a, Map<String, Object> b) {
+                return text(a.get("项目清单")).compareTo(text(b.get("项目清单")));
+            }
+        });
+        return cd;
+    }
+
+    private static Map<String, Object> buildCdOtherClassRow(List<Map<String, Object>> cdDetails) {
+        Map<String, Object> row = new LinkedHashMap<String, Object>();
+        row.put("项目2-合并", CD_OTHER_LABEL);
+        row.put("项目清单", CD_OTHER_LABEL);
+        row.put("产品组", "其他");
+        row.put("项目号", CD_OTHER_LABEL);
+        row.put("转产状态", "NA");
+        row.put("PM", "NA");
+        row.put("PDM", "NA");
+        row.put("MC", "NA");
+        sumNumeric(row, cdDetails);
+        applyClassFormulas(row);
+        refreshBudgetRate(row, false);
+        compactZeros(row);
+        return row;
+    }
+
+    private static void appendCdOtherBlock(List<Map<String, Object>> rows, String groupId,
+                                           int groupLevel,
+                                           List<Map<String, Object>> cdClassDetails,
+                                           boolean expandChildren) {
+        Map<String, Object> cdOther = toAnalysisRow(buildCdOtherClassRow(cdClassDetails));
+        String cdId = groupId + ":cd-other";
+        markOutline(cdOther, groupLevel + 1, cdId, groupId);
+        rows.add(cdOther);
+        if (!expandChildren) {
+            return;
+        }
+        for (Map<String, Object> detail : cdClassDetails) {
+            Map<String, Object> child = toAnalysisRow(detail);
+            markOutline(child, groupLevel + 2, cdId + ":" + text(detail.get("项目清单")), cdId);
+            rows.add(child);
+        }
+    }
+
+    private static boolean hasCdConsumeAmounts(String name,
+                                               Map<String, Map<Integer, BigDecimal>> rdMonthsCd,
+                                               Map<String, Map<String, BigDecimal>> rdFeesCd) {
+        Map<Integer, BigDecimal> months = lookupRdMonths(rdMonthsCd, name, null);
+        if (months != null) {
+            for (BigDecimal amt : months.values()) {
+                if (amt != null && amt.compareTo(BigDecimal.ZERO) != 0) {
+                    return true;
+                }
+            }
+        }
+        Map<String, BigDecimal> fees = lookupRdFees(rdFeesCd, name, null);
+        if (fees != null) {
+            for (BigDecimal amt : fees.values()) {
+                if (amt != null && amt.compareTo(BigDecimal.ZERO) != 0) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** 仅 CD 物耗份额：库存/OPO/WIP/预算仍留在原项目行。 */
+    private static Map<String, Object> classCdPortionRow(String name,
+                                                         Map<String, Map<String, String>> projectByKey,
+                                                         Map<String, Map<Integer, BigDecimal>> rdMonthsCd,
+                                                         Map<String, Map<String, BigDecimal>> rdFeesCd) {
+        Map<String, String> project = findProject(projectByKey, name);
+        Map<String, Object> row = new LinkedHashMap<String, Object>();
+        boolean unmatched = "NA".equalsIgnoreCase(name);
+        row.put("项目2-合并", unmatched ? "未匹配"
+                : firstNonEmpty(project.get("merged"), firstNonEmpty(project.get("name"), name)));
+        row.put("项目清单", unmatched ? "未匹配" : firstNonEmpty(project.get("name"), name));
+        row.put("产品组", unmatched ? "NA" : na(groupOf(project)));
+        row.put("PM", na(project.get("pm")));
+        row.put("PDM", na(project.get("pdm")));
+        row.put("项目号", project.get("projectNo"));
+        row.put("转产状态", firstNonEmpty(project.get("transferStatus"), "未转"));
+        row.put("MC", na(project.get("mc")));
+        Map<Integer, BigDecimal> months = lookupRdMonths(rdMonthsCd, name, project);
+        if (months != null) {
+            for (int i = 0; i < MONTHS.length; i++) {
+                putAmt(row, MONTHS[i], months.get(Integer.valueOf(i + 1)));
+            }
+        }
+        Map<String, BigDecimal> fees = lookupRdFees(rdFeesCd, name, project);
+        if (fees != null) {
+            for (String fee : FEE_COLS) {
+                putAmt(row, fee, fees.get(fee));
+            }
+        }
+        applyClassFormulas(row);
+        compactZeros(row);
+        return row;
+    }
+
+    static Map<String, Map<Integer, BigDecimal>> rdConsumeMonthsForTest(List<Map<String, Object>> consume,
+                                                                       boolean cdOnly) {
+        return rdConsumeMonths(consume, cdOnly);
+    }
+
+    static Map<String, Map<String, BigDecimal>> rdConsumeFeesForTest(List<Map<String, Object>> consume,
+                                                                    boolean cdOnly) {
+        return rdConsumeFees(consume, cdOnly);
     }
 
     private static Map<String, Object> summaryRow(String productGroup, String projectName,
@@ -722,14 +901,21 @@ final class PvaWorkbookLogic {
         }
         for (Map<String, Object> row : budgets) {
             String name = firstBudgetText(row, "ProjectName", "项目", "项目名称", "项目清单");
-            if (name.isEmpty()) {
+            String budgetNo = PvaProjectText.stripObProjectNoSuffix(
+                    firstBudgetText(row, "ProjectNo", "项目号", "ProjectCode"));
+            if (name.isEmpty() && budgetNo.isEmpty()) {
                 continue;
             }
             BigDecimal amt = num(firstBudgetValue(row, "BudgetAmt", "预算", "Budget"));
             if (amt.compareTo(BigDecimal.ZERO) == 0) {
                 continue;
             }
-            String key = canonicalName(name, projectByKey);
+            String key = name.isEmpty()
+                    ? canonicalName(budgetNo, projectByKey)
+                    : canonicalName(name, projectByKey);
+            if (key.isEmpty() && !budgetNo.isEmpty()) {
+                key = budgetNo;
+            }
             result.put(key, nvl(result.get(key)).add(amt));
         }
         return result;
@@ -799,6 +985,19 @@ final class PvaWorkbookLogic {
         return null;
     }
 
+    /** -OB 明细行合并后重算物耗月度合计（分类汇总列）。 */
+    static void refreshClassConsumeTotals(Map<String, Object> row) {
+        if (row == null) {
+            return;
+        }
+        BigDecimal monthSum = BigDecimal.ZERO;
+        for (String month : MONTHS) {
+            monthSum = monthSum.add(num(row.get(month)));
+        }
+        putAmt(row, "物耗-合计 1月~6月", monthSum);
+        refreshBudgetRate(row, false);
+    }
+
     private static void applyClassFormulas(Map<String, Object> row) {
         BigDecimal raw = num(row.get("原材料库存价值"));
         BigDecimal semi = num(row.get("半成品库存价值"));
@@ -833,14 +1032,13 @@ final class PvaWorkbookLogic {
         }
         putAmt(row, "物耗财务-合计", monthSum);
         putAmt(row, "账面值 生产类-待入库", num(row.get("生产类-待入库")));
-        BigDecimal productionTotal = num(row.get("生产交付类（EO/CR/CO/RO）"));
-        BigDecimal productionInbound = num(row.get("生产类-待入库"));
         BigDecimal sapIssue = num(row.get("SAP工单-发料"));
         BigDecimal experimentTotal =
                 num(row.get("实验类（实验工单/快速验证/超快验证/一次性辅助料）"));
         BigDecimal experimentInbound = num(row.get("实验类-待入库"));
         putAmt(row, "SAP工单-发料", sapIssue);
-        putAmt(row, "生产类-发料值", productionTotal.subtract(productionInbound).add(sapIssue));
+        // 发料值 = SQL「生产类+生产类」发料列 + SAP工单发料（不再用 生产交付类-待入库 反推）
+        putAmt(row, "生产类-发料值", num(row.get("生产类-发料")).add(sapIssue));
         putAmt(row, "实验类-发料值", experimentTotal.subtract(experimentInbound));
         putAmt(row, "费用类-合计", sumFeeTotal(row));
         putAmt(row, "生产类-暂估损失",
@@ -851,7 +1049,7 @@ final class PvaWorkbookLogic {
         applyConsumeDerived(row, monthSum);
     }
 
-    /** 按消耗规则加总；半成品/成品比对不到等未判定金额不并入正常消耗。 */
+    /** 按消耗规则加总（与明细「无法/缓慢/正常消耗」筛选合计同一口径）。 */
     private static void alignConsumeToStock(Map<String, Object> row) {
         BigDecimal none = clampAmt(num(row.get("库存 无法消耗")));
         BigDecimal slow = clampAmt(num(row.get("库存 缓慢消耗")));
@@ -907,7 +1105,7 @@ final class PvaWorkbookLogic {
     private static PvaReportService.ReportBlock rdConsumeProjectBlock(Facts facts) {
         Map<String, Map<String, Object>> grouped = new LinkedHashMap<String, Map<String, Object>>();
         for (Map<String, Object> src : facts.consume) {
-            if (!isDetailPivotRow(src)) {
+            if (shouldExcludeConsumeRow(src) || !isDetailPivotRow(src)) {
                 continue;
             }
             String project = rdProjectName(src);
@@ -922,7 +1120,7 @@ final class PvaWorkbookLogic {
             if (row == null) {
                 row = new LinkedHashMap<String, Object>();
                 row.put("项目描述（维护）", project);
-                row.put("维护项目号", text(src.get("MaintProjectNo")));
+                row.put("维护项目号", PvaProjectText.stripObProjectNoSuffix(text(src.get("MaintProjectNo"))));
                 grouped.put(project, row);
             }
             String monthKey = month + "月";
@@ -944,7 +1142,7 @@ final class PvaWorkbookLogic {
     private static PvaReportService.ReportBlock rdConsumeDetailBlock(Facts facts) {
         Map<String, Map<String, Object>> grouped = new LinkedHashMap<String, Map<String, Object>>();
         for (Map<String, Object> src : facts.consume) {
-            if (!isDetailPivotRow(src)) {
+            if (shouldExcludeConsumeRow(src) || !isDetailPivotRow(src)) {
                 continue;
             }
             String project = rdProjectName(src);
@@ -952,13 +1150,14 @@ final class PvaWorkbookLogic {
             if (project.isEmpty() || month < 1) {
                 continue;
             }
-            String mapKey = month + "\u0001" + project + "\u0001" + text(src.get("MaintProjectNo"));
+            String maintNo = PvaProjectText.stripObProjectNoSuffix(text(src.get("MaintProjectNo")));
+            String mapKey = month + "\u0001" + project + "\u0001" + maintNo;
             Map<String, Object> row = grouped.get(mapKey);
             if (row == null) {
                 row = new LinkedHashMap<String, Object>();
                 row.put("期间", Integer.valueOf(month));
                 row.put("项目描述（维护）", project);
-                row.put("维护项目号", text(src.get("MaintProjectNo")));
+                row.put("维护项目号", maintNo);
                 grouped.put(mapKey, row);
             }
             String feeCol = detailPivotFeeColumn(text(src.get("FeeType3")), text(src.get("FeeTypeDetail")));
@@ -1002,7 +1201,9 @@ final class PvaWorkbookLogic {
     }
 
     private static List<PvaReportService.ReportBlock> opoPivots(Facts facts) {
-        List<Map<String, Object>> opo = uniqueOpoRows(facts.opo);
+        // 与 OPO 明细 / 分类汇总分项目一致，保留全部行
+        List<Map<String, Object>> opo = facts.opo == null
+                ? Collections.<Map<String, Object>>emptyList() : facts.opo;
         List<PvaReportService.ReportBlock> blocks = new ArrayList<PvaReportService.ReportBlock>();
         blocks.add(aggregate("OPO价值", Arrays.asList("物料分类"),
                 Arrays.asList("项目", "状态", "是否转产"), opo,
@@ -1214,8 +1415,32 @@ final class PvaWorkbookLogic {
             putProjectKey(result, merged, info);
             putProjectKey(result, projectNo, info);
             putProjectKey(result, alias, info);
+            String baseNo = PvaProjectText.stripObProjectNoSuffix(projectNo);
+            if (!baseNo.isEmpty() && !baseNo.equalsIgnoreCase(projectNo)) {
+                if (PvaProjectText.hasObProjectNoSuffix(projectNo)) {
+                    putProjectKeyIfAbsent(result, baseNo, info);
+                } else {
+                    putProjectKey(result, baseNo, info);
+                }
+            }
+            String baseCode = PvaProjectText.stripObProjectNoSuffix(code);
+            if (!baseCode.isEmpty() && !baseCode.equalsIgnoreCase(code)) {
+                if (PvaProjectText.hasObProjectNoSuffix(code)) {
+                    putProjectKeyIfAbsent(result, baseCode, info);
+                } else {
+                    putProjectKey(result, baseCode, info);
+                }
+            }
         }
         return result;
+    }
+
+    private static void putProjectKeyIfAbsent(Map<String, Map<String, String>> index, String key,
+                                              Map<String, String> info) {
+        if (key == null || key.isEmpty() || "NA".equalsIgnoreCase(key.trim())) {
+            return;
+        }
+        index.putIfAbsent(key, info);
     }
 
     private static void putProjectKey(Map<String, Map<String, String>> index, String key,
@@ -1241,6 +1466,18 @@ final class PvaWorkbookLogic {
         for (Map.Entry<String, Map<String, String>> entry : index.entrySet()) {
             if (entry.getKey() != null && want.equalsIgnoreCase(entry.getKey().trim())) {
                 return entry.getValue();
+            }
+        }
+        String base = PvaProjectText.stripObProjectNoSuffix(want);
+        if (!base.isEmpty() && !base.equalsIgnoreCase(want)) {
+            found = index.get(base);
+            if (found != null) {
+                return found;
+            }
+            for (Map.Entry<String, Map<String, String>> entry : index.entrySet()) {
+                if (entry.getKey() != null && base.equalsIgnoreCase(entry.getKey().trim())) {
+                    return entry.getValue();
+                }
             }
         }
         return Collections.<String, String>emptyMap();
@@ -1289,7 +1526,8 @@ final class PvaWorkbookLogic {
     }
 
     private static String rowProjectKey(Map<String, Object> row, Map<String, Map<String, String>> projectByKey) {
-        String no = firstNonEmpty(text(row.get("ProjectNo")), text(row.get("项目号")));
+        String no = PvaProjectText.stripObProjectNoSuffix(
+                firstNonEmpty(text(row.get("ProjectNo")), text(row.get("项目号"))));
         String name = firstNonEmpty(text(row.get("ProjectName")), text(row.get("项目")));
         if (no.isEmpty() && name.startsWith("[")) {
             int end = name.indexOf(']');
@@ -1421,8 +1659,8 @@ final class PvaWorkbookLogic {
         String consume = normalizeConsume(text(line.get("消耗规则")));
         for (String project : projects) {
             add(stockByProject, project, kind, share);
-            /* 「库存 无法/缓慢/正常」列只对原材料库存按消耗规则汇总，不含半成品/成品行。 */
-            if (consumeByProject != null && !consume.isEmpty() && "原材料".equals(kind)) {
+            // 与库存明细/导出 Excel 一致：按「消耗规则」汇总全部物料分类（含半成品/成品），不限原材料
+            if (consumeByProject != null && !consume.isEmpty()) {
                 add(consumeByProject, project, consume, share);
             }
         }
@@ -1674,6 +1912,39 @@ final class PvaWorkbookLogic {
         return nvl(map.get(key.trim()));
     }
 
+    /** 与 OPO 明细同源：逐行「价值-本月」按项目清单归集，不去重丢行。 */
+    private static Map<String, BigDecimal> sumOpoByProject(List<Map<String, Object>> opo, String versionNo,
+                                                           Map<String, Map<String, String>> projectByKey) {
+        Map<String, BigDecimal> opoByProject = new LinkedHashMap<String, BigDecimal>();
+        if (opo == null) {
+            return opoByProject;
+        }
+        for (Map<String, Object> row : opo) {
+            if (!versionMatches(row, versionNo)) {
+                continue;
+            }
+            String project = rowProjectKey(row, projectByKey);
+            opoByProject.put(project, nvl(opoByProject.get(project)).add(num(row.get("价值-本月"))));
+        }
+        return opoByProject;
+    }
+
+    private static BigDecimal lookupOpoAmt(Map<String, BigDecimal> opoByProject, String name,
+                                           Map<String, String> project) {
+        BigDecimal amt = getAmt(opoByProject, name);
+        if (amt.compareTo(BigDecimal.ZERO) != 0) {
+            return amt;
+        }
+        if (project == null) {
+            return BigDecimal.ZERO;
+        }
+        amt = getAmt(opoByProject, project.get("name"));
+        if (amt.compareTo(BigDecimal.ZERO) != 0) {
+            return amt;
+        }
+        return getAmt(opoByProject, project.get("merged"));
+    }
+
     /** WIP 按项目号加总本周 WIP 总金额，不按项目名合并。 */
     private static Map<String, BigDecimal> sumWipByProjectNo(List<Map<String, Object>> wip, String versionNo,
                                                              Map<String, Map<String, String>> projectByKey) {
@@ -1685,18 +1956,18 @@ final class PvaWorkbookLogic {
             if (!versionMatches(row, versionNo)) {
                 continue;
             }
-            String code = text(row.get("ProjectCode"));
+            String code = PvaProjectText.stripObProjectNoSuffix(text(row.get("ProjectCode")));
             if (code.isEmpty()) {
-                code = text(row.get("项目代码"));
+                code = PvaProjectText.stripObProjectNoSuffix(text(row.get("项目代码")));
             }
             if (code.isEmpty()) {
-                code = text(row.get("项目号"));
+                code = PvaProjectText.stripObProjectNoSuffix(text(row.get("项目号")));
             }
             if (code.isEmpty() || "NA".equalsIgnoreCase(code)) {
                 continue;
             }
             Map<String, String> project = findProject(projectByKey, code);
-            String projectNo = text(project.get("projectNo"));
+            String projectNo = PvaProjectText.stripObProjectNoSuffix(text(project.get("projectNo")));
             if (projectNo.isEmpty()) {
                 projectNo = code;
             }
@@ -1882,7 +2153,7 @@ final class PvaWorkbookLogic {
         String targetYear = versionNo == null || versionNo.length() < 4
                 ? "" : versionNo.substring(0, 4);
         for (Map<String, Object> row : rows) {
-            String projectNo = text(row.get("ProjectNo"));
+            String projectNo = PvaProjectText.stripObProjectNoSuffix(text(row.get("ProjectNo")));
             String moveType = text(row.get("MoveType"));
             if (projectNo.isEmpty() || isInboundMoveType(moveType)
                     || !targetYear.equals(postingYear(row.get("PostingDate")))) {
@@ -1922,11 +2193,20 @@ final class PvaWorkbookLogic {
         inner.put(dim, nvl(inner.get(dim)).add(nvl(amt)));
     }
 
-    private static Map<String, Map<Integer, BigDecimal>> rdConsumeMonths(List<Map<String, Object>> consume) {
+    /**
+     * @param cdOnly true=仅 SpecialAdj=CD；false=排除 CD（留在原项目）
+     */
+    private static Map<String, Map<Integer, BigDecimal>> rdConsumeMonths(List<Map<String, Object>> consume,
+                                                                       boolean cdOnly) {
         Map<String, Map<Integer, BigDecimal>> result = new LinkedHashMap<String, Map<Integer, BigDecimal>>();
         for (Map<String, Object> src : consume) {
-            // 月份合计按透视明细的行筛选，只排除特殊调整和 2025 年特殊项。
+            if (shouldExcludeConsumeRow(src)) {
+                continue;
+            }
             if (!isDetailPivotRow(src)) {
+                continue;
+            }
+            if (isSpecialAdjCd(src) != cdOnly) {
                 continue;
             }
             String project = rdProjectName(src);
@@ -1945,9 +2225,19 @@ final class PvaWorkbookLogic {
         return result;
     }
 
-    private static Map<String, Map<String, BigDecimal>> rdConsumeFees(List<Map<String, Object>> consume) {
+    /**
+     * @param cdOnly true=仅 SpecialAdj=CD；false=排除 CD（留在原项目）
+     */
+    private static Map<String, Map<String, BigDecimal>> rdConsumeFees(List<Map<String, Object>> consume,
+                                                                     boolean cdOnly) {
         Map<String, Map<String, BigDecimal>> result = new LinkedHashMap<String, Map<String, BigDecimal>>();
         for (Map<String, Object> src : consume) {
+            if (shouldExcludeConsumeRow(src)) {
+                continue;
+            }
+            if (isSpecialAdjCd(src) != cdOnly) {
+                continue;
+            }
             String project = rdProjectName(src);
             if (project.isEmpty()) {
                 continue;
@@ -1980,17 +2270,49 @@ final class PvaWorkbookLogic {
     }
 
     private static boolean isFinanceMonthRow(Map<String, Object> row) {
-        return isBlankFlag(row.get("SpecialAdj"))
+        return !shouldExcludeConsumeRow(row)
+                && !isSpecialAdjCd(row)
+                && isBlankFlag(row.get("SpecialAdj"))
                 && isExpenseCategory(text(row.get("FeeCategory")));
     }
 
     private static boolean isDetailPivotRow(Map<String, Object> row) {
-        return isBlankFlag(row.get("SpecialAdj")) && isBlankFlag(row.get("WoYear2025"));
+        if (shouldExcludeConsumeRow(row) || !isBlankFlag(row.get("WoYear2025"))) {
+            return false;
+        }
+        return isBlankFlag(row.get("SpecialAdj")) || isSpecialAdjCd(row);
+    }
+
+    private static boolean shouldExcludeConsumeRow(Map<String, Object> row) {
+        return isSpecialAdjY(row);
+    }
+
+    private static boolean isSpecialAdjY(Map<String, Object> row) {
+        return "Y".equals(normalizedSpecialAdj(row == null ? null : row.get("SpecialAdj")));
+    }
+
+    private static boolean isSpecialAdjCd(Map<String, Object> row) {
+        return "CD".equals(normalizedSpecialAdj(row == null ? null : row.get("SpecialAdj")));
+    }
+
+    private static String normalizedSpecialAdj(Object value) {
+        if (isBlankFlag(value)) {
+            return "";
+        }
+        return text(value).toUpperCase(Locale.ROOT);
     }
 
     private static boolean isBlankFlag(Object value) {
         String s = text(value);
         return s.isEmpty() || "(空白)".equals(s) || "(blank)".equalsIgnoreCase(s);
+    }
+
+    static boolean isDetailPivotRowForTest(Map<String, Object> row) {
+        return isDetailPivotRow(row);
+    }
+
+    static boolean shouldExcludeConsumeRowForTest(Map<String, Object> row) {
+        return shouldExcludeConsumeRow(row);
     }
 
     private static String rdProjectName(Map<String, Object> row) {
@@ -2065,6 +2387,9 @@ final class PvaWorkbookLogic {
     }
 
     private static String specialFeeColumn(Map<String, Object> src) {
+        if (shouldExcludeConsumeRow(src) || isSpecialAdjCd(src)) {
+            return null;
+        }
         String special = text(src.get("SpecialAdj"));
         String year25 = text(src.get("WoYear2025"));
         if (special.contains("24") || text(src.get("FeeTypeDetail")).contains("24年")) {
@@ -2079,41 +2404,48 @@ final class PvaWorkbookLogic {
         return null;
     }
 
+    /**
+     * 生产类发料 / 待入库口径（按版本 VersionNo + 项目 MaintProjectName 汇总；SpecialAdj=Y 已在入口排除）：
+     * - 生产交付类：FeeType3 = 生产类
+     * - 生产类-发料：FeeType3 = 生产类 AND FeeTypeDetail = 生产类
+     * - 生产类-待入库：FeeType3 = 生产类 AND FeeTypeDetail = 入库
+     */
     private static String issueFeeColumn(Map<String, Object> src) {
-        String mapped = mapIssueLabel(text(src.get("FeeTypeInboundSplit")));
-        if (mapped != null) {
-            return mapped;
-        }
         String type3 = text(src.get("FeeType3"));
         String detail = text(src.get("FeeTypeDetail"));
-        mapped = mapIssueLabel(detail);
-        if (mapped != null) {
-            return mapped;
-        }
-        if ("入库".equals(detail)) {
-            return type3.contains("实验") ? "实验类-待入库" : "生产类-待入库";
-        }
-        if ("生产类".equals(detail) || "生产类".equals(type3)) {
-            return "生产类-发料";
-        }
-        return null;
-    }
+        String inbound = text(src.get("FeeTypeInboundSplit"));
 
-    private static String mapIssueLabel(String label) {
-        if (label == null || label.isEmpty()) {
-            return null;
-        }
-        if (label.contains("SAP")) {
+        if (inbound.contains("SAP") || detail.contains("SAP")) {
             return "SAP工单-发料";
         }
-        if (label.contains("实验") && (label.contains("发料") || label.contains("入库"))) {
-            return "实验类-发料";
+        // 入库拆分列有明确标签时优先
+        if (!isBlankFlag(inbound)) {
+            if (inbound.contains("待入库") || "入库".equals(inbound)) {
+                return type3.contains("实验") ? "实验类-待入库" : "生产类-待入库";
+            }
+            if (inbound.contains("实验") && (inbound.contains("发料") || inbound.contains("入库"))) {
+                return "实验类-发料";
+            }
+            if (inbound.contains("发料")) {
+                return "生产类-发料";
+            }
         }
-        if (label.contains("待入库") || "入库".equals(label)) {
-            return "生产类-待入库";
+        if ("生产类".equals(type3)) {
+            if ("入库".equals(detail)) {
+                return "生产类-待入库";
+            }
+            if ("生产类".equals(detail)) {
+                return "生产类-发料";
+            }
+            return null;
         }
-        if (label.contains("发料")) {
-            return "生产类-发料";
+        if (type3.contains("实验")) {
+            if ("入库".equals(detail) || detail.contains("待入库")) {
+                return "实验类-待入库";
+            }
+            if (detail.contains("发料") || detail.contains("实验")) {
+                return "实验类-发料";
+            }
         }
         return null;
     }

@@ -18,6 +18,19 @@ public final class BnWorksheetFormulaFixer {
     }
 
     public static byte[] fix(byte[] xml) {
+        return fix(xml, false);
+    }
+
+    /** 登记公式 zip 注入后：保留 {@code <v>}，仅展开共享公式等结构修复。 */
+    public static byte[] fixInjected(byte[] xml) {
+        return fix(xml, true);
+    }
+
+    /**
+     * @param keepCachedValues true 时保留公式格的 {@code <v>} 缓存值
+     *                         （投产需求计划导出要打开即见数，不能让 POI 吞掉缓存）
+     */
+    public static byte[] fix(byte[] xml, boolean keepCachedValues) {
         if (xml == null || xml.length == 0) {
             return xml;
         }
@@ -25,7 +38,7 @@ public final class BnWorksheetFormulaFixer {
         if (!s.contains("<f")) {
             return xml;
         }
-        String stripped = stripCachedValuesFromFormulaCells(s);
+        String stripped = keepCachedValues ? s : stripCachedValuesFromFormulaCells(s);
         if (!s.contains("si=\"")) {
             return stripped.equals(s) ? xml : stripped.getBytes(StandardCharsets.UTF_8);
         }
@@ -35,7 +48,9 @@ public final class BnWorksheetFormulaFixer {
             return stripped.equals(s) ? xml : stripped.getBytes(StandardCharsets.UTF_8);
         }
         String fixed = rewriteFormulas(stripped, masters);
-        fixed = stripCachedValuesFromFormulaCells(fixed);
+        if (!keepCachedValues) {
+            fixed = stripCachedValuesFromFormulaCells(fixed);
+        }
         return fixed.equals(s) ? xml : fixed.getBytes(StandardCharsets.UTF_8);
     }
 
@@ -181,9 +196,10 @@ public final class BnWorksheetFormulaFixer {
             if (body == null || body.isEmpty()) {
                 body = "\"\"";
             }
-            cell.append("<f t=\"normal\">")
-                    .append(BnOoxmlFormulaSanitizer.formatFormulaBodyForXmlStorage(body))
-                    .append("</f>");
+            String encoded = BnOoxmlFormulaSanitizer.formatFormulaBodyForXmlStorage(body);
+            cell.append(BnOoxmlFormulaSanitizer.formulaElementOpenTag(
+                    addr != null ? addr : "A1", false, encoded));
+            cell.append(encoded).append("</f>");
             pos = pf.endIndex;
         }
         return cell.toString();

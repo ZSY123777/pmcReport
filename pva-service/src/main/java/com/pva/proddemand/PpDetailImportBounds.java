@@ -12,7 +12,7 @@ import java.util.List;
 /** 投产明细（填写）有效数据区：截断「以上填充」及表尾汇总脏行。 */
 final class PpDetailImportBounds {
 
-    static final int DATA_START_ROW_0 = 3;
+    static final int DATA_START_ROW_0 = PpPlanSheetRows.DATA_START_ROW_0;
 
     private PpDetailImportBounds() {
     }

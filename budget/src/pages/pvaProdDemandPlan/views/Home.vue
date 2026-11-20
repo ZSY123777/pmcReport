@@ -59,6 +59,15 @@
         >
           导出 Excel
         </el-button>
+        <el-button
+          v-if="showPersonalUniverGrid && sheetGridEditable"
+          type="warning"
+          :loading="gridSubmitting"
+          :disabled="!canSubmitSheet || !versionNo"
+          @click="submitGridChanges"
+        >
+          一键提交<template v-if="pendingChangeCount">（{{ pendingChangeCount }}）</template>
+        </el-button>
         <template v-if="isPersonalPage && versionEditable">
           <el-upload
             :key="personalImportKey"
@@ -161,7 +170,7 @@
       title="历史版本只读，仅供参考。切回最新版本后才能网页修改、导出或 Excel 导入提交。"
     />
     <section class="pp-workbook">
-      <nav v-if="sheetTabs.length" class="pp-sheet-bar" aria-label="工作表">
+      <nav v-if="sheetTabs.length && !showPersonalUniverGrid" class="pp-sheet-bar" aria-label="工作表">
         <button
           v-for="tab in sheetTabs"
           :key="tab.key"
@@ -198,6 +207,15 @@
           @input="onSheetQueryInput"
           @clear="onSheetQueryInput"
         />
+        <el-button
+          v-if="ppUseUniverSheet && canUsePersonalOnlineSheet"
+          link
+          type="primary"
+          size="small"
+          @click="personalClassicGrid = !personalClassicGrid"
+        >
+          {{ personalClassicGrid ? '电子表格' : '经典表格' }}
+        </el-button>
         <div class="pp-sheet-title-meta">
           <span v-if="sheetUsesPaging && sheetTotalRows" class="pp-meta-chip">
             已加载 {{ sheetLineOffset }} / {{ sheetTotalRows }} 行
@@ -212,20 +230,62 @@
           <span v-else-if="isSummaryPage && (activeSheetKind === 'yield' || activeSheetKind === 'detail')" class="pp-meta-chip">
             汇总只读
           </span>
+          <span
+            v-if="showPersonalUniverGrid && activeSheetKind === 'detail'"
+            class="pp-meta-chip pp-meta-chip--hint"
+            title="历史周保持导出数值；可编辑未来周的 Plan Output / 模块 Plan Input 联动格点选后，公式栏显示 IFERROR·OFFSET·SUMIFS(良率!…)"
+          >
+            表头可筛选 · 未来周公式格见公式栏
+          </span>
+          <span v-if="univerNegativeHint" class="pp-meta-chip pp-meta-chip--neg" :title="univerNegativeHint">
+            {{ univerNegativeHint }}
+          </span>
           <el-button
             v-if="sheetGridEditable"
             type="warning"
             size="small"
             class="pp-sheet-submit-btn"
             :loading="gridSubmitting"
-            :disabled="!pendingChangeCount || !versionNo"
+            :disabled="!canSubmitSheet || !versionNo"
             @click="submitGridChanges"
           >
             一键提交<template v-if="pendingChangeCount">（{{ pendingChangeCount }}）</template>
           </el-button>
         </div>
       </div>
-      <div class="pp-grid-wrap">
+      <div
+        v-if="showPersonalUniverGrid && showWeekFoldControl"
+        class="pp-period-fold-strip pp-period-fold-strip--univer"
+        :style="{ paddingLeft: periodFoldStripPadPx + 'px' }"
+      >
+        <button
+          type="button"
+          class="pp-outline-btn-top"
+          :title="(expandPastPeriods ? '收起 ' : '展开 ') + pastFoldRangeLabel"
+          :aria-label="(expandPastPeriods ? '收起历史周列 ' : '展开历史周列 ') + pastFoldRangeLabel"
+          @click="togglePastPeriods"
+        >
+          {{ expandPastPeriods ? '−' : '+' }}
+        </button>
+        <span v-if="pastFoldRangeLabel" class="pp-grid-fold-label">{{ pastFoldRangeLabel }}</span>
+      </div>
+      <component
+        :is="univerSheetAsync"
+        v-if="showPersonalUniverGrid"
+        ref="univerSheet"
+        :workbook-sheet-defs="univerWorkbookSheetDefs"
+        :plan-base-year="planBaseYear"
+        :sheet-loading="sheetLoading"
+        :data-epoch="sheetRenderEpoch"
+        :expand-past-periods="expandPastPeriods"
+        :api="personalSheetApi"
+        class="pp-univer-sheet-host"
+        @submit-request="submitGridChanges"
+        @active-sheet="onUniverActiveSheet"
+        @context-note="onUniverContextNote"
+        @negatives="onUniverNegatives"
+      />
+      <div v-else class="pp-grid-wrap">
         <div
           v-if="showWeekFoldControl"
           class="pp-period-fold-strip"
@@ -378,13 +438,13 @@
 
     <el-dialog
       v-model="noteDialogVisible"
-      title="增加批注"
+      :title="noteTarget && noteTarget.editing ? '编辑批注' : '添加批注'"
       width="420px"
       append-to-body
       :close-on-click-modal="false"
       @opened="focusNoteBox"
     >
-      <p class="pp-note-hint">回车或点确定后写入数据库。Shift+回车换行。批注可选；公式格也可直接改数后一键提交。</p>
+      <p class="pp-note-hint">回车或点确定即提交。Shift+回车换行。批注可选；公式格也可直接改数后一键提交。</p>
       <textarea
         ref="noteBox"
         v-model="noteDraft"
@@ -470,16 +530,26 @@ import {
   submitPpExcel,
   submitPpGrid
 } from '../api/pva'
+import { defineAsyncComponent } from 'vue'
 import { PP_DIFF_META_FIELDS } from '../ppDiffMeta'
 
 const PP_COMPARE_BY_VERSION_KEY = 'ppProdDemandCompareByVersion'
 import { parseQtyNumber, qtyDisplay, qtyExact, qtyTitle } from '../ppQtyFormat'
 import {
+  formatYieldDisplay,
+  formatYieldEdit,
+  parseYieldForStore,
+  parseYieldNumber
+} from '../ppYieldFormat'
+import {
   editableFromMs,
   foldCutMsFromGridMeta,
   isWeekOpenForPersonalEdit,
   isRollupBandCol,
+  isRollupTintCol,
   isWeekPeriodCol,
+  monthBandMonth,
+  monthBandYear,
   normalizePeriodColumns,
   numOf,
   parseIsoLocalMs,
@@ -569,10 +639,17 @@ function splitDiffColumns(fixedCols, periodCols) {
 export default {
   name: 'PvaProdDemandPlanHome',
   inject: {
-    ppPageMode: { default: 'summary' }
+    ppPageMode: { default: 'summary' },
+    /** 仅个人独立入口 HomePersonalEntry 注入 true */
+    ppUseUniverSheet: { default: false }
   },
   data() {
     return {
+      univerSheetAsync: null,
+      personalClassicGrid: false,
+      sheetRenderEpoch: 0,
+      univerNegativeHint: '',
+      univerSheetCache: {},
       ppMetaFields: PP_DIFF_META_FIELDS,
       backendOk: false,
       currentVersion: '—',
@@ -589,7 +666,8 @@ export default {
       sheetLoadSeq: 0,
       fixedColumns: [],
       periodColumns: [],
-      expandPastPeriods: false,
+      /** 明细 / 良率各自记住历史周是否展开，互不影响 */
+      expandPastByKind: { detail: false, yield: false },
       sheetRows: [],
       mergeSpans: {},
       sheetTotalRows: 0,
@@ -612,6 +690,7 @@ export default {
       submitterName: '',
       scopeLabel: '',
       pendingChanges: {},
+      appendedDraft: false,
       detailLinkTick: 0,
       yieldRates: {},
       detailProjectNames: [],
@@ -619,8 +698,7 @@ export default {
       gridSubmitting: false,
       fillRules: FILL_RULES,
       logicOpen: false,
-      noteDialogVisible: false,
-      noteDraft: '',
+      noteDialogVisible: false,      noteDraft: '',
       noteSaving: false,
       noteTarget: null,
       importing: false,
@@ -638,6 +716,11 @@ export default {
       diff: null,
       diffDrawer: false,
       onlyChanged: true
+    }
+  },
+  created() {
+    if (this.ppUseUniverSheet) {
+      this.univerSheetAsync = defineAsyncComponent(() => import('../components/PpUniverPersonalSheet.vue'))
     }
   },
   computed: {
@@ -691,6 +774,73 @@ export default {
       return this.versionEditable
         && (this.activeSheetKind === 'yield' || this.activeSheetKind === 'detail')
     },
+    canUsePersonalOnlineSheet() {
+      if (!this.isPersonalPage) return false
+      if (this.activeSheetKind === 'yield' || this.activeSheetKind === 'detail') return true
+      return this.sheetTabs.some((t) => t.kind === 'detail' || t.kind === 'yield')
+    },
+    showPersonalUniverGrid() {
+      return this.ppUseUniverSheet
+        && this.canUsePersonalOnlineSheet
+        && !this.personalClassicGrid
+        && this.univerSheetAsync
+    },
+    univerWorkbookSheetDefs() {
+      if (!this.ppUseUniverSheet) return []
+      const tabs = this.sheetTabs.filter((t) => t.kind === 'detail' || t.kind === 'yield')
+      const ordered = [...tabs].sort((a, b) => {
+        if (a.kind === b.kind) return 0
+        return a.kind === 'detail' ? -1 : 1
+      })
+      const out = []
+      for (const tab of ordered) {
+        if (tab.key === this.activeSheetKey && this.sheetRows.length) {
+          out.push(this.buildLiveUniverDef(tab))
+        } else if (this.univerSheetCache[tab.key]) {
+          out.push(this.univerSheetCache[tab.key])
+        }
+      }
+      return out
+    },
+    personalSheetApi() {
+      const vm = this
+      return {
+        canEditPeriodCell: (row, col, kind) => vm.canEditPeriodCell(row, col, kind),
+        periodCellInputValue: (row, col, kind) => vm.periodCellInputValue(row, col, kind),
+        onPeriodCellInput: (row, col, v, kind) => vm.onPeriodCellInput(row, col, v, kind),
+        onPeriodCellCommit: (row, col, v, kind) => vm.onPeriodCellCommit(row, col, v, kind),
+        isManualWeek: (row, col) => isManualWeek(row, col),
+        isFormulaLogicRow: (row, rows) => isFormulaLogicRow(row, rows || vm.sheetRows),
+        isFormulaLogicCell: (row) => vm.isFormulaLogicCell(row),
+        isDetailQtyRow: (row) => vm.isDetailQtyRow(row),
+        onUniverFormulaCellEdit: (row, col, text, kind, opts) => vm.onUniverFormulaCellEdit(row, col, text, kind, opts),
+        onAppendedDraft: () => { vm.appendedDraft = true },
+        onUniverManualCell: () => {
+          if (vm.$refs.univerSheet?.isEditingCell?.()) return
+          vm.syncUniverCacheFromLive()
+        },
+        expandPastForKind: (kind) => vm.expandPastForKind(kind),
+        editableCutMs: vm.editableCutMs,
+        detailLinkAnchorMs: vm.detailLinkAnchorMs,
+        yieldRates: vm.yieldRates,
+        onPeriodCellEnter: (e, row, col) => vm.onPeriodCellEnter(e, row, col),
+        onPeriodPaste: (e, row, col) => vm.onPeriodPaste(e, row, col),
+        onCellContextMenu: (e, row, col) => vm.onCellContextMenu(e, row, col),
+        canOpenNote: (row, col) => vm.canOpenNote(row, col),
+        onNoteCommit: (row, col, text, kind) => vm.onNoteCommit(row, col, text, kind),
+        formatPeriodCell: (row, col, kind) => vm.formatPeriodCell(row, col, kind),
+        cellNote: (row, col) => vm.cellNote(row, col),
+        yieldWeekCol1ByDate: vm.yieldWeekCol1ByDate,
+        rowIdentityKey: (row) => vm.rowIdentityKey(row),
+        periodHeaderTitle: (col) => vm.periodHeaderTitle(col),
+        periodColWidth: (col) => vm.periodColWidth(col),
+        fixedColWidth: (col) => vm.fixedColWidth(col),
+        gridHeaderCellClass: (opts) => vm.gridHeaderCellClass(opts),
+        periodBodyCellClass: (opts) => vm.periodBodyCellClass(opts),
+        fixedBodyCellClass: (opts) => vm.fixedBodyCellClass(opts),
+        gridRowClassName: (opts) => vm.gridRowClassName(opts)
+      }
+    },
     periodFoldCutMs() {
       if (this.activeSheetKind === 'yield' || this.activeSheetKind === 'detail') {
         const fb = foldCutMsFromGridMeta(
@@ -726,6 +876,39 @@ export default {
       }
       return Math.max(0, w - 36)
     },
+    /** Univer 与 Excel 一致：月/年 SUM 需引用全部周列（含折叠历史周） */
+    univerDetailDisplayPeriodColumns() {
+      const all = this.periodColumns || []
+      const i = all.findIndex(isWeekPeriodCol)
+      return i < 0 ? [...all] : all.slice(i)
+    },
+    /**
+     * 良率表周列的真实 1-based 列号（与 Univer 实际渲染列一致）。
+     * 明细固定列 11（含优先级）+ 2026 Total，良率固定列 10（无优先级）+ 无前缀列，
+     * 所以必须按良率自己的布局算，不能拿明细列号平移。
+     * key = yyyy-MM-dd
+     */
+    yieldWeekCol1ByDate() {
+      const yieldDef = (this.univerSheetCache && Object.values(this.univerSheetCache))
+        .find((d) => d && d.activeSheetKind === 'yield')
+      if (!yieldDef) return null
+      // 与 ppBuildUniverWorkbook#buildOneSheet 的 allColumns 保持一致
+      const allCols = [
+        ...(yieldDef.fixedColumns || []),
+        ...(yieldDef.periodPrefixColumns || []),
+        ...(yieldDef.displayPeriodDataColumns || [])
+      ]
+      if (!allCols.length) return null
+      const map = {}
+      allCols.forEach((col, c) => {
+        if (!isWeekPeriodCol(col)) return
+        const d = parsePeriodColDate(col)
+        if (!d) return
+        const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+        map[key] = c + 1
+      })
+      return Object.keys(map).length ? map : null
+    },
     displayPeriodDataColumns() {
       if (this.activeSheetKind === 'diff') {
         return this.periodColumns || []
@@ -744,8 +927,18 @@ export default {
       }
       return cols
     },
+    /** 主页筛选旁的排序选项：按当前表可用的固定列生成（升/降序各一条）。 */
     pendingChangeCount() {
       return Object.keys(this.pendingChanges).length
+    },
+    canSubmitSheet() {
+      return this.pendingChangeCount > 0 || this.appendedDraft
+    },
+    /** 当前活动表的历史周展开状态（只控制正在看的 Sheet） */
+    expandPastPeriods() {
+      const k = this.activeSheetKind
+      if (k === 'detail' || k === 'yield') return !!this.expandPastByKind[k]
+      return false
     },
     queryAnchorMs() {
       const d = new Date()
@@ -969,7 +1162,7 @@ export default {
       if (!prop) return 'pp-th-fold'
       if (this.fixedColumns.some((c) => c.key === prop)) return 'pp-th-fixed'
       const col = (this.periodColumns || []).find((c) => c.key === prop)
-      const rollup = col ? rollupHeaderClass(col, this.planBaseYear) : ''
+      const rollup = col ? rollupHeaderClass(col, this.planBaseYear, this.periodColumns) : ''
       if (rollup) return rollup
       return 'pp-th-period'
     },
@@ -1030,13 +1223,15 @@ export default {
           || code.toLowerCase() === t.toLowerCase()
       })
     },
-    canEditPeriodCell(row, col) {
-      if (!this.sheetGridEditable || !this.isWeekEditableCol(col)) return false
+    canEditPeriodCell(row, col, kindOverride) {
+      const sheetKind = kindOverride || this.activeSheetKind
+      if (!this.versionEditable || !['yield', 'detail'].includes(sheetKind)) return false
+      if (!this.isWeekEditableCol(col)) return false
       if (this.isPersonalPage && this.versionEditable) {
         if (!isWeekOpenForPersonalEdit(col, this.editableCutMs)) return false
       }
-      if (this.activeSheetKind === 'yield') return this.canEditYieldRow(row)
-      if (this.activeSheetKind === 'detail') {
+      if (sheetKind === 'yield') return this.canEditYieldRow(row)
+      if (sheetKind === 'detail') {
         if (this.isPersonalPage && !this.pcMatchesRow(row)) return false
         const kind = itemKind(row?.Item)
         if (!isDetailQtyItem(kind)) return false
@@ -1046,6 +1241,14 @@ export default {
     },
     isFormulaLogicCell(row) {
       return isFormulaLogicRow(row, this.sheetRows)
+    },
+    isDetailQtyRow(row) {
+      return isDetailQtyItem(itemKind(row?.Item))
+    },
+    onUniverFormulaCellEdit(row, col, raw, kindOverride, opts) {
+      if (!row || !col) return
+      if (!row._manual) row._manual = {}
+      this.applyPeriodCellDraft(row, col, raw, true, kindOverride, opts)
     },
     isLockedFormulaCell(row, col) {
       return false
@@ -1061,7 +1264,15 @@ export default {
     },
     periodHeaderTitle(col) {
       if (!col) return ''
-      return col.labelFull || col.label || ''
+      if (col.labelFull) return col.labelFull
+      const bandM = monthBandMonth(col)
+      if (bandM > 0) {
+        const y = monthBandYear(col) || this.planBaseYear
+        if (y) return `${y}/${bandM}/1`
+      }
+      const titled = periodColDateLabel(col)
+      if (titled && titled !== String(col.label || '').trim()) return titled
+      return col.label || ''
     },
     cellTitle(row, col) {
       const note = this.cellNote(row, col)
@@ -1070,26 +1281,95 @@ export default {
         const exact = qtyTitle(row[col.key])
         if (exact) return exact
       }
-      if (this.isFormulaLogicCell(row) && !isManualWeek(row, col)) return '联动值；直接改数并提交即按手填落库'
+      if (this.isFormulaLogicCell(row) && !isManualWeek(row, col)) {
+        return '联动公式格；改数后公式栏变实际值，提交只落库数字（不带公式）'
+      }
       if (this.canOpenNote(row, col)) return '右键可添加批注（可选）'
       return ''
     },
     onCellContextMenu(e, row, col) {
+      // classic 表格模式没有 Univer 批注编辑器，仍用弹框。
       if (!this.canOpenNote(row, col)) return
-      e.preventDefault()
-      this.noteTarget = { row, col }
-      this.noteDraft = this.cellNote(row, col)
+      if (e && e.preventDefault) e.preventDefault()
+      const current = this.cellNote(row, col)
+      this.noteTarget = { row, col, editing: !!current, original: current }
+      this.noteDraft = current
       this.noteDialogVisible = true
+    },
+    /**
+     * Univer 内置批注框保存后直接写库（同一格覆盖，不新增）。
+     * 编辑器自身负责回车/失焦保存，这里只负责落库。
+     */
+    /** 批注提示：同一条文案在短时间内只弹一次（避免刷新时刷屏）。 */
+    warnNoteOnce(msg) {
+      const now = Date.now()
+      if (this._lastNoteWarn && this._lastNoteWarn.msg === msg && now - this._lastNoteWarn.at < 3000) {
+        return
+      }
+      this._lastNoteWarn = { msg, at: now }
+      ElMessage.warning({ message: msg, grouping: true })
+    },
+    /** 右键「添加/编辑批注」：带出原批注，改完回车/确定按主键提交。 */
+    onUniverContextNote({ row, col, sheetKind, existingNote }) {
+      if (!row || !col) return
+      if (sheetKind && sheetKind !== 'detail') return
+      if (!this.isPersonalPage || !this.sheetGridEditable) return
+      const current = this.cellNote(row, col) || String(existingNote || '').trim()
+      // 历史周：已存在的批注可以直接看/改（那是既有数据）；只有在历史周上「新增」才拦。
+      if (!current && !isWeekOpenForPersonalEdit(col, this.editableCutMs)) {
+        return
+      }
+      this.noteTarget = { row, col, editing: !!current }
+      this.noteDraft = current
+      this.noteDialogVisible = true
+    },
+    async onNoteCommit(row, col, text, kind) {
+      if (!row || !col || !this.versionNo) return
+      if (kind && kind !== 'detail') return
+      const note = String(text == null ? '' : text).trim()
+      const prev = String(this.cellNote(row, col) || '').trim()
+      if (!note || note === prev) return
+      // 历史周：只允许改批注文本（数量不动）；没有原批注说明是新增，直接拦。
+      const openWeek = isWeekOpenForPersonalEdit(col, this.editableCutMs)
+      if (!openWeek && !prev) {
+        this.warnNoteOnce('过去的周不可添加批注')
+        return
+      }
+      const manual = isManualWeek(row, col) || !this.isFormulaLogicCell(row)
+      const value = manual && openWeek ? String(row[col.key] ?? '').trim() : ''
+      try {
+        const res = await submitPpGrid(this.versionNo, 'detail', [{
+          rowKey: this.buildRowKey(row),
+          periodKey: col.key,
+          value: manual ? value : '',
+          note,
+          formula: !manual || value === '' || value === '-'
+        }])
+        if (res.data?.code !== 200) throw new Error(readPvaError(res))
+        row.notes = { ...(row.notes || {}), [col.key]: note }
+        this.sheetRenderEpoch += 1
+      } catch (err) {
+        this.lastError = readPvaError(err)
+        ElMessage.error(this.lastError)
+      }
     },
     focusNoteBox() {
       const el = this.$refs.noteBox
-      if (el && el.focus) el.focus()
+      if (!el) return
+      el.focus()
+      try {
+        const n = el.value == null ? 0 : String(el.value).length
+        el.setSelectionRange(n, n)
+      } catch {
+        /* optional */
+      }
     },
     onNoteKeydown(e) {
       if (e.key !== 'Enter' || e.shiftKey) return
       e.preventDefault()
       this.confirmNote()
     },
+    /** classic 表格弹框提交（在线表用 Univer 内置批注框，走 onNoteCommit）。 */
     async confirmNote() {
       const target = this.noteTarget
       const text = String(this.noteDraft || '').trim()
@@ -1099,7 +1379,6 @@ export default {
         return
       }
       const { row, col } = target
-      const unlock = this.isLockedFormulaCell(row, col)
       const manual = isManualWeek(row, col) || !this.isFormulaLogicCell(row)
       const value = manual ? String(row[col.key] ?? '').trim() : ''
       this.noteSaving = true
@@ -1118,7 +1397,8 @@ export default {
         this.pendingChanges = next
         this.noteDialogVisible = false
         this.noteTarget = null
-        ElMessage.success(unlock ? '批注已提交，可以填写这个格子' : '批注已提交')
+        this.sheetRenderEpoch += 1
+        ElMessage.success(target.editing ? '批注已更新' : '批注已提交')
       } catch (err) {
         this.lastError = readPvaError(err)
         ElMessage.error(this.lastError)
@@ -1133,8 +1413,9 @@ export default {
       }
       return o
     },
-    periodChangeKey(row, col) {
-      return `${this.rowIdentityKey(row)}\u0001${col.key}`
+    periodChangeKey(row, col, kindOverride) {
+      const kind = kindOverride || this.activeSheetKind || 'detail'
+      return `${kind}\u0001${this.rowIdentityKey(row)}\u0001${col.key}`
     },
     rowIdentityKey(row) {
       return this.fixedColumns.map((c) => String(row[c.key] ?? '').trim()).join('\u0001')
@@ -1157,19 +1438,23 @@ export default {
       return this.formatPeriodCell(row, col)
     },
     /** 可编辑周格须用 :value；default-value 在原生 input 上不会显示库内数。 */
-    periodCellInputValue(row, col) {
-      const k = this.periodChangeKey(row, col)
+    periodCellInputValue(row, col, kindOverride) {
+      const sheetKind = kindOverride || this.activeSheetKind
+      const k = this.periodChangeKey(row, col, sheetKind)
       const pending = this.pendingChanges[k]
       if (pending && pending._draft !== false && pending.value != null) {
         return String(pending.value)
       }
-      return this.periodCellInitial(row, col)
+      const raw = row?.[col?.key]
+      if (raw == null || raw === '') return ''
+      return sheetKind === 'yield' ? formatYieldEdit(raw) : qtyExact(raw)
     },
-    formatPeriodCell(row, col) {
+    formatPeriodCell(row, col, kindOverride) {
       const v = row[col.key]
       if (v == null || v === '') return ''
-      if (this.activeSheetKind === 'yield') return formatYieldDisplay(v)
-      if (this.activeSheetKind === 'detail') return qtyDisplay(v)
+      const sheetKind = kindOverride || this.activeSheetKind
+      if (sheetKind === 'yield') return formatYieldDisplay(v)
+      if (sheetKind === 'detail') return qtyDisplay(v)
       return formatDisplayNumber(v)
     },
     cellNote(row, col) {
@@ -1222,12 +1507,12 @@ export default {
     periodBodyCellClass({ row, column }) {
       const col = (this.periodColumns || []).find((c) => c.key === column?.property)
       if (!col) return ''
-      const monthBand = isRollupBandCol(col)
+      const monthBand = isRollupTintCol(col, this.periodColumns)
       const parts = [
         this.diffPeriodCellClass(col),
-        monthBand ? rollupBodyClass(col, this.planBaseYear) : ''
+        monthBand ? rollupBodyClass(col, this.planBaseYear, this.periodColumns) : ''
       ]
-      // 仅月汇总 JAN-yy 等整列绿/桃；年 Total 与周列相同按 Item 分色
+      // 仅月汇总 JAN-yy 等与月份后的年 Total 用绿/桃；L 列 Total 与周列相同按 Item 分色
       if (!monthBand) parts.push(this.itemTintCellClass(row, col.key))
       return parts.filter(Boolean).join(' ')
     },
@@ -1265,20 +1550,25 @@ export default {
       if (start < 0) start = 0
       write(values, editable.slice(start))
     },
-    onPeriodCellInput(row, col, raw) {
-      this.applyPeriodCellDraft(row, col, raw, false)
+    onPeriodCellInput(row, col, raw, kindOverride, opts) {
+      this.applyPeriodCellDraft(row, col, raw, false, kindOverride, opts)
     },
-    onPeriodCellCommit(row, col, raw) {
-      this.applyPeriodCellDraft(row, col, raw, true)
+    onPeriodCellCommit(row, col, raw, kindOverride, opts) {
+      this.applyPeriodCellDraft(row, col, raw, true, kindOverride, opts)
     },
     onPeriodCellEnter(e, row, col) {
       const el = e && e.target
       if (el && typeof el.blur === 'function') el.blur()
       this.onPeriodCellCommit(row, col, el ? el.value : '')
     },
-    applyPeriodCellDraft(row, col, raw, relink) {
-      const k = this.periodChangeKey(row, col)
-      const isYield = this.activeSheetKind === 'yield'
+    applyPeriodCellDraft(row, col, raw, relink, kindOverride, opts) {
+      const userEdit = !opts || opts.userEdit !== false
+      const sheetKind = kindOverride || this.activeSheetKind
+      // 过去的周一律不写入（含良率与联动回写）
+      if (this.isPersonalPage && this.versionEditable
+        && !isWeekOpenForPersonalEdit(col, this.editableCutMs)) return
+      const k = this.periodChangeKey(row, col, sheetKind)
+      const isYield = sheetKind === 'yield'
       let text = String(raw ?? '')
       let trimmed = text.trim()
       let clearing = trimmed === '' || trimmed === '-'
@@ -1293,9 +1583,10 @@ export default {
       )
       const backToFormula = clearing && (server === '' || server === '-')
 
-      if (!isYield && !clearing && this.activeSheetKind === 'detail') {
+      if (!isYield && !clearing && sheetKind === 'detail') {
         const n = parseQtyNumber(trimmed)
         if (n != null && n < 0) {
+          if (relink || !userEdit) return
           ElMessage.warning(`${String(row?.Item || '行').trim()} · ${col.label}：数量不能为负，请修改`)
           return
         }
@@ -1322,11 +1613,17 @@ export default {
           return
         }
         if (prev && prev._draft && prev.value === text) return
+        let draftValue = text
+        if (isYield && !clearing) {
+          const p = parseYieldForStore(trimmed)
+          if (p.value != null) draftValue = p.value
+        }
         const next = { ...this.pendingChanges }
         next[k] = {
           rowKey: this.buildRowKey(row),
           periodKey: col.key,
-          value: text,
+          sheetKind,
+          value: draftValue,
           note: this.cellNote(row, col),
           formula: false,
           _draft: true
@@ -1363,16 +1660,18 @@ export default {
         delete next[k]
       } else {
         const formulaRow = this.isFormulaLogicCell(row)
+        const submitValue = clearing ? '' : (isYield ? text : trimmed)
         next[k] = {
           rowKey: this.buildRowKey(row),
           periodKey: col.key,
-          value: clearing ? '' : trimmed,
+          sheetKind,
+          value: submitValue,
           note: this.cellNote(row, col),
           formula: clearing || (formulaRow && !row._manual[col.key])
         }
       }
       this.pendingChanges = next
-      if (this.activeSheetKind === 'detail') this.scheduleRelink(row)
+      if (sheetKind === 'detail') this.scheduleRelink(row)
     },
     onPeriodCellChange(row, col, raw) {
       this.applyPeriodCellDraft(row, col, raw, true)
@@ -1380,7 +1679,18 @@ export default {
     scheduleRelink(fromRow) {
       this._relinkFromRow = fromRow || this._relinkFromRow || null
       clearTimeout(this._relinkTimer)
-      this._relinkTimer = setTimeout(() => this.relinkDetailRows(), 120)
+      // 输入过程中只更新内存，真正回写/计算放到编辑结束后，避免打断编辑框
+      this._relinkTimer = setTimeout(() => {
+        const active = document.activeElement
+        const univerEditing = this.$refs.univerSheet?.isEditingCell?.() === true
+        const editing = univerEditing || !!(active && (active.isContentEditable
+          || active.tagName === 'INPUT' || active.tagName === 'TEXTAREA'))
+        if (editing) {
+          this.scheduleRelink(this._relinkFromRow)
+          return
+        }
+        this.relinkDetailRows()
+      }, this.ppUseUniverSheet ? 380 : 240)
     },
     relinkDetailRows() {
       const weeks = (this.periodColumns || []).filter((col) => isWeekPeriodCol(col))
@@ -1389,7 +1699,8 @@ export default {
       const scope = fromRow
         ? { trioKey: trioKey(fromRow), projectLine: projectLineKey(fromRow) }
         : null
-      linkDetailGrid(this.sheetRows, weeks, this.yieldRates, this.detailLinkAnchorMs, scope)
+      // 锚点用可填起点（与后端 PpWeekWindow.editableFrom 一致），不是版本周起始
+      linkDetailGrid(this.sheetRows, weeks, this.yieldRates, this.editableCutMs, scope)
       for (const row of this.sheetRows) {
         if (!isFormulaLogicRow(row, this.sheetRows)) continue
         if (!row._server) row._server = {}
@@ -1402,10 +1713,14 @@ export default {
       const lineKey = fromRow ? projectLineKey(fromRow) : null
       if (lineKey) {
         for (const row of this.sheetRows) {
-          if (projectLineKey(row) === lineKey) refreshDetailRollups(row, this.periodColumns)
+          if (projectLineKey(row) === lineKey) refreshDetailRollups(row, this.periodColumns, this.planBaseYear)
         }
       } else {
-        for (const row of this.sheetRows) refreshDetailRollups(row, this.periodColumns)
+        for (const row of this.sheetRows) refreshDetailRollups(row, this.periodColumns, this.planBaseYear)
+      }
+      if (this.ppUseUniverSheet) {
+        this.syncUniverCacheFromLive()
+        // 公式格不要 setValue。那一下会清掉公式，刷新后缓存值被盖成 "-"
       }
       this.detailLinkTick += 1
     },
@@ -1413,55 +1728,107 @@ export default {
       return yieldAtRow(row, date, this.yieldRates)
     },
     findNegativePendingChange() {
+      const cols = [...(this.periodPrefixColumns || []), ...(this.displayPeriodDataColumns || [])]
       for (const c of Object.values(this.pendingChanges || {})) {
         if (!c || c._draft === false) continue
         const text = String(c.value ?? '').trim()
         if (!text || text === '-') continue
-        if (this.activeSheetKind === 'yield') {
+        const kind = c.sheetKind || this.activeSheetKind
+        const col = cols.find((p) => p.key === c.periodKey)
+        const week = col ? this.periodHeaderTitle(col) : (c.periodKey || '周列')
+        if (kind === 'yield') {
           const p = parseYieldForStore(text)
           const n = p.value == null ? NaN : Number(p.value)
-          if (Number.isFinite(n) && n < 0) return `良率不能为负：${text}`
+          if (Number.isFinite(n) && n < 0) return `${week}：良率不能为负（${text}）`
           continue
         }
-        if (this.activeSheetKind === 'detail' && !c.formula) {
+        if (kind === 'detail' && !c.formula) {
           const n = parseQtyNumber(text)
-          if (n != null && n < 0) return `数量不能为负：${text}（请先改格子再提交）`
+          if (n != null && n < 0) {
+            const row = this.findRowForChange(c)
+            const who = row ? [row.ProjectName, row.Item].filter(Boolean).join(' / ') : ''
+            return `${who ? who + ' · ' : ''}${week}：数量不能为负（${text}），请改后再提交`
+          }
         }
       }
       return ''
     },
+    findRowForChange(change) {
+      if (!change?.rowKey) return null
+      const rk = change.rowKey
+      return (this.sheetRows || []).find((row) => {
+        const o = this.buildRowKey(row)
+        for (const c of this.fixedColumns) {
+          if (String(o[c.key] ?? '') !== String(rk[c.key] ?? '')) return false
+        }
+        return true
+      }) || null
+    },
     async submitGridChanges() {
-      if (!this.pendingChangeCount || !this.versionNo) return
+      const appended = this.$refs.univerSheet?.collectAppendedRows?.() || []
+      if ((!this.pendingChangeCount && !appended.length) || !this.versionNo) return
       const active = document.activeElement
-      if (active && active.classList && active.classList.contains('pp-cell-input') && active.blur) {
+      if (active && active.classList && active.blur
+        && (active.classList.contains('pp-cell-input') || active.classList.contains('pp-os-cell-input'))) {
         active.blur()
         await this.$nextTick()
       }
-      const neg = this.findNegativePendingChange()
+      const sheetNeg = this.$refs.univerSheet?.negativeBlockMessage?.() || ''
+      const neg = sheetNeg || this.findNegativePendingChange()
       if (neg) {
+        this.univerNegativeHint = neg
         ElMessage.warning(neg)
         return
       }
       this.gridSubmitting = true
       const changes = Object.values(this.pendingChanges).map((c) => {
         if (!c._draft) return c
-        const value = String(c.value ?? '').trim()
+        let value = String(c.value ?? '').trim()
         const clearing = value === '' || value === '-'
+        const kind = c.sheetKind || this.activeSheetKind
+        if (!clearing && kind === 'yield') {
+          const p = parseYieldForStore(value)
+          if (p.value != null) value = p.value
+        }
         return {
           rowKey: c.rowKey,
           periodKey: c.periodKey,
+          sheetKind: kind,
           value: clearing ? '' : value,
           note: c.note,
           formula: clearing ? true : c.formula
         }
       })
       try {
-        const res = await submitPpGrid(this.versionNo, this.activeSheetKind, changes)
-        if (res.data?.code !== 200) throw new Error(readPvaError(res))
-        const d = res.data?.data || {}
-        this.lastSubmit = `网页提交：${d.submitter || this.submitterName} · 更新 ${d.cellsPatched || changes.length} 格`
+        const yieldChanges = changes.filter((c) => c.sheetKind === 'yield')
+        const detailChanges = changes.filter((c) => c.sheetKind !== 'yield')
+        let patched = 0
+        const submitters = new Set()
+        const detailNew = appended.filter((r) => r.sheetKind !== 'yield')
+        const yieldNew = appended.filter((r) => r.sheetKind === 'yield')
+        let inserted = 0
+        if (detailChanges.length || detailNew.length) {
+          const res = await submitPpGrid(this.versionNo, 'detail', detailChanges, detailNew)
+          if (res.data?.code !== 200) throw new Error(readPvaError(res))
+          const d = res.data?.data || {}
+          patched += Number(d.cellsPatched || 0)
+          inserted += Number(d.inserted || 0)
+          if (d.submitter) submitters.add(d.submitter)
+        }
+        if (yieldChanges.length || yieldNew.length) {
+          const res = await submitPpGrid(this.versionNo, 'yield', yieldChanges, yieldNew)
+          if (res.data?.code !== 200) throw new Error(readPvaError(res))
+          const d = res.data?.data || {}
+          patched += Number(d.cellsPatched || 0)
+          inserted += Number(d.inserted || 0)
+          if (d.submitter) submitters.add(d.submitter)
+        }
+        const who = [...submitters][0] || this.submitterName
+        const ins = inserted > 0 ? `，新增 ${inserted} 行` : ''
+        this.lastSubmit = `网页提交：${who} · 更新 ${patched || changes.length} 格${ins}`
         ElMessage.success('提交成功')
         this.pendingChanges = {}
+        this.appendedDraft = false
         await this.selectSheet(this.activeSheetKey, true)
       } catch (e) {
         this.lastError = readPvaError(e)
@@ -1470,9 +1837,20 @@ export default {
         this.gridSubmitting = false
       }
     },
+    expandPastForKind(kind) {
+      if (kind === 'detail' || kind === 'yield') return !!this.expandPastByKind[kind]
+      return false
+    },
     togglePastPeriods() {
-      const next = !this.expandPastPeriods
-      this.expandPastPeriods = next
+      const kind = this.activeSheetKind
+      if (kind !== 'detail' && kind !== 'yield') return
+      const next = !this.expandPastByKind[kind]
+      this.expandPastByKind = { ...this.expandPastByKind, [kind]: next }
+      if (this.ppUseUniverSheet) {
+        this.syncUniverCacheFromLive()
+      } else {
+        this.sheetRenderEpoch += 1
+      }
       this.$nextTick(() => {
         this.$refs.sheetTable?.doLayout?.()
         if (!next) {
@@ -1480,6 +1858,11 @@ export default {
           if (wrap) wrap.scrollLeft = 0
         }
       })
+    },
+    onOnlineSheetScrollLoad() {
+      if (this.sheetUsesPaging && this.sheetHasMore && !this.sheetLoadingMore) {
+        this.loadMoreSheetRows()
+      }
     },
     sheetPagingParams(kind, rowOffset) {
       if (kind !== 'yield' && kind !== 'detail') return undefined
@@ -1509,8 +1892,9 @@ export default {
         if (Array.isArray(data.detailProjectCodes)) {
           this.detailProjectCodes = data.detailProjectCodes
         }
-        this.expandPastPeriods = false
+        this.expandPastByKind = { detail: false, yield: false }
         this.pendingChanges = {}
+        this.appendedDraft = false
       } else if (data.yieldRates) {
         this.yieldRates = { ...this.yieldRates, ...data.yieldRates }
       }
@@ -1538,20 +1922,200 @@ export default {
           if (itemKind(out.Item) !== ITEM.planOutput) out.ProcessSub = ''
           return out
         })
-        if (k === 'detail' && append) {
+        if (k === 'detail') {
           this.$nextTick(() => requestAnimationFrame(() => this.relinkDetailRows()))
         }
       } else if (k === 'diff') {
         this.mergeSpans = {}
         this.sheetRows = raw
       } else if (k === 'yield') {
-        this.sheetRows = append ? this.sheetRows.concat(raw) : raw
+        const base = append ? this.sheetRows.concat(raw) : raw
+        stampYieldServer(base, this.periodColumns)
+        this.sheetRows = base
         this.mergeSpans = {}
       } else if (append) {
         this.sheetRows = this.sheetRows.concat(raw)
       } else {
         this.sheetRows = raw
       }
+      if (this.ppUseUniverSheet) {
+        this.syncUniverCacheFromLive()
+        this.sheetRenderEpoch += 1
+      }
+    },
+    buildLiveUniverDef(tab) {
+      return {
+        id: `pp-${this.activeSheetKind || tab.kind}`,
+        sheetKey: tab.key,
+        sheetName: this.activeSheetName || tab.name,
+        activeSheetKind: this.activeSheetKind || tab.kind,
+        sheetRows: this.sheetRows,
+        fixedColumns: this.fixedColumns,
+        periodColumns: this.periodColumns,
+        periodPrefixColumns: this.periodPrefixColumns,
+        displayPeriodDataColumns: (this.activeSheetKind === 'detail' || this.activeSheetKind === 'yield')
+          ? this.univerDetailDisplayPeriodColumns
+          : this.displayPeriodDataColumns,
+        pastFoldWeekKeys: (this.activeSheetKind === 'detail' || this.activeSheetKind === 'yield')
+          ? (this.pastPeriodColumns || []).map((c) => c.key)
+          : [],
+        foldPastWeeks: (this.activeSheetKind === 'detail' || this.activeSheetKind === 'yield')
+          && !this.expandPastForKind(this.activeSheetKind),
+        mergeGrid: this.mergeGrid,
+        mergeSpans: this.mergeSpans
+      }
+    },
+    splitPeriodForUniver(periodColumns, sheetKind) {
+      if (sheetKind === 'diff') {
+        return { prefix: [], display: periodColumns || [] }
+      }
+      const cols = periodColumns || []
+      const cut = this.periodFoldCutMs
+      let firstWeek = -1
+      let firstKeep = -1
+      cols.forEach((col, i) => {
+        if (!isWeekPeriodCol(col)) return
+        const dt = parsePeriodColDate(col)
+        if (!dt) return
+        if (firstWeek < 0) firstWeek = i
+        if (firstKeep < 0 && dt.getTime() >= cut) firstKeep = i
+      })
+      let prefix = []
+      let suffix = cols
+      if (firstWeek >= 0) {
+        if (firstKeep < 0) firstKeep = cols.length
+        prefix = cols.slice(0, firstWeek)
+        suffix = firstKeep <= firstWeek ? cols.slice(firstWeek) : cols.slice(firstKeep)
+      }
+      const display = []
+      for (const col of suffix) {
+        if (!this.expandPastForKind(sheetKind) && isWeekPeriodCol(col)) {
+          const d = parsePeriodColDate(col)
+          if (d && d.getTime() < cut) continue
+        }
+        display.push(col)
+      }
+      return { prefix, display }
+    },
+    packUniverSheetDef(tab, data) {
+      const k = data.sheetKind || tab.kind
+      let fixedColumns = data.fixedColumns || []
+      let periodColumns = normalizePeriodColumns(data.periodColumns || [])
+      let rows = data.rows || []
+      let mergeSpans = {}
+      if (k === 'detail') {
+        rows = carryIdentity(rows)
+        stampManualWeeks(
+          rows,
+          periodColumns,
+          parseIsoLocalMs(data.versionWeekStart) ?? this.detailLinkAnchorMs
+        )
+        mergeSpans = buildTrioSpans(rows)
+        rows = rows.map((row) => {
+          const out = { ...row, _g: trioKey(row) }
+          if (itemKind(out.Item) !== ITEM.planOutput) out.ProcessSub = ''
+          return out
+        })
+        const weeks = periodColumns.filter((col) => isWeekPeriodCol(col))
+        const yRates = data.yieldRates || this.yieldRates || {}
+        linkDetailGrid(rows, weeks, yRates, this.editableCutMs, null)
+      }
+      if (k === 'yield') {
+        mergeSpans = {}
+        stampYieldServer(rows, periodColumns)
+      }
+      const split = this.splitPeriodForUniver(periodColumns, k)
+      const weekFrom = periodColumns.findIndex(isWeekPeriodCol)
+      const univerDisplay = weekFrom < 0 ? periodColumns : periodColumns.slice(weekFrom)
+      const pastFoldWeekKeys = (() => {
+        if ((k !== 'detail' && k !== 'yield') || !this.ppUseUniverSheet) return []
+        const cut = this.periodFoldCutMs
+        let firstWeek = -1
+        let firstKeep = -1
+        periodColumns.forEach((col, i) => {
+          if (!isWeekPeriodCol(col)) return
+          const dt = parsePeriodColDate(col)
+          if (!dt) return
+          if (firstWeek < 0) firstWeek = i
+          if (firstKeep < 0 && dt.getTime() >= cut) firstKeep = i
+        })
+        if (firstWeek < 0 || firstKeep <= firstWeek) return []
+        return periodColumns.slice(firstWeek, firstKeep).map((c) => c.key)
+      })()
+      return {
+        id: `pp-${k}`,
+        sheetKey: tab.key,
+        sheetName: tab.name,
+        activeSheetKind: k,
+        sheetRows: rows,
+        fixedColumns,
+        periodColumns,
+        periodPrefixColumns: split.prefix,
+        displayPeriodDataColumns: (k === 'detail' || k === 'yield') && this.ppUseUniverSheet
+          ? univerDisplay
+          : split.display,
+        pastFoldWeekKeys,
+        foldPastWeeks: (k === 'detail' || k === 'yield') && this.ppUseUniverSheet && !this.expandPastForKind(k),
+        mergeGrid: k === 'detail',
+        mergeSpans
+      }
+    },
+    syncUniverCacheFromLive() {
+      if (!this.ppUseUniverSheet || !this.activeSheetKey) return
+      const tab = this.sheetTabs.find((t) => t.key === this.activeSheetKey)
+      if (!tab || (tab.kind !== 'detail' && tab.kind !== 'yield')) return
+      this.univerSheetCache[this.activeSheetKey] = this.buildLiveUniverDef(tab)
+    },
+    async ensureUniverSheetsLoaded() {
+      if (!this.ppUseUniverSheet || !this.versionNo) return
+      const wanted = this.sheetTabs.filter((t) => t.kind === 'detail' || t.kind === 'yield')
+      if (!wanted.length) return
+      // 良率先加载：明细公式依赖良率数据，先拉良率可避免首次计算取不到值。
+      // 标签顺序不变（仍显示「计划输入 → 良率」），这里只调整请求顺序。
+      const ordered = [
+        ...wanted.filter((t) => t.kind === 'yield'),
+        ...wanted.filter((t) => t.kind !== 'yield')
+      ]
+      for (const tab of ordered) {
+        if (this.univerSheetCache[tab.key]) continue
+        try {
+          const res = await getPpSheetData(
+            this.versionNo,
+            tab.key,
+            this.sheetRequestParams(tab.kind, 0),
+            this.isSummaryPage
+          )
+          if (res.data?.code !== 200) continue
+          this.univerSheetCache[tab.key] = this.packUniverSheetDef(tab, res.data?.data || {})
+        } catch {
+          /* 单表失败不挡其他表 */
+        }
+      }
+    },
+    onUniverNegatives(text) {
+      // 整表扫描会逐格回调：这里合并成一条提示，并做去抖，避免刷屏。
+      this.univerNegativeHint = text || ''
+      if (!text) {
+        this._negToastShown = ''
+        return
+      }
+      if (this._negPendingTimer) clearTimeout(this._negPendingTimer)
+      this._negPendingTimer = setTimeout(() => {
+        this._negPendingTimer = null
+        const msg = this.univerNegativeHint
+        if (!msg || msg === this._negToastShown) return
+        this._negToastShown = msg
+        ElMessage.warning(msg)
+      }, 400)
+    },
+    onUniverActiveSheet(payload) {
+      if (!payload?.key) return
+      const tab = this.sheetTabs.find((t) => t.key === payload.key || t.kind === payload.kind)
+      if (!tab) return
+      // 只记录当前表，不重建工作簿（重建会再次触发本回调，导致卡死）
+      this.activeSheetKey = tab.key
+      this.activeSheetKind = payload.kind || tab.kind
+      this.activeSheetName = payload.name || tab.name
     },
     tableScrollWrap() {
       const table = this.$refs.sheetTable
@@ -1635,6 +2199,10 @@ export default {
         const data = res.data?.data || {}
         this.activeSheetKind = data.sheetKind || kind
         this.applySheetPayload(data, this.activeSheetKind, false)
+        if (this.ppUseUniverSheet) {
+          await this.ensureUniverSheetsLoaded()
+          this.sheetRenderEpoch += 1
+        }
         this.attachGridScroll()
       } catch (e) {
         if (seq !== this.sheetLoadSeq) return
@@ -1646,6 +2214,7 @@ export default {
     },
     clearSheetGrid() {
       this.detachGridScroll()
+      this.univerSheetCache = {}
       this.activeSheetKey = ''
       this.activeSheetKind = ''
       this.activeSheetName = ''
@@ -1870,7 +2439,7 @@ export default {
 
 const PERSONAL_OPS_STEPS = [
   { title: '最新版本', hint: '旧版只读参考' },
-  { title: '计划输入', hint: '本人 PC · 可编辑周格' },
+  { title: '计划输入', hint: '在线表格 · 冻结/筛选/颜色 · 可编辑周格' },
   { title: '良率', hint: '填写百分比' },
   { title: '一键提交', hint: '或选 Excel 提交' },
   { title: '导出', hint: '仅导出本人 PC' }
@@ -1886,11 +2455,19 @@ const PERSONAL_LOGIC_STEPS = [
 
 const PAST_WEEK_ACTUAL =
   '版本 INPUT 周及之前（已发生周）：Plan Input / Real Input / Plan Output 在网页与导出 Excel 均只显示库内实际值，不用公式重算。'
+  + '导入时即使格子是公式，也按文件缓存值入库。'
+const FUTURE_WEEK_IMPORT =
+  '未来周：只入库手填的 Plan Input / Real Input（含 Module 手填 PI）；公式格不入库，导出再按本页公式逻辑重写；有批注则导入/导出都用实际值。'
+const SUMMARY_VISIBLE_WEEKS =
+  '导出「总结 / 投产汇总-周」默认展开：上个月 + 本月 + 下个月；其余周列隐藏但保留公式与数值。'
 const OUTPUT_FORMULA =
   'Plan Output 未发生周（目标格日期晚于 INPUT 周）：按制程周期偏移联动（源周已过 → Real Input，源周未到 → Plan Input × 良率）。'
-  + '制程周期只写在 Plan Output 行。2026 Total = 当年周列显示值之和。'
+  + '良率匹配：项目名称 + 项目代码 + 制程 + 日期（不看线别/厂区）。制程周期只写在 Plan Output 行。'
+  + '月列 = 当月周列之和；年 Total = 各月列之和。'
 const FILL_RULES = [
-  { scope: '全部', span: 1, row: '过去周', how: PAST_WEEK_ACTUAL },
+  { scope: '全部', span: 3, row: '过去周', how: PAST_WEEK_ACTUAL },
+  { row: '未来周·导入导出', how: FUTURE_WEEK_IMPORT },
+  { row: '总结可见周', how: SUMMARY_VISIBLE_WEEKS },
   { scope: '1000 厂光学', span: 3, row: 'Plan Input', how: '手填。' },
   { row: 'Real Input', how: '手填。' },
   { row: 'Plan Output', how: OUTPUT_FORMULA },
@@ -1902,34 +2479,6 @@ const FILL_RULES = [
   { row: 'Real Input', how: '手填。' },
   { row: 'Plan Output', how: OUTPUT_FORMULA }
 ]
-
-function formatYieldDisplay(v) {
-  const n = parseYieldNumber(v)
-  if (n == null) {
-    const s = String(v ?? '').trim()
-    return s
-  }
-  const pct = n * 100
-  const text = Math.abs(pct - Math.round(pct)) < 1e-6
-    ? String(Math.round(pct))
-    : pct.toFixed(2).replace(/0+$/, '').replace(/\.$/, '')
-  return `${text}%`
-}
-
-/** 良率输入框展示：与 Excel 一致带 %（粘贴 85% / 85 均可，提交时后端去 %）。 */
-function formatYieldEdit(v) {
-  return formatYieldDisplay(v)
-}
-
-function parseYieldForStore(raw) {
-  const t = String(raw ?? '').trim()
-  if (!t || t === '-') return { clearing: true }
-  const s = t.replace(/%/g, '').replace(/,/g, '').trim()
-  const n = Number(s)
-  if (!Number.isFinite(n)) return { clearing: false, value: null }
-  const frac = Math.abs(n) > 1 && Math.abs(n) <= 100 ? n / 100 : n
-  return { clearing: false, value: String(frac) }
-}
 
 function formatDisplayNumber(v) {
   const s = String(v).trim()
@@ -2013,8 +2562,9 @@ function sameFactory(a, b) {
   return isBaselineFactory(x) && isBaselineFactory(y)
 }
 
+/** 不看线别：项目名称 + 项目代码（Module↔光学联动）。 */
 function projectLineKey(row) {
-  return [row?.ProjectName, row?.ProjectCode, String(row?.LineType || '').trim().toLowerCase()].join('|')
+  return [row?.ProjectName, row?.ProjectCode].join('|')
 }
 
 function isQtyToken(raw) {
@@ -2058,9 +2608,10 @@ function weekHasNote(row, col) {
   return t != null && String(t).trim() !== ''
 }
 
-/** 首屏：库里有数或批注的公式格视为手填，其余周仍联动。 */
+/** 手填即锁定：未来周公式行若库里有数（网页 formula:false 提交落库），按数值格显示，不再写公式。 */
 function stampManualWeeks(rows, periodColumns, anchorMs) {
   const weeks = (periodColumns || []).filter(isWeekPeriodCol)
+  const cut = anchorMs == null ? editableFromMs() : anchorMs
   for (const row of rows) {
     if (row._manual) continue
     row._manual = {}
@@ -2071,10 +2622,29 @@ function stampManualWeeks(rows, periodColumns, anchorMs) {
       row._server[col.key] = raw == null ? '' : String(raw)
       const n = numOf(row, col)
       if (formulaRow) {
-        if (weekHasNote(row, col) || n != null) row._manual[col.key] = true
+        if (weekHasNote(row, col)) {
+          row._manual[col.key] = true
+          continue
+        }
+        const d = parsePeriodColDate(col)
+        const future = d != null && d.getTime() >= cut
+        if (future && n != null) row._manual[col.key] = true
       } else if (n != null) {
         row._manual[col.key] = true
       }
+    }
+  }
+}
+
+/** 良率表：记录库内基线值，提交时用它判断是否真的改动。 */
+function stampYieldServer(rows, periodColumns) {
+  const weeks = (periodColumns || []).filter(isWeekPeriodCol)
+  for (const row of rows || []) {
+    if (!row._server) row._server = {}
+    if (!row._manual) row._manual = {}
+    for (const col of weeks) {
+      const raw = row[col.key]
+      row._server[col.key] = raw == null ? '' : String(raw)
     }
   }
 }
@@ -2100,7 +2670,7 @@ function setIfFormula(row, col, val) {
 
 function linkQty(n) {
   if (n == null) return ''
-  if (n === 0) return '-'
+  if (n === 0 || n < 0) return '-'
   return n
 }
 
@@ -2128,15 +2698,12 @@ function linkDetailGrid(rows, weeks, yieldRates, todayMs, scope) {
         const srcDate = src ? parsePeriodColDate(src) : null
         let val = '-'
         if (src && srcDate) {
-          // 以源周是否已过 INPUT 周为准；源周已填 Real Input 可映射到后续 Plan Output 并参与 Total
-          if (srcDate.getTime() <= todayMs) {
-            const n = numOf(ri, src)
-            val = linkQty(n)
-          } else {
-            const n = numOf(pi, src)
-            const y = yieldAtRow(po, srcDate, yieldRates)
-            val = n == null || y == null ? '-' : linkQty(n * y)
-          }
+          // 规则：OUTPUT = 输入 × 良率。输入按源周是否已发生选：
+          // 已发生用 Real Input，未发生用 Plan Input；两者都要乘良率。
+          const srcHappened = srcDate.getTime() <= todayMs
+          const y = yieldAtRow(po, srcDate, yieldRates)
+          const n = numOf(srcHappened ? ri : pi, src)
+          val = (n == null || y == null) ? '-' : linkQty(n * y)
         }
         setIfFormula(po, col, val)
       })
@@ -2203,7 +2770,8 @@ function linkModuleInputs(rows, weeks, todayMs, lineFilter) {
               opticalQty = src ? numOf(optical, src) : null
             }
             const b = numOf(base, col)
-            setIfFormula(other, col, opticalQty == null || b == null ? '-' : opticalQty - b)
+            const diff = (opticalQty == null || b == null) ? null : (opticalQty - b)
+            setIfFormula(other, col, diff == null ? '-' : linkQty(diff))
           }
         })
       }
@@ -2211,23 +2779,12 @@ function linkModuleInputs(rows, weeks, todayMs, lineFilter) {
   }
 }
 
-function parseYieldNumber(raw) {
-  if (raw == null || raw === '') return null
-  const s = String(raw).trim().replace(/%/g, '').replace(/,/g, '')
-  if (!s || s === '-') return null
-  const n = Number(s)
-  if (!Number.isFinite(n)) return null
-  if (Math.abs(n) > 1 && Math.abs(n) <= 100) return n / 100
-  return n
-}
-
+/** 良率：优先 项目名称|项目代码|制程，再退回仅项目名（不看线别/厂区）。 */
 function yieldPrefixes(row) {
   const out = []
+  out.push(`L:${row?.ProjectName || ''}|${row?.ProjectCode || ''}|${row?.ProcessStage || ''}|`)
   const projectName = String(row?.ProjectName || '').trim()
   if (projectName) out.push(`B:${projectName}|`)
-  const factory = String(row?.BatchQty ?? '').trim()
-  out.push(`F:${row?.ProjectName}|${row?.ProjectCode}|${factory}|`)
-  out.push(`L:${row?.ProjectName}|${row?.ProjectCode}|${row?.ProcessStage}|`)
   return out
 }
 
@@ -2601,6 +3158,12 @@ function sheetKindFromKey(key) {
   border-color: #f0d9b8;
   color: #8a5a28;
 }
+.pp-meta-chip--neg {
+  background: #fff1f0;
+  border-color: #f5b4b0;
+  color: #c00000;
+  font-weight: 700;
+}
 .pp-outline-btn-top {
   flex: none;
   width: 22px;
@@ -2664,6 +3227,24 @@ function sheetKindFromKey(key) {
   width: 100%;
   text-align: right;
 }
+.pp-univer-sheet-host {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.pp-page :deep(.pp-os-th.pp-th-rollup-base) {
+  background: var(--pp-excel-rollup-base) !important;
+}
+.pp-page :deep(.pp-os-th.pp-th-rollup-next) {
+  background: var(--pp-excel-rollup-next) !important;
+}
+.pp-page :deep(.pp-os-td.pp-tint-pi) { background: var(--pp-excel-pi) !important; }
+.pp-page :deep(.pp-os-td.pp-tint-po) { background: var(--pp-excel-po) !important; }
+.pp-page :deep(.pp-os-td.pp-tint-ro) { background: var(--pp-excel-ro) !important; }
+.pp-page :deep(.pp-os-td.pp-tint-ot) { background: var(--pp-excel-ot) !important; }
+.pp-page :deep(.pp-os-td.pp-rollup-base-cell) { background: var(--pp-excel-rollup-base) !important; }
+.pp-page :deep(.pp-os-td.pp-rollup-next-cell) { background: var(--pp-excel-rollup-next) !important; }
 .pp-grid-wrap {
   flex: 1;
   min-height: 0;
@@ -2682,6 +3263,10 @@ function sheetKindFromKey(key) {
   gap: 8px;
   min-height: 24px;
   padding-right: 4px;
+}
+.pp-period-fold-strip--univer {
+  padding: 6px 12px 0;
+  background: #fff;
 }
 .pp-grid-fold-label {
   font-size: 11px;

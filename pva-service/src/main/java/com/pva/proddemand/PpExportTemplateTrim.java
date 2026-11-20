@@ -22,11 +22,11 @@ import java.util.zip.ZipOutputStream;
 final class PpExportTemplateTrim {
 
     private static final int SLACK_ROWS = 55;
-    private static final int DETAIL_DATA_START = 4;
-    private static final int YIELD_DATA_START = 4;
+    private static final int DETAIL_DATA_START = PpPlanSheetRows.DATA_START_ROW_1;
+    private static final int YIELD_DATA_START = PpPlanSheetRows.DATA_START_ROW_1;
     private static final int BETA_DATA_START = 2;
-    /** 良率 / 投产明细：第 1~3 行为填写规则、月份带、列名，导出裁剪时整行保留（含公式与合并占位格）。 */
-    private static final int YIELD_DETAIL_HEADER_ROWS = 3;
+    /** 良率 / 投产明细：第 1 行为列名，导出裁剪时整行保留。 */
+    private static final int YIELD_DETAIL_HEADER_ROWS = PpPlanSheetRows.DETAIL_YIELD_HEADER_ROWS;
     private static final int BETA_HEADER_ROWS = 1;
 
     private PpExportTemplateTrim() {
@@ -132,7 +132,6 @@ final class PpExportTemplateTrim {
         removePivotChartsAndExtras(zip, drop);
         patchContentTypesDrop(zip, drop);
         stripDataSheetEmbeddings(zip);
-        hideInstructionRowsOnDataSheets(zip);
         return writeZip(zip);
     }
 

@@ -38,6 +38,18 @@ public class PvaDemandSummaryController {
         return Result.success("导入完成", service.importExcel(mc, file));
     }
 
+    @GetMapping("/template")
+    public ResponseEntity<byte[]> importTemplate() throws Exception {
+        byte[] bytes = service.importTemplate();
+        String filename = URLEncoder.encode("RD需求汇总_上传模板.xlsx", StandardCharsets.UTF_8.name())
+                .replace("+", "%20");
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename*=UTF-8''" + filename)
+                .contentType(MediaType.parseMediaType(
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
+                .body(bytes);
+    }
+
     @GetMapping("/export")
     public ResponseEntity<byte[]> exportExcel() throws Exception {
         byte[] bytes = service.exportExcel();

@@ -1,7 +1,7 @@
 Attribute VB_Name = "PvaSubmit"
 Option Explicit
 
-Public Const PVA_MACRO_VERSION As String = "submit-v80"
+Public Const PVA_MACRO_VERSION As String = "submit-v83"
 
 Private Const CFG_SHEET As String = "_PVA"
 Private Const DATA_SHEET As String = "PVA_Inventory"
@@ -173,7 +173,13 @@ End Sub
 Private Sub ShowSubmitResult(ByVal result As String)
     If Len(result) = 0 Then Exit Sub
     If Left$(result, 7) = "ERROR: " Then
-        MsgBox Mid$(result, 8), vbCritical, "PVA Submit"
+        Dim errMsg As String
+        errMsg = Mid$(result, 8)
+        If IsProjectListValidationMsg(errMsg) Then
+            MsgBox errMsg, vbCritical + vbOKOnly, ProjectListValidationTitle()
+        Else
+            MsgBox errMsg, vbCritical + vbOKOnly, "PVA Submit"
+        End If
     ElseIf Left$(result, 5) = "WARN:" Then
         MsgBox Mid$(result, 6), vbExclamation, "PVA Submit"
     ElseIf Left$(result, 6) = "INFOA:" Then
@@ -244,7 +250,11 @@ Private Function ExecuteSubmit(ByVal markAll As Boolean) As String
     Application.StatusBar = "PVA " & PVA_MACRO_VERSION & ": quick validate..."
     validateErr = ValidateBeforeSubmit(markAll)
     If Len(validateErr) > 0 Then
-        ExecuteSubmit = "ERROR: " & validateErr
+        If ShowProjectListValidationMsg(validateErr) Then
+            ExecuteSubmit = ""
+        Else
+            ExecuteSubmit = "ERROR: " & validateErr
+        End If
         GoTo CleanUp
     End If
 
@@ -254,15 +264,17 @@ Private Function ExecuteSubmit(ByVal markAll As Boolean) As String
         stepName = "mark-all-import"
         Application.StatusBar = "PVA: scan and batch submit..."
         batchErr = PostInventoryJsonBatched(importUrl, markHad, markUpd)
-        If Left$(batchErr, 6) = "ERROR:" Then
-            out = batchErr
-        ElseIf Len(batchErr) > 0 And batchErr <> "EMPTY" Then
-            out = batchErr
-        Else
-            stepName = "mark-all-flags"
-            Application.StatusBar = "PVA: marking all rows submitted..."
-            out = HttpPutUtf8(markUrl, "")
+        If Len(batchErr) > 0 And batchErr <> "EMPTY" Then
+            If TryAbortSubmitOnProjectListErr(batchErr) Then
+                ExecuteSubmit = ""
+            Else
+                ExecuteSubmit = "ERROR: Submit failed:" & vbCrLf & batchErr
+            End If
+            GoTo CleanUp
         End If
+        stepName = "mark-all-flags"
+        Application.StatusBar = "PVA: marking all rows submitted..."
+        out = HttpPutUtf8(markUrl, "")
     Else
         stepName = "build-json"
         plBody = "[]"
@@ -282,7 +294,11 @@ Private Function ExecuteSubmit(ByVal markAll As Boolean) As String
             GoTo CleanUp
         End If
         If Len(invBatchErr) > 0 And invBatchErr <> "EMPTY" Then
-            ExecuteSubmit = "ERROR: Submit failed:" & vbCrLf & invBatchErr
+            If TryAbortSubmitOnProjectListErr(invBatchErr) Then
+                ExecuteSubmit = ""
+            Else
+                ExecuteSubmit = "ERROR: Submit failed:" & vbCrLf & invBatchErr
+            End If
             GoTo CleanUp
         End If
         If hadInvChanges Then
@@ -905,24 +921,176 @@ Private Function ValidateBeforeSubmit(ByVal markAll As Boolean) As String
     End If
 
     lastExportRow = ReadConfiguredLastDataRow()
-    If lastExportRow < DATA_START_ROW Then
-        ValidateBeforeSubmit = ""
+    If lastExportRow >= DATA_START_ROW Then
+        scanLastRow = lastExportRow + VALIDATE_TAIL_ROWS
+        For r = lastExportRow + 1 To scanLastRow
+            mat = MainCellText(r, matCol)
+            If Len(mat) = 0 Then GoTo NextRow
+            snapMat = SnapCellText(r, ResolveOrigStartCol() + 3)
+            If Len(snapMat) = 0 Then
+                ValidateBeforeSubmit = ValidationPrefix(r) & ValidationMsg(CFG_PVA_MSG_NEW_ROW)
+                Exit Function
+            End If
+NextRow:
+        Next r
+    End If
+
+    Dim projErr As String
+    projErr = ValidateProjectNamesInSubmitData(markAll)
+    If Len(projErr) > 0 Then
+        ValidateBeforeSubmit = projErr
         Exit Function
     End If
-    scanLastRow = lastExportRow + VALIDATE_TAIL_ROWS
-
-    For r = lastExportRow + 1 To scanLastRow
-        mat = MainCellText(r, matCol)
-        If Len(mat) = 0 Then GoTo NextRow
-        snapMat = SnapCellText(r, ResolveOrigStartCol() + 3)
-        If Len(snapMat) = 0 Then
-            ValidateBeforeSubmit = ValidationPrefix(r) & ValidationMsg(CFG_PVA_MSG_NEW_ROW)
-            Exit Function
-        End If
-NextRow:
-    Next r
 
     ValidateBeforeSubmit = ""
+End Function
+
+Private Function ValidateProjectNamesInSubmitData(ByVal markAll As Boolean) As String
+    Dim fieldKeys As Variant
+    Dim cols(0 To 9) As Long
+    Dim i As Long
+    Dim matCol As Long
+    Dim projCol As Long
+    Dim lastRow As Long
+    Dim r As Long
+    Dim mat As String
+    Dim proj As String
+
+    EnsureColIndexCache
+    fieldKeys = Array("Plant", "MaterialNo", "StorageLocation", "ProjectName", "MaterialBelong", "Advice", "SharedType", "Remark", "ConsumeRule", "ConsumeRemark")
+    For i = 0 To 9
+        cols(i) = ResolveColIndex(CStr(fieldKeys(i)))
+    Next i
+    matCol = cols(1)
+    projCol = cols(3)
+    If projCol <= 0 Then
+        ValidateProjectNamesInSubmitData = "Missing ProjectName column map. Please re-export (submit-v22+)."
+        Exit Function
+    End If
+    If matCol <= 0 Then
+        ValidateProjectNamesInSubmitData = ""
+        Exit Function
+    End If
+
+    If markAll Then
+        lastRow = ReadConfiguredLastDataRow()
+    Else
+        lastRow = ResolveLastDataRow(matCol)
+    End If
+    If lastRow < DATA_START_ROW Then
+        ValidateProjectNamesInSubmitData = ""
+        Exit Function
+    End If
+
+    For r = DATA_START_ROW To lastRow
+        mat = MainCellText(r, matCol)
+        If Len(mat) = 0 Then GoTo NextProjRow
+        If Not markAll Then
+            If Len(OrigText(r, 1)) = 0 Then GoTo NextProjRow
+            If Not SubmitIdentityUnchanged(r, cols) Then GoTo NextProjRow
+            If Not RowHasChanges(r, cols) Then GoTo NextProjRow
+        End If
+        proj = Trim$(MainCellText(r, projCol))
+        If Len(proj) = 0 Then GoTo NextProjRow
+        If Not ProjectListContainsName(proj) Then
+            ValidateProjectNamesInSubmitData = ProjectNameNotInListErr(r, proj)
+            Exit Function
+        End If
+NextProjRow:
+    Next r
+    ValidateProjectNamesInSubmitData = ""
+End Function
+
+Private Function ProjectListContainsName(ByVal proj As String) As Boolean
+    Dim ws As Worksheet
+    Dim plSheet As String
+    Dim headerRow As Long
+    Dim lastCol As Long
+    Dim lastRow As Long
+    Dim headers() As String
+    Dim keyCol As Long
+    Dim c As Long
+    Dim r As Long
+    Dim cell As String
+    Dim want As String
+
+    want = Trim$(proj)
+    If Len(want) = 0 Then
+        ProjectListContainsName = True
+        Exit Function
+    End If
+    Set ws = ResolveProjectListWs()
+    If ws Is Nothing Then
+        ProjectListContainsName = False
+        Exit Function
+    End If
+    plSheet = ws.Name
+    headerRow = ResolveProjectListHeaderRow(plSheet)
+    If headerRow <= 0 Then
+        ProjectListContainsName = False
+        Exit Function
+    End If
+    lastCol = ProjectListLastHeaderCol(plSheet, headerRow)
+    ReDim headers(1 To lastCol)
+    For c = 1 To lastCol
+        headers(c) = Trim$(CellValue2(plSheet, headerRow, c))
+    Next c
+    keyCol = ResolveProjectListKeyCol(plSheet, headerRow)
+    lastRow = FindProjectListLastRow(plSheet, headerRow, keyCol)
+    For r = headerRow + 1 To lastRow
+        For c = 1 To lastCol
+            If Not IsProjectListNameColumn(headers(c)) Then GoTo NextPlCol
+            cell = Trim$(CellValue2(plSheet, r, c))
+            If Len(cell) > 0 And StrComp(cell, want, vbTextCompare) = 0 Then
+                ProjectListContainsName = True
+                Exit Function
+            End If
+NextPlCol:
+        Next c
+    Next r
+    ProjectListContainsName = False
+End Function
+
+Private Function IsProjectListNameColumn(ByVal hdr As String) As Boolean
+    If IsProjectListNameHeader(hdr) Then
+        IsProjectListNameColumn = True
+        Exit Function
+    End If
+    Dim h As String
+    h = Trim$(hdr)
+    If h = ChrW(39033) & ChrW(30446) & ChrW(21517) & ChrW(31216) Then
+        IsProjectListNameColumn = True
+        Exit Function
+    End If
+    If UCase$(h) = "PROJECTNAMEMERGED" _
+        Or h = ChrW(39033) & ChrW(30446) & ChrW(21517) & ChrW(31216) & ChrW(21512) & ChrW(24182) Then
+        IsProjectListNameColumn = True
+    End If
+End Function
+
+Private Function ProjectNameNotInListErr(ByVal rowIdx As Long, ByVal proj As String) As String
+    ProjectNameNotInListErr = ValidationPrefix(rowIdx) & ChrW(39033) & ChrW(30446) & ChrW(21517) & ChrW(31216) & "「" & proj & "」" & ChrW(19981) & ChrW(22312) & ChrW(39033) & ChrW(30446) & ChrW(28165) & ChrW(21333) & ChrW(20869)
+End Function
+
+Private Function ProjectListValidationTitle() As String
+    ProjectListValidationTitle = ChrW(39033) & ChrW(30446) & ChrW(21517) & ChrW(31216) & ChrW(26657) & ChrW(39564)
+End Function
+
+Private Function IsProjectListValidationMsg(ByVal msg As String) As Boolean
+    IsProjectListValidationMsg = InStr(1, msg, ChrW(19981) & ChrW(22312) & ChrW(39033) & ChrW(30446) & ChrW(28165) & ChrW(21333), vbTextCompare) > 0
+End Function
+
+Private Function ShowProjectListValidationMsg(ByVal msg As String) As Boolean
+    If Not IsProjectListValidationMsg(msg) Then
+        ShowProjectListValidationMsg = False
+        Exit Function
+    End If
+    MsgBox msg, vbCritical + vbOKOnly, ProjectListValidationTitle()
+    ShowProjectListValidationMsg = True
+End Function
+
+Private Function TryAbortSubmitOnProjectListErr(ByVal msg As String) As Boolean
+    TryAbortSubmitOnProjectListErr = ShowProjectListValidationMsg(msg)
 End Function
 
 Private Function ValidationPrefix(ByVal rowIdx As Long) As String
@@ -1083,6 +1251,8 @@ Private Function PostInventoryJsonBatched(ByVal url As String, ByRef hadRows As 
     Dim cur As String
     Dim orig As String
     Dim changedCount As Long
+    Dim projIdx As Long
+    Dim proj As String
 
     hadRows = False
     totalUpdated = 0
@@ -1116,6 +1286,46 @@ Private Function PostInventoryJsonBatched(ByVal url As String, ByRef hadRows As 
             snapCols(i) = SnapWs().Range(SnapWs().Cells(DATA_START_ROW, orig0 + i), SnapWs().Cells(lastRow, orig0 + i)).Value2
         End If
     Next i
+
+    projIdx = FieldIndex("ProjectName")
+    If projIdx < 0 Or cols(projIdx) <= 0 Then
+        PostInventoryJsonBatched = "Missing ProjectName column map. Please re-export (submit-v22+)."
+        Exit Function
+    End If
+    For rel = 1 To nRows
+        If Len(ColArrText(curCols(matIdx), rel)) = 0 Then GoTo NextPrePost
+        If Len(ColArrText(snapCols(matIdx), rel)) = 0 Then GoTo NextPrePost
+        For i = 0 To SUBMIT_YELLOW_IDX_FIRST - 1
+            If cols(i) > 0 Then
+                If ValuesDiffer(ColArrText(curCols(i), rel), ColArrText(snapCols(i), rel)) Then GoTo NextPrePost
+            End If
+        Next i
+        hasChange = False
+        For i = SUBMIT_YELLOW_IDX_FIRST To SUBMIT_YELLOW_IDX_LAST
+            If cols(i) > 0 Then
+                cur = ColArrText(curCols(i), rel)
+                orig = ColArrText(snapCols(i), rel)
+                If ValuesDiffer(cur, orig) Then
+                    hasChange = True
+                    Exit For
+                End If
+            End If
+        Next i
+        If Not hasChange Then GoTo NextPrePost
+        proj = Trim$(ColArrText(curCols(projIdx), rel))
+        If Len(proj) > 0 Then
+            If Not ProjectListContainsName(proj) Then
+                excelRow = DATA_START_ROW + rel - 1
+                If ShowProjectListValidationMsg(ProjectNameNotInListErr(excelRow, proj)) Then
+                    PostInventoryJsonBatched = ""
+                Else
+                    PostInventoryJsonBatched = ProjectNameNotInListErr(excelRow, proj)
+                End If
+                Exit Function
+            End If
+        End If
+NextPrePost:
+    Next rel
 
     batch = "["
     batchFirst = True
@@ -1158,14 +1368,14 @@ Private Function PostInventoryJsonBatched(ByVal url As String, ByRef hadRows As 
                     PostInventoryJsonBatched = out
                     Exit Function
                 End If
-                apiErr = ValidateImportBatchResponse(out)
-                If Len(apiErr) > 0 Then
-                    PostInventoryJsonBatched = apiErr
-                    Exit Function
-                End If
-                totalUpdated = totalUpdated + ParseJsonInt(out, "updated")
-                batch = "["
-                batchFirst = True
+        apiErr = ValidateImportBatchResponse(out)
+        If Len(apiErr) > 0 Then
+            PostInventoryJsonBatched = "ERROR:" & apiErr
+            Exit Function
+        End If
+        totalUpdated = totalUpdated + ParseJsonInt(out, "updated")
+        batch = "["
+        batchFirst = True
             Else
                 batch = batch & ","
             End If
@@ -1187,7 +1397,7 @@ NextBatchRow:
         End If
         apiErr = ValidateImportBatchResponse(out)
         If Len(apiErr) > 0 Then
-            PostInventoryJsonBatched = apiErr
+            PostInventoryJsonBatched = "ERROR:" & apiErr
             Exit Function
         End If
         totalUpdated = totalUpdated + ParseJsonInt(out, "updated")

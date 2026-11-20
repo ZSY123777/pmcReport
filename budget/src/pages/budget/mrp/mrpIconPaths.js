@@ -1,0 +1,26 @@
+/** reference.html MIP 图标路径（stroke SVG 子路径） */
+export const MRP_ICON_PATHS = {
+  dashboard: '<rect x="3.5" y="3.5" width="7" height="7" rx="1.3"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.3"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.3"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.3"/>',
+  calendar: '<rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M3.5 10h17M8 3.5v3M16 3.5v3"/>',
+  clipboard: '<rect x="5" y="4.5" width="14" height="16" rx="2"/><path d="M9 4.5V3.2h6v1.3M9 10h6M9 14h6"/>',
+  receipt: '<path d="M6 3.5h12v17l-2.5-1.6-2.5 1.6-2.5-1.6L8.5 20.5 6 18.9z"/><path d="M9 8h6M9 12h6"/>',
+  cube: '<path d="M12 3.2l7.2 4v9.6L12 20.8 4.8 16.8V7.2z"/><path d="M4.8 7.2L12 11.2l7.2-4M12 11.2v9.6"/>',
+  truck: '<path d="M3.5 6.5h9.5v9.5H3.5zM13 9.5h4l3 3.2v3.3H13z"/><circle cx="7" cy="18.2" r="1.7"/><circle cx="17" cy="18.2" r="1.7"/>',
+  target: '<circle cx="12" cy="12" r="8.2"/><circle cx="12" cy="12" r="3.4"/><path d="M12 3.8V1.5M20.2 12h2.3M12 20.2v2.3M1.5 12h2.3"/>',
+  chart: '<path d="M4 20V4M4 20h16"/><path d="M8 16v-4M12.5 16V8M17 16v-6"/>',
+  shield: '<path d="M12 3l7.2 2.8v5.4c0 4.4-3 7.6-7.2 9.4-4.2-1.8-7.2-5-7.2-9.4V5.8z"/><path d="M9 11.8l2.2 2.2 4-4.3"/>',
+  search: '<circle cx="11" cy="11" r="6.4"/><path d="M15.7 15.7L21 21"/>',
+  bell: '<path d="M6.5 10a5.5 5.5 0 0111 0c0 4 1.5 5.5 1.5 5.5H5S6.5 14 6.5 10z"/><path d="M10 19a2 2 0 004 0"/>',
+  chevDown: '<path d="M6 9.5l6 6 6-6"/>',
+  chevRight: '<path d="M9.5 6l6 6-6 6"/>',
+  chevLeft: '<path d="M14.5 6l-6 6 6 6"/>',
+  alert: '<path d="M12 3.6l9 15.8H3z"/><path d="M12 9.5v4.6M12 17v.01"/>',
+  clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.2V12l3.4 2.1"/>',
+  file: '<path d="M6 3.5h7.5L19 9v11.5H6z"/><path d="M13.2 3.6V9H19"/>',
+  more: '<circle cx="6" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="18" cy="12" r="1.3"/>',
+  globe: '<circle cx="12" cy="12" r="8.4"/><path d="M3.6 12h16.8M12 3.6c2.4 2.4 3.6 5.2 3.6 8.4s-1.2 6-3.6 8.4c-2.4-2.4-3.6-5.2-3.6-8.4s1.2-6 3.6-8.4z"/>',
+  ship: '<path d="M3.5 13.5L12 11l8.5 2.5-1.8 5.2a2 2 0 01-1.9 1.3H7.2a2 2 0 01-1.9-1.3z"/><path d="M7 11V6.5h10V11M12 3.8V6.5"/>',
+  boxes: '<rect x="3.5" y="8.5" width="7" height="7" rx="1"/><rect x="13.5" y="8.5" width="7" height="7" rx="1"/><path d="M7 8.5V5.5h3.5v3M17 15.5v3h-3.5v-3"/>',
+  upload: '<path d="M12 16.5V6M7.5 10.5L12 6l4.5 4.5"/><path d="M4.5 18.5h15"/>',
+  dot: '<circle cx="12" cy="12" r="2.4"/>'
+}

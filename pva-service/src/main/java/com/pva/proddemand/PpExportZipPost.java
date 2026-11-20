@@ -43,12 +43,43 @@ final class PpExportZipPost {
             if (name.startsWith("xl/worksheets/sheet") && name.endsWith(".xml")) {
                 byte[] xml = e.getValue();
                 if (worksheetXmlNeedsFormulaFix(xml)) {
-                    e.setValue(BnWorksheetFormulaFixer.fix(xml));
+                    // 投产需求计划：保留公式缓存值（打开即见数）
+                    xml = BnWorksheetFormulaFixer.fix(xml, true);
                 }
+                String sheetXml = new String(xml, StandardCharsets.UTF_8);
+                if (sheetXml.contains("<mergeCell")) {
+                    String cleaned = PpTemplateExporter.sanitizeMergeCells(sheetXml);
+                    if (!cleaned.equals(sheetXml)) {
+                        xml = cleaned.getBytes(StandardCharsets.UTF_8);
+                    }
+                }
+                e.setValue(xml);
             }
         }
         PpExportSummarySheets.applyZip(zip);
-        PpExportWeekOutline.apply(zip, PpWeekWindow.editableFrom(PpWeekWindow.today()));
+        if (versionNo != null && !versionNo.isBlank()) {
+            PpExportWeekOutline.applyForVersion(zip, versionNo);
+        } else {
+            PpExportWeekOutline.apply(zip, PpWeekWindow.editableFrom(PpWeekWindow.today()));
+        }
+        for (Map.Entry<String, byte[]> e : zip.entrySet()) {
+            String name = e.getKey();
+            if (name.startsWith("xl/worksheets/sheet") && name.endsWith(".xml")) {
+                String sheetXml = new String(e.getValue(), StandardCharsets.UTF_8);
+                String cleaned = sanitizeWorksheetForExcel(sheetXml);
+                if (!cleaned.equals(sheetXml)) {
+                    e.setValue(cleaned.getBytes(StandardCharsets.UTF_8));
+                }
+            }
+        }
+        byte[] workbookXml = zip.get("xl/workbook.xml");
+        if (workbookXml != null) {
+            String wb = new String(workbookXml, StandardCharsets.UTF_8);
+            String cleanedWb = wb.replaceAll("<externalReferences>[\\s\\S]*?</externalReferences>", "");
+            if (!cleanedWb.equals(wb)) {
+                zip.put("xl/workbook.xml", cleanedWb.getBytes(StandardCharsets.UTF_8));
+            }
+        }
         PpDetailNotes.drainExportMarks();
         byte[] styles = zip.get("xl/styles.xml");
         if (styles != null) {
@@ -238,6 +269,70 @@ final class PpExportZipPost {
     }
 
     /** æ å¬å¼çå·¥ä½è¡¨è·³è¿ OOXML æ«æï¼å¤§æä»¶å¯¼åºå¯çæ°ç§ï½æ°åç§ã */
+    /**
+     * Excel replaces a sheet whose row spans do not cover every cell (XML error, then a blank sheet).
+     * ignoredErrors left over from the template still point at deleted rows.
+     */
+    static String sanitizeWorksheetForExcel(String xml) {
+        if (xml == null || xml.isEmpty()) {
+            return xml;
+        }
+        String out = xml.replaceAll("(<row\\b[^>]*?)\\s+spans=\"\\d+:\\d+\"", "$1");
+        out = out.replaceAll("<ignoredErrors>[\\s\\S]*?</ignoredErrors>", "");
+        return fixSheetPrChildOrder(out);
+    }
+
+    /** OOXML 要求 sheetPr 子元素顺序为 tabColor、outlinePr、pageSetUpPr。顺序反了 Excel 会替换整张表。 */
+    static String fixSheetPrChildOrder(String xml) {
+        if (xml == null || !xml.contains("<sheetPr")) {
+            return xml;
+        }
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("<sheetPr\\b([^>]*)>(.*?)</sheetPr>", java.util.regex.Pattern.DOTALL)
+                .matcher(xml);
+        StringBuffer sb = new StringBuffer();
+        boolean changed = false;
+        while (m.find()) {
+            String attrs = m.group(1);
+            String inner = m.group(2);
+            String tab = takeTag(inner, "tabColor");
+            String outline = takeTag(inner, "outlinePr");
+            String page = takeTag(inner, "pageSetUpPr");
+            String rest = inner;
+            if (tab != null) {
+                rest = rest.replace(tab, "");
+            }
+            if (outline != null) {
+                rest = rest.replace(outline, "");
+            }
+            if (page != null) {
+                rest = rest.replace(page, "");
+            }
+            String neu = "<sheetPr" + attrs + ">"
+                    + (tab == null ? "" : tab)
+                    + (outline == null ? "" : outline)
+                    + (page == null ? "" : page)
+                    + rest
+                    + "</sheetPr>";
+            if (!neu.equals(m.group(0))) {
+                changed = true;
+            }
+            m.appendReplacement(sb, java.util.regex.Matcher.quoteReplacement(neu));
+        }
+        if (!changed) {
+            return xml;
+        }
+        m.appendTail(sb);
+        return sb.toString();
+    }
+
+    private static String takeTag(String xml, String name) {
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("<" + name + "\\b[^>]*/>|<" + name + "\\b[^>]*>[\\s\\S]*?</" + name + ">")
+                .matcher(xml);
+        return m.find() ? m.group(0) : null;
+    }
+
     private static boolean worksheetXmlNeedsFormulaFix(byte[] xml) {
         if (xml == null || xml.length < 4) {
             return false;

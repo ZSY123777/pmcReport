@@ -440,7 +440,7 @@ public final class BnIntegrateValues {
                 continue;
             }
             String rowProc = row.proc == null ? "" : row.proc.trim();
-            if (!exactProc.equals(rowProc)) {
+            if (!samePlanProcess(exactProc, rowProc)) {
                 continue;
             }
             String rowTop = row.topPn == null ? "" : row.topPn.trim();
@@ -454,6 +454,22 @@ public final class BnIntegrateValues {
             return List.of(self);
         }
         return sortMembersByPriority(priorityByPn, self);
+    }
+
+    /**
+     * 同制程判定（替代料成组用）。
+     * <ul>
+     *   <li>两边都写 {@code PCBA} → 同制程</li>
+     *   <li>两边写同一个 {@code 504-XXXX}（料号完全相同）→ 同制程</li>
+     *   <li>其余一律要求完全相同，不做任何跨值放宽</li>
+     * </ul>
+     * 这样「全写 PCBA」和「全写同一个 504-XXXX」都能成组，
+     * 又不会把 {@code 504-2881} 与 {@code 504-2900} 或 {@code PCBA} 混到一起。
+     */
+    private static boolean samePlanProcess(String a, String b) {
+        String pa = a == null ? "" : a.trim();
+        String pb = b == null ? "" : b.trim();
+        return pa.equalsIgnoreCase(pb);
     }
 
     private BomRow anchorBomRow(String model, String planProc, String pn) {
@@ -545,12 +561,18 @@ public final class BnIntegrateValues {
         return b.equals(e) || b.contains(e) || e.contains(b);
     }
 
+    /**
+     * BOM 制程端是否属于计划的制程。
+     * <p>PCBA 段：只有同样是 PCBA 类的才算命中（{@code PCBA} 与 {@code 504-xxx} 都是 PCBA 类，
+     * 但具体分组仍由 {@link #membersBySubstituteKey} 里的 PROC 精确比较决定，
+     * 不会把 {@code 504-2881} 和 {@code 504-2900} 合成一组）。</p>
+     */
     private static boolean bomRowMatchesPlanProc(String bomProc, String planProc) {
         if (planProc == null || planProc.isEmpty()) {
             return true;
         }
         if (BnOutLayout.isPcbaProcess(planProc)) {
-            return bomProc != null && bomProc.startsWith(BnOutLayout.PCBA_PREFIX);
+            return BnOutLayout.isPcbaProcess(bomProc);
         }
         return procMatchesPlan(bomProc, planProc);
     }
@@ -1049,8 +1071,15 @@ public final class BnIntegrateValues {
                         + "GROUP BY ModelName, ProcessOrPcba, MaterialNo", user));
     }
 
-    private void loadBomFromRows(List<Map<String, Object>> rows) {
-        if (rows == null) {
+    static BnIntegrateValues forTest() {
+        return new BnIntegrateValues();
+    }
+
+    void loadBomFromRowsForTest(List<Map<String, Object>> rows) {
+        loadBomFromRows(rows);
+    }
+
+    private void loadBomFromRows(List<Map<String, Object>> rows) {        if (rows == null) {
             return;
         }
         for (Map<String, Object> row : rows) {

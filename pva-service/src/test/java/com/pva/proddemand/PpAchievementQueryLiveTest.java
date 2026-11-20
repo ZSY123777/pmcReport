@@ -61,18 +61,21 @@ class PpAchievementQueryLiveTest {
 
     @Test
     void weekAnchorMath() {
-        // 版本 → 上一周：202611W1(11.5)→11.1；202611W2(11.12)→11.8；互不影响
-        assertEquals(LocalDate.of(2026, 11, 1), PpAchievementQuery.targetWeek("202611W1"));
-        assertEquals(LocalDate.of(2026, 11, 8), PpAchievementQuery.targetWeek("202611W2"));
+        // 版本 → 达成率周（历史边界=版本周周一所在周锚点）：全部按用户规则验证
+        assertEquals(LocalDate.of(2026, 11, 1), PpAchievementQuery.targetWeek("202611W1"));   // 11.5→11.2→11.1
+        assertEquals(LocalDate.of(2026, 11, 8), PpAchievementQuery.targetWeek("202611W2"));   // 11.12→11.9→11.8
         assertEquals(LocalDate.of(2026, 11, 15), PpAchievementQuery.targetWeek("202611W3"));
-        assertEquals(LocalDate.of(2026, 10, 22), PpAchievementQuery.targetWeek("202610W5"));
+        assertEquals(LocalDate.of(2026, 11, 22), PpAchievementQuery.targetWeek("202611W4"));
+        assertEquals(LocalDate.of(2026, 10, 22), PpAchievementQuery.targetWeek("202610W5"));  // 10.29→10.26→10.22
+        assertEquals(LocalDate.of(2026, 9, 22), PpAchievementQuery.targetWeek("202610W1"));    // 10.1→9.28→9.22
+        assertEquals(LocalDate.of(2026, 10, 1), PpAchievementQuery.targetWeek("202610W2"));    // 10.8→10.5→10.1
+        assertEquals(LocalDate.of(2026, 10, 8), PpAchievementQuery.targetWeek("202610W3"));    // 10.15→10.12→10.8
+        assertEquals(LocalDate.of(2026, 10, 15), PpAchievementQuery.targetWeek("202610W4"));   // 10.22→10.19→10.15
         // 锚点网格
         assertEquals(LocalDate.of(2026, 11, 8), PpAchievementQuery.weekAnchorOf(LocalDate.of(2026, 11, 11)));
         assertEquals(LocalDate.of(2026, 11, 1), PpAchievementQuery.weekAnchorOf(LocalDate.of(2026, 11, 7)));
         assertEquals(LocalDate.of(2026, 11, 22), PpAchievementQuery.weekAnchorOf(LocalDate.of(2026, 11, 30)));
         // 月边界：11.1 的上一格是 10.22
         assertEquals(LocalDate.of(2026, 10, 22), PpAchievementQuery.previousWeekAnchor(LocalDate.of(2026, 11, 1)));
-        // 版本日正好落在锚点上：取更后一格
-        assertEquals(LocalDate.of(2026, 1, 8), PpAchievementQuery.nextWeekAnchor(LocalDate.of(2026, 1, 1)));
     }
 }

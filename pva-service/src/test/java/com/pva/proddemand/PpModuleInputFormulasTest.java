@@ -16,7 +16,7 @@ class PpModuleInputFormulasTest {
         List<PpModuleInputFormulas.RowRef> rows = List.of(
                 row(6, "P1", "1000", "Lab", "光学", "Plan Output", Set.of()),
                 row(9, "P1", "1000", "Lab", "Module", "Plan Input", Set.of()));
-        assertEquals("IF(OR(S6=\"\",ISNA(S6)),\"-\",S6)",
+        assertEquals("IF(OR(S6=\"\",ISNA(S6)),\"\",S6)",
                 PpModuleInputFormulas.formula(rows.get(1), 19, rows, List.of(19)));
     }
 
@@ -26,7 +26,7 @@ class PpModuleInputFormulasTest {
                 row(6, "P1", "1000", "MFG", "光学", "Plan Output", Set.of()),
                 row(9, "P1", "1000", "MFG", "Module", "Plan Input", Set.of()),
                 row(12, "P1", "5000", "MFG", "Module", "Plan Input", Set.of()));
-        assertEquals("IF(OR(S6=\"\",ISNA(S6)),\"-\",S6)",
+        assertEquals("IF(OR(S6=\"\",ISNA(S6)),\"\",S6)",
                 PpModuleInputFormulas.formula(rows.get(1), 19, rows, List.of(19)));
         assertNull(PpModuleInputFormulas.formula(rows.get(2), 19, rows, List.of(19)));
     }
@@ -58,7 +58,7 @@ class PpModuleInputFormulasTest {
         List<PpModuleInputFormulas.RowRef> rows = List.of(
                 row(6, "P1", "1000-XJY", "Lab", "光学", "Plan Output", Set.of()),
                 row(9, "P1", "1000-XJY", "Lab", "Module", "Plan Input", Set.of()));
-        assertEquals("IF(OR(S6=\"\",ISNA(S6)),\"-\",S6)",
+        assertEquals("IF(OR(S6=\"\",ISNA(S6)),\"\",S6)",
                 PpModuleInputFormulas.formula(rows.get(1), 19, rows, List.of(19)));
     }
 
@@ -68,16 +68,18 @@ class PpModuleInputFormulasTest {
                 row(6, "P1", "1000", "Lab", "光学", "Plan Output", Set.of()),
                 row(9, "P1", "5000", "Lab", "Module", "Plan Input", Set.of()),
                 row(11, "P1", "5000", "Lab", "Module", "Plan Output", Set.of()));
-        assertEquals("IF(OR(OFFSET(S6,0,$K$11)=\"\",ISNA(OFFSET(S6,0,$K$11))),\"-\",OFFSET(S6,0,$K$11))",
+        assertEquals("IF(OR(OFFSET(S6,0,$K$11)=\"\",ISNA(OFFSET(S6,0,$K$11))),\"\",OFFSET(S6,0,$K$11))",
                 PpModuleInputFormulas.formula(rows.get(1), 19, rows, List.of(19)));
     }
 
     @Test
-    void differentLineDoesNotShareOptical() {
+    void differentLineStillSharesOptical() {
+        // 不看线别：Lab 光学可驱动 MFG Module
         List<PpModuleInputFormulas.RowRef> rows = List.of(
                 row(6, "P1", "1000", "Lab", "光学", "Plan Output", Set.of()),
                 row(9, "P1", "1000", "MFG", "Module", "Plan Input", Set.of()));
-        assertNull(PpModuleInputFormulas.formula(rows.get(1), 19, rows, List.of(19)));
+        assertEquals("IF(OR(S6=\"\",ISNA(S6)),\"\",S6)",
+                PpModuleInputFormulas.formula(rows.get(1), 19, rows, List.of(19)));
     }
 
     private static PpModuleInputFormulas.RowRef row(int excelRow, String project, String factory, String line,

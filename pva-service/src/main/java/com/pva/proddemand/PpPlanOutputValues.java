@@ -61,7 +61,6 @@ final class PpPlanOutputValues {
         for (PpModuleInputFormulas.RowRef row : rows) {
             if (item.equals(row.item)
                     && self.projectKey.equals(row.projectKey)
-                    && self.line.equals(row.line)
                     && self.process.equals(row.process)
                     && sameFactory(self.factory, row.factory)) {
                 return row;

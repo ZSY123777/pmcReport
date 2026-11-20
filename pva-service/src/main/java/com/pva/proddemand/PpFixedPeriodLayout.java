@@ -82,10 +82,15 @@ final class PpFixedPeriodLayout {
     }
 
     static int colNoForWeekDate(LocalDate date, int baseYear, boolean prependPriorDec22) {
+        return colNoForWeekDate(date, baseYear, prependPriorDec22, false);
+    }
+
+  /** @param yieldSheet 良率无「年度 Total」占位列，周列从 {@link #FIRST_PERIOD_COL_NO} 起。 */
+    static int colNoForWeekDate(LocalDate date, int baseYear, boolean prependPriorDec22, boolean yieldSheet) {
         if (date == null) {
             return -1;
         }
-        int startCol = FIRST_WEEK_COL_NO;
+        int startCol = yieldSheet ? FIRST_PERIOD_COL_NO : FIRST_WEEK_COL_NO;
         if (prependPriorDec22) {
             if (date.equals(priorDec22(baseYear))) {
                 return startCol;

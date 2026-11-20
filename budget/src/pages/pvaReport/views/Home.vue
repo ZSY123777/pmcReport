@@ -20,6 +20,7 @@
           </label>
           <el-tag effect="plain" size="small">{{ mcScope }}</el-tag>
           <el-button type="primary" :loading="loading" @click="query">查询</el-button>
+          <el-button :loading="loading" @click="queryRefresh">重新加载</el-button>
           <el-button type="success" :loading="exporting" @click="exportAll">导出全部 Excel</el-button>
         </div>
       </header>
@@ -628,6 +629,10 @@ export default {
     },
     summaryRowClass({ row }) {
       const level = Number(row?._level)
+      const listLabel = String(row?.项目清单 || row?.['项目2-合并'] || '').trim()
+      if (this.activeKey === 'analysisSummary' && listLabel === 'CD-其他') {
+        return 'is-level-2'
+      }
       if (level === 1) return 'is-level-1'
       if (level === 2 && this.hasRowChildren(row)) return 'is-level-2'
       const label = String(row?.产品组 || row?.项目清单 || '')
@@ -665,10 +670,8 @@ export default {
       if (this.isPercentColumn(prop) && !Number.isNaN(Number(cellValue))) {
         const num = Number(cellValue)
         if (num === 0) return ''
-        return `${(num * 100).toLocaleString('zh-CN', {
-          minimumFractionDigits: 1,
-          maximumFractionDigits: 1
-        })}%`
+        // 显示整数四舍五入：86.5% → 87%
+        return `${Math.round(num * 100).toLocaleString('zh-CN')}%`
       }
       const numeric = this.isLikelyNumericValue(cellValue)
       if (this.isOutlineReport && numeric && !this.isPercentColumn(prop)) {
@@ -768,10 +771,17 @@ export default {
       await this.query()
     },
     async query() {
+      return this.loadReport(false)
+    },
+    /** 清服务端分析缓存后重查（改项目清单产品组4 / 预算后用；日常点「查询」仍走缓存） */
+    async queryRefresh() {
+      return this.loadReport(true)
+    },
+    async loadReport(refresh) {
       if (!this.activeKey) return
       this.loading = true
       try {
-        const res = await getReport(this.activeKey, this.versionNo, this.limit)
+        const res = await getReport(this.activeKey, this.versionNo, this.limit, refresh)
         const data = res.data?.data || {}
         this.columns = (data.columns || []).filter((column) => !this.isInternalColumn(column))
         this.rows = data.rows || []
@@ -793,6 +803,9 @@ export default {
         this.openPivot = this.blocks[0]?.name || ''
         this.clearFilters()
         this.resetOutline()
+        if (refresh) {
+          ElMessage.success('已清缓存并重新加载')
+        }
       } catch (e) {
         this.columns = []
         this.rows = []

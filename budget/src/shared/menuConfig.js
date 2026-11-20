@@ -173,8 +173,10 @@ export const MENU_DEFAULT = [
       },
       {
         id: 'mpShortageRisk',
-        title: '缺料风险管理',
+        title: '缺料管理',
         items: [
+          { id: 'pvaMpBomMaintain', pageKey: 'pvaMpBomMaintain', label: 'BOM维护：在线表格编辑', desc: 'BOM维护', path: '/pvaMpBomMaintain/', type: 'primary', hint: '版本号 + BOM 固定列；按人整人替换并记录提交人/时间' },
+          { id: 'pvaMpDemandSummary', pageKey: 'pvaMpDemandSummary', label: '光学投产汇总：默认本人 · 可查他人（只读）', desc: '光学投产汇总', path: '/pvaMpDemandSummary/', type: 'primary', hint: '版本号 + 机种/项目号/PM/MC/工厂/PIC/类型 + 动态周区间列' },
           pendingMenuItem('mpBottleneckBoard', '瓶颈物料看板（待开发）', '瓶颈物料看板（功能待开发）')
         ]
       },
@@ -219,7 +221,7 @@ export const MENU_DEFAULT = [
         desc: 'Y26季度报告',
         path: '/quarterlyReport/',
         type: 'primary',
-        hint: '按 PPT 六页版式 Tab 切换（样式稿）'
+        hint: '费用 · 价值分布 · OPO · 原材料 · 成品&半成品 · WIP'
       }
     ]
   },
@@ -335,9 +337,44 @@ const MENU_ICONS = {
   systemPerm: '<path d="M12 3.5 5.5 6.2v5.6c0 3.8 2.6 6.6 6.5 7.7 3.9-1.1 6.5-3.9 6.5-7.7V6.2L12 3.5Z"/>'
 }
 
+/** 库表 menu_config 里一级 id 可能与目录不一致，用标题兜底图标 */
+const GROUP_ICON_BY_TITLE = {
+  '数据总览': 'dataPlan',
+  '数据与计划': 'dataPlan',
+  'PC｜生产计划': 'pcPlan',
+  生产计划: 'pcPlan',
+  'MC｜物料控制': 'mcControl',
+  '物料员｜物料执行': 'materialExec',
+  物料计划: 'materialPlan',
+  调拨仓: 'transferWh',
+  MRP: 'mrp',
+  费用相关: 'feeRelated',
+  文件存储: 'fileVersion',
+  文件与版本: 'fileVersion',
+  系统管理: 'systemPerm',
+  '系统与权限': 'systemPerm',
+  料号查询: 'partQuery',
+  瓶颈与脚本: 'bottleneck',
+  脚本与工具: 'scriptsTools',
+  测试: 'test',
+  待使用菜单: 'other'
+}
+
 export function groupIconSvg(group) {
-  const id = group?.id
+  if (!group) return MENU_ICONS.other
+  const id = String(group.id || '').trim()
   if (id && MENU_ICONS[id]) return MENU_ICONS[id]
+  const idKey = Object.keys(MENU_ICONS).find((k) => k.toLowerCase() === id.toLowerCase())
+  if (idKey) return MENU_ICONS[idKey]
+  const title = String(group.title || '').trim()
+  const alias = GROUP_ICON_BY_TITLE[title]
+  if (alias && MENU_ICONS[alias]) return MENU_ICONS[alias]
+  if (/调拨/.test(title)) return MENU_ICONS.transferWh
+  if (title === 'MRP') return MENU_ICONS.mrp
+  if (/物料计划/.test(title)) return MENU_ICONS.materialPlan
+  if (/生产计划/.test(title)) return MENU_ICONS.pcPlan
+  if (/文件/.test(title)) return MENU_ICONS.fileVersion
+  if (/系统/.test(title)) return MENU_ICONS.systemPerm
   return MENU_ICONS.other
 }
 

@@ -28,7 +28,7 @@ public final class PvaExcelBytes {
 
     static {
         // xlsx 内单个 worksheet/sharedStrings 解压后常超过 POI 默认 100MB（与磁盘文件大小无关）
-        org.apache.poi.util.IOUtils.setByteArrayMaxOverride(512 * 1024 * 1024);
+        org.apache.poi.util.IOUtils.setByteArrayMaxOverride(Integer.MAX_VALUE);
     }
 
     private PvaExcelBytes() {

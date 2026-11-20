@@ -1,7 +1,9 @@
 <template>
   <FileVaultAuthShell
+    ref="authShell"
     :class="['main-paper-theme', { 'main-has-out-th-embed': outThEmbedActive }]"
     :style="mainChromeStyle"
+    :show-header="!isHomeActive"
     v-model:authenticated="authenticated"
     v-model:username="authUsername"
     v-model:is-manager="authIsManager"
@@ -137,14 +139,24 @@
                     :index="sec.key"
                   >
                     <template #title>
-                      <span>{{ sec.title }}</span>
+                      <span class="main-side-section-title">{{ sec.title }}</span>
                     </template>
                     <el-menu-item
                       v-for="item in sec.items"
                       :key="item.key"
                       :index="item.key"
                     >
-                      <span class="main-side-item-text" :title="item.label">{{ item.desc }}</span>
+                      <span class="main-side-item-row">
+                        <span class="main-side-item-text" :title="item.label">{{ item.desc }}</span>
+                        <button
+                          v-if="item.pageKey && !item.custom"
+                          type="button"
+                          class="main-side-fav"
+                          :class="{ 'is-on': isHomeFavorite(item.pageKey) }"
+                          :title="isHomeFavorite(item.pageKey) ? '取消首页快捷收藏' : '加入首页快捷入口'"
+                          @click.stop="toggleHomeFavoriteKey(item.pageKey)"
+                        >★</button>
+                      </span>
                     </el-menu-item>
                   </el-sub-menu>
                 </template>
@@ -154,7 +166,17 @@
                     :key="item.key"
                     :index="item.key"
                   >
-                    <span class="main-side-item-text" :title="item.label">{{ item.desc }}</span>
+                    <span class="main-side-item-row">
+                      <span class="main-side-item-text" :title="item.label">{{ item.desc }}</span>
+                      <button
+                        v-if="item.pageKey && !item.custom"
+                        type="button"
+                        class="main-side-fav"
+                        :class="{ 'is-on': isHomeFavorite(item.pageKey) }"
+                        :title="isHomeFavorite(item.pageKey) ? '取消首页快捷收藏' : '加入首页快捷入口'"
+                        @click.stop="toggleHomeFavoriteKey(item.pageKey)"
+                      >★</button>
+                    </span>
                   </el-menu-item>
                 </template>
               </el-sub-menu>
@@ -168,84 +190,22 @@
           />
         </aside>
 
-        <main class="main-main" :class="{ 'is-showing-home': isHomeActive }">
+        <main class="main-main" :class="{ 'is-showing-home': isHomeActive, 'is-mrp-home': isHomeActive }">
           <div v-if="!authenticated" class="main-placeholder" />
           <template v-else>
-            <header v-if="isHomeActive" class="main-main-header main-dash-page-head">
-              <div class="main-main-header-text">
-                <h2 class="main-main-title">{{ currentTitle }}</h2>
-                <p v-if="currentDesc" class="main-main-desc">{{ currentDesc }}</p>
-              </div>
-              <div class="main-dash-head-meta">
-                <span class="main-dash-head-date">{{ dashboardDateLabel }}</span>
-              </div>
-            </header>
-
             <div class="main-panel" :class="{ 'is-home': isHomeActive }">
-              <div v-show="isHomeActive" class="main-home">
-                <div class="home-stage">
-                  <section v-if="canShowOutThHome" class="home-forms" aria-label="外发表单">
-                    <span class="home-forms-label">
-                      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3.5h7l5 5V20a1.5 1.5 0 0 1-1.5 1.5h-10.5A1.5 1.5 0 0 1 5.5 20V5A1.5 1.5 0 0 1 7 3.5Z"/><path d="M14 3.5V9h5.5"/><path d="M8.5 13h7M8.5 16.5h5"/></svg>
-                      外发表单
-                    </span>
-                    <div class="home-kpi-row">
-                      <button
-                        v-for="card in homeOutThKpis"
-                        :key="card.key"
-                        type="button"
-                        class="home-kpi"
-                        :class="card.tone"
-                        @click="openOutThWithStatus(card.key === 'all' ? '' : card.key)"
-                      >
-                        <span>{{ card.label }}</span>
-                        <strong>{{ card.count }}</strong>
-                      </button>
-                    </div>
-                  </section>
-                  <div class="home-welcome">
-                    <div class="home-art" aria-hidden="true">
-                      <svg viewBox="0 0 320 230" width="320" height="230">
-                        <defs>
-                          <linearGradient id="homeFolderFace" x1="0" y1="0" x2="0" y2="1">
-                            <stop offset="0" stop-color="#b7eef4"/>
-                            <stop offset="1" stop-color="#6ec4d4"/>
-                          </linearGradient>
-                          <linearGradient id="homeFolderSide" x1="0" y1="0" x2="1" y2="1">
-                            <stop offset="0" stop-color="#4aa8bc"/>
-                            <stop offset="1" stop-color="#2d879c"/>
-                          </linearGradient>
-                          <linearGradient id="homePaper" x1="0" y1="0" x2="0" y2="1">
-                            <stop offset="0" stop-color="#ffffff"/>
-                            <stop offset="1" stop-color="#e7f6f8"/>
-                          </linearGradient>
-                          <filter id="homeSoft" x="-20%" y="-20%" width="140%" height="140%">
-                            <feDropShadow dx="0" dy="8" stdDeviation="6" flood-color="#1a6d80" flood-opacity="0.18"/>
-                          </filter>
-                        </defs>
-                        <ellipse cx="160" cy="198" rx="92" ry="14" fill="#c5e4ea" opacity="0.85"/>
-                        <path d="M214 118 248 96v78l-34 22Z" fill="url(#homeFolderSide)"/>
-                        <path filter="url(#homeSoft)" d="M72 108h132l16 18v64a14 14 0 0 1-14 14H70a14 14 0 0 1-14-14v-68a14 14 0 0 1 16-14Z" fill="url(#homeFolderFace)"/>
-                        <path d="M72 108h58l16 18h62l-8-6a14 14 0 0 0-10-4H72Z" fill="#e9fbfe"/>
-                        <g filter="url(#homeSoft)">
-                          <rect x="118" y="46" width="92" height="78" rx="8" fill="url(#homePaper)" transform="rotate(-6 164 85)"/>
-                          <rect x="132" y="62" width="52" height="7" rx="3" fill="#8fd0da" transform="rotate(-6 158 65)"/>
-                          <rect x="134" y="76" width="38" height="5" rx="2.5" fill="#c5e6ec" transform="rotate(-6 153 78)"/>
-                          <rect x="136" y="88" width="46" height="5" rx="2.5" fill="#c5e6ec" transform="rotate(-6 159 90)"/>
-                        </g>
-                        <path d="M228 62c34 6 48 34 40 62" fill="none" stroke="#5ec8be" stroke-width="3.2" stroke-linecap="round"/>
-                        <path d="M58 132l14-8 14 8v14l-14 8-14-8Z" fill="#7fd4cc"/>
-                        <path d="M72 124l14 8v14l-14 8Z" fill="#4eaea6"/>
-                        <path d="M236 142l12-7 12 7v12l-12 7-12-7Z" fill="#d4f3f6"/>
-                        <path d="M248 135l12 7v12l-12 7Z" fill="#8ec9d4"/>
-                      </svg>
-                    </div>
-                    <h2>WELCOME!</h2>
-                    <p class="home-stage-kicker">物料组管理系统</p>
-                    <p v-if="noPortalPages" class="home-stage-kicker">当前账号未分配角色，暂无可用页面</p>
-                    <span class="home-stage-rule" aria-hidden="true"></span>
-                  </div>
-                </div>
+              <div v-show="isHomeActive" class="main-home main-home-mrp">
+                <VariantLedger
+                  :data="mrpHomeData"
+                  @navigate-item="openPortalItem"
+                  @bell="openOutThWithStatus('待办')"
+                  @out-th="openOutThWithStatus"
+                  @search-apply="onHomeSearchApply"
+                  @user-command="onHomeUserCommand"
+                  @kpi="onMrpKpi"
+                  @navigate-page-key="openPortalByPageKey"
+                  @quick-more="homeQuickMoreOpen = true"
+                />
               </div>
               <div
                 v-for="tab in pendingTabs"
@@ -274,6 +234,25 @@
       </div>
     </div>
   </FileVaultAuthShell>
+  <el-dialog
+    v-model="homeQuickMoreOpen"
+    title="快捷入口 · 更多"
+    width="440px"
+    append-to-body
+    destroy-on-close
+  >
+    <p v-if="!homeQuickMoreList.length" class="main-quick-more-empty">
+      暂无更多收藏。请在左侧菜单项右侧点 ★ 收藏，首页快捷区会优先展示前 3 个。
+    </p>
+    <ul v-else class="main-quick-more-list">
+      <li v-for="q in homeQuickMoreList" :key="q.pageKey">
+        <button type="button" class="main-quick-more-btn" @click="onHomeQuickMorePick(q.pageKey)">
+          <span class="main-quick-more-title">{{ q.t }}</span>
+          <span class="main-quick-more-hint">{{ q.d }}</span>
+        </button>
+      </li>
+    </ul>
+  </el-dialog>
 </template>
 
 <script>
@@ -284,6 +263,7 @@ import {
   isManager as readIsManager,
   getToken,
   getUsername,
+  getRoleLabel,
   notifyAuthExpired,
   FV_PARENT_AUTH_MSG,
   FV_REQUEST_PARENT_AUTH_MSG,
@@ -301,6 +281,14 @@ import {
   groupIconSvg as menuGroupIconSvg
 } from '@/shared/menuConfig'
 import { fetchMenuConfig } from '@/shared/menuConfigApi'
+import '../styles/mrp-reference.css'
+import VariantLedger from '../mrp/VariantLedger.vue'
+import { buildMrpData } from '../mrp/buildMrpData.js'
+import { prepareHomeProjectRows } from '../mrp/sortHomeProjectRows.js'
+import { loadMcScope } from '../../pvaShared/mc.js'
+import { filterProjectListRows } from '../../pvaShared/projectScope.js'
+import { listProjectList } from '../../pvaInventoryEdit/api/pva.js'
+import { loadHomeFavorites, toggleHomeFavorite } from '../mrp/homeFavorites.js'
 
 const SIDE_WIDTH_KEY = 'main-side-width'
 const SIDE_COLLAPSE_KEY = 'main-side-collapsed'
@@ -309,11 +297,11 @@ const TABS_KEY = 'main-opened-tabs'
 const HOME_TAB_ID = 'home'
 /** 含固定「工作台」在内的页签上限；超出自动关掉最早打开的非固定页，避免顶栏出现横向滚动 */
 const TABS_MAX = 7
-/** 侧栏菜单字号约 12px；默认 200 与字号对齐 */
+/** 侧栏默认略宽、字号 15px */
 const SIDE_MIN = 168
 const SIDE_MAX = 420
-const SIDE_DEFAULT = 200
-const SIDE_LEGACY_DEFAULTS = [180, 208, 220, 260]
+const SIDE_DEFAULT = 232
+const SIDE_LEGACY_DEFAULTS = [180, 200, 208, 220, 260]
 
 function makeHomeTab() {
   return {
@@ -331,7 +319,7 @@ function makeHomeTab() {
 
 export default {
   name: 'Main',
-  components: { FileVaultAuthShell, DArrowLeft, DArrowRight },
+  components: { FileVaultAuthShell, DArrowLeft, DArrowRight, VariantLedger },
   data() {
     return {
       authenticated: false,
@@ -363,10 +351,38 @@ export default {
       homePva: { stockText: '—', wipText: '—', opoText: '—', totalText: '—', versionNo: '' },
       pendingOutThOpen: null,
       portalAccessMode: '',
-      moduleGroups: []  // 等 loadMenuConfig；勿先塞 MENU_DEFAULT，否则会闪出配置里没有的一级分组
+      moduleGroups: [],  // 等 loadMenuConfig；勿先塞 MENU_DEFAULT，否则会闪出配置里没有的一级分组
+      homeMonth: `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`,
+      homeMcViewAll: false,
+      homeProjectRows: [],
+      homeProjectsReady: false,
+      homeProjectsLoading: false,
+      homeFavoriteKeys: [],
+      homeQuickMoreOpen: false
     }
   },
   computed: {
+    mrpHomeData() {
+      return buildMrpData({
+        authUsername: this.authUsername,
+        menuGroups: this.moduleGroups,
+        flatGroupItems: (g) => this.flatGroupItems(g),
+        homeBoardForm: this.homeBoardForm,
+        homeBoardDelay: this.homeBoardDelay,
+        homeMonth: this.homeMonth,
+        entryDateLabel: this.entryDateLabel,
+        authRoleLabel: this.shellRoleLabel,
+        authIsManager: this.authIsManager,
+        canShowOutThHome: this.canShowOutThHome,
+        homeProjectRows: this.homeProjectRows,
+        homeMcViewAll: this.homeMcViewAll,
+        homeProjectsReady: this.homeProjectsReady,
+        homeQuickEntries: this.buildHomeQuickEntries()
+      })
+    },
+    homeQuickMoreList() {
+      return this.mrpHomeData.quickMore || []
+    },
     noPortalPages() {
       return this.portalAccessMode === 'no_user'
     },
@@ -526,7 +542,7 @@ export default {
       const side = this.sideCollapsed ? 0 : this.sideWidth || SIDE_DEFAULT
       return {
         '--main-side-offset': `${side}px`,
-        '--main-topbar-h': '40px'
+        '--main-topbar-h': this.isHomeActive ? '0px' : '40px'
       }
     },
     currentDesc() {
@@ -538,6 +554,13 @@ export default {
       const d = new Date()
       const pad = (n) => String(n).padStart(2, '0')
       return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+    },
+    entryDateLabel() {
+      const d = new Date()
+      return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`
+    },
+    shellRoleLabel() {
+      return getRoleLabel() || (this.authIsManager ? '超级管理员' : '普通用户')
     },
     canShowOutThHome() {
       if (this.authIsManager) return true
@@ -597,11 +620,21 @@ export default {
       if (!this.profileLoading && !this.profile?.username) {
         this.loadProfile()
       }
+    },
+    isHomeActive(active) {
+      if (!active || !this.authenticated) return
+      // 工作台需要左侧系统菜单；收起时在主页自动展开（此前隐藏了折叠钮会导致菜单「消失」）
+      if (this.sideCollapsed) {
+        this.setSideCollapsed(false)
+      }
     }
   },
   mounted() {
     this.restoreSideWidth()
     this.restoreSideCollapsed()
+    if (this.isHomeActive && this.sideCollapsed) {
+      this.setSideCollapsed(false)
+    }
     window.addEventListener('message', this.onEmbedMessage)
     window.addEventListener(FV_AUTH_ALIGNED_EVENT, this.onAuthAligned)
   },
@@ -985,6 +1018,7 @@ export default {
     async onAuthReady(payload) {
       const name = String(payload?.username || this.authUsername || getUsername() || '').trim()
       if (name) this.authUsername = name
+      this.syncHomeFavoritesFromStorage()
       this.authIsManager = !!(payload?.isManager ?? this.authIsManager ?? readIsManager())
       // 飞书/密码登录响应已带 pageKeys 时先落菜单，再拉 /me 对齐
       this.portalAccessMode = payload?.accessMode || ''
@@ -994,8 +1028,14 @@ export default {
         this.visiblePageKeys = new Set(payload.pageKeys)
       }
       this.sideMenuKey += 1
-      await Promise.all([this.loadProfile(), this.loadVisiblePages(), this.loadHomeBoard(), this.loadMenuConfig()])
+      await Promise.all([
+        this.loadProfile(),
+        this.loadVisiblePages(),
+        this.loadHomeBoard(),
+        this.loadMenuConfig()
+      ])
       this.applyFileVaultBadge()
+      void this.loadHomeProjects()
       if (!this.noPortalPages) {
         const restored = this.restoreOpenedTabs()
         const deep = this.consumeOutThEntry()
@@ -1020,7 +1060,13 @@ export default {
       this.homeBoardActionKind = ''
       this.homeBoardForm = emptyStatusBoardCounts()
       this.homeBoardDelay = { buckets: [], sampleCount: 0, ongoingCount: 0, averageDays: null }
+      this.homeMcViewAll = false
+      this.homeProjectRows = []
+      this.homeProjectsReady = false
+      this.homeProjectsLoading = false
       this.pendingOutThOpen = null
+      this.homeFavoriteKeys = []
+      this.homeQuickMoreOpen = false
       this.persistLastPage('')
       this.applyFileVaultBadge()
     },
@@ -1227,6 +1273,26 @@ export default {
         this.homeBoardLoading = false
       }
     },
+    async loadHomeProjects() {
+      if (!this.authenticated) return
+      this.homeProjectsLoading = true
+      try {
+        const scope = await loadMcScope({ skipAuthExpire: true })
+        this.homeMcViewAll = !!scope.viewAll
+        const res = await listProjectList({ skipAuthExpire: true })
+        const rows = res.data?.data?.rows || []
+        const viewer = String(this.authUsername || scope.mc || '').trim()
+        const visible = filterProjectListRows(rows, viewer, this.homeMcViewAll)
+        this.homeProjectRows = prepareHomeProjectRows(visible)
+        this.homeProjectsReady = true
+      } catch (_) {
+        this.homeMcViewAll = false
+        this.homeProjectRows = []
+        this.homeProjectsReady = false
+      } finally {
+        this.homeProjectsLoading = false
+      }
+    },
     onEmbedMessage(ev) {
       if (ev.origin !== window.location.origin) return
       if (ev.data?.type === FV_REQUEST_PARENT_AUTH_MSG) {
@@ -1275,7 +1341,7 @@ export default {
     async loadProfile() {
       this.profileLoading = true
       try {
-        const data = await fetchCurrentUser()
+        const data = await fetchCurrentUser({ skipAuthExpire: true })
         const merged = data || {}
         // 兼容旧 /me：useCount/loginAt
         if (merged.loginCount == null && merged.useCount != null) {
@@ -1464,6 +1530,79 @@ export default {
         return ''
       }
     },
+    syncHomeFavoritesFromStorage() {
+      const name = String(this.authUsername || getUsername() || '').trim()
+      this.homeFavoriteKeys = loadHomeFavorites(name)
+    },
+    isHomeFavorite(pageKey) {
+      const pk = String(pageKey || '').trim()
+      if (!pk) return false
+      return (this.homeFavoriteKeys || []).includes(pk)
+    },
+    toggleHomeFavoriteKey(pageKey) {
+      const name = String(this.authUsername || getUsername() || '').trim()
+      this.homeFavoriteKeys = toggleHomeFavorite(name, pageKey)
+    },
+    buildHomeQuickEntries() {
+      const keys = this.homeFavoriteKeys || []
+      const out = []
+      for (const pk of keys) {
+        const meta = this.findMenuMetaByPageKey(pk)
+        if (!meta) continue
+        out.push({
+          pageKey: pk,
+          t: meta.desc || meta.label || pk,
+          d: meta.hint || meta.label || '',
+          ic: 'cube',
+          tone: 'blue'
+        })
+      }
+      return out
+    },
+    findMenuMetaByPageKey(pageKey) {
+      const want = String(pageKey || '').trim()
+      if (!want) return null
+      for (const group of this.filteredGroups || []) {
+        const scan = (list) => (list || []).find((it) => String(it?.pageKey || '') === want)
+        const hit = scan(group.items)
+        if (hit) return hit
+        for (const sec of group.sections || []) {
+          const secHit = scan(sec.items)
+          if (secHit) return secHit
+        }
+      }
+      return null
+    },
+    findMenuByPageKey(pageKey) {
+      const want = String(pageKey || '').trim()
+      if (!want) return null
+      for (const group of this.filteredGroups || []) {
+        const scan = (list) => {
+          for (const item of list || []) {
+            if (String(item?.pageKey || '') === want) {
+              return { gi: item._gi, si: item._si ?? -1, ii: item._ii, item }
+            }
+          }
+          return null
+        }
+        const hit = scan(group.items)
+        if (hit) return hit
+        for (const sec of group.sections || []) {
+          const secHit = scan(sec.items)
+          if (secHit) return secHit
+        }
+      }
+      return null
+    },
+    openPortalByPageKey(pageKey) {
+      const found = this.findMenuByPageKey(pageKey)
+      if (!found || found.gi == null) return
+      this.openItem(found.gi, found.ii, found.si ?? -1)
+    },
+    onHomeQuickMorePick(pageKey) {
+      this.openPortalByPageKey(pageKey)
+      this.homeQuickMoreOpen = false
+    },
     findMenuItem(path) {
       const want = String(path || '').trim()
       if (!want) return null
@@ -1530,6 +1669,47 @@ export default {
     },
     groupIconSvg(group) {
       return menuGroupIconSvg(group)
+    },
+    focusSideMenuSearch() {
+      this.setSideCollapsed(false)
+      this.$nextTick(() => {
+        const el = this.$el?.querySelector?.('.main-side-search input')
+        if (el && typeof el.focus === 'function') el.focus()
+      })
+    },
+    onHomeSearchApply(keyword) {
+      const kw = String(keyword || '').trim()
+      if (!kw) return
+      this.menuKeyword = kw
+      this.setSideCollapsed(false)
+      this.$nextTick(() => {
+        const el = this.$el?.querySelector?.('.main-side-search input')
+        if (el && typeof el.focus === 'function') {
+          el.focus()
+          if (typeof el.select === 'function') el.select()
+        }
+      })
+    },
+    onHomeUserCommand(command) {
+      const shell = this.$refs.authShell
+      if (shell && typeof shell.onUserCommand === 'function') {
+        shell.onUserCommand(command)
+      } else if (command === 'logout') {
+        this.onLogout()
+      }
+    },
+    onMrpKpi(key) {
+      if (key === 'outTh' && this.canShowOutThHome) {
+        this.openOutThEmbed()
+        return
+      }
+      if (key === 'alert' && this.canShowOutThHome) {
+        this.openOutThWithStatus('待办')
+        return
+      }
+      if (key === 'modules') {
+        this.focusSideMenuSearch()
+      }
     }
   }
 }
@@ -1772,7 +1952,7 @@ export default {
 }
 
 .main-side-brand-text strong {
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 700;
   color: #fff;
   letter-spacing: 0.02em;
@@ -1804,7 +1984,7 @@ export default {
 
 .main-side-search :deep(.el-input__inner) {
   color: #fff;
-  font-size: 12px;
+  font-size: 14px;
 }
 
 .main-side-search :deep(.el-input__inner::placeholder) {
@@ -1873,12 +2053,100 @@ export default {
 }
 
 .main-side-menu :deep(.el-sub-menu__title),
+.main-side-item-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+}
+
+.main-side-fav {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  margin-left: auto;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.35);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.12s ease, color 0.12s ease, background 0.12s ease;
+}
+
+.main-side-menu :deep(.el-menu-item:hover) .main-side-fav,
+.main-side-menu :deep(.el-sub-menu .el-menu-item:hover) .main-side-fav,
+.main-side-fav.is-on {
+  opacity: 1;
+}
+
+.main-side-fav:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffe08a;
+}
+
+.main-side-fav.is-on {
+  color: #ffd76a;
+  opacity: 1;
+}
+
+.main-quick-more-empty {
+  margin: 0;
+  font-size: 13px;
+  color: #64748b;
+  line-height: 1.6;
+}
+
+.main-quick-more-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.main-quick-more-list li + li {
+  margin-top: 8px;
+}
+
+.main-quick-more-btn {
+  width: 100%;
+  text-align: left;
+  padding: 10px 12px;
+  border: 1px solid #d8e6ec;
+  border-radius: 10px;
+  background: #f8fbfc;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.main-quick-more-btn:hover {
+  border-color: #7eb8c4;
+  background: #eef7f9;
+}
+
+.main-quick-more-title {
+  display: block;
+  font-size: 14px;
+  font-weight: 600;
+  color: #0f4d5c;
+}
+
+.main-quick-more-hint {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  color: #64748b;
+}
+
 .main-side-menu :deep(.el-menu-item) {
-  height: 32px;
-  line-height: 32px;
+  font-size: 15px;
+  height: 38px;
+  line-height: 38px;
   border-radius: 8px;
   margin: 2px 6px;
-  font-size: 12px;
   font-weight: 500;
   letter-spacing: 0.02em;
   color: #fff;
@@ -1891,11 +2159,20 @@ export default {
   box-sizing: border-box;
 }
 
-/* 一级：侧栏底色 */
+/* 一级：侧栏底色（各业务分组统一高度与折叠箭头位） */
 .main-side-menu > :deep(.el-sub-menu > .el-sub-menu__title) {
   color: #fff !important;
   background: var(--main-menu-l1) !important;
   box-shadow: none;
+  height: 42px;
+  line-height: 42px;
+  margin: 2px 4px;
+  border-radius: 8px;
+  padding-left: 12px !important;
+  padding-right: 32px !important;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
 }
 
 .main-side-menu :deep(.el-sub-menu__title .main-side-group-title) {
@@ -1908,8 +2185,8 @@ export default {
 }
 
 .main-side-menu :deep(.main-side-group-ic) {
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1919,8 +2196,8 @@ export default {
 }
 
 .main-side-menu :deep(.main-side-group-ic svg) {
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
   display: block;
 }
 
@@ -1938,11 +2215,23 @@ export default {
 }
 
 .main-side-menu :deep(.el-sub-menu__icon-arrow) {
-  display: inline-block !important;
-  right: 10px;
-  margin-top: -6px;
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  right: 12px;
+  margin-top: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 16px;
+  height: 16px;
   font-size: 12px;
   color: rgba(255, 255, 255, 0.55);
+}
+.main-side-section-title {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* 二级容器：中层青 */
@@ -1962,7 +2251,7 @@ export default {
   line-height: 30px;
   margin: 2px 6px;
   border-radius: 8px;
-  font-size: 12px;
+  font-size: 13.5px;
   font-weight: 500;
   letter-spacing: 0.02em;
   color: rgba(255, 255, 255, 0.9);
@@ -1977,7 +2266,7 @@ export default {
   line-height: 30px;
   margin: 2px 6px;
   border-radius: 8px;
-  font-size: 12px;
+  font-size: 13.5px;
   font-weight: 500;
   letter-spacing: 0.01em;
   color: rgba(255, 255, 255, 0.88) !important;
@@ -2002,7 +2291,7 @@ export default {
   line-height: 30px;
   margin: 2px 6px;
   border-radius: 8px;
-  font-size: 12px;
+  font-size: 13.5px;
   font-weight: 500;
   letter-spacing: 0.02em;
   color: rgba(255, 255, 255, 0.9);
@@ -2038,10 +2327,10 @@ export default {
 
 .main-main.is-showing-home {
   margin: 10px 12px 10px 10px;
-  border: 1px solid #b7d0d8;
+  border: 1px solid #dce4ef;
   border-radius: 16px;
-  background: #f7fbfc;
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.6) inset;
+  background: #eff4f9;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.75) inset;
 }
 
 
@@ -2183,6 +2472,43 @@ export default {
     radial-gradient(680px 420px at 92% 12%, rgba(214, 236, 246, 0.9), transparent 68%),
     radial-gradient(420px 260px at 96% 92%, rgba(190, 228, 236, 0.4), transparent 72%),
     #f6fbfd;
+}
+
+.main-home.main-home-mrp {
+  padding: 0;
+  overflow: hidden;
+  background: #EEF3FB;
+}
+
+.main-home-mrp {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 0;
+  max-height: 100%;
+  padding: 0;
+  background: #EEF3FB;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.main-home-mrp > .mrp {
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  max-height: 100%;
+  overflow: hidden;
+}
+
+.main-main.is-mrp-home {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
 }
 
 .home-stage {

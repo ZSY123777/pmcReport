@@ -7,17 +7,21 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
-/** 良率查找：项目名称 / 项目代码+厂区+制程（不依赖 Join 辅助列）。 */
+/**
+ * 良率查找：项目名称 + 项目代码 + 制程 + 日期（不看线别/厂区）。
+ */
 final class PpYieldMatch {
 
     private PpYieldMatch() {
     }
 
+    /** 查找前缀：优先 L（名称|代码|制程），再退回仅项目名。 */
     static List<String> rowPrefixes(Map<String, Object> row) {
         List<String> out = new ArrayList<>();
         if (row == null) {
             return out;
         }
+        out.add(processPrefix(row));
         String projectName = str(row.get("ProjectName"));
         String joinB = str(row.get("JoinColB"));
         if (!projectName.isEmpty()) {
@@ -26,20 +30,22 @@ final class PpYieldMatch {
         if (!joinB.isEmpty() && !joinB.equals(projectName)) {
             out.add("B:" + joinB + "|");
         }
-        String factory = PpFactoryField.excelText(row.get("BatchQty"));
-        out.add("F:" + str(row.get("ProjectName")) + "|" + str(row.get("ProjectCode")) + "|" + factory + "|");
-        out.add("L:" + str(row.get("ProjectName")) + "|" + str(row.get("ProjectCode")) + "|"
-                + str(row.get("ProcessStage")) + "|");
         return out;
+    }
+
+    static String processPrefix(Map<String, Object> row) {
+        if (row == null) {
+            return "L:||";
+        }
+        return "L:" + str(row.get("ProjectName")) + "|" + str(row.get("ProjectCode")) + "|"
+                + str(row.get("ProcessStage")) + "|";
     }
 
     static String rateKey(Map<String, Object> yieldRow, LocalDate day) {
         if (day == null) {
             return "";
         }
-        String factory = PpFactoryField.excelText(yieldRow.get("BatchQty"));
-        return "F:" + str(yieldRow.get("ProjectName")) + "|" + str(yieldRow.get("ProjectCode")) + "|" + factory
-                + "|" + day;
+        return processPrefix(yieldRow) + day;
     }
 
     static BigDecimal lookup(Map<String, BigDecimal> yields, Map<String, Object> po, LocalDate day) {

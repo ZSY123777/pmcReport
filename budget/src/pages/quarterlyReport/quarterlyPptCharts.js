@@ -1,5 +1,5 @@
 /** 可编辑 PPT 原生图表（非截图） */
-import { OPO_PIE_COLORS } from './opoChartOptions.js'
+import { OPO_PIE_COLORS, splitOpoPieLegendRows } from './opoChartOptions.js'
 import { FONT, PAGE_BLUE, readGroupRate } from './quarterlyPptSlideChrome.js'
 
 function hex(c) {
@@ -41,16 +41,12 @@ function niceYAxisMax(padded) {
   return { max: yMax, interval: iNice * iExp }
 }
 
-/** 单产品组 Y 轴：贴合本组合计高度，避免四组共用一个顶到 2 万的刻度 */
+/** @deprecated 四组项目分布已统一用 {@link feeDistYScale} */
 export function feeDistYScaleForBlock(block) {
-  let peak = Number(block?.total) || 0
-  ;(block?.items || []).forEach((it) => {
-    peak = Math.max(peak, Number(it.value) || 0)
-  })
-  return niceYAxisMax(peak * 1.06)
+  return feeDistYScale(block ? [block] : [])
 }
 
-/** 多组合一刻度（仅 OPO 等单图复用） */
+/** 项目分布四组共用 Y 轴：按各组合计/柱顶最大值取刻度，柱高与蓝底合计可横向对比 */
 export function feeDistYScale(blocks) {
   let peak = 0
   ;(blocks || []).forEach((block) => {
@@ -207,7 +203,48 @@ export function addFeeDistCharts(slide, pptx, blocks, box, fmt) {
   const { x, y, w, h } = box
   const n = list.length
   const gap = 0.1
-  const panelW = (w - gap * (n - 1)) / n
+  const yGutterL = 0.52
+  const yGutterR = 0.58
+  const plotX0 = x + yGutterL
+  const plotWTotal = w - yGutterL - yGutterR
+  const panelW = (plotWTotal - gap * (n - 1)) / n
+  const { max: yMax, interval: yInterval } = feeDistYScale(list)
+  const chartTop = y + 0.68
+  const chartH = h - 0.9
+  const plotLayout = { x: 0.08, y: 0.0, w: 0.88, h: 0.74 }
+  const plotY = chartTop + chartH * plotLayout.y
+  const plotH = chartH * plotLayout.h
+  const drawSharedYAxis = () => {
+    let tick = 0
+    const yLabelW = 0.46
+    while (tick <= yMax + yInterval * 0.01) {
+      const val = Math.round(tick)
+      const ly = plotY + plotH * (1 - tick / yMax) - 0.07
+      slide.addText(String(val.toLocaleString('en-US')), {
+        x: x + 0.03,
+        y: ly,
+        w: yGutterL - 0.08,
+        h: 0.14,
+        fontSize: 7,
+        color: '8A94A0',
+        fontFace: FONT,
+        align: 'right',
+        wrap: false
+      })
+      slide.addText(String(val.toLocaleString('en-US')), {
+        x: x + w - yGutterR + 0.02,
+        y: ly,
+        w: yGutterR - 0.06,
+        h: 0.14,
+        fontSize: 7,
+        color: '8A94A0',
+        fontFace: FONT,
+        align: 'left',
+        wrap: false
+      })
+      tick += yInterval
+    }
+  }
   slide.addText('项目分布', {
     x: x + w / 2 - 0.95,
     y: y + 0.04,
@@ -223,20 +260,14 @@ export function addFeeDistCharts(slide, pptx, blocks, box, fmt) {
   drawDistLegend(slide, x, y + 0.3, w)
 
   list.forEach((block, i) => {
-    const bx = x + i * (panelW + gap)
+    const bx = plotX0 + i * (panelW + gap)
     const items = block.items || []
     const labels = items.map((it) => String(it.name || ''))
     const values = items.map((it) => Number(it.value) || 0)
     const total = Number(block.total) || 0
-    const { max: yMax, interval: yInterval } = feeDistYScaleForBlock(block)
-    /* 四组用同一块绘图区，避免后两组因为坐标轴被挤偏 */
-    const chartTop = y + 0.68
-    const chartH = h - 0.9
     const chartX = bx
     const chartW = panelW
-    /* 第一组预留 Y 轴刻度区，避免手工刻度画到面板外 */
-    const layout =
-      i === 0 ? { x: 0.17, y: 0.0, w: 0.8, h: 0.74 } : { x: 0.06, y: 0.0, w: 0.9, h: 0.74 }
+    const layout = plotLayout
 
     /* 6. TOP5 与合计数拉开距离 */
     slide.addText(`TOP5 占比${block.top5 ?? block.top4 ?? ''}%`, {
@@ -302,31 +333,8 @@ export function addFeeDistCharts(slide, pptx, blocks, box, fmt) {
         console.warn('[quarterlyPpt] fee dist', i, e)
       }
       const plotX = chartX + chartW * layout.x
-      const plotY = chartTop + chartH * layout.y
       const plotW = chartW * layout.w
-      const plotH = chartH * layout.h
       const slotW = plotW / Math.max(labels.length, 1)
-      if (i === 0) {
-        const steps = Math.max(1, Math.round(yMax / yInterval))
-        const yLabelRight = plotX - 0.04
-        const yLabelLeft = Math.max(x + 0.04, yLabelRight - 0.52)
-        const yLabelW = Math.max(0.34, yLabelRight - yLabelLeft)
-        for (let s = 0; s <= steps; s += 1) {
-          const val = Math.round((yMax * s) / steps)
-          const ly = plotY + plotH * (1 - val / yMax) - 0.07
-          slide.addText(String(val.toLocaleString('en-US')), {
-            x: yLabelLeft,
-            y: ly,
-            w: yLabelW,
-            h: 0.14,
-            fontSize: 7.5,
-            color: '8A94A0',
-            fontFace: FONT,
-            align: 'right',
-            wrap: false
-          })
-        }
-      }
       items.forEach((it, ji) => {
         const v = Number(it.value) || 0
         const pct = total ? Math.round((v / total) * 100) : 0
@@ -356,6 +364,7 @@ export function addFeeDistCharts(slide, pptx, blocks, box, fmt) {
       align: 'center'
     })
   })
+  if (yMax > 0) drawSharedYAxis()
 }
 
 /** 价值页折线（数据点标签在图上分三行，避免重叠；对齐页面 renderValue） */
@@ -462,6 +471,51 @@ export function addValueLineChart(slide, pptx, line, box) {
     })
   })
 }
+function opoLegendItemW(name) {
+  const len = String(name || '').length
+  return Math.min(1.22, Math.max(0.68, len * 0.105 + 0.26))
+}
+
+function addOpoPieLegend(slide, items, box, legendTop, legendH) {
+  if (!items.length) return
+  const rowGroups = splitOpoPieLegendRows(items)
+  const rowGap = 0.1
+  const itemGap = 0.14
+  const padY = 0.03
+  const rowH =
+    (legendH - padY * 2 - rowGap * Math.max(rowGroups.length - 1, 0)) /
+    Math.max(rowGroups.length, 1)
+  let idx = 0
+  rowGroups.forEach((rowItems, rowIdx) => {
+    const widths = rowItems.map((d) => opoLegendItemW(d.name))
+    const blockW = widths.reduce((s, w) => s + w, 0) + itemGap * Math.max(rowItems.length - 1, 0)
+    let x = box.x + Math.max(0, (box.w - blockW) / 2)
+    const y = legendTop + padY + rowIdx * (rowH + rowGap)
+    rowItems.forEach((d, col) => {
+      const w = widths[col]
+      const c = hex(OPO_PIE_COLORS[idx % OPO_PIE_COLORS.length])
+      slide.addText(
+        [
+          { text: '■ ', options: { fontSize: 7, color: c, fontFace: FONT } },
+          { text: d.name, options: { fontSize: 9, bold: true, color: c, fontFace: FONT } }
+        ],
+        {
+          x,
+          y,
+          w,
+          h: rowH,
+          align: 'center',
+          valign: 'middle',
+          margin: 0,
+          wrap: false
+        }
+      )
+      x += w + itemGap
+      idx += 1
+    })
+  })
+}
+
 /** OPO 3D 饼图（写盘后转 pie3DChart；框尽量接近正方形，避免压扁） */
 export function addOpoPieChart(slide, pptx, pieItems, box) {
   const items = (pieItems || []).filter((d) => Number(d.value) > 0)
@@ -469,27 +523,32 @@ export function addOpoPieChart(slide, pptx, pieItems, box) {
   const labels = items.map((d) => d.name)
   const values = items.map((d) => Number(d.value))
   const colors = items.map((_, i) => hex(OPO_PIE_COLORS[i % OPO_PIE_COLORS.length]))
+
+  const legendRowCount = splitOpoPieLegendRows(items).length
+  const legendH = legendRowCount === 1 ? 0.22 : 0.17 * 2 + 0.14
+  const chartY = box.y
+  const chartH = Math.max(2.05, box.h - legendH - 0.05)
+  const legendTop = chartY + chartH + 0.05
+
   try {
     slide.addChart(chartType(pptx, 'pie'), [{ name: 'OPO', labels, values }], {
       objectName: 'opo3d',
       firstSliceAng: 300,
       x: box.x,
-      y: box.y,
+      y: chartY,
       w: box.w,
-      h: box.h,
-      showLegend: true,
-      legendPos: 'b',
-      legendFontSize: 9,
-      legendColor: '333333',
+      h: chartH,
+      showLegend: false,
       chartColors: colors,
       showValue: false,
       showPercent: true,
       showLeaderLines: true,
       dataLabelFontSize: 9,
       dataLabelColor: '2D4F6E',
-      layout: { x: 0.04, y: 0.0, w: 0.92, h: 0.86 },
+      layout: { x: 0.05, y: 0.02, w: 0.9, h: 0.88 },
       ...NO_GRID
     })
+    addOpoPieLegend(slide, items, box, legendTop, legendH)
   } catch (e) {
     console.warn('[quarterlyPpt] opo pie', e)
   }

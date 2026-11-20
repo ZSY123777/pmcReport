@@ -31,7 +31,7 @@ class BnWorksheetFormulaInjectorTest {
         byte[] out = BnWorksheetFormulaInjector.inject(raw, formulas);
         long ms = (System.nanoTime() - t0) / 1_000_000L;
         String result = new String(out, StandardCharsets.UTF_8);
-        assertTrue(result.contains("<f t=\"normal\">"), result.substring(0, 200));
+        assertTrue(result.contains("<f>SUM("), result.substring(0, 200));
         assertFalse(result.contains("<f/>"));
         assertTrue(ms < 3000, "inject too slow: " + ms + "ms");
     }
@@ -49,10 +49,35 @@ class BnWorksheetFormulaInjectorTest {
         );
         String result = new String(BnWorksheetFormulaInjector.inject(
                 xml.getBytes(StandardCharsets.UTF_8), formulas), StandardCharsets.UTF_8);
-        assertTrue(result.contains("<c r=\"T6\"><f t=\"normal\">"), result);
-        assertTrue(result.contains("<c r=\"U6\"><f t=\"normal\">"), result);
-        assertTrue(result.contains("<c r=\"T8\"><f t=\"normal\">SUM(T8:U8)</f></c>"), result);
+        // 公式格不能带 t="e"：t="e" 要求缓存值是错误文本，配 <v>0</v> 属非法，Excel 会删整表公式
+        assertTrue(result.contains("<c r=\"T6\"><f>_xlfn.LET"), result);
+        assertTrue(result.contains("<c r=\"U6\"><f>"), result);
+        assertFalse(result.contains("t=\"e\""), result);
+        assertTrue(result.contains("<c r=\"T8\"><f>SUM(T8:U8)</f><v>0</v></c>"), result);
+        assertTrue(result.contains("</f><v>0</v></c>"), result);
         assertTrue(result.contains("<v>100-0024</v>"), result);
+    }
+
+    @Test
+    void appendMissingOnManyRowsStaysFast() {
+        StringBuilder xml = new StringBuilder("<worksheet><sheetData>");
+        for (int r = 1; r <= 20_000; r++) {
+            xml.append("<row r=\"").append(r).append("\"><c r=\"A").append(r)
+                    .append("\" s=\"1\"><v>x</v></c></row>");
+        }
+        xml.append("</sheetData></worksheet>");
+        List<BnFormulaRegistry.Entry> formulas = new java.util.ArrayList<>();
+        for (int r = 1; r <= 20_000; r++) {
+            formulas.add(new BnFormulaRegistry.Entry(null, r, 20, "1+1", false));
+            formulas.add(new BnFormulaRegistry.Entry(null, r, 21, "2+2", false));
+        }
+        long t0 = System.nanoTime();
+        byte[] out = BnWorksheetFormulaInjector.inject(
+                xml.toString().getBytes(StandardCharsets.UTF_8), formulas);
+        long ms = (System.nanoTime() - t0) / 1_000_000L;
+        String result = new String(out, StandardCharsets.UTF_8);
+        assertTrue(result.contains("<c r=\"T15000\"><f>1+1</f><v>0</v></c>"), result.substring(0, 180));
+        assertTrue(ms < 8000, "append missing too slow: " + ms + "ms");
     }
 
     @Test
@@ -62,6 +87,7 @@ class BnWorksheetFormulaInjectorTest {
                 new BnFormulaRegistry.Entry(null, 4, 48, "MIN(IF(S8:S8<0,1,0))", true));
         String result = new String(BnWorksheetFormulaInjector.inject(
                 xml.getBytes(StandardCharsets.UTF_8), formulas), StandardCharsets.UTF_8);
-        assertTrue(result.contains("<f t=\"array\" ref=\"AV4\">"), result);
+        assertTrue(result.contains("<f t=\"array\" ref=\"AV4\" aca=\"1\" ca=\"1\">"), result);
+        assertTrue(result.contains("</f><v>0</v></c>"), result);
     }
 }
