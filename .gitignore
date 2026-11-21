@@ -71,3 +71,9 @@
 /tmp_*.zip
 /tmp_*.log
 /scripts/tmp/
+
+# 组织架构图调试用的临时截图 / 脚本（勿提交）
+.oc_*
+.menu_raw.json
+budget/dist-check/
+budget/check-sfc.cjs
