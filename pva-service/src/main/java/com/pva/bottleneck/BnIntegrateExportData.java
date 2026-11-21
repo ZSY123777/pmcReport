@@ -39,7 +39,7 @@ public final class BnIntegrateExportData {
             return new BnIntegrateExportData(
                     BnExportContext.load(jdbc, uploadUser),
                     BnIntegrateValues.load(jdbc, uploadUser),
-                    BnDemandSummaryValues.load(jdbc),
+                    BnDemandSummaryValues.load(jdbc, uploadUser),
                     BnPeriodQtyValues.load(jdbc, uploadUser),
                     BnSheetExtraStore.load(jdbc, uploadUser));
         }
@@ -48,7 +48,7 @@ public final class BnIntegrateExportData {
         CompletableFuture<BnIntegrateValues> valuesFuture =
                 BnExportPrefetch.supplyAsync(() -> BnIntegrateValues.load(jdbc, uploadUser));
         CompletableFuture<BnDemandSummaryValues> demandFuture =
-                BnExportPrefetch.supplyAsync(() -> BnDemandSummaryValues.load(jdbc));
+                BnExportPrefetch.supplyAsync(() -> BnDemandSummaryValues.load(jdbc, uploadUser));
         CompletableFuture<BnPeriodQtyValues> periodFuture =
                 BnExportPrefetch.supplyAsync(() -> BnPeriodQtyValues.load(jdbc, uploadUser));
         CompletableFuture<BnSheetExtraStore> extrasFuture =

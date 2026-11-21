@@ -175,6 +175,8 @@ org-chart:
   field-pending: ${ORG_CHART_FIELD_PENDING:待入职}
   field-remark: ${ORG_CHART_FIELD_REMARK:备注}
   field-sort: ${ORG_CHART_FIELD_SORT:排序}
+  # 组号：同一组号的 PM / PC / MC 在架构图上横向对齐成一行
+  field-group-no: ${ORG_CHART_FIELD_GROUP_NO:组号}
   # 头像列（附件类型）；留空则自动取任意「人员」类型字段的飞书头像
   field-avatar: ${ORG_CHART_FIELD_AVATAR:}
   # false = 只读展示，禁止在系统里改表

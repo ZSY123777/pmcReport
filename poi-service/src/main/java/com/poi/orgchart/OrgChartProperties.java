@@ -41,13 +41,10 @@ public class OrgChartProperties {
 
     /** 列名映射（与多维表格表头保持一致） */
     private String fieldDept = "部门";
-    /**
-     * 小组列。注意：当前线上表把「小组」错位放到了「文本 3」列，
-     * 「小组」列实际存的是角色（PM/PC/MC）。环境变量即可覆盖，不用改表。
-     */
-    private String fieldGroup = "文本 3";
-    /** 角色列（当前表存在「小组」列里的 PM/PC/MC/物料员…） */
-    private String fieldRole = "小组";
+    /** 小组列：硅光 / EML/模块/相干/SMT / 霞胜路 … */
+    private String fieldGroup = "小组名";
+    /** 角色列：PM / PC / MC / 物料员 … */
+    private String fieldRole = "角色名";
     private String fieldName = "姓名";
     /**
      * 人员类型字段（带飞书头像）。架构图的人员姓名与头像优先取这里，
@@ -59,6 +56,8 @@ public class OrgChartProperties {
     private String fieldPending = "待入职";
     private String fieldRemark = "备注";
     private String fieldSort = "排序";
+    /** 组号：同一组号里的 PM / PC / MC 在架构图上横向对齐成一行 */
+    private String fieldGroupNo = "组号";
     /**
      * 头像列（附件类型）；留空则自动从任意「人员」类型字段取飞书头像。
      * 当前表的「角色」是人员类型，头像即来自这里。
@@ -140,6 +139,7 @@ public class OrgChartProperties {
         map.put("pending", fieldPending);
         map.put("remark", fieldRemark);
         map.put("sort", fieldSort);
+        map.put("groupNo", fieldGroupNo);
         map.put("avatar", fieldAvatar);
         return map;
     }

@@ -34,6 +34,12 @@ public class PersonForm {
     private Integer sort;
 
     /**
+     * 组号：同一组号里的 PM / PC / MC 在架构图上排成同一行（一组一组出现）。
+     * 留空交给后端按同角色顺序补。
+     */
+    private Integer groupNo;
+
+    /**
      * 人员类型字段用的 open_id（可选）。
      * 填写后写入「角色」等人员列，架构图即可显示该人的飞书头像。
      */

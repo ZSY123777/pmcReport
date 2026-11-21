@@ -69,6 +69,9 @@ public final class BnIntegrateExporter {
                                  BnSheetExtraStore extras, BnOutSheetTheme theme,
                                  List<String> sheetModels, String sheetName) {
         Sheet sheet = wb.createSheet(sheetName);
+        org.slf4j.LoggerFactory.getLogger(BnIntegrateExporter.class)
+                .info("bn writeModelSheet name={} models={} sheetIndex={}",
+                        sheetName, sheetModels, wb.getSheetIndex(sheet));
         BnExportSession.registerModelOutputSheet(sheetName);
         BnOutSheetTheme.applyLayout(sheet, ctx.weekCount());
         writeOutputHeaders(sheet, ctx, theme);
@@ -84,6 +87,11 @@ public final class BnIntegrateExporter {
                     BnOutLayout.COL_PROD_RISK, BnOutLayout.periodEndCol(ctx.weekCount()));
             return;
         }
+        // 已写入的料号：同一料号在本 Sheet 只写一块（跨制程也共享）。
+        // unionMaterialsByProc 只按制程去重，若同一料号出现在多个制程分组里，
+        // 或下面用「带替代组」的 altKey 再过滤时因不同机种产生不同 key，
+        // 都会让同一料号写两块、表里出现两个一模一样的块（100-0086 重复）。
+        Set<String> writtenPns = new LinkedHashSet<>();
         for (String planProc : fullProcOrder(ctx, sheetModels, byProc)) {
             // 每个机种一行制程组头（黄行），机型行分别引用各自组头周量
             int[] groupHdrRows = new int[sheetModels.size()];
@@ -100,11 +108,6 @@ public final class BnIntegrateExporter {
             String factory = firstFactory(ctx, sheetModels, planProc);
             Set<String> seenAltGroup = new LinkedHashSet<>();
             for (BnExportContext.MaterialBlock mat : blocks) {
-                // 块去重键带替代组：同一颗料挂在 A1/A3 两组时必须出两块（用量各不相同）
-                String altKey = values.sheetMergedAltKey(sheetModels, planProc, mat.materialNo, mat.alternateGroup);
-                if (!seenAltGroup.add(altKey)) {
-                    continue;
-                }
                 // 成员清单同样按块所属替代组取，不能按料号猜组
                 List<String> altMembers = values.bomMergedAlternateGroupMembers(
                         sheetModels, planProc, mat.materialNo, mat.alternateGroup);
@@ -115,6 +118,17 @@ public final class BnIntegrateExporter {
                 }
                 // 块首必须是该组的成员：mat 若是被剔除的替代料，用成员清单里存在的那颗
                 BnExportContext.MaterialBlock blockMat = blockAnchorFor(blocks, altMembers, mat);
+                // 判重必须用【实际写入的料号】blockMat：不同 mat 可能因 altMembers 指向同一块首，
+                // 用 mat 判重会漏掉，结果同一料号写两块、内容一模一样（100-0086 重复）。
+                if (!writtenPns.add(blockMat.materialNo)) {
+                    continue;
+                }
+                // 块去重键带替代组：同一颗料挂在 A1/A3 两组时必须出两块（用量各不相同）
+                String altKey = values.sheetMergedAltKey(sheetModels, planProc, blockMat.materialNo,
+                        blockMat.alternateGroup);
+                if (!seenAltGroup.add(altKey)) {
+                    continue;
+                }
                 writeMaterialBlock(sheet, ctx, values, demandSummary, periodQty, extras, theme, sheetName,
                         sheetModels, planProc, factory, groupHdrRows, baseRow, blockMat, userCols, blockSize);
                 baseRow += blockSize;
@@ -156,38 +170,55 @@ public final class BnIntegrateExporter {
     private static Map<String, List<BnExportContext.MaterialBlock>> unionMaterialsByProc(
             BnExportContext ctx, BnIntegrateValues values, List<String> sheetModels) {
         Map<String, List<BnExportContext.MaterialBlock>> byProc = new LinkedHashMap<>();
-        // 每个制程下已出现的「料号」，用于跨机种去重
-        Map<String, Set<String>> seenPerProc = new LinkedHashMap<>();
+        // 每个制程下「料号 → 已选块」，用于跨机种去重
+        Map<String, Map<String, BnExportContext.MaterialBlock>> pickedPerProc = new LinkedHashMap<>();
         for (String model : sheetModels) {
             List<BnExportContext.MaterialBlock> blocks =
                     dropZeroDemandAltDuplicates(values, model, ctx.materialsForModel(model));
             for (BnExportContext.MaterialBlock mat : blocks) {
                 String planProc = BnOutLayout.resolvePlanProc(mat.processOrPcba);
-                // 跨机种去重只按【料号】：同一颗料在不同机种下可能有不同替代组
-                // （655 无组、666 属于 A1/A3 组），带替代组会让 key 不同、去重失效，
-                // 于是同一颗料在合并表里出两块、用量公式又相同 → 两行数据一模一样。
-                // 同一机种内多个替代组已由 dropZeroDemandAltDuplicates 收敛成一块，这里按料号去重安全。
-                Set<String> seen = seenPerProc.computeIfAbsent(planProc, k -> new LinkedHashSet<>());
-                if (!seen.add(mat.materialNo)) {
+                Map<String, BnExportContext.MaterialBlock> picked =
+                        pickedPerProc.computeIfAbsent(planProc, k -> new LinkedHashMap<>());
+                BnExportContext.MaterialBlock existing = picked.get(mat.materialNo);
+                if (existing == null) {
+                    picked.put(mat.materialNo, mat);
                     continue;
                 }
-                byProc.computeIfAbsent(planProc, k -> new ArrayList<>()).add(mat);
+                // 同一颗料在多个机种都有：只保留一块，但必须【优先保留有替代组的那条】。
+                // 例：100-0086 在 655 无替代组、在 666 属于 A1 组（有 100-0411/100-0364/100-0399 三个替代料）。
+                // 若保留 655 那条，块里就只有它自己、替代料全丢；
+                // 保留 666 的 A1 那条，替代料才能按成员清单竖排显示。
+                if (existing.alternateGroup.isEmpty() && !mat.alternateGroup.isEmpty()) {
+                    picked.put(mat.materialNo, mat);
+                }
             }
         }
-        if (org.slf4j.LoggerFactory.getLogger(BnIntegrateExporter.class).isDebugEnabled()) {
+        for (Map.Entry<String, Map<String, BnExportContext.MaterialBlock>> e : pickedPerProc.entrySet()) {
+            byProc.put(e.getKey(), new ArrayList<>(e.getValue().values()));
+        }
+        if (org.slf4j.LoggerFactory.getLogger(BnIntegrateExporter.class).isInfoEnabled()) {
+            // 诊断用：合并后每制程的块数与重复料号
             StringBuilder sb = new StringBuilder();
+            int dupCount = 0;
             for (Map.Entry<String, List<BnExportContext.MaterialBlock>> e : byProc.entrySet()) {
-                sb.append("\n  [").append(e.getKey()).append("] n=").append(e.getValue().size());
+                sb.append(" | ").append(e.getKey()).append("=").append(e.getValue().size());
+                java.util.Set<String> pns = new java.util.LinkedHashSet<>();
                 for (BnExportContext.MaterialBlock b : e.getValue()) {
-                    sb.append("\n    pn=").append(b.materialNo)
-                            .append(" alt=").append(b.alternateGroup)
-                            .append(" proc=").append(b.processOrPcba)
-                            .append(" top=").append(b.topPn)
-                            .append(" parent=").append(b.parentPn);
+                    if (!pns.add(b.materialNo)) {
+                        dupCount++;
+                        sb.append(" DUP:").append(b.materialNo)
+                                .append("/alt=").append(b.alternateGroup)
+                                .append("/proc=").append(b.processOrPcba)
+                                .append("/top=").append(b.topPn)
+                                .append("/parent=").append(b.parentPn);
+                    }
                 }
             }
             org.slf4j.LoggerFactory.getLogger(BnIntegrateExporter.class)
-                    .debug("bn unionMaterialsByProc models={} blocks={}", sheetModels, sb);
+                    .info("bn union models={} procs={} blocks={} dups={} detail={}",
+                            sheetModels, byProc.size(),
+                            byProc.values().stream().mapToInt(List::size).sum(),
+                            dupCount, sb.toString());
         }
         return byProc;
     }
@@ -438,6 +469,11 @@ public final class BnIntegrateExporter {
                                     BnModelSheetColumns userCols, int blockSize) {
         int modelCount = sheetModels.size();
         int mainRow = baseRow;
+        if ("100-0086".equals(mat.materialNo)) {
+            org.slf4j.LoggerFactory.getLogger(BnIntegrateExporter.class)
+                    .info("bn writeBlock sheet={} pn={} alt={} baseRow={} proc={}",
+                            sheetName, mat.materialNo, mat.alternateGroup, baseRow, planProc);
+        }
         int otherRow = baseRow + modelCount;
         int arrRow = otherRow + 1;
         int prodRow = arrRow + 1;

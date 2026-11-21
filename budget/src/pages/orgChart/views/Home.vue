@@ -16,14 +16,15 @@
       <template v-else>
         <header class="oc-topbar">
           <div class="oc-topbar-left">
-            <span class="oc-dirty" :class="{ 'is-on': dirty }">
-              {{ dirty ? '有未保存改动 · 仅本浏览器预览' : '与飞书表格一致' }}
+            <span class="oc-dirty" :class="{ 'is-on': dirty || draftOnly }">
+              {{ statusText }}
             </span>
             <span v-if="dirty" class="oc-dirty-tip">点「保存生效」才写回飞书，关掉浏览器会丢弃</span>
-            <span v-else class="oc-dirty-tip">部门可「＋小组」、小组可「＋角色」；点人员卡片可编辑，角色列底部可「＋新增人员」</span>
+            <span v-else-if="draftOnly" class="oc-dirty-tip">空的小组/角色列在飞书里没有对应行，加进人之后才会一起保存</span>
+            <span v-else class="oc-dirty-tip">层级不能跳：部门「＋小组」只加同级小组，小组「＋角色」只加角色列，人员只能在角色列里「＋新增人员」</span>
           </div>
           <div class="oc-topbar-right">
-            <el-button :disabled="!dirty" @click="discardDraft">放弃改动</el-button>
+            <el-button :disabled="!dirty && !draftOnly" @click="discardDraft">放弃改动</el-button>
             <el-button :loading="loading" @click="load">刷新</el-button>
             <el-button type="primary" :loading="saving" :disabled="!dirty || !writable" @click="saveAll">
               保存生效
@@ -66,14 +67,14 @@
                 <div class="oc-dept-stem" />
                 <div class="oc-dept-head" :class="deptTone(dept.dept)">
                   <span class="oc-dept-title">{{ dept.dept }}</span>
-                  <span class="oc-dept-count">{{ dept.count }} 人</span>
+                  <span class="oc-dept-count">{{ dept.count }}人</span>
                   <span class="oc-head-actions">
                     <el-button
                       link
                       size="small"
                       class="oc-add-btn"
-                      title="在此部门新增小组"
-                      @click="openCreate({ dept: dept.dept, group: '', role: '' })"
+                      :title="`在「${dept.dept}」下新增一个与现有小组并列的小组`"
+                      @click="openGroupDialog(dept)"
                     >＋ 小组</el-button>
                   </span>
                 </div>
@@ -83,53 +84,74 @@
                     <div class="oc-group-stem" />
                     <div class="oc-group-head">
                       <span class="oc-group-title">{{ group.group }}</span>
-                      <span class="oc-group-count">{{ group.count }}</span>
+                      <span class="oc-group-count">{{ group.count }}人</span>
                       <span class="oc-head-actions">
                         <el-button
                           link
                           size="small"
                           class="oc-add-btn"
-                          title="在此小组新增角色列"
-                          @click="openCreate({ dept: dept.dept, group: group.group, role: '' })"
+                          :title="`在「${group.group}」下新增一个角色列（如 PM / PC / MC）`"
+                          @click="openRoleDialog(dept, group)"
                         >＋ 角色</el-button>
                       </span>
                     </div>
 
-                    <!-- 角色列 -->
-                    <div class="oc-roles">
-                      <div v-for="role in group.roles" :key="role.role" class="oc-role">
-                        <div class="oc-role-head">
-                          <span class="oc-role-title">{{ role.role }}</span>
-                          <span class="oc-role-count">-{{ role.count }}人</span>
-                        </div>
-                        <div class="oc-people">
-                          <div
-                            v-for="person in role.people"
-                            :key="person.recordId"
-                            class="oc-person"
-                            :class="{ 'is-dl': person.dl, 'is-pending': person.pending }"
-                            :title="person.remark || person.name"
-                            @click="openEdit(dept.dept, group.group, role.role, person)"
-                          >
-                            <img
-                              v-if="personAvatar(person)"
-                              class="oc-avatar"
-                              :src="personAvatar(person)"
-                              :alt="person.name"
-                              loading="lazy"
-                            />
-                            <span v-else class="oc-avatar oc-avatar-text">{{ initial(person.name) }}</span>
-                            <span class="oc-name">{{ person.name }}</span>
-                            <span v-if="person.pending" class="oc-badge">待入职</span>
-                          </div>
-                          <!-- 该角色列表底部常显新增入口 -->
-                          <button
-                            type="button"
-                            class="oc-person-add"
-                            @click="openCreate({ dept: dept.dept, group: group.group, role: role.role })"
-                          >＋ 新增人员</button>
-                        </div>
+                    <!-- 角色网格：一行一组，PM / PC / MC 横向对齐（按参考图） -->
+                    <div class="oc-roles" :class="{ 'is-empty': !(group.roles || []).length }">
+                      <div v-if="!(group.roles || []).length" class="oc-role-empty">
+                        还没有角色列，点上方「＋ 角色」建一个（如 PM / PC / MC）
                       </div>
+                      <table v-else class="oc-grid">
+                        <thead>
+                          <tr>
+                            <th
+                              v-for="role in group.roles"
+                              :key="role.role"
+                              class="oc-grid-th"
+                            >
+                              <span class="oc-role-title">{{ role.role }}</span>
+                              <span class="oc-role-count">{{ role.count }}人</span>
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          <tr v-for="(row, ri) in gridRows(group)" :key="ri">
+                            <td
+                              v-for="(cell, ci) in row"
+                              :key="ci"
+                              class="oc-grid-td"
+                              :class="{ 'is-add': cell.canAdd }"
+                            >
+                              <div
+                                v-if="cell.person"
+                                class="oc-person"
+                                :class="{ 'is-dl': cell.person.dl, 'is-pending': cell.person.pending }"
+                                :title="cell.person.remark || cell.person.name"
+                                @click="openEdit(dept.dept, group.group, cell.role, cell.person)"
+                              >
+                                <img
+                                  v-if="personAvatar(cell.person)"
+                                  class="oc-avatar"
+                                  :src="personAvatar(cell.person)"
+                                  :alt="cell.person.name"
+                                  loading="lazy"
+                                />
+                                <span v-else class="oc-avatar oc-avatar-text">{{ initial(cell.person.name) }}</span>
+                                <span class="oc-name">{{ cell.person.name }}</span>
+                                <span v-if="cell.person.pending" class="oc-badge">待入职</span>
+                              </div>
+                              <!-- 每列只在自己末尾留一个加人入口，其余格子纯留白 -->
+                              <button
+                                v-else-if="cell.canAdd"
+                                type="button"
+                                class="oc-cell-add"
+                                :title="`在「${group.group} · ${cell.role}」新增人员`"
+                                @click="openCreate({ dept: dept.dept, group: group.group, role: cell.role })"
+                              >＋</button>
+                            </td>
+                          </tr>
+                        </tbody>
+                      </table>
                     </div>
                   </div>
                 </div>
@@ -148,24 +170,35 @@
       </template>
     </div>
 
-    <!-- 新增 / 编辑人员 -->
+    <!-- 新增 / 编辑人员：归属路径只读，人员只能加在某个角色列里 -->
     <el-dialog v-model="formVisible" :title="formTitle" width="460px" :append-to-body="true">
       <el-form label-width="86px" size="small" @submit.prevent>
-        <el-form-item label="部门" required>
-          <el-select v-model="form.dept" filterable allow-create default-first-option style="width: 100%">
-            <el-option v-for="d in deptNames" :key="d" :label="d" :value="d" />
-          </el-select>
+        <el-form-item label="归属">
+          <div class="oc-path">
+            <span class="oc-path-chip">{{ form.dept }}</span>
+            <span class="oc-path-sep">/</span>
+            <span class="oc-path-chip">{{ form.group }}</span>
+            <span class="oc-path-sep">/</span>
+            <span class="oc-path-chip is-role">{{ form.role }}</span>
+          </div>
+          <p class="oc-path-tip">
+            人员只能挂在「部门 → 小组 → 角色」的最末一级。要换组请删除后到目标角色列重新添加。
+          </p>
         </el-form-item>
-        <el-form-item label="小组" required>
-          <el-select v-model="form.group" filterable allow-create default-first-option style="width: 100%">
-            <el-option v-for="g in groupNames" :key="g" :label="g" :value="g" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="角色" required>
-          <el-select v-model="form.role" filterable allow-create default-first-option style="width: 100%">
-            <el-option v-for="r in roleNames" :key="r" :label="r" :value="r" />
-          </el-select>
-        </el-form-item>
+        <!-- 编辑时允许在本部门内挪组 / 挪角色列，但不允许凭空新建层级 -->
+        <template v-if="formMode === 'edit'">
+          <el-form-item label="调整小组">
+            <el-select v-model="form.group" style="width: 100%" @change="onEditGroupChange">
+              <el-option v-for="g in editGroupOptions" :key="g" :label="g" :value="g" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="调整角色">
+            <el-select v-model="form.role" style="width: 100%">
+              <el-option v-for="r in editRoleOptions" :key="r" :label="r" :value="r" />
+            </el-select>
+            <p class="oc-path-tip">只能在本部门已有的小组 / 角色列之间移动；要加新层级请回架构图上建。</p>
+          </el-form-item>
+        </template>
         <el-form-item label="姓名" required>
           <!-- 通讯录选人：与多维表格「人员」字段同体验，选中自动带出姓名与头像 -->
           <div class="oc-picker">
@@ -225,6 +258,80 @@
         <el-button v-if="formMode === 'edit'" type="danger" plain @click="removePerson">删除</el-button>
         <el-button size="small" @click="formVisible = false">取消</el-button>
         <el-button size="small" type="primary" @click="submitForm">保存</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 新增小组：只加层级，不加人；新小组与同级小组并列 -->
+    <el-dialog v-model="groupDialogVisible" title="新增小组" width="420px" :append-to-body="true">
+      <el-form label-width="76px" size="small" @submit.prevent>
+        <el-form-item label="所属部门">
+          <div class="oc-path">
+            <span class="oc-path-chip">{{ groupForm.dept }}</span>
+          </div>
+        </el-form-item>
+        <el-form-item label="小组名称" required>
+          <el-input
+            v-model="groupForm.group"
+            placeholder="输入新小组名称，如 硅光 / EML / 霞胜路"
+            maxlength="30"
+            clearable
+          />
+          <p v-if="groupSuggestions.length" class="oc-suggest">
+            <span class="oc-suggest-label">已有小组：</span>
+            <button
+              v-for="g in groupSuggestions"
+              :key="g"
+              type="button"
+              class="oc-suggest-chip"
+              @click="groupForm.group = g"
+            >{{ g }}</button>
+          </p>
+          <p class="oc-path-tip">
+            新小组会和「{{ groupSiblingsText }}」并列挂在「{{ groupForm.dept }}」下，再往里「＋ 角色」才能加人。
+          </p>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button size="small" @click="groupDialogVisible = false">取消</el-button>
+        <el-button size="small" type="primary" @click="submitGroup">创建小组</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 新增角色列：只加层级，不加人 -->
+    <el-dialog v-model="roleDialogVisible" title="新增角色列" width="420px" :append-to-body="true">
+      <el-form label-width="76px" size="small" @submit.prevent>
+        <el-form-item label="所属">
+          <div class="oc-path">
+            <span class="oc-path-chip">{{ roleForm.dept }}</span>
+            <span class="oc-path-sep">/</span>
+            <span class="oc-path-chip">{{ roleForm.group }}</span>
+          </div>
+        </el-form-item>
+        <el-form-item label="角色名称" required>
+          <el-input
+            v-model="roleForm.role"
+            placeholder="输入角色名，如 PM / PC / MC / 物料员"
+            maxlength="20"
+            clearable
+          />
+          <p v-if="roleSuggestions.length" class="oc-suggest">
+            <span class="oc-suggest-label">常用角色：</span>
+            <button
+              v-for="r in roleSuggestions"
+              :key="r"
+              type="button"
+              class="oc-suggest-chip"
+              @click="roleForm.role = r"
+            >{{ r }}</button>
+          </p>
+          <p class="oc-path-tip">
+            角色列会排在「{{ roleForm.group }}」下、与其他角色列并列；建好后在列里「＋ 新增人员」才能加人。
+          </p>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button size="small" @click="roleDialogVisible = false">取消</el-button>
+        <el-button size="small" type="primary" @click="submitRole">创建角色列</el-button>
       </template>
     </el-dialog>
   </FileVaultAuthShell>
@@ -294,7 +401,16 @@ export default {
       contactReady: true,
       contactReason: '',
       /** 是否已经问过后端通讯录状态（避免状态回来前先闪一下选人框） */
-      contactChecked: false
+      contactChecked: false,
+      /** 新增小组弹窗：只加层级，不加人 */
+      groupDialogVisible: false,
+      groupForm: { dept: '', group: '' },
+      /** 新增角色列弹窗：只加层级，不加人 */
+      roleDialogVisible: false,
+      roleForm: { dept: '', group: '', role: '' },
+      /** 本次会话里新建、但还没写进飞书的小组/角色（空列会被后端清掉，需要前端记住） */
+      draftGroups: [],
+      draftRoles: []
     }
   },
   computed: {
@@ -305,27 +421,50 @@ export default {
       const p = this.pending
       return p.create.length > 0 || p.update.length > 0 || p.remove.length > 0
     },
+    /** 只建了空小组/空角色列、还没加人：这类改动飞书里没有对应行，保存不会落盘 */
+    draftOnly() {
+      const p = this.pending
+      const hasRowChange = p.create.length > 0 || p.update.length > 0 || p.remove.length > 0
+      return !hasRowChange && (this.draftGroups.length > 0 || this.draftRoles.length > 0)
+    },
+    /** 顶栏状态：区分「飞书一致」「只建了空层级」「有人员改动」 */
+    statusText() {
+      if (this.dirty) return '有未保存改动 · 仅本浏览器预览'
+      if (this.draftOnly) return '已新建空小组/角色列 · 加人后才写入飞书'
+      return '与飞书表格一致'
+    },
     formTitle() {
       return this.formMode === 'edit' ? '编辑人员' : '新增人员'
     },
-    deptNames() {
-      const set = new Set(this.serverTree.map((d) => d.dept))
-      this.localTree.forEach((d) => set.add(d.dept))
+    /** 「＋小组」弹窗里可选的小组名：只用同部门已有的，避免跨部门串名 */
+    groupSuggestions() {
+      const dept = this.localTree.find((d) => d.dept === this.groupForm.dept)
+      return (dept?.groups || []).map((g) => g.group).filter(Boolean)
+    },
+    /** 「＋角色」弹窗里可选的现有角色名 + 架构图常用角色 */
+    roleSuggestions() {
+      const set = new Set(['PM', 'PC', 'MC', '物料员', '管理员', '开发员'])
+      this.localTree.forEach((d) =>
+        (d.groups || []).forEach((g) => (g.roles || []).forEach((r) => set.add(r.role)))
+      )
       return [...set].filter(Boolean)
     },
-    groupNames() {
-      const set = new Set()
+    /** 当前部门下已有的小组，用来说明「新小组和它们并列」 */
+    groupSiblingsText() {
+      const dept = this.localTree.find((d) => d.dept === this.groupForm.dept)
+      const names = (dept?.groups || []).map((g) => g.group).filter(Boolean)
+      return names.length ? names.join('、') : '（暂无，这是第一个）'
+    },
+    /** 编辑人员时可移动的目标小组：只能是本部门已有的小组 */
+    editGroupOptions() {
       const dept = this.localTree.find((d) => d.dept === this.form.dept)
-      ;(dept?.groups || []).forEach((g) => set.add(g.group))
-      return [...set].filter(Boolean)
+      return (dept?.groups || []).map((g) => g.group).filter(Boolean)
     },
-    roleNames() {
-      const set = new Set()
+    /** 编辑人员时可移动的目标角色列：只能是所选小组下已有的角色列 */
+    editRoleOptions() {
       const dept = this.localTree.find((d) => d.dept === this.form.dept)
       const group = (dept?.groups || []).find((g) => g.group === this.form.group)
-      ;(group?.roles || []).forEach((r) => set.add(r.role))
-      if (!set.size) ['PM', 'PC', 'MC', '物料员', '管理员', '开发员'].forEach((r) => set.add(r))
-      return [...set].filter(Boolean)
+      return (group?.roles || []).map((r) => r.role).filter(Boolean)
     }
   },
   watch: {
@@ -359,6 +498,10 @@ export default {
         this.serverTree = data?.tree || []
         this.localTree = JSON.parse(JSON.stringify(this.serverTree))
         this.resetPending()
+        // 之前新建但还没加人的小组/角色列，刷新后继续显示
+        this.restoreDrafts()
+        // 顺序统一：部门 → 按参考图排列的小组 → PM/PC/MC 角色列
+        this.sortTree()
       } catch (e) {
         this.ready = false
         // 401 是「没登录」，不要误导成「没配置多维表格」
@@ -379,6 +522,74 @@ export default {
     resetPending() {
       this.pending = { create: [], update: [], remove: [] }
     },
+    /* ── 空层级（新建但还没加人的小组/角色列）本地留存 ──
+       飞书表是一行一个人，空小组没有行可写；为了刷新后不丢，
+       先记在本浏览器 localStorage，等加进第一个人时随人员行一起落到飞书。 */
+    readDraftStorage() {
+      try {
+        const raw = localStorage.getItem('orgChart.draftHierarchy')
+        const obj = raw ? JSON.parse(raw) : null
+        return {
+          groups: Array.isArray(obj?.groups) ? obj.groups.filter((g) => g?.dept && g?.group) : [],
+          roles: Array.isArray(obj?.roles)
+            ? obj.roles.filter((r) => r?.dept && r?.group && r?.role)
+            : []
+        }
+      } catch {
+        return { groups: [], roles: [] }
+      }
+    },
+    persistDrafts() {
+      try {
+        localStorage.setItem(
+          'orgChart.draftHierarchy',
+          JSON.stringify({ groups: this.draftGroups, roles: this.draftRoles })
+        )
+      } catch {
+        // 隐私模式下写不了 localStorage，不影响页面使用
+      }
+    },
+    /** 把本地留存的空层级挂回树里；已在飞书里有数据的层级就不再算草稿 */
+    restoreDrafts() {
+      const stored = this.readDraftStorage()
+      const keptGroups = []
+      const keptRoles = []
+      stored.groups.forEach((item) => {
+        const dept = this.localTree.find((d) => d.dept === item.dept)
+        const exists = (dept?.groups || []).some((g) => g.group === item.group)
+        if (!exists) {
+          keptGroups.push(item)
+        }
+      })
+      stored.roles.forEach((item) => {
+        const dept = this.localTree.find((d) => d.dept === item.dept)
+        const group = (dept?.groups || []).find((g) => g.group === item.group)
+        const exists = (group?.roles || []).some((r) => r.role === item.role)
+        if (!exists) {
+          keptRoles.push(item)
+        }
+      })
+      this.draftGroups = keptGroups
+      this.draftRoles = keptRoles
+      keptGroups.forEach((item) => {
+        this.ensureGroup(this.ensureDept(item.dept), item.group)
+      })
+      keptRoles.forEach((item) => {
+        const dept = this.ensureDept(item.dept)
+        this.ensureRole(this.ensureGroup(dept, item.group), item.role)
+      })
+      this.persistDrafts()
+    },
+    /** 彻底清掉空层级（放弃改动 / 保存成功后重新拉数时用） */
+    clearDrafts() {
+      this.draftGroups = []
+      this.draftRoles = []
+      try {
+        localStorage.removeItem('orgChart.draftHierarchy')
+      } catch {
+        // ignore
+      }
+    },
     deptTone(dept) {
       // 与导图一致：PMC 暖色 / 物料间 绿 / 公共支撑 蓝
       const name = String(dept || '')
@@ -395,18 +606,174 @@ export default {
       if (!person?.avatar) return ''
       return avatarSrc(person.avatar, person.recordId)
     },
+    /**
+     * 角色网格的行数据：一行一组，PM / PC / MC 横向对齐（对齐参考图）。
+     * 行数取人数最多的角色列，短列补空格子，方便直接在空格里加人。
+     */
+    /**
+     * 角色网格的行数据：一行一组，PM / PC / MC 横向对齐（对齐参考图）。
+     * 行数取最长的那一列；短列在末尾补一格「＋ 加人」，再往后的格子纯留白，
+     * 不要每格都摆「＋」，否则看起来像一堆没人填的空位。
+     */
+    gridRows(group) {
+      const roles = group?.roles || []
+      if (!roles.length) return []
+      const hasGroupNo = roles.some((r) => (r.people || []).some((p) => Number(p.groupNo) > 0))
+      const rows = []
+
+      if (hasGroupNo) {
+        const rowNos = [
+          ...new Set(
+            roles.flatMap((r) => (r.people || []).map((p) => Number(p.groupNo) || 0)).filter((n) => n > 0)
+          )
+        ].sort((a, b) => a - b)
+        rowNos.forEach((no) => {
+          rows.push(
+            roles.map((role) => ({
+              role: role.role,
+              person: (role.people || []).find((p) => Number(p.groupNo) === no) || null
+            }))
+          )
+        })
+        // 没填组号的人接在最后，各自单独一行
+        roles.forEach((role) => {
+          ;(role.people || [])
+            .filter((p) => !(Number(p.groupNo) > 0))
+            .forEach((p) => {
+              rows.push(roles.map((r) => ({ role: r.role, person: r.role === role.role ? p : null })))
+            })
+        })
+      } else {
+        const maxRows = Math.max(...roles.map((r) => (r.people || []).length), 0)
+        for (let i = 0; i < maxRows; i += 1) {
+          rows.push(
+            roles.map((role) => ({
+              role: role.role,
+              person: (role.people || [])[i] || null
+            }))
+          )
+        }
+      }
+
+      // 每个空格子都能直接点「＋」加人（列中间被删出空位时也要能补），
+      // 末尾再补一整行空行当统一入口。
+      const lastIdx = rows.length - 1
+      const needNewRow = roles.some((role) => {
+        if (lastIdx < 0) return true
+        const cell = rows[lastIdx][roles.indexOf(role)]
+        return !!cell.person
+      })
+      if (needNewRow) {
+        rows.push(roles.map((role) => ({ role: role.role, person: null })))
+      }
+      return rows.map((row) =>
+        row.map((cell) => ({
+          ...cell,
+          canAdd: !cell.person
+        }))
+      )
+    },
+    /* ── 层级维护：部门 → 小组 → 角色，一级一级加，不在部门/小组上直接加人 ── */
+    openGroupDialog(dept) {
+      if (!this.writable) {
+        this.$message.warning('当前为只读模式，请在飞书表格里维护')
+        return
+      }
+      this.groupForm = { dept: dept.dept, group: '' }
+      this.groupDialogVisible = true
+    },
+    submitGroup() {
+      const deptName = String(this.groupForm.dept || '').trim()
+      const groupName = String(this.groupForm.group || '').trim()
+      if (!groupName) {
+        this.$message.error('请填写小组名称')
+        return
+      }
+      const dept = this.ensureDept(deptName)
+      if ((dept.groups || []).some((g) => g.group === groupName)) {
+        this.$message.warning(`「${deptName}」下已有小组「${groupName}」，直接在它下面加角色即可`)
+        this.groupDialogVisible = false
+        return
+      }
+      const group = this.ensureGroup(dept, groupName)
+      group.count = 0
+      this.draftGroups.push({ dept: deptName, group: groupName })
+      this.groupDialogVisible = false
+      this.persistDrafts()
+      this.recount()
+      this.$message.success(`已在「${deptName}」下新建小组「${groupName}」，接着点它的「＋ 角色」再往里加人`)
+    },
+    openRoleDialog(dept, group) {
+      if (!this.writable) {
+        this.$message.warning('当前为只读模式，请在飞书表格里维护')
+        return
+      }
+      this.roleForm = { dept: dept.dept, group: group.group, role: '' }
+      this.roleDialogVisible = true
+    },
+    submitRole() {
+      const deptName = String(this.roleForm.dept || '').trim()
+      const groupName = String(this.roleForm.group || '').trim()
+      const roleName = String(this.roleForm.role || '').trim()
+      if (!roleName) {
+        this.$message.error('请填写角色名称')
+        return
+      }
+      const dept = this.ensureDept(deptName)
+      const group = this.ensureGroup(dept, groupName)
+      if ((group.roles || []).some((r) => r.role === roleName)) {
+        this.$message.warning(`「${groupName}」下已有角色列「${roleName}」，直接在列里加人即可`)
+        this.roleDialogVisible = false
+        return
+      }
+      const role = this.ensureRole(group, roleName)
+      role.count = 0
+      this.draftRoles.push({ dept: deptName, group: groupName, role: roleName })
+      this.roleDialogVisible = false
+      this.persistDrafts()
+      this.recount()
+      this.$message.success(`已在「${groupName}」下新建角色列「${roleName}」，在列里点「＋ 新增人员」加人`)
+    },
+    /** 空的小组/角色：只有本次会话新建的才留着，避免刚建好就被清掉看不见 */
+    isDraftGroup(dept, group) {
+      return this.draftGroups.some((d) => d.dept === dept && d.group === group)
+    },
+    isDraftRole(dept, group, role) {
+      return this.draftRoles.some((d) => d.dept === dept && d.group === group && d.role === role)
+    },
+    /** 某个层级有真人之后，把对应的空层级占位标记去掉（避免刷新后仍被当成新建） */
+    clearDraftPlaceholders(payload) {
+      const { dept, group, role } = payload || {}
+      this.draftRoles = this.draftRoles.filter(
+        (d) => !(d.dept === dept && d.group === group && d.role === role)
+      )
+      this.draftGroups = this.draftGroups.filter((d) => !(d.dept === dept && d.group === group))
+      this.persistDrafts()
+    },
+    /** 编辑时换小组：角色自动退回到新小组的第一个角色列，避免停在已不存在的小组下 */
+    onEditGroupChange() {
+      const opts = this.editRoleOptions
+      if (!opts.includes(this.form.role)) {
+        this.form.role = opts[0] || ''
+      }
+    },
     openCreate(prefill = {}) {
       if (!this.writable) {
         this.$message.warning('当前为只读模式，请在飞书表格里维护')
+        return
+      }
+      // 人员只能挂在完整路径（部门 → 小组 → 角色）的末级；缺任何一级都说明入口不对
+      if (!prefill.dept || !prefill.group || !prefill.role) {
+        this.$message.warning('人员只能加到角色列里：请先在部门下建小组、小组下建角色列')
         return
       }
       this.formMode = 'create'
       this.editingRecordId = ''
       this.form = {
         ...emptyForm(),
-        dept: prefill.dept || '',
-        group: prefill.group || '',
-        role: prefill.role || ''
+        dept: prefill.dept,
+        group: prefill.group,
+        role: prefill.role
       }
       this.formVisible = true
       this.checkContactReady()
@@ -484,12 +851,16 @@ export default {
     submitForm() {
       const f = this.form
       const missing = []
-      if (!f.dept) missing.push('部门')
-      if (!f.group) missing.push('小组')
-      if (!f.role) missing.push('角色')
-      if (!String(f.name || '').trim()) missing.push('姓名')
+      if (!String(f.dept || '').trim()) missing.push('部门')
+      if (!String(f.group || '').trim()) missing.push('小组')
+      if (!String(f.role || '').trim()) missing.push('角色')
       if (missing.length) {
-        this.$message.error(`请先填写：${missing.join('、')}`)
+        // 归属是只读路径，缺了说明入口不对，提示回架构图上点对应角色列的「＋ 新增人员」
+        this.$message.error(`缺少归属（${missing.join('、')}）：请回到架构图，在目标角色列点「＋ 新增人员」`)
+        return
+      }
+      if (!String(f.name || '').trim()) {
+        this.$message.error('请填写姓名')
         return
       }
       const payload = {
@@ -519,6 +890,8 @@ export default {
       const avatar = payload.openId && this.form.avatarUrl ? { url: this.form.avatarUrl } : null
       this.insertIntoTree({ ...payload, recordId: tempId, avatar })
       this.pending.create.push({ tempId, payload })
+      // 这一格已经有真人了，就不再需要「空层级」保护标记
+      this.clearDraftPlaceholders(payload)
       this.recount()
       this.$message.success('已加入预览，点「保存生效」写入飞书')
     },
@@ -571,7 +944,12 @@ export default {
       this.$message.success(person ? `已移除 ${person.name}` : '已移除')
     },
     async saveAll() {
-      if (!this.dirty) return
+      if (!this.dirty) {
+        if (this.draftOnly) {
+          this.$message.info('新建的小组/角色列还没有人，加进第一个人后才会写入飞书')
+        }
+        return
+      }
       this.saving = true
       try {
         for (const item of this.pending.update) {
@@ -601,6 +979,7 @@ export default {
         return
       }
       this.localTree = JSON.parse(JSON.stringify(this.serverTree))
+      this.clearDrafts()
       this.resetPending()
       this.recount()
     },
@@ -622,15 +1001,19 @@ export default {
         total += dc
       })
       this.total = total
-      // 没有人员的分组 / 角色 / 部门清掉，保持图面干净
+      // 清掉彻底空掉的层级，但保留本次会话刚建的空小组 / 空角色列（否则建完就消失）
       this.localTree = this.localTree
         .map((dept) => {
           dept.groups = (dept.groups || [])
             .map((group) => {
-              group.roles = (group.roles || []).filter((role) => (role.people || []).length > 0)
+              group.roles = (group.roles || []).filter(
+                (role) => (role.people || []).length > 0 || this.isDraftRole(dept.dept, group.group, role.role)
+              )
               return group
             })
-            .filter((group) => (group.roles || []).length > 0)
+            .filter(
+              (group) => (group.roles || []).length > 0 || this.isDraftGroup(dept.dept, group.group)
+            )
           return dept
         })
         .filter((dept) => (dept.groups || []).length > 0)
@@ -681,7 +1064,7 @@ export default {
       if (!group) {
         group = { group: name, count: 0, roles: [] }
         dept.groups.push(group)
-        dept.groups.sort((a, b) => String(a.group).localeCompare(String(b.group), 'zh-CN'))
+        dept.groups.sort((a, b) => this.groupOrder(a.group) - this.groupOrder(b.group))
       }
       if (!group.roles) group.roles = []
       return group
@@ -695,6 +1078,45 @@ export default {
       }
       if (!role.people) role.people = []
       return role
+    },
+    /** 部门顺序：PMC → 物料间 → 公共支撑（与参考图一致） */
+    deptOrder(dept) {
+      const d = String(dept || '')
+      if (d.includes('PMC')) return 0
+      if (d.includes('物料')) return 1
+      if (d.includes('公共') || d.includes('支撑')) return 2
+      return 9
+    },
+    /** 全树统一排序，避免后端字符串排序把 EML 排到硅光前面 */
+    sortTree() {
+      this.localTree.sort((a, b) => {
+        const c = this.deptOrder(a.dept) - this.deptOrder(b.dept)
+        return c !== 0 ? c : String(a.dept).localeCompare(String(b.dept), 'zh-CN')
+      })
+      this.localTree.forEach((dept) => {
+        ;(dept.groups || []).sort((a, b) => {
+          const c = this.groupOrder(a.group) - this.groupOrder(b.group)
+          return c !== 0 ? c : String(a.group).localeCompare(String(b.group), 'zh-CN')
+        })
+        ;(dept.groups || []).forEach((group) => {
+          ;(group.roles || []).sort((a, b) => {
+            const c = this.roleOrder(a.role) - this.roleOrder(b.role)
+            return c !== 0 ? c : String(a.role).localeCompare(String(b.role), 'zh-CN')
+          })
+        })
+      })
+    },
+    /** 小组顺序：按参考图 PMC(硅光→EML) / 物料间(霞胜路→产业园→新建元) / 公共支撑(部门管理→开发优化) */
+    groupOrder(group) {
+      const g = String(group || '')
+      if (g.includes('硅光')) return 0
+      if (g.includes('EML')) return 1
+      if (g.includes('霞胜路')) return 10
+      if (g.includes('产业园')) return 11
+      if (g.includes('新建元')) return 12
+      if (g.includes('部门管理')) return 20
+      if (g.includes('开发优化')) return 21
+      return 30
     },
     roleOrder(role) {
       const r = String(role || '').toUpperCase()
@@ -840,17 +1262,12 @@ export default {
 }
 .oc-group-count { font-size: 11px; color: #9aa8b3; }
 
-/* ── 角色列：白底细边卡片，列头带底色 + 人数徽标 ── */
+/* ── 角色网格：一行一组，PM / PC / MC 横向对齐（按参考图） ── */
 .oc-roles {
   position: relative;
   display: flex; align-items: flex-start; gap: 14px;
-  /* 34px = 14px 脖子（group-head → 横桥）+ 20px 各列脖子（横桥 → 卡片顶） */
+  /* 34px = 14px 脖子（group-head → 横桥）+ 20px 竖线（横桥 → 网格顶） */
   padding: 34px 6px 6px;
-}
-.oc-role {
-  position: relative;
-  min-width: 132px; max-width: 172px;
-  background: #fff; border: 1px solid #dfe6ea; border-radius: 6px;
 }
 /* 脖子①：group-head 底部到横桥的 14px 竖线 */
 .oc-roles::before {
@@ -858,45 +1275,58 @@ export default {
   top: 0; left: 50%; width: 1px; height: 14px;
   background: #dde4e9;
 }
-/* 横桥：gap 14 → 两侧各伸出 7px；首/末列只画一半，单列时退化为 0 宽无悬空端点 */
-.oc-role::after {
-  content: ''; position: absolute; top: -20px; height: 1px;
-  left: -7px; right: -7px; background: #dde4e9;
-}
-.oc-role:first-child::after { left: 50%; }
-.oc-role:last-child::after { right: 50%; }
-/* 脖子②：横桥到每列卡片顶部的 20px 竖线（每列一根，端点正好落在卡片边框上） */
-.oc-role::before {
+/* 横桥到网格顶部的 20px 竖线 */
+.oc-grid { position: relative; }
+.oc-grid::before {
   content: ''; position: absolute; top: -20px; left: 50%;
   width: 1px; height: 20px; background: #dde4e9;
 }
-.oc-role-head {
-  display: flex; align-items: center; gap: 6px;
-  padding: 5px 8px;
+
+/* 表格本体：细边、紧凑，列宽随内容 */
+.oc-grid {
+  border-collapse: separate; border-spacing: 0;
+  background: #fff;
+  border: 1px solid #dfe6ea; border-radius: 6px;
+  overflow: hidden;
+}
+.oc-grid-th {
+  padding: 5px 10px;
   background: #f7fafc;
   border-bottom: 1px solid #e6ecf0;
-  border-radius: 5px 5px 0 0;
+  border-left: 1px solid #eef2f5;
+  text-align: left; font-weight: 600;
+  white-space: nowrap;
 }
+.oc-grid-th:first-child { border-left: none; }
+/* 角色名与人数并排贴在一起：「PM 4人」 */
 .oc-role-title {
-  flex: 1; min-width: 0; font-size: 12px; font-weight: 600; color: #35495a;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  font-size: 12px; font-weight: 600; color: #35495a;
+  white-space: nowrap;
 }
-/* 人数紧贴标题，做成浅灰小徽标，避免被 flex 顶到最右边像另一块内容 */
 .oc-role-count {
-  flex-shrink: 0; padding: 0 6px; border-radius: 8px;
+  margin-left: 5px; padding: 0 6px; border-radius: 8px;
   font-size: 11px; line-height: 16px; color: #7b8b96; background: #eef2f5;
 }
-.oc-people { display: flex; flex-direction: column; gap: 3px; padding: 6px; }
-
-/* 角色列底部的新增人员入口 */
-.oc-person-add {
-  width: 100%; margin-top: 3px; padding: 3px 6px;
-  border: 1px dashed #dfe6ea; border-radius: 10px;
-  background: transparent; cursor: pointer;
-  font-family: inherit; font-size: 11px; color: #a4b2bc; text-align: center;
-  transition: background 0.1s ease, color 0.1s ease, border-color 0.1s ease;
+.oc-grid-td {
+  padding: 3px 6px;
+  border-top: 1px solid #f0f4f7;
+  border-left: 1px solid #f0f4f7;
+  vertical-align: middle;
+  min-width: 96px;
 }
-.oc-person-add:hover { background: #f6fafc; color: #4b8fc0; border-color: #b9d6e8; }
+.oc-grid-td:first-child { border-left: none; }
+/* 空格子里的加人入口：常态淡显虚线框，悬停加深（列中间被删出空位也能补） */
+.oc-grid-td.is-add { background: #fff; }
+
+/* 空格子里的加人入口：常态淡显虚线框，悬停加深（不留白得看不出能点） */
+.oc-cell-add {
+  width: 100%; height: 23px; padding: 0;
+  border: 1px dashed #e2eaf0; border-radius: 10px;
+  background: transparent; cursor: pointer;
+  font-family: inherit; font-size: 12px; line-height: 1; color: #bccbd5;
+  transition: color 0.1s ease, border-color 0.1s ease, background 0.1s ease;
+}
+.oc-cell-add:hover { color: #4b8fc0; border-color: #b9d6e8; background: #f6fafc; }
 
 /* ── 人员：灰色小胶囊（对齐参考图）── */
 .oc-person {
@@ -950,6 +1380,39 @@ export default {
 .oc-legend-tip { margin-top: 6px; font-size: 10.5px; color: #a8935c; }
 
 .oc-form-tip { margin-left: 8px; font-size: 12px; color: #a9b7bf; }
+
+/* 人员弹窗里的归属路径：部门 / 小组 / 角色，只读展示，不允许跳级改挂 */
+.oc-path { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; width: 100%; }
+.oc-path-chip {
+  padding: 1px 9px; border-radius: 10px; font-size: 12px;
+  background: #eef2f5; color: #33495a;
+}
+.oc-path-chip.is-role { background: #e9f1fb; color: #234a7a; }
+.oc-path-sep { font-size: 11px; color: #c3cdd4; }
+.oc-path-tip {
+  margin: 4px 0 0; font-size: 11.5px; line-height: 1.6; color: #a0aeb8;
+}
+
+/* 新增小组 / 角色弹窗里的「已有名称」快捷按钮 */
+.oc-suggest {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  margin: 6px 0 0; font-size: 11.5px; color: #a0aeb8;
+}
+.oc-suggest-label { flex-shrink: 0; }
+.oc-suggest-chip {
+  padding: 1px 8px; border: 1px solid #dfe6ea; border-radius: 10px;
+  background: #fff; cursor: pointer; font-family: inherit;
+  font-size: 11.5px; color: #4b7fa6;
+}
+.oc-suggest-chip:hover { background: #f0f7fc; border-color: #b9d6e8; }
+
+/* 小组下面还没有角色列时的占位提示：不参与树形连线 */
+.oc-role-empty {
+  position: relative;
+  padding: 8px 12px; border: 1px dashed #dfe6ea; border-radius: 6px;
+  font-size: 11.5px; color: #a4b2bc; background: #fbfcfd;
+}
+.oc-roles.is-empty::before { display: none; }
 
 /* 通讯录选人 */
 .oc-picker { display: flex; gap: 8px; width: 100%; }

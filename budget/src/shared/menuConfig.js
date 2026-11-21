@@ -358,10 +358,7 @@ const MENU_ICONS = {
   test: '<path d="M9 3h6"/><path d="M10 3v6.2L5.2 19a2 2 0 0 0 1.8 2.8h10a2 2 0 0 0 1.8-2.8L14 9.2V3"/>',
   fileVersion: '<path d="M4 8a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2Z"/>',
   other: '<circle cx="6" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="18" cy="12" r="1.4"/>',
-  systemPerm: '<path d="M12 3.5 5.5 6.2v5.6c0 3.8 2.6 6.6 6.5 7.7 3.9-1.1 6.5-3.9 6.5-7.7V6.2L12 3.5Z"/>',
-  materialsTeam: '<circle cx="9" cy="7.5" r="3"/><path d="M3.5 20c0-3.3 2.5-5.6 5.5-5.6s5.5 2.3 5.5 5.6"/><path d="M16 6.5a2.6 2.6 0 0 1 0 5.1"/><path d="M17.5 14.3c2 .6 3.3 2.4 3.3 4.7"/>',
-  orgChart: '<circle cx="12" cy="5.5" r="2.5"/><circle cx="5.5" cy="17" r="2.5"/><circle cx="18.5" cy="17" r="2.5"/><path d="M12 8v3.5M12 11.5 5.5 14.5M12 11.5l6.5 3"/>',
-  talentReview: '<rect x="3.5" y="4.5" width="17" height="12" rx="1.6"/><path d="M12 16.5V21M8.5 21h7"/><path d="M7.5 12.5 10 9.8l2.2 2 2-2.7 2.3 3.4"/>'
+  systemPerm: '<path d="M12 3.5 5.5 6.2v5.6c0 3.8 2.6 6.6 6.5 7.7 3.9-1.1 6.5-3.9 6.5-7.7V6.2L12 3.5Z"/>'
 }
 
 /** 库表 menu_config 里一级 id 可能与目录不一致，用标题兜底图标 */
@@ -405,15 +402,7 @@ export function groupIconSvg(group) {
   return MENU_ICONS.other
 }
 
-// —— 页面注册表：id → 真实路由 ——
-// 只描述「这个 id 打开哪个页面」，不描述「它放在哪个分组」。
-// 分组/子分组/顺序全部以库表 menu_config 为准，后台怎么拖都行。
-// 新增页面时在这里登记一次；随后在「菜单配置」页把它移到想要的位置即可。
-export const PAGE_REGISTRY = {
-  orgChart: { path: '/orgChart/', pageKey: 'orgChart', label: '项目运营-物料组人员架构：飞书多维表格驱动', desc: '组织架构图', hint: '数据源为飞书多维表格，页面可增删并回写' },
-  talentReview: { path: '/talentReview/', pageKey: 'talentReview', label: '组织人才盘点：上传 PPT 在线逐页预览', desc: '组织人才盘点', hint: '最多保留 30 份，上传/删除与 PVA 上传权限同口径' }
-}
-
+// —— 目录索引 ——
 const GROUP_CATALOG = new Map(MENU_DEFAULT.map((g) => [g.id, g]))
 const ITEM_CATALOG = new Map()
 ;(function indexItems() {
@@ -447,6 +436,7 @@ const ITEM_ID_ALIASES = {
 
 /** 已从门户撤下的菜单。库里还留着时直接丢掉，不再显示成待开发项。 */
 const RETIRED_ITEM_IDS = new Set(['userManageOutth'])
+
 function resolveCatalogId(id) {
   const raw = String(id || '')
   return ITEM_ID_ALIASES[raw] || raw
@@ -475,21 +465,6 @@ function buildCatalogItem(ci, sectionTitle) {
       id: def.id,
       label: ci.label != null ? ci.label : def.label,
       desc: ci.desc != null ? ci.desc : def.desc
-    }
-  }
-  // 不在默认菜单里，但登记了真实路由 → 用注册表补齐 path/pageKey，位置仍由库表决定
-  const reg = PAGE_REGISTRY[catalogId] || PAGE_REGISTRY[ci.id]
-  if (reg) {
-    const label = ci.label != null ? String(ci.label) : reg.label
-    const desc = ci.desc != null ? String(ci.desc) : reg.desc
-    return {
-      id: ci.id,
-      pageKey: ci.pageKey || reg.pageKey || ci.id,
-      label,
-      desc,
-      path: reg.path,
-      type: 'primary',
-      hint: reg.hint || ''
     }
   }
   const label = ci.label != null ? String(ci.label) : ''
@@ -622,12 +597,134 @@ function appendDeliveryRateItems(built) {
 /** 仍按 id 识别的系统分组（历史配置可能还带 requireSuperAdmin，已不再用于侧栏门槛） */
 const SYSTEM_PERM_GROUP_ID = 'systemPerm'
 
+/** 系统与权限的二级菜单。已保存的平铺配置在渲染时按此归类，不改其它一级菜单。 */
+const SYSTEM_PERM_SECTION_DEFS = [
+  {
+    id: 'sysAccount',
+    title: '账号与权限',
+    itemIds: ['userManageAccounts', 'accessMatrix', 'userManagePageAccess', 'permReport']
+  },
+  {
+    id: 'sysNotify',
+    title: '消息通知',
+    itemIds: ['botNotify', 'feishuManage']
+  },
+  {
+    id: 'sysOps',
+    title: '系统运维',
+    itemIds: ['deployVersion', 'sysRecords', 'scheduledTasks', 'menuConfig']
+  }
+]
+
+const SYSTEM_PERM_ITEM_SECTION = new Map()
+SYSTEM_PERM_SECTION_DEFS.forEach((section) => {
+  section.itemIds.forEach((id) => SYSTEM_PERM_ITEM_SECTION.set(id, section.id))
+})
+
 /**
- * 直接返回库表配置：分组、子分组、顺序、菜单项归属全部以 menu_config 为准。
- * 这里不再做任何「按代码定义重新归类」的改写，后台怎么拖，侧栏就怎么显示。
+ * 库里的「系统与权限」若仍是平铺 items，按上面的二级菜单归类。
+ * 已经有子分组的配置保持原样。组内项的相对顺序沿用配置里的顺序。
  */
 function normalizeSystemPermConfig(config) {
-  return config
+  if (config == null || !Array.isArray(config.groups)) return config
+  let changed = false
+  const groups = config.groups.map((group) => {
+    const next = normalizeSystemPermGroup(group)
+    if (next !== group) changed = true
+    return next
+  })
+  return changed ? { ...config, groups } : config
+}
+
+function normalizeSystemPermGroup(group) {
+  if (!group || group.id !== SYSTEM_PERM_GROUP_ID) return group
+  if (Array.isArray(group.sections) && group.sections.length) return group
+  const items = Array.isArray(group.items) ? group.items : []
+  const buckets = new Map(SYSTEM_PERM_SECTION_DEFS.map((section) => [section.id, []]))
+  const other = []
+  for (const item of items) {
+    const sectionId = item?.id ? SYSTEM_PERM_ITEM_SECTION.get(item.id) : null
+    if (sectionId && buckets.has(sectionId)) buckets.get(sectionId).push(item)
+    else other.push(item)
+  }
+  const sections = []
+  for (const def of SYSTEM_PERM_SECTION_DEFS) {
+    const bucket = buckets.get(def.id) || []
+    if (!bucket.length) continue
+    sections.push({ id: def.id, title: def.title, items: bucket })
+  }
+  if (other.length) sections.push({ id: 'sysOther', title: '其他', items: other })
+  const next = { ...group, sections }
+  delete next.items
+  return next
+}
+
+function placeSystemPermItem(target, item) {
+  if (!target.sections) target.sections = []
+  const sectionId = item?.id ? SYSTEM_PERM_ITEM_SECTION.get(item.id) : null
+  let section = sectionId ? target.sections.find((row) => row.id === sectionId) : null
+  if (!section && sectionId) {
+    const def = SYSTEM_PERM_SECTION_DEFS.find((row) => row.id === sectionId)
+    section = { id: sectionId, title: def?.title || sectionId, items: [] }
+    const incomingIndex = SYSTEM_PERM_SECTION_DEFS.findIndex((row) => row.id === sectionId)
+    const insertAt = target.sections.findIndex((row) => {
+      const index = SYSTEM_PERM_SECTION_DEFS.findIndex((defRow) => defRow.id === row.id)
+      return index === -1 || (incomingIndex !== -1 && index > incomingIndex)
+    })
+    if (insertAt === -1) target.sections.push(section)
+    else target.sections.splice(insertAt, 0, section)
+  }
+  if (!section) {
+    section = target.sections[target.sections.length - 1]
+  }
+  if (!section) {
+    target.items = [...(target.items || []), item]
+    return
+  }
+  section.items = [...(section.items || []), item]
+}
+
+/**
+ * 把 MENU_DEFAULT「系统与权限」里配置尚未收录的菜单项追加到对应分组末尾。
+ * 不新建一级分组；不改普通业务菜单的严格配置行为。
+ */
+function appendMissingSystemPermItems(built) {
+  if (!Array.isArray(built) || !built.length) return built
+  for (const defGroup of MENU_DEFAULT) {
+    if (!defGroup || defGroup.id !== SYSTEM_PERM_GROUP_ID) continue
+    const target = built.find((g) => g && g.id === defGroup.id)
+    if (!target) continue
+
+    const present = new Set()
+    const mark = (items) => {
+      for (const it of items || []) {
+        if (!it?.id) continue
+        present.add(it.id)
+        present.add(resolveCatalogId(it.id))
+      }
+    }
+    if (target.sections?.length) {
+      target.sections.forEach((s) => mark(s.items))
+    } else {
+      mark(target.items)
+    }
+
+    const defItems = []
+    if (defGroup.sections?.length) {
+      defGroup.sections.forEach((s) => (s.items || []).forEach((i) => defItems.push(i)))
+    } else {
+      ;(defGroup.items || []).forEach((i) => defItems.push(i))
+    }
+    const missing = defItems.filter((i) => i?.id && !present.has(i.id)).map(cloneItem)
+    if (!missing.length) continue
+
+    if (target.sections?.length) {
+      missing.forEach((item) => placeSystemPermItem(target, item))
+    } else {
+      target.items = [...(target.items || []), ...missing]
+    }
+  }
+  return built
 }
 
 /**

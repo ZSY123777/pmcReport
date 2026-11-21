@@ -38,7 +38,7 @@ public class BottleneckStyledExporter {
         CompletableFuture<BnExportContext> ctxFuture =
                 BnExportPrefetch.supplyAsync(() -> BnExportContext.load(jdbcTemplate, uploadUser));
         CompletableFuture<BnDemandSummaryValues> demandFuture =
-                BnExportPrefetch.supplyAsync(() -> BnDemandSummaryValues.load(jdbcTemplate));
+                BnExportPrefetch.supplyAsync(() -> BnDemandSummaryValues.load(jdbcTemplate, uploadUser));
         CompletableFuture<BnPeriodQtyValues> periodFuture =
                 BnExportPrefetch.supplyAsync(() -> BnPeriodQtyValues.load(jdbcTemplate, uploadUser));
         CompletableFuture<BnSheetExtraStore> extrasFuture =

@@ -112,6 +112,8 @@ public class OrgChartService {
             person.put("pending", bool(fields, properties.getFieldPending()));
             person.put("remark", text(fields, properties.getFieldRemark(), ""));
             person.put("sort", number(fields, properties.getFieldSort()));
+            // 组号：同一组号里的 PM / PC / MC 在架构图上排成同一行
+            person.put("groupNo", number(fields, properties.getFieldGroupNo()));
             // 头像：只在人员字段与姓名对得上时用，否则留空由前端显示首字
             JSONObject avatar = resolveAvatar(fields, personUser, name);
             if (avatar != null) {
@@ -320,6 +322,10 @@ public class OrgChartService {
         }
         if (StringUtils.hasText(properties.getFieldSort())) {
             fields.put(properties.getFieldSort().trim(), form.getSort() == null ? 0 : form.getSort());
+        }
+        // 组号：决定人员和谁排在同一行
+        if (StringUtils.hasText(properties.getFieldGroupNo()) && form.getGroupNo() != null) {
+            fields.put(properties.getFieldGroupNo().trim(), form.getGroupNo());
         }
         return fields;
     }
