@@ -316,9 +316,7 @@ export const MENU_DEFAULT = [
         items: [
           { id: 'userManageAccounts', pageKey: 'userManage', label: '全局账号：新增、改名、改密、启禁用', desc: '账号管理', path: '/userManage/', type: 'warning' },
           { id: 'accessMatrix', pageKey: 'accessMatrix', label: '角色菜单 / 人员菜单 / 人员角色矩阵', desc: '权限矩阵', path: '/accessMatrix/', type: 'warning' },
-          { id: 'permReport', pageKey: 'permReport', label: '角色组 / 角色 / 人员 × 菜单', desc: '权限报表', path: '/permReport/', type: 'warning' },
-          { id: 'orgChart', pageKey: 'orgChart', label: '项目运营-物料组人员架构：飞书多维表格驱动', desc: '组织架构图', path: '/orgChart/', type: 'info', hint: '数据源为飞书多维表格，页面可增删并回写' },
-          { id: 'talentReview', pageKey: 'talentReview', label: '组织人才盘点：上传 PPT 在线逐页预览', desc: '组织人才盘点', path: '/talentReview/', type: 'info', hint: '最多保留 30 份，上传/删除与 PVA 上传权限同口径' }
+          { id: 'permReport', pageKey: 'permReport', label: '角色组 / 角色 / 人员 × 菜单', desc: '权限报表', path: '/permReport/', type: 'warning' }
         ]
       },
       {
@@ -408,6 +406,29 @@ export function groupIconSvg(group) {
 
 // —— 目录索引 ——
 const GROUP_CATALOG = new Map(MENU_DEFAULT.map((g) => [g.id, g]))
+
+/**
+ * 页面注册表：只登记「有哪些页面可被挂到菜单里」，不决定它放在哪个分组。
+ * 作用：让新增页面出现在「菜单配置 → 未分组」列表里，管理员拖到想要的分组即可。
+ * 注意：这里登记的项不会自动出现在侧边栏，必须由库表 menu_config 显式挂载。
+ */
+export const PAGE_REGISTRY = {
+  orgChart: {
+    path: '/orgChart/',
+    pageKey: 'orgChart',
+    label: '项目运营-物料组人员架构：飞书多维表格驱动',
+    desc: '组织架构图',
+    hint: '数据源为飞书多维表格，页面可增删并回写'
+  },
+  talentReview: {
+    path: '/talentReview/',
+    pageKey: 'talentReview',
+    label: '组织人才盘点：上传 PPT 在线逐页预览',
+    desc: '组织人才盘点',
+    hint: '最多保留 30 份，上传/删除与 PVA 上传权限同口径'
+  }
+}
+
 const ITEM_CATALOG = new Map()
 ;(function indexItems() {
   MENU_DEFAULT.forEach((g) => {
@@ -416,6 +437,21 @@ const ITEM_CATALOG = new Map()
     } else {
       (g.items || []).forEach((i) => ITEM_CATALOG.set(i.id, i))
     }
+  })
+  // 注册表里的页面也进目录（供「未分组」挑选），但带 registryOnly 标记，
+  // 表示「默认不挂在任何分组下」。
+  Object.entries(PAGE_REGISTRY).forEach(([id, def]) => {
+    if (ITEM_CATALOG.has(id)) return
+    ITEM_CATALOG.set(id, {
+      id,
+      pageKey: def.pageKey || id,
+      label: def.label,
+      desc: def.desc,
+      path: def.path,
+      type: 'info',
+      hint: def.hint || '',
+      registryOnly: true
+    })
   })
 })()
 
