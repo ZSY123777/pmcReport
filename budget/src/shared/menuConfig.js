@@ -616,7 +616,6 @@ function appendDeliveryRateItems(built) {
     }
     break
   }
->>>>>>> 0f46b0c3cb3c9abdaf56ee23672b344b1b943e2a
   return built
 }
 
