@@ -528,7 +528,8 @@ export function cloneMenu(groups) {
 /**
  * 生成「渲染用」最终菜单：配置为准（分组的增删、顺序、菜单项归属），
  * 但每个菜单项的功能字段（pageKey/path/type/hint）取自目录，按 id 补齐。
- * 无配置时返回默认结构。有配置时严格只渲染配置中的一级分组（不再自动补 MENU_DEFAULT）。空分组/空子分组会被过滤。
+ * 无配置时返回默认结构。有配置时严格只渲染配置中的一级分组（不再自动补 MENU_DEFAULT）。
+ * 空分组 / 空子分组也保留：后台刚建好分组、还没挂菜单项时，侧边栏要能看见它。
  */
 export function buildMenu(config) {
   const source = normalizeSystemPermConfig(config)
@@ -546,22 +547,22 @@ export function buildMenu(config) {
         sections: []
       }
       if (Array.isArray(cg.sections) && cg.sections.length) {
-        g.sections = cg.sections
-          .map((cs) => ({
-            id: cs.id,
-            title: cs.title != null ? cs.title : findSectionTitle(cg.id, cs.id),
-            items: (cs.items || []).map((ci) => buildCatalogItem(
-              ci,
-              cs.title != null ? cs.title : findSectionTitle(cg.id, cs.id)
-            )).filter(Boolean)
-          }))
-          .filter((s) => s.items.length)
+        // 空子分组也保留（后台刚建好、还没挂菜单项时要能看见）
+        g.sections = cg.sections.map((cs) => ({
+          id: cs.id,
+          title: cs.title != null ? cs.title : findSectionTitle(cg.id, cs.id),
+          items: (cs.items || []).map((ci) => buildCatalogItem(
+            ci,
+            cs.title != null ? cs.title : findSectionTitle(cg.id, cs.id)
+          )).filter(Boolean)
+        }))
       } else {
         g.items = (cg.items || []).map((ci) => buildCatalogItem(ci, g.title)).filter(Boolean)
       }
       return g
     })
-    .filter((g) => g && (g.items.length || g.sections.length))
+    // 空分组也保留：后台刚建好一级/二级菜单、还没挂项时，侧栏要能看到它
+    .filter(Boolean)
   // 侧边栏严格以已保存配置为准：配置里没有的一级分组不再从 MENU_DEFAULT 自动挂上。
   // MENU_DEFAULT 仅作：无配置时的整树回退，以及按 id 补齐菜单项的 pageKey/path/type/hint。
   // 例外：「系统与权限」里目录新增但配置未收录的项自动补上，避免侧栏缺入口。
