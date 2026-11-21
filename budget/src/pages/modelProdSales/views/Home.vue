@@ -4661,8 +4661,8 @@ async function downloadMetaFile(meta, options = {}) {
   }
 }
 
-/** 行内「Excel」打开 Luckysheet 预览。 */
-const showExcelPreview = true
+/** 行内「Excel」打开 Luckysheet 预览。先关掉，按钮太抢。 */
+const showExcelPreview = false
 
 function openExcelPreview(meta, options = {}) {
   if (!meta?.file_id) {

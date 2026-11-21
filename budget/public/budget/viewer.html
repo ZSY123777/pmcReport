@@ -16,6 +16,8 @@
   
   <!-- LuckyExcel JS -->
   <script src="https://cdn.jsdelivr.net/npm/luckyexcel@1.0.0/dist/luckyexcel.umd.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+  <script src="viewer-sheet.js"></script>
   <style>
     * {
       margin: 0;
@@ -23,81 +25,81 @@
       box-sizing: border-box;
     }
     body {
-      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+      font-family: 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif;
       overflow: hidden;
+      background: #f5f0e6;
+      color: #2c2820;
     }
     #luckysheet {
       width: 100%;
-      height: 100vh;
+      height: calc(100vh - 40px);
+      margin-top: 40px;
     }
-    body.mps-edit #luckysheet {
-      height: calc(100vh - 42px);
-      margin-top: 42px;
-    }
-    #mps-view-note {
-      display: none;
+    #mps-bar {
       position: fixed;
       top: 0;
       left: 0;
       right: 0;
       z-index: 10000;
-      height: 36px;
-      line-height: 36px;
-      padding: 0 14px;
-      background: #fff6e8;
-      border-bottom: 1px solid #e4d8c4;
-      color: #6b4e16;
-      font-size: 13px;
+      height: 40px;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding: 0 16px;
+      background: #faf6ee;
+      border-bottom: 1px solid #e6ddd0;
+      color: #2c2820;
+      font-size: 12px;
+    }
+    #mps-bar-title {
+      flex: 0 1 34vw;
+      font-weight: 600;
+      letter-spacing: 0.01em;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
     }
-    body.mps-view #mps-view-note {
-      display: block;
+    #mps-bar-note {
+      flex: 1 1 auto;
+      min-width: 0;
+      color: #9a9286;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
     }
-    body.mps-view #luckysheet {
-      height: calc(100vh - 36px);
-      margin-top: 36px;
-    }
-    #mps-edit-bar {
-      position: fixed;
-      top: 0;
-      left: 0;
-      right: 0;
-      z-index: 10000;
-      height: 42px;
-      display: none;
-      align-items: center;
-      gap: 12px;
-      padding: 0 14px;
-      background: #f7f4ee;
-      border-bottom: 1px solid #e4d8c4;
-      color: #3d3428;
-      font-size: 13px;
-    }
-    body.mps-edit #mps-edit-bar {
-      display: flex;
-    }
-    #mps-edit-bar button {
+    #mps-edit-status {
+      flex: 0 1 auto;
       margin-left: auto;
-      height: 28px;
-      padding: 0 12px;
-      border: 1px solid #8d6a3a;
-      border-radius: 4px;
-      background: #8d6a3a;
-      color: #fff;
+      color: #a67c52;
+      max-width: 28vw;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    #mps-edit-save {
+      display: none;
+      flex: 0 0 auto;
+      height: 24px;
+      padding: 0 10px;
+      border: 1px solid #b8956a;
+      border-radius: 8px;
+      background: #b8956a;
+      color: #fffdf8;
+      font: inherit;
+      font-size: 12px;
+      line-height: 22px;
       cursor: pointer;
     }
-    #mps-edit-bar button:disabled {
+    #mps-edit-save:hover:not(:disabled) {
+      background: #a67c52;
+      border-color: #a67c52;
+    }
+    #mps-edit-save:disabled {
       opacity: 0.55;
       cursor: not-allowed;
     }
-    #mps-edit-status {
-      color: #8a5a12;
-      max-width: 46vw;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
+    body.mps-edit #mps-edit-save {
+      display: inline-block;
     }
     .loading {
       display: flex;
@@ -105,7 +107,7 @@
       align-items: center;
       justify-content: center;
       height: 100vh;
-      background: rgba(255, 255, 255, 0.95);
+      background: #f5f0e6;
     }
     
     .loading-content {
@@ -114,13 +116,13 @@
     }
     
     .spinner {
-      width: 50px;
-      height: 50px;
-      margin: 0 auto 20px;
-      border: 4px solid #f3f3f3;
-      border-top: 4px solid #409eff;
+      width: 28px;
+      height: 28px;
+      margin: 0 auto 16px;
+      border: 2px solid #e6ddd0;
+      border-top-color: #b8956a;
       border-radius: 50%;
-      animation: spin 1s linear infinite;
+      animation: spin 0.8s linear infinite;
     }
     
     @keyframes spin {
@@ -129,55 +131,50 @@
     }
     
     .loading-title {
-      font-size: 18px;
-      color: #409eff;
-      font-weight: 500;
-      margin-bottom: 20px;
+      font-size: 13px;
+      color: #2c2820;
+      font-weight: 600;
+      margin-bottom: 14px;
     }
     
     .progress-bar-container {
-      width: 300px;
-      height: 6px;
-      background: #e0e0e0;
+      width: 220px;
+      height: 3px;
+      background: #e6ddd0;
       border-radius: 3px;
       overflow: hidden;
-      margin: 0 auto 15px;
+      margin: 0 auto 12px;
     }
     
     .progress-bar {
       height: 100%;
-      background: linear-gradient(90deg, #409eff 0%, #66b1ff 100%);
+      background: #b8956a;
       transition: width 0.3s ease;
       border-radius: 3px;
       width: 0%;
     }
     
     .loading-tip {
-      font-size: 14px;
-      color: #999;
-      margin-top: 10px;
+      font-size: 12px;
+      color: #9a9286;
+      margin-top: 8px;
     }
     
     .loading-percent {
-      font-size: 16px;
-      color: #409eff;
+      font-size: 12px;
+      color: #a67c52;
       font-weight: 600;
-      margin-top: 10px;
+      margin-top: 8px;
     }
     
     .file-size-info {
-      font-size: 14px;
-      color: #606266;
+      font-size: 12px;
+      color: #6b6458;
       margin-top: 8px;
     }
     
     .file-size-large {
-      color: #f56c6c;
-      font-weight: 600;
-    }
-    
-    .file-size-large::before {
-      content: "⚠️ ";
+      color: #a67c52;
     }
     .error {
       display: flex;
@@ -185,21 +182,186 @@
       align-items: center;
       justify-content: center;
       height: 100vh;
-      font-size: 16px;
-      color: #f56c6c;
+      font-size: 13px;
+      color: #a67c52;
+      background: #f5f0e6;
     }
     .error button {
-      margin-top: 20px;
-      padding: 8px 16px;
+      margin-top: 16px;
+      height: 24px;
+      padding: 0 12px;
       cursor: pointer;
-      background: #409eff;
-      color: white;
-      border: none;
-      border-radius: 4px;
-      font-size: 14px;
+      background: #b8956a;
+      color: #fffdf8;
+      border: 1px solid #b8956a;
+      border-radius: 8px;
+      font-size: 12px;
     }
     .error button:hover {
-      background: #66b1ff;
+      background: #a67c52;
+    }
+
+    /* Luckysheet 外框收细，对齐产销页纸色。格子线由脚本改淡，这里只改表头、页签和选区。 */
+    .luckysheet-wa-editor {
+      background: #faf6ee !important;
+      border-bottom: 1px solid #e6ddd0 !important;
+      padding-left: 10px !important;
+    }
+    .luckysheet-icon-img-container.iconfont,
+    .luckysheet-submenu-arrow .iconfont {
+      font-size: 16px !important;
+    }
+    .luckysheet-toolbar-button-inner-box,
+    .luckysheet-toolbar-menu-button-inner-box {
+      height: 24px !important;
+      min-width: 24px !important;
+    }
+    .luckysheet-wa-calculate {
+      background: #fffdf8 !important;
+      border-bottom: 1px solid #e6ddd0 !important;
+    }
+    .luckysheet-cols-h-c,
+    .luckysheet-rows-h {
+      background: #f7f3ea !important;
+      color: #6b6458 !important;
+    }
+    .luckysheet-cols-h-cell-txt,
+    .luckysheet-rows-h-cell-txt {
+      font-size: 11px !important;
+      font-weight: 500;
+      color: #6b6458;
+    }
+    .luckysheet-cols-h-cells-clip {
+      border-bottom-color: #e6ddd0 !important;
+    }
+    .luckysheet-rows-h-cells-clip {
+      border-right-color: #e6ddd0 !important;
+    }
+    .luckysheet-cols-h-cell-sel,
+    .luckysheet-rows-h-cell-sel {
+      color: #a67c52 !important;
+      background-color: #f3ebe0 !important;
+      font-weight: 600;
+    }
+    .luckysheet-cols-h-selected {
+      border-bottom-color: #b8956a !important;
+    }
+    .luckysheet-rows-h-selected {
+      border-right-color: #b8956a !important;
+    }
+    body:not(.ewa-ipad) .luckysheet-cols-h-cell-nosel:hover,
+    body:not(.ewa-ipad) .luckysheet-cols-h-cell-sel:hover,
+    body:not(.ewa-ipad) .luckysheet-rows-h-cell-nosel:hover,
+    body:not(.ewa-ipad) .luckysheet-rows-h-cell-sel:hover {
+      background-color: #f3ebe0 !important;
+    }
+    #luckysheet-sheets-add {
+      display: none !important;
+    }
+    .luckysheet-sheet-area {
+      background-color: #faf6ee !important;
+      color: #6b6458 !important;
+      border-top: 1px solid #e6ddd0;
+    }
+    .luckysheet-sheet-area div.luckysheet-sheets-item {
+      background-color: transparent !important;
+      color: #6b6458 !important;
+      font-size: 12px !important;
+    }
+    .luckysheet-sheet-area div.luckysheet-sheets-item:hover {
+      background-color: #f3ebe0 !important;
+      color: #2c2820 !important;
+    }
+    .luckysheet-sheet-area div.luckysheet-sheets-item-active,
+    .luckysheet-sheet-area div.luckysheet-sheets-item-active:hover {
+      background-color: #fffdf8 !important;
+      color: #2c2820 !important;
+    }
+    .luckysheet-cell-selected {
+      border-color: #a67c52 !important;
+      background: rgba(184, 149, 106, 0.12) !important;
+    }
+    .luckysheet-cell-selected-focus {
+      background: rgba(184, 149, 106, 0.08) !important;
+    }
+    .luckysheet-cell-selected-extend,
+    .luckysheet-cell-selected-move {
+      border-color: #b8956a !important;
+    }
+    .luckysheet-input-box {
+      border-color: #b8956a !important;
+      font-family: 'Microsoft YaHei', sans-serif !important;
+      font-size: 12px !important;
+    }
+    .luckysheet-stat-area {
+      background: #faf6ee !important;
+      color: #9a9286 !important;
+    }
+    #mps-outline {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex: 0 0 auto;
+    }
+    .mps-ol-label {
+      color: #9a9286;
+      font-size: 12px;
+      margin-left: 6px;
+    }
+    #mps-outline .mps-ol-btn,
+    .mps-ol-btn {
+      width: 16px;
+      height: 16px;
+      padding: 0;
+      border: 1px solid #e0d6c8;
+      border-radius: 4px;
+      background: #fffdf8;
+      color: #6b6458;
+      font: inherit;
+      font-size: 11px;
+      line-height: 14px;
+      cursor: pointer;
+    }
+    .mps-ol-btn:hover {
+      border-color: #b8956a;
+      color: #2c2820;
+    }
+    #mps-col-gutter,
+    #mps-row-gutter {
+      position: fixed;
+      z-index: 30;
+      pointer-events: none;
+      background: #f7f3ea;
+    }
+    #mps-col-gutter {
+      display: none;
+      border-bottom: 1px solid #e6ddd0;
+    }
+    #mps-row-gutter {
+      display: none;
+      border-right: 1px solid #e6ddd0;
+      overflow: hidden;
+    }
+    .mps-gutter-frozen,
+    .mps-gutter-scroll,
+    .mps-gutter-track {
+      position: relative;
+      height: 100%;
+    }
+    .mps-gutter-scroll {
+      flex: 1;
+      overflow: hidden;
+    }
+    #mps-row-gutter .mps-gutter-scroll {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+    }
+    #mps-col-gutter .mps-ol-btn,
+    #mps-row-gutter .mps-ol-btn {
+      position: absolute;
+      pointer-events: auto;
     }
   </style>
 </head>
@@ -213,19 +375,20 @@
       </div>
       <div class="loading-percent" id="loading-percent">0%</div>
       <div class="file-size-info" id="file-size-info"></div>
-      <p class="loading-tip" id="loading-tip">大文件可能需要较长时间，请耐心等待...</p>
+      <p class="loading-tip" id="loading-tip">正在准备表格</p>
     </div>
   </div>
   <div id="error" class="error" style="display: none;">
     <div id="error-message"></div>
     <button onclick="loadFile()">重试</button>
   </div>
-  <div id="mps-view-note">预览不能计算产销表里的 LET 公式。有缓存就显示缓存，没有就显示公式原文。列宽、隐藏列、冻结和算完的数，以下载的 Excel 为准。</div>
-  <div id="mps-edit-bar">
-    <span>第四步可修改。保存后写入「手改产销表」，没改过的公式仍留在原文件里。</span>
+  <header id="mps-bar">
+    <div id="mps-bar-title">表格</div>
+    <div id="mps-bar-note"></div>
+    <div id="mps-outline"></div>
     <span id="mps-edit-status"></span>
     <button id="mps-edit-save" type="button">保存到手改产销表</button>
-  </div>
+  </header>
   <div id="luckysheet"></div>
 
   <script>
@@ -285,7 +448,58 @@
         && text.indexOf('_XLPM') < 0
     }
 
-    /** LET 公式 Luckysheet 会算崩。留下缓存值；没有缓存就显示公式原文。其余格式不动。 */
+    /** 线上格子线比 Excel 画得重。黑边改暖灰、浅灰改更淡，套的外轮廓还在。不写回文件。 */
+    function parseCssColor(color) {
+      if (!color || typeof color !== 'string') return null
+      const text = color.trim().toLowerCase()
+      let match = text.match(/^#([0-9a-f]{3})$/)
+      if (match) {
+        const hex = match[1]
+        return [parseInt(hex[0] + hex[0], 16), parseInt(hex[1] + hex[1], 16), parseInt(hex[2] + hex[2], 16)]
+      }
+      match = text.match(/^#([0-9a-f]{6})$/)
+      if (match) {
+        const hex = match[1]
+        return [parseInt(hex.slice(0, 2), 16), parseInt(hex.slice(2, 4), 16), parseInt(hex.slice(4, 6), 16)]
+      }
+      match = text.match(/^rgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)$/)
+      if (match) return [Number(match[1]), Number(match[2]), Number(match[3])]
+      return null
+    }
+
+    function softenBorderColor(color) {
+      const rgb = parseCssColor(color)
+      if (!rgb) return color
+      const max = Math.max(rgb[0], rgb[1], rgb[2])
+      const min = Math.min(rgb[0], rgb[1], rgb[2])
+      if (max < 48) return '#9a9186'
+      if (max - min < 18 && rgb[0] >= 176 && rgb[0] <= 216) return '#e7e1d6'
+      return color
+    }
+
+    function softenBorderSide(side) {
+      if (!side || typeof side !== 'object' || !side.color) return
+      side.color = softenBorderColor(side.color)
+    }
+
+    function softenSheetLook(sheet) {
+      const config = sheet.config || {}
+      const borders = config.borderInfo
+      if (!Array.isArray(borders) || !borders.length) return
+      borders.forEach(function (item) {
+        if (!item || typeof item !== 'object') return
+        if (item.color) item.color = softenBorderColor(item.color)
+        const value = item.value
+        if (!value || typeof value !== 'object') return
+        softenBorderSide(value.l)
+        softenBorderSide(value.r)
+        softenBorderSide(value.t)
+        softenBorderSide(value.b)
+      })
+      sheet.showGridLines = 0
+    }
+
+    /** LET 公式 Luckysheet 会算崩。留下缓存值；没有缓存就显示公式原文。 */
     function holdUnsupportedFormula(cell) {
       const formula = formulaOf(cell)
       if (!formula || luckysheetCanCalculate(formula)) return false
@@ -344,10 +558,12 @@
       if (next.index == null || next.index === '') next.index = String(index)
       if (next.status == null) next.status = 0
       if (next.order == null) next.order = index
+      softenSheetLook(next)
       return next
     }
 
     function luckysheetCreateOptions(data, title) {
+      const outlineDepth = window.MpsSheetLook ? MpsSheetLook.depth(data) : { col: 0, row: 0 }
       const options = {
         container: 'luckysheet',
         data: data,
@@ -355,9 +571,53 @@
         userInfo: false,
         myFolderUrl: '',
         lang: 'zh',
-        showtoolbar: true,
+        showtoolbar: previewEditable,
+        showtoolbarConfig: {
+          undoRedo: true,
+          paintFormat: false,
+          currencyFormat: false,
+          percentageFormat: false,
+          numberDecrease: false,
+          numberIncrease: false,
+          moreFormats: false,
+          font: true,
+          fontSize: true,
+          bold: true,
+          italic: true,
+          strikethrough: false,
+          underline: false,
+          textColor: true,
+          fillColor: true,
+          border: true,
+          mergeCell: false,
+          horizontalAlignMode: true,
+          verticalAlignMode: false,
+          textWrapMode: true,
+          textRotateMode: false,
+          image: false,
+          link: false,
+          chart: false,
+          postil: false,
+          pivotTable: false,
+          function: false,
+          frozenMode: true,
+          sortAndFilter: true,
+          conditionalFormat: false,
+          dataVerification: false,
+          splitColumn: false,
+          screenshot: false,
+          findAndReplace: true,
+          protection: false,
+          print: false
+        },
         showinfobar: false,
         showsheetbar: true,
+        sheetFormulaBar: previewEditable,
+        showstatisticBar: true,
+        showstatisticBarConfig: { count: false, view: false, zoom: true },
+        rowHeaderWidth: outlineDepth.row ? 40 + outlineDepth.row * 14 + 8 : 40,
+        columnHeaderHeight: 22,
+        defaultFontSize: 10,
         allowEdit: previewEditable,
         enableAddRow: false,
         enableAddCol: false,
@@ -365,14 +625,37 @@
         allowDelete: false,
         allowSheetEdit: false
       }
-      if (previewEditable) {
-        options.hook = {
-          workbookCreateAfter: function () {
-            setTimeout(snapshotInitialCells, 0)
-          }
+      options.hook = {
+        workbookCreateAfter: function () {
+          if (window.MpsSheetLook) MpsSheetLook.mount()
+          if (previewEditable) setTimeout(snapshotInitialCells, 0)
+        },
+        sheetActivate: function () {
+          if (window.MpsSheetLook) setTimeout(function () { MpsSheetLook.mount() }, 0)
         }
       }
       return options
+    }
+
+    async function finishSheets(exportJson, buffer) {
+      const sheetsData = exportJson.sheets.map(function (sheet, index) {
+        try {
+          if (!sheet) return null
+          return prepareSheet(sheet, index)
+        } catch (sheetError) {
+          console.warn('处理工作表 ' + index + ' 时出错:', sheetError)
+          return null
+        }
+      }).filter(function (sheet) { return sheet })
+      if (!window.MpsSheetLook) return sheetsData
+      try {
+        updateProgress(75, '正在补全样式、边框和组合...')
+        const book = await MpsSheetLook.read(buffer)
+        MpsSheetLook.apply(sheetsData, book)
+      } catch (error) {
+        console.warn('样式、边框、组合补全失败', error)
+      }
+      return sheetsData
     }
 
     function unwrapCell(cell) {
@@ -574,9 +857,9 @@
         fileSizeInfo.className = isLargeFile ? 'file-size-info file-size-large' : 'file-size-info'
         
         if (isLargeFile && loadingTip) {
-          loadingTip.textContent = '⚠️ 大文件加载中，可能需要较长时间，请耐心等待...'
+          loadingTip.textContent = '文件较大，加载需要一点时间'
         } else if (loadingTip) {
-          loadingTip.textContent = '正在加载中，请稍候...'
+          loadingTip.textContent = '正在加载中，请稍候'
         }
       }
     }
@@ -598,6 +881,22 @@
     }
     
     async function loadFile() {
+      const source = pageParams.get('source')
+      const noteEl = document.getElementById('mps-bar-note')
+      const titleEl = document.getElementById('mps-bar-title')
+      const named = pageParams.get('name')
+      if (named && titleEl) {
+        titleEl.textContent = named
+        document.title = named
+      }
+      if (previewEditable) {
+        document.body.classList.add('mps-edit')
+        if (noteEl) noteEl.textContent = '改完保存到手改产销表，没改过的公式仍留在原文件'
+      } else if (source === 'mps') {
+        document.body.classList.add('mps-view')
+        if (noteEl) noteEl.textContent = 'LET 公式显示缓存值。列宽、冻结和算完的数，以下载的 Excel 为准'
+      }
+
       const fileId = getFileIdFromUrl()
       if (!fileId) {
         showError('缺少文件ID参数')
@@ -607,17 +906,13 @@
       const loadingEl = document.getElementById('loading')
       const errorEl = document.getElementById('error')
       const luckysheetEl = document.getElementById('luckysheet')
-      
-      const source = new URLSearchParams(window.location.search).get('source')
-      if (previewEditable) document.body.classList.add('mps-edit')
-      else if (source === 'mps') document.body.classList.add('mps-view')
       loadingEl.style.display = 'flex'
       errorEl.style.display = 'none'
       luckysheetEl.style.display = 'none'
       
       try {
         let blob
-        let file_name = new URLSearchParams(window.location.search).get('name') || 'Excel文件'
+        let file_name = named || 'Excel文件'
 
         if (source === 'mps') {
           updateProgress(10, '正在从服务器获取文件...')
@@ -682,6 +977,8 @@
           throw new Error('文件数据为空，无法加载')
         }
         document.title = file_name
+        const titleEl = document.getElementById('mps-bar-title')
+        if (titleEl) titleEl.textContent = file_name
         
         // 使用Blob的实际大小（更准确）
         const fileSizeBytes = blob.size
@@ -693,10 +990,12 @@
         
         // 步骤3: 使用LuckyExcel解析Excel文件
         updateProgress(50, '正在解析Excel内容...')
+        const fileBuffer = await blob.arrayBuffer()
+        const luckyBlob = new Blob([fileBuffer], { type: blob.type || 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
         
         // 添加错误处理包装
         try {
-          LuckyExcel.transformExcelToLucky(blob, (exportJson, luckysheetfile) => {
+          LuckyExcel.transformExcelToLucky(luckyBlob, (exportJson, luckysheetfile) => {
             try {
               console.log('LuckyExcel解析结果:', exportJson)
               
@@ -708,21 +1007,9 @@
                 throw new Error('Excel文件解析失败：未找到工作表')
               }
               
-              updateProgress(70, '正在初始化表格...')
-              
-              // 步骤4: 只拿掉 Luckysheet 算不了的 LET。列宽、边框、合并、能算的公式都留下。
               updateProgress(60, '正在整理公式和格式...')
-              const sheetsData = exportJson.sheets.map((sheet, index) => {
-                try {
-                  if (!sheet) return null
-                  return prepareSheet(sheet, index)
-                } catch (sheetError) {
-                  console.warn(`处理工作表 ${index} 时出错:`, sheetError)
-                  return null
-                }
-              }).filter(sheet => sheet !== null)
-              
-              if (sheetsData.length === 0) {
+              finishSheets(exportJson, fileBuffer).then(function (sheetsData) {
+              if (!sheetsData || sheetsData.length === 0) {
                 throw new Error('Excel文件解析失败：所有工作表数据为空')
               }
               
@@ -781,9 +1068,13 @@
                   }
                 } catch (initError) {
                   console.error('初始化Luckysheet失败:', initError)
-                  throw new Error('初始化表格失败：' + (initError.message || initError))
+                  showError(initError.message || '初始化表格失败')
                 }
               }, 100)
+              }).catch(function (error) {
+                console.error('解析Excel数据失败:', error)
+                showError(error.message || '加载文件失败，请重试')
+              })
             } catch (parseError) {
               console.error('解析Excel数据失败:', parseError)
               throw parseError

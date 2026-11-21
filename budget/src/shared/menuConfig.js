@@ -184,7 +184,31 @@ export const MENU_DEFAULT = [
         id: 'mpSmt',
         title: 'SMT相关',
         items: [
-          pendingMenuItem('mpExpiryRecheck', '过期重检（待开发）', '过期重检：放入 MC 确认（功能待开发）')
+          pendingMenuItem('mpExpiryRecheck', '过期重检（待开发）', '过期重检：放入 MC 确认（功能待开发）'),
+          {
+            id: 'smtDeliveryRate',
+            pageKey: 'smtDeliveryRate',
+            label: '交付达成率：上传 Excel，按版本查看',
+            desc: '交付达成率',
+            path: '/smtDeliveryRate/',
+            type: 'primary',
+            hint: '第一张表的表头和数据行；版本可筛选、排序、拖列宽，线上用 Univer 编辑'
+          }
+        ]
+      },
+      {
+        id: 'pcbDelivery',
+        title: 'PCB交付',
+        items: [
+          {
+            id: 'pcbDeliveryRate',
+            pageKey: 'pcbDeliveryRate',
+            label: '达成率：上传 Excel，按版本查看',
+            desc: '达成率',
+            path: '/pcbDeliveryRate/',
+            type: 'primary',
+            hint: '第一张表的表头和数据行；版本可筛选、排序、拖列宽，线上用 Univer 编辑'
+          }
         ]
       }
     ]
@@ -418,7 +442,20 @@ function resolveCatalogId(id) {
   return ITEM_ID_ALIASES[raw] || raw
 }
 
-function buildCatalogItem(ci) {
+/** 菜单配置里已有的自定义项，按名称接到已做好的达成率页，不改库里的 id。 */
+function deliveryRateBuiltin(ci, sectionTitle) {
+  const name = `${ci?.desc || ''} ${ci?.label || ''}`
+  const section = String(sectionTitle || '')
+  if ((section.includes('PCB') || /PCB/i.test(name)) && name.includes('达成率')) {
+    return { pageKey: 'pcbDeliveryRate', path: '/pcbDeliveryRate/' }
+  }
+  if (name.includes('交付达成率') || (section.includes('SMT') && name.includes('达成率'))) {
+    return { pageKey: 'smtDeliveryRate', path: '/smtDeliveryRate/' }
+  }
+  return null
+}
+
+function buildCatalogItem(ci, sectionTitle) {
   if (!ci || !ci.id || RETIRED_ITEM_IDS.has(String(ci.id))) return null
   const catalogId = resolveCatalogId(ci.id)
   const def = ITEM_CATALOG.get(catalogId)
@@ -433,6 +470,19 @@ function buildCatalogItem(ci) {
   const label = ci.label != null ? String(ci.label) : ''
   const desc = ci.desc != null ? String(ci.desc) : ''
   if (!label.trim() && !desc.trim()) return null
+  const builtin = deliveryRateBuiltin(ci, sectionTitle)
+  if (builtin) {
+    return {
+      id: ci.id,
+      pageKey: builtin.pageKey,
+      label: label.trim() || desc.trim(),
+      desc: desc.trim() || label.trim(),
+      path: builtin.path,
+      type: 'primary',
+      hint: '上传 Excel，按版本查看',
+      custom: true
+    }
+  }
   return {
     id: ci.id,
     pageKey: ci.pageKey || ci.id,
@@ -496,11 +546,14 @@ export function buildMenu(config) {
           .map((cs) => ({
             id: cs.id,
             title: cs.title != null ? cs.title : findSectionTitle(cg.id, cs.id),
-            items: (cs.items || []).map(buildCatalogItem).filter(Boolean)
+            items: (cs.items || []).map((ci) => buildCatalogItem(
+              ci,
+              cs.title != null ? cs.title : findSectionTitle(cg.id, cs.id)
+            )).filter(Boolean)
           }))
           .filter((s) => s.items.length)
       } else {
-        g.items = (cg.items || []).map(buildCatalogItem).filter(Boolean)
+        g.items = (cg.items || []).map((ci) => buildCatalogItem(ci, g.title)).filter(Boolean)
       }
       return g
     })
@@ -509,7 +562,36 @@ export function buildMenu(config) {
   // MENU_DEFAULT 仅作：无配置时的整树回退，以及按 id 补齐菜单项的 pageKey/path/type/hint。
   // 例外：「系统与权限」里目录新增但配置未收录的项自动补上，避免侧栏缺入口。
   // 「物料计划 / 调拨仓」待开发树以库表 menu_config 为准，不在运行时拼装。
-  return appendMissingSystemPermItems(built)
+  // 交付达成率是已做好的页：配置里还没有时补到 SMT / PCB 分组，已有同名项不重复。
+  return appendDeliveryRateItems(appendMissingSystemPermItems(built))
+}
+
+function sectionHasDelivery(section, path, labelPart) {
+  return (section?.items || []).some((item) =>
+    item?.path === path || String(item?.desc || item?.label || '').includes(labelPart)
+  )
+}
+
+function appendDeliveryRateItems(built) {
+  if (!Array.isArray(built)) return built
+  const smt = ITEM_CATALOG.get('smtDeliveryRate')
+  const pcb = ITEM_CATALOG.get('pcbDeliveryRate')
+  for (const group of built) {
+    const sections = group?.sections || []
+    const smtSection = sections.find((section) => section.id === 'mpSmt' || String(section.title || '').includes('SMT'))
+    if (!smtSection) continue
+    if (smt && !sectionHasDelivery(smtSection, '/smtDeliveryRate/', '交付达成率')) {
+      smtSection.items = [...(smtSection.items || []), { ...smt }]
+    }
+    const pcbSection = sections.find((section) => section.id === 'pcbDelivery' || String(section.title || '').includes('PCB'))
+    if (pcb && pcbSection && !sectionHasDelivery(pcbSection, '/pcbDeliveryRate/', '达成率')) {
+      pcbSection.items = [...(pcbSection.items || []), { ...pcb }]
+    } else if (pcb && !pcbSection) {
+      sections.push({ id: 'pcbDelivery', title: 'PCB交付', items: [{ ...pcb }] })
+    }
+    break
+  }
+  return built
 }
 
 /** 仍按 id 识别的系统分组（历史配置可能还带 requireSuperAdmin，已不再用于侧栏门槛） */

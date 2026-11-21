@@ -12,7 +12,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 数据版：先按公式版口径求值，再只把厂别表（产销xxxx）上的公式固化为数值（或 "-"）。
+ * 数据版：先按公式版口径求值，再只把厂别表（产销xxxx）上的公式固化为数值。
+ * 无值 / 文本「-」写成 0，由千分格式显示「-」。
  * 「汇总」「集团汇总」保留活公式（SUM 厂别表、差异行减法），求值结果留在缓存里。
  * <p>只对项目 / 产销xxxx / 汇总 / 集团汇总求值，跳过公共坑位等无关 Sheet，避免整簿 evaluateAll。</p>
  */
@@ -109,7 +110,7 @@ public final class ModelProdSalesFormulaValueFlattener {
                     evaluator.evaluateFormulaCell(cell);
                     count++;
                 } catch (RuntimeException ignored) {
-                    // 单格失败不影响整表；flatten 时再回退 "-"
+                    // 单格失败不影响整表；flatten 时再回退数值 0
                 }
             }
         }
@@ -173,7 +174,7 @@ public final class ModelProdSalesFormulaValueFlattener {
         }
         if (log != null) {
             log.info("数据版固化「" + sheet.getSheetName() + "」：成功 " + flattened + " 格"
-                    + (failed > 0 ? "，失败回退 \"-\" " + failed + " 格" : ""));
+                    + (failed > 0 ? "，失败回退 0 " + failed + " 格" : ""));
             log.stat("data_mode_flattened_" + sheet.getSheetName(), flattened);
         }
         return flattened;
@@ -244,7 +245,11 @@ public final class ModelProdSalesFormulaValueFlattener {
         if (cached == CellType.STRING) {
             String s = cell.getStringCellValue();
             cell.removeFormula();
-            cell.setCellValue(s == null || s.isEmpty() ? "-" : s);
+            if (s == null || s.trim().isEmpty() || "-".equals(s.trim())) {
+                cell.setCellValue(0);
+            } else {
+                cell.setCellValue(s);
+            }
             return;
         }
         if (cached == CellType.BOOLEAN) {
@@ -256,10 +261,11 @@ public final class ModelProdSalesFormulaValueFlattener {
         writeDashValue(cell);
     }
 
+    /** 求值失败或非数值：写成 0，千分格式显示「-」。 */
     private static void writeDashValue(Cell cell) {
         if (cell.getCellType() == CellType.FORMULA) {
             cell.removeFormula();
         }
-        cell.setCellValue("-");
+        cell.setCellValue(0);
     }
 }

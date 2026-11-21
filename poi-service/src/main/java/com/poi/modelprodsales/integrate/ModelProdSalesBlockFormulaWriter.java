@@ -345,7 +345,8 @@ public final class ModelProdSalesBlockFormulaWriter {
             String weekCore = facts.weekFact(record, biz, weekLabel,
                     ModelProdSalesBundleWeekFactIndex.Kind.QUANTITY);
             if (weekCore == null) {
-                weekCore = ModelProdSalesExcelFormula.literalDash();
+                // 无源周：数值 0，格式显示「-」
+                weekCore = "0";
             } else if (applyOpticsRatio) {
                 weekCore = applyOpticsPlantRatioFromWeekFact(record, facts, weekLabel, weekCore);
             }

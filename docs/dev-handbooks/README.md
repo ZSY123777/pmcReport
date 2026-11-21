@@ -38,6 +38,8 @@ docs/dev-handbooks/<pageKey>.md
 |---------|------|------|
 | budget | [budget.md](./budget.md) | 预算总览 |
 | materialCost | [materialCost.md](./materialCost.md) | 月度物耗 |
+| smtDeliveryRate | [deliveryRate.md](./deliveryRate.md) | SMT 交付达成率 |
+| pcbDeliveryRate | [deliveryRate.md](./deliveryRate.md) | PCB 达成率 |
 | mtrPartQuery | [mtrPartQuery.md](./mtrPartQuery.md) | 料号查询 |
 | rdDemandShare | [rdDemandShare.md](./rdDemandShare.md) | RD 需求汇总（共享目录） |
 | lplan | [lplan.md](./lplan.md) | 物料总需求 |

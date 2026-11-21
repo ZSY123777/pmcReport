@@ -1,8 +1,18 @@
 <template>
   <div class="topbar">
     <div class="row-8">
-      <span style="width: 3px; height: 16px; border-radius: 2px; background: var(--cyan); flex: none; align-self: center" />
-      <span v-if="title" style="font-size: 16px; font-weight: 600; color: var(--text); letter-spacing: -.01em">{{ title }}</span>
+      <button
+        v-if="title"
+        type="button"
+        class="topbar-title"
+        :aria-label="menuCollapsed ? '展开导航' : '收起导航'"
+        :title="menuCollapsed ? '展开导航' : '收起导航'"
+        @click="$emit('title-click')"
+      >
+        <DArrowRight v-if="menuCollapsed" class="topbar-side-icon" />
+        <DArrowLeft v-else class="topbar-side-icon" />
+        <span>{{ title }}</span>
+      </button>
       <div v-if="crumbs && crumbs.length" class="tiny muted" style="margin-left: 4px; display: flex; align-items: center; gap: 5px">
         <span v-for="(c, i) in crumbs" :key="c" style="display: flex; align-items: center; gap: 5px">
           <span v-if="i > 0" style="color: #B5C8CC">/</span>
@@ -33,7 +43,15 @@
       </span>
       <el-dropdown trigger="click" @command="(cmd) => $emit('user-command', cmd)">
         <div class="user user-clickable">
-          <span class="avatar">{{ user.initial }}</span>
+          <img
+            v-if="showAvatar"
+            :src="user.avatarUrl"
+            class="avatar avatar-img"
+            alt=""
+            referrerpolicy="no-referrer"
+            @error="avatarBroken = true"
+          />
+          <span v-else class="avatar">{{ user.initial }}</span>
           <span class="user-block">
             <span class="user-name">{{ user.name }}</span>
             <span v-if="user.role" class="user-role">{{ user.role }}</span>
@@ -54,23 +72,28 @@
 
 <script>
 import MIcon from './MIcon.vue'
+import { DArrowLeft, DArrowRight } from '@element-plus/icons-vue'
 
 export default {
   name: 'MTopBar',
-  components: { MIcon },
+  components: { MIcon, DArrowLeft, DArrowRight },
   props: {
     period: { type: String, default: '' },
     title: { type: String, default: '' },
+    menuCollapsed: { type: Boolean, default: false },
     crumbs: { type: Array, default: () => [] },
-    user: { type: Object, default: () => ({ name: '', initial: '', role: '', isManager: false }) },
+    user: { type: Object, default: () => ({ name: '', initial: '', avatarUrl: '', role: '', isManager: false }) },
     bellCount: { type: Number, default: 0 },
     search: { type: String, default: '' }
   },
-  emits: ['bell', 'user-command', 'update:search', 'search', 'search-apply'],
+  emits: ['bell', 'user-command', 'update:search', 'search', 'search-apply', 'title-click'],
   data() {
-    return { searchLocal: this.search }
+    return { searchLocal: this.search, avatarBroken: false }
   },
   computed: {
+    showAvatar() {
+      return !!String(this.user?.avatarUrl || '').trim() && !this.avatarBroken
+    },
     bellBadge() {
       const n = this.bellCount
       return n > 99 ? '99+' : String(n)
@@ -79,6 +102,9 @@ export default {
   watch: {
     search(v) {
       if (v !== this.searchLocal) this.searchLocal = v
+    },
+    'user.avatarUrl'() {
+      this.avatarBroken = false
     },
     searchLocal(v) {
       this.$emit('update:search', v)
@@ -108,3 +134,27 @@ export default {
   }
 }
 </script>
+
+<style scoped>
+.topbar-title {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text);
+  letter-spacing: -0.01em;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.topbar-side-icon {
+  width: 16px;
+  height: 16px;
+  color: var(--cyan);
+  flex: none;
+}
+</style>

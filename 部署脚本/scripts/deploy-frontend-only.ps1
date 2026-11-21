@@ -1,4 +1,4 @@
-﻿# Build prod frontend, upload dist.zip, swap dist/ on server (no jar restart)
+# Build prod frontend, upload dist.zip, swap dist/ on server (no jar restart)
 $ErrorActionPreference = "Stop"
 $ScriptsDir = $PSScriptRoot
 $StagingDir = Join-Path $ScriptsDir "staging"
@@ -55,7 +55,7 @@ function Build-FrontendZip {
     Write-Host "  log -> $buildLog" -ForegroundColor Gray
     Push-Location $frontendDir
     try {
-        cmd.exe /c "npm run build:prod > `"$buildLog`" 2>&1 & exit /b %ERRORLEVEL%"
+        cmd.exe /c "npm run build:prod > `"$buildLog`" 2>&1"
         if (-not (Test-Path -LiteralPath $distEntry)) {
             throw "npm run build:prod failed (exit=$LASTEXITCODE). See $buildLog"
         }

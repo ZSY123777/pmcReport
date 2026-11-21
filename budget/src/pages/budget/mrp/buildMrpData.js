@@ -54,6 +54,7 @@ export function buildMrpData(ctx) {
     entryDateLabel = '',
     authRoleLabel = '',
     authIsManager = false,
+    authAvatarUrl = '',
     canShowOutThHome = false,
     homeProjectRows = [],
     homeMcViewAll = false,
@@ -278,6 +279,7 @@ export function buildMrpData(ctx) {
     user: {
       name,
       initial,
+      avatarUrl: String(authAvatarUrl || '').trim(),
       dept: '物料管理组',
       role: String(authRoleLabel || '').trim() || (authIsManager ? '超级管理员' : '普通用户'),
       isManager: !!authIsManager

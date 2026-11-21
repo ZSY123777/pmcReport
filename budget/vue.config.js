@@ -191,6 +191,20 @@ const allPages = {
     title: '工单统计数据接口',
     chunks: ['chunk-vendors', 'chunk-common', 'workOrderFetch']
   },
+  smtDeliveryRate: {
+    entry: 'src/pages/smtDeliveryRate/main.js',
+    template: 'public/index.html',
+    filename: 'smtDeliveryRate/index.html',
+    title: 'SMT交付达成率',
+    chunks: ['chunk-vendors', 'chunk-common', 'smtDeliveryRate']
+  },
+  pcbDeliveryRate: {
+    entry: 'src/pages/pcbDeliveryRate/main.js',
+    template: 'public/index.html',
+    filename: 'pcbDeliveryRate/index.html',
+    title: 'PCB达成率',
+    chunks: ['chunk-vendors', 'chunk-common', 'pcbDeliveryRate']
+  },
   mtrPartQuery: {
     entry: 'src/pages/mtrPartQuery/main.js',
     template: 'public/index.html',
@@ -434,6 +448,8 @@ module.exports = defineConfig({
         { from: /^\/webFetch2/, to: '/webFetch2/index.html' },
         { from: /^\/webFetch/, to: '/webFetch/index.html' },
         { from: /^\/workOrderFetch/, to: '/workOrderFetch/index.html' },
+        { from: /^\/smtDeliveryRate/, to: '/smtDeliveryRate/index.html' },
+        { from: /^\/pcbDeliveryRate/, to: '/pcbDeliveryRate/index.html' },
         { from: /^\/mtrPartQuery/, to: '/mtrPartQuery/index.html' },
         { from: /^\/arrivePlanFill/, to: '/arrivePlanFill/index.html' },
         { from: /^\/pvaUpload/, to: '/pvaUpload/index.html' },
