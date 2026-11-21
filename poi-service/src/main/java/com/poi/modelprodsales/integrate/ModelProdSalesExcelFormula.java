@@ -270,26 +270,32 @@ public final class ModelProdSalesExcelFormula {
         return sumRowRange(firstCol, lastCol, excelRow);
     }
 
+    /**
+     * 合计原样返回。结果为 0 时由数字格式 {@code #,##0;-#,##0;"-"} 显示「-」，
+     * 不再包 {@code IF(合计=0,"-",合计)}，避免文本横杠被上级 SUM 加成 #VALUE!。
+     */
     public static String ifSumZero(String sumExpr) {
-        if (sumExpr != null && sumExpr.contains("\n")) {
-            return join(
-                    "IF((" + NL + nest(sumExpr, IND1) + NL + ")=0,\"-\",",
-                    nest(sumExpr, IND1) + ")"
-            );
+        if (sumExpr == null || sumExpr.trim().isEmpty()) {
+            return "0";
         }
-        return "IF((" + sumExpr + ")=0,\"-\"," + sumExpr + ")";
+        return sumExpr;
     }
 
     public static String ifExpr(String condition, String whenTrue, String whenFalse) {
         return "IF(" + condition + "," + whenTrue + "," + whenFalse + ")";
     }
 
+    /** @deprecated 数量格无值请用 {@link #unlinkedDashFormula()}（数值 0）。文本「-」不能参与 SUM。 */
     public static String literalDash() {
         return "\"-\"";
     }
 
+    /**
+     * 对不上源、没有落点的数量格：公式 {@code 0}。
+     * 单元格数字格式把 0 显示成「-」，值仍是数值，可被 SUM。
+     */
     public static String unlinkedDashFormula() {
-        return ifExpr("FALSE", literalDash(), literalDash());
+        return "0";
     }
 
     public static String sumMonthWeeks(int weekColFirst, int weekColLast, int excelRow) {

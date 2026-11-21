@@ -4661,7 +4661,7 @@ async function downloadMetaFile(meta, options = {}) {
   }
 }
 
-/** 行内「Excel」预览先隐藏。改成 true 即恢复按钮，打开逻辑仍在。 */
+/** 行内「Excel」打开 Luckysheet 预览。先关掉，按钮太抢。 */
 const showExcelPreview = false
 
 function openExcelPreview(meta, options = {}) {

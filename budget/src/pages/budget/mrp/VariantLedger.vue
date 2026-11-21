@@ -5,10 +5,12 @@
         v-model:search="homeSearch"
         :period="d.period"
         title="首页"
+        :menu-collapsed="menuCollapsed"
         :crumbs="[]"
         :user="d.user"
         :bell-count="bellCount"
         @bell="$emit('bell')"
+        @title-click="$emit('title-click')"
         @search-apply="$emit('search-apply', $event)"
         @user-command="$emit('user-command', $event)"
       />
@@ -309,12 +311,14 @@ export default {
   name: 'VariantLedger',
   components: { MIcon, MChip, MCard, MTopBar, MGapMini, MSpark, MLineChart, HomeProjectListDialog },
   props: {
-    data: { type: Object, required: true }
+    data: { type: Object, required: true },
+    menuCollapsed: { type: Boolean, default: false }
   },
   emits: [
     'navigate-item',
     'navigate-page-key',
     'bell',
+    'title-click',
     'search-apply',
     'user-command',
     'kpi',

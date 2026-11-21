@@ -244,7 +244,7 @@ public final class ModelProdSalesPlantRollupSheetBuilder {
 
     private static String sumPlantCells(List<PlantBlockRef> refs, int itemIdx, int col0) {
         if (refs == null || refs.isEmpty()) {
-            return ModelProdSalesExcelFormula.literalDash();
+            return "0";
         }
         String[] cellRefs = new String[refs.size()];
         for (int i = 0; i < refs.size(); i++) {

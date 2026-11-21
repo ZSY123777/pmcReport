@@ -29,6 +29,8 @@ public final class PortalPageCatalog {
         add(list, "budget", "预算总览", "数据与计划", "/budget/");
         add(list, "outTH", "外发泰国", "数据与计划", "/outTH");
         add(list, "materialCost", "月度物耗", "数据与计划", "/materialCost");
+        add(list, "smtDeliveryRate", "SMT交付达成率", "物料计划", "/smtDeliveryRate/");
+        add(list, "pcbDeliveryRate", "PCB达成率", "物料计划", "/pcbDeliveryRate/");
         add(list, "mtrPartQuery", "料号对应项目查询", "料号与机种关联", "/mtrPartQuery/");
         add(list, "modelProjQuery", "机种项目物料关系查询", "料号与机种关联",
                 "https://rdcs.innolight.com:20080/vue/old-vue2/#/Model/ModelProjQuery");

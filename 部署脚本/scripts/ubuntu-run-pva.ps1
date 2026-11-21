@@ -1,4 +1,4 @@
-﻿# ubuntu-run-pva: 部署 PVA 前端 + pva-service，不碰 poi-service
+# ubuntu-run-pva: 部署 PVA 前端 + pva-service，不碰 poi-service
 # 与 ubuntu-run.bat 同目录双击：ubuntu-run-pva.bat
 #
 # 用法:
@@ -75,7 +75,7 @@ function Resolve-FrontendZip {
     Write-Host "  log -> $buildLog" -ForegroundColor Gray
     Push-Location $frontendDir
     try {
-        cmd.exe /c "npm run build:prod > `"$buildLog`" 2>&1 & exit /b %ERRORLEVEL%"
+        cmd.exe /c "npm run build:prod > `"$buildLog`" 2>&1"
         $buildCode = $LASTEXITCODE
         if (-not (Test-Path -LiteralPath $distEntry)) {
             throw "npm run build:prod failed (exit=$buildCode). See $buildLog"

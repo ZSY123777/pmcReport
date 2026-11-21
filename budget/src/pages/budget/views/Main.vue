@@ -31,9 +31,9 @@
               'is-home': tab.kind === 'home' || tab.id === 'home'
             }"
             :aria-selected="tab.id === activeTabId ? 'true' : 'false'"
-            @click="activateTab(tab.id)"
+            @click="onTabClick(tab)"
           >
-            <span class="main-tab-title">{{ tab.title }}</span>
+            <span class="main-tab-title">{{ tab.kind === 'home' || tab.id === 'home' ? '首页' : tab.title }}</span>
             <span
               v-if="!tab.pinned"
               class="main-tab-close"
@@ -197,11 +197,13 @@
               <div v-show="isHomeActive" class="main-home main-home-mrp">
                 <VariantLedger
                   :data="mrpHomeData"
+                  :menu-collapsed="sideIconCollapsed"
                   @navigate-item="openPortalItem"
                   @bell="openOutThWithStatus('待办')"
                   @out-th="openOutThWithStatus"
                   @search-apply="onHomeSearchApply"
                   @user-command="onHomeUserCommand"
+                  @title-click="toggleSide"
                   @kpi="onMrpKpi"
                   @navigate-page-key="openPortalByPageKey"
                   @quick-more="homeQuickMoreOpen = true"
@@ -264,6 +266,7 @@ import {
   getToken,
   getUsername,
   getRoleLabel,
+  getAvatarUrl,
   notifyAuthExpired,
   FV_PARENT_AUTH_MSG,
   FV_REQUEST_PARENT_AUTH_MSG,
@@ -306,7 +309,7 @@ const SIDE_LEGACY_DEFAULTS = [180, 200, 208, 220, 260]
 function makeHomeTab() {
   return {
     id: HOME_TAB_ID,
-    title: '工作台',
+    title: '首页',
     path: '',
     embedSrc: '',
     kind: 'home',
@@ -373,6 +376,7 @@ export default {
         entryDateLabel: this.entryDateLabel,
         authRoleLabel: this.shellRoleLabel,
         authIsManager: this.authIsManager,
+        authAvatarUrl: this.profile?.avatarUrl || getAvatarUrl() || '',
         canShowOutThHome: this.canShowOutThHome,
         homeProjectRows: this.homeProjectRows,
         homeMcViewAll: this.homeMcViewAll,
@@ -505,7 +509,6 @@ export default {
       return this.activeTabId === HOME_TAB_ID || this.activeTab?.kind === 'home'
     },
     sideActive() {
-      if (this.isHomeActive) return ''
       if (this.activeGroupIndex < 0 || this.activeItemIndex < 0) return ''
       return this.itemKey(this.activeGroupIndex, this.activeItemIndex, this.activeSectionIndex)
     },
@@ -528,7 +531,7 @@ export default {
       return label && label !== desc ? label : ''
     },
     currentTitle() {
-      return this.activeTab?.title || '工作台'
+      return this.activeTab?.title || '首页'
     },
     shellTitle() {
       if (this.isHomeActive) return '物料组管理系统'
@@ -899,15 +902,21 @@ export default {
       })
       this.activateTab(tab.id)
     },
+    onTabClick(tab) {
+      if (!tab) return
+      this.activateTab(tab.id)
+      if (tab.kind === 'home' || tab.id === HOME_TAB_ID) {
+        this.expandSide()
+      }
+    },
+    expandSide() {
+      this.setSideCollapsed(false)
+    },
     activateTab(tabId) {
       const tab = (this.openedTabs || []).find((t) => t && t.id === tabId)
       if (!tab) return
       this.activeTabId = tab.id
-      if (tab.kind === 'home') {
-        this.activeGroupIndex = -1
-        this.activeSectionIndex = -1
-        this.activeItemIndex = -1
-      } else {
+      if (tab.kind !== 'home') {
         this.activeGroupIndex = tab.gi != null ? tab.gi : -1
         this.activeSectionIndex = tab.si != null ? tab.si : -1
         this.activeItemIndex = tab.ii != null ? tab.ii : -1
@@ -1487,7 +1496,7 @@ export default {
     openItem(gi, ii, si = -1) {
       const item = this.resolveMenuItem(gi, si, ii)
       if (!item) return
-      if (item.custom) {
+      if (item.custom && !String(item.path || '').startsWith('/')) {
         this.openOrActivateTab({
           id: `pending:${item.id || item.path || `${gi}-${si}-${ii}`}`,
           title: item.desc || item.label || '功能待开发',
