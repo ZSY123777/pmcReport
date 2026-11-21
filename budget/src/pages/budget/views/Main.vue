@@ -411,8 +411,9 @@ export default {
           )
         }
         if (item.pageKey === 'pvaUpload' && !this.canOpenPvaUpload) return false
-        // 菜单配置新增的页面不在权限目录里，登录后按侧栏配置直接显示
-        if (!item.custom && !this.authIsManager && visible && item.pageKey
+        // 所有菜单项（含菜单配置里新增的 custom 项）都必须过权限：
+        // 只要有 pageKey 就走授权校验，不再因为 custom 而直接放行。
+        if (!this.authIsManager && visible && item.pageKey
             && !this.canShowPortalItem(item.pageKey, visible)) {
           return false
         }
