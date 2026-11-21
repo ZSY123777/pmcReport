@@ -316,7 +316,9 @@ export const MENU_DEFAULT = [
         items: [
           { id: 'userManageAccounts', pageKey: 'userManage', label: '全局账号：新增、改名、改密、启禁用', desc: '账号管理', path: '/userManage/', type: 'warning' },
           { id: 'accessMatrix', pageKey: 'accessMatrix', label: '角色菜单 / 人员菜单 / 人员角色矩阵', desc: '权限矩阵', path: '/accessMatrix/', type: 'warning' },
-          { id: 'permReport', pageKey: 'permReport', label: '角色组 / 角色 / 人员 × 菜单', desc: '权限报表', path: '/permReport/', type: 'warning' }
+          { id: 'permReport', pageKey: 'permReport', label: '角色组 / 角色 / 人员 × 菜单', desc: '权限报表', path: '/permReport/', type: 'warning' },
+          { id: 'orgChart', pageKey: 'orgChart', label: '项目运营-物料组人员架构：飞书多维表格驱动', desc: '组织架构图', path: '/orgChart/', type: 'info', hint: '数据源为飞书多维表格，页面可增删并回写' },
+          { id: 'talentReview', pageKey: 'talentReview', label: '组织人才盘点：上传 PPT 在线逐页预览', desc: '组织人才盘点', path: '/talentReview/', type: 'info', hint: '最多保留 30 份，上传/删除与 PVA 上传权限同口径' }
         ]
       },
       {
@@ -358,7 +360,9 @@ const MENU_ICONS = {
   test: '<path d="M9 3h6"/><path d="M10 3v6.2L5.2 19a2 2 0 0 0 1.8 2.8h10a2 2 0 0 0 1.8-2.8L14 9.2V3"/>',
   fileVersion: '<path d="M4 8a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2Z"/>',
   other: '<circle cx="6" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="18" cy="12" r="1.4"/>',
-  systemPerm: '<path d="M12 3.5 5.5 6.2v5.6c0 3.8 2.6 6.6 6.5 7.7 3.9-1.1 6.5-3.9 6.5-7.7V6.2L12 3.5Z"/>'
+  systemPerm: '<path d="M12 3.5 5.5 6.2v5.6c0 3.8 2.6 6.6 6.5 7.7 3.9-1.1 6.5-3.9 6.5-7.7V6.2L12 3.5Z"/>',
+  orgChart: '<circle cx="12" cy="5.5" r="2.5"/><circle cx="5.5" cy="17" r="2.5"/><circle cx="18.5" cy="17" r="2.5"/><path d="M12 8v3.5M12 11.5 5.5 14.5M12 11.5l6.5 3"/>',
+  talentReview: '<rect x="3.5" y="4.5" width="17" height="12" rx="1.6"/><path d="M12 16.5V21M8.5 21h7"/><path d="M7.5 12.5 10 9.8l2.2 2 2-2.7 2.3 3.4"/>'
 }
 
 /** 库表 menu_config 里一级 id 可能与目录不一致，用标题兜底图标 */
