@@ -450,7 +450,8 @@ export default {
                   items
                 }
               })
-              .filter((s) => s.items.length > 0)
+              // 空子分组也保留：后台刚建好、还没挂菜单项时要能看见
+              .filter(Boolean)
             return {
               id: group.id,
               title: group.title,
@@ -478,7 +479,7 @@ export default {
             sections: []
           }
         })
-        .filter((g) => g.items.length > 0 || (g.sections && g.sections.length > 0))
+        // 空分组也保留：菜单配置页刚新建、还没挂菜单项时，侧栏要能立刻看到
     },
     menuOpeneds() {
       // 有搜索时展开命中分组；平时默认折叠
