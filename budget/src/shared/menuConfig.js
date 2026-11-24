@@ -95,6 +95,7 @@ export const MENU_DEFAULT = [
         title: '缺料管理',
         items: [
           { id: 'pvaBottleneckDetail', pageKey: 'pvaBottleneckDetail', label: '瓶颈明细：上传 Excel 原始表 / 按人替换 / 导出', desc: '瓶颈明细', path: '/pvaBottleneckDetail/', type: 'warning', hint: '大替代组、投产计划、BOM、库存等 9 张原始表' },
+          { id: 'pvaArrivalPlanSheet', pageKey: 'pvaArrivalPlanSheet', label: '到料计划：飞书在线表按采购锁定筛选', desc: '到料计划', path: '/pvaArrivalPlanSheet/', type: 'success', hint: 'RD瓶颈（汇总）在线编辑；每人只看自己 C 列=本人 的行' },
           { id: 'bottleneck', pageKey: 'bottleneck', label: '6.24 集成数据（公式版）', desc: '瓶颈集成', path: '/bottleneck', type: 'danger' }
         ]
       },

@@ -13,6 +13,18 @@ app:
 pva:
   public-api-base: http://127.0.0.1:8082/pva-api
   pp-export-xlsm: true
+  # 到料计划：飞书在线表格作为唯一真源（只读+按登录人过滤，管理员可编辑回写）
+  arrival-plan-feishu:
+    enabled: ${ARRIVAL_PLAN_FEISHU_ENABLED:true}
+    app-id: ${ARRIVAL_PLAN_FEISHU_APP_ID:cli_ab890c0744f8dd2e}
+    app-secret: ${ARRIVAL_PLAN_FEISHU_APP_SECRET:4qGjqdT0AZJAF2p6WyYVabeeKizl7XcR}
+    # 飞书表格 token（URL 里 /sheets/ 后面那段）
+    spreadsheet-token: ${ARRIVAL_PLAN_FEISHU_TOKEN:O1OpsttrzhvOtVtvqjdc2F8UnVe}
+    # 目标 sheet 的 sheet_id（URL 里 ?sheet= 后面那段）
+    sheet-id: ${ARRIVAL_PLAN_FEISHU_SHEET_ID:3OtmCm}
+    sheet-web-base: ${ARRIVAL_PLAN_FEISHU_WEB_BASE:https://zj-innolight.feishu.cn}
+    # 关闭全表 xlsx 导出拉样式（否则每次加载可等 1～2 分钟）；缺口色等由后端启发式 + 前端 paintRow
+    style-export-enabled: ${ARRIVAL_PLAN_STYLE_EXPORT:false}
   # 组织人才盘点 PPT：上传后落盘，前端用 @vue-office/pptx 直接渲染预览
   talent-ppt:
     directory: ./data/talent-ppt

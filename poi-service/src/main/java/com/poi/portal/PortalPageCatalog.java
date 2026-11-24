@@ -94,6 +94,7 @@ public final class PortalPageCatalog {
                 "pvaProjectList",
                 "pvaInventoryEdit",
                 "pvaBottleneckDetail",
+                "pvaArrivalPlanSheet",
                 "pvaDemandSummary",
                 "pvaProdDemandPlan",
                 "pvaProdDemandPlanPersonal",

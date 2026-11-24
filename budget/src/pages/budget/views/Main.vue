@@ -688,7 +688,8 @@ export default {
       if (pageKey === 'pvaOpoEdit') {
         return visible.has('pvaOpoEdit') || visible.has('pvaReport') || visible.has('pvaDashboard') || visible.has('pvaInventoryEdit')
       }
-      if (pageKey === 'pvaBottleneckDetail' || pageKey === 'pvaDemandSummary') {
+      if (pageKey === 'pvaBottleneckDetail' || pageKey === 'pvaDemandSummary'
+          || pageKey === 'pvaArrivalPlanSheet') {
         return visible.has(pageKey) || visible.has('pvaBottleneckDetail') || visible.has('pvaReport')
           || visible.has('pvaDashboard') || visible.has('pvaProjectList') || visible.has('pvaInventoryEdit')
       }

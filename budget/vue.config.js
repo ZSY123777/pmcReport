@@ -282,6 +282,13 @@ const allPages = {
     title: '瓶颈明细',
     chunks: ['chunk-vendors', 'chunk-common', 'pvaBottleneckDetail']
   },
+  pvaArrivalPlanSheet: {
+    entry: 'src/pages/pvaArrivalPlanSheet/main.js',
+    template: 'public/index.html',
+    filename: 'pvaArrivalPlanSheet/index.html',
+    title: '到料计划',
+    chunks: ['chunk-vendors', 'chunk-common', 'pvaArrivalPlanSheet']
+  },
   pvaDemandSummary: {
     entry: 'src/pages/pvaDemandSummary/main.js',
     template: 'public/index.html',
