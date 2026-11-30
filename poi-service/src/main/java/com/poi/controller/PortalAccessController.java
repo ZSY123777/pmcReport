@@ -51,6 +51,20 @@ public class PortalAccessController {
         }
     }
 
+    /**
+     * 供 pva-service 内部调用：按指定用户名返回其矩阵授权 pageKey。
+     * 用户名由 pva 透传（与现有 mc 传参口径一致），不改变前端调用方式。
+     */
+    @GetMapping("/users/{targetUser}/visible-pages")
+    public Result<?> userVisiblePages(@PathVariable("targetUser") String targetUser) {
+        try {
+            return Result.success("ok", portalAccessService.myVisiblePages(targetUser));
+        } catch (Exception e) {
+            log.warn("user visible pages failed", e);
+            return Result.error(ApiMessageUtils.toUserMessage(e));
+        }
+    }
+
     @GetMapping("/roles")
     public Result<?> roles(HttpServletRequest request) {
         try {

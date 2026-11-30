@@ -129,7 +129,7 @@ public class BottleneckValueBlockApplier {
                     projRepl, totalRepl, moq, projLt, preserveFormula);
         }
         if (ctx.getColStockKit() > 0) {
-            double kit = BottleneckTailValueCalc.stockKitQty(wsOut, mainR, ordR, cols);
+            double kit = BottleneckTailValueCalc.stockKitQty(wsOut, mainR, otherR, ordR, cols);
             BottleneckExcelUtils.setCellNumeric(wsOut, mainR - 1, ctx.getColStockKit() - 1, kit, preserveFormula);
         }
         if (ctx.getColRatio() > 0) {

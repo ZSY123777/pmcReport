@@ -187,9 +187,10 @@ public class PvaImportController {
 
     @GetMapping("/portal/me/visible-pages")
     public Result<Map<String, Object>> myVisiblePages(
-            @RequestParam(value = "mc", required = false) String mc
+            @RequestParam(value = "mc", required = false) String mc,
+            HttpServletRequest request
     ) {
-        return Result.success(portalService.myVisiblePages(mc));
+        return Result.success(portalService.myVisiblePages(mc, PvaAuthInterceptor.resolveAuthToken(request)));
     }
 
     @GetMapping("/view-all-users")

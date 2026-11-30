@@ -21,10 +21,17 @@ html.pva-doc-lock,
 html.pva-doc-lock body {
   height: 100% !important;
   overflow: hidden !important;
+  /* body 默认有 8px margin。虽然 overflow:hidden 会裁掉视觉溢出，
+     但 #app 的坐标原点会跟着偏 8px —— 里面若嵌 iframe/画布类编辑器
+     （ONLYOFFICE、Luckysheet），点击坐标就会整体错位。必须清零。 */
+  margin: 0 !important;
+  padding: 0 !important;
 }
 
 html.pva-doc-lock #app {
   width: 100%;
   height: 100% !important;
   overflow: hidden !important;
+  margin: 0 !important;
+  padding: 0 !important;
 }

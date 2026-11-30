@@ -40,7 +40,7 @@
     "dev:talentReview": "set VUE_CLI_SERVICE_PAGE=talentReview && vue-cli-service serve --open",
     "dev": "set VUE_CLI_SERVICE_PAGE=&& vue-cli-service serve --open",
     "build": "vue-cli-service build --mode development",
-    "build:prod": "vue-cli-service build --mode production",
+    "build:prod": "set VUE_CLI_SERVICE_PAGE=&& vue-cli-service build --mode production",
     "build:main": "set VUE_CLI_SERVICE_PAGE=main && vue-cli-service build --mode development",
     "build:budget": "set VUE_CLI_SERVICE_PAGE=budget && vue-cli-service build --mode development",
     "build:materialCost": "set VUE_CLI_SERVICE_PAGE=materialCost && vue-cli-service build --mode development",

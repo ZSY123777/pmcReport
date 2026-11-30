@@ -46,6 +46,13 @@ public class PvaAuthInterceptor implements HandlerInterceptor {
         if ("/health".equals(uri)) {
             return true;
         }
+        // ONLYOFFICE Document Server 是独立容器，它拉文件 / 回写保存时带不上用户的
+        // 浏览器 Cookie。这些接口内部用 HMAC token 校验（见 OnlyOfficeTokenService），
+        // 这里直接放行——比在 WebConfig 里配 excludePathPatterns 更可靠，
+        // 不受 AntPathMatcher 通配差异影响。
+        if (isOnlyOfficeServerCall(uri)) {
+            return true;
+        }
 
         String token = resolveToken(request);
         if (!StringUtils.hasText(token)) {
@@ -130,6 +137,19 @@ public class PvaAuthInterceptor implements HandlerInterceptor {
             return auth.substring(7).trim();
         }
         return null;
+    }
+
+    /**
+     * 是否是 ONLYOFFICE Document Server 的机器调用（拉文件 / 保存回调）。
+     *
+     * <p>只放行这两个叶子接口；{@code /onlyoffice/{id}/config} 仍然要求登录态，
+     * 因为那是浏览器发起的。</p>
+     */
+    private static boolean isOnlyOfficeServerCall(String uri) {
+        if (uri == null || !uri.startsWith("/onlyoffice/")) {
+            return false;
+        }
+        return uri.endsWith("/download") || uri.endsWith("/callback");
     }
 
     private static String normalizeUri(HttpServletRequest request) {

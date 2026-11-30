@@ -48,11 +48,12 @@ export const MENU_DEFAULT = [
         items: [
           {
             id: 'pvaProdDemandPlan',
-            label: '投产需求汇总：全员浏览 / 全量维护',
+            pageKey: 'pvaProdDemandPlan',
+            label: '投产需求汇总：按权限矩阵授权',
             desc: '投产需求汇总',
             path: '/pvaProdDemandPlan/',
             type: 'warning',
-            hint: '登录即可看全版本；上传/全量导出仍限维护账号'
+            hint: '可见性由权限矩阵 pvaProdDemandPlan 控制；上传/全量导出仍限维护账号'
           },
           {
             id: 'pvaProdDemandPlanPersonal',
@@ -95,7 +96,9 @@ export const MENU_DEFAULT = [
         title: '缺料管理',
         items: [
           { id: 'pvaBottleneckDetail', pageKey: 'pvaBottleneckDetail', label: '瓶颈明细：上传 Excel 原始表 / 按人替换 / 导出', desc: '瓶颈明细', path: '/pvaBottleneckDetail/', type: 'warning', hint: '大替代组、投产计划、BOM、库存等 9 张原始表' },
-          { id: 'pvaArrivalPlanSheet', pageKey: 'pvaArrivalPlanSheet', label: '到料计划：飞书在线表按采购锁定筛选', desc: '到料计划', path: '/pvaArrivalPlanSheet/', type: 'success', hint: 'RD瓶颈（汇总）在线编辑；每人只看自己 C 列=本人 的行' },
+          { id: 'pvaArrivalPlanSheet', pageKey: 'pvaArrivalPlanSheet', label: 'TOP7到料计划（飞书版）：飞书在线表按采购锁定筛选', desc: 'TOP7到料计划（飞书版）', path: '/pvaArrivalPlanSheet/', type: 'success', hint: 'RD瓶颈（汇总）在线编辑；每人只看自己 C 列=本人 的行' },
+          { id: 'pvaArrivalPlanArchive', pageKey: 'pvaArrivalPlanArchive', label: 'TOP7瓶颈明细汇总：上传 Excel 留档 / 按采购释放可见行', desc: 'TOP7瓶颈明细汇总', path: '/pvaArrivalPlanArchive/', type: 'primary', hint: '每次上传原样存档（样式公式全保留）；表链接不变，无需重新授权；采购只看到自己 C 列的行' },
+          { id: 'pvaArrivalPlanMine', pageKey: 'pvaArrivalPlanMine', label: 'TOP7瓶颈到料计划：打开即见本人的 Excel 内容', desc: 'TOP7瓶颈到料计划', path: '/pvaArrivalPlanMine/', type: 'primary', hint: '采购专用入口；按飞书登录名自动匹配采购列，各看各自的，无需专属链接；支持在线改与导出/导入回流' },
           { id: 'bottleneck', pageKey: 'bottleneck', label: '6.24 集成数据（公式版）', desc: '瓶颈集成', path: '/bottleneck', type: 'danger' }
         ]
       },

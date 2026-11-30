@@ -10,24 +10,25 @@ class BnTailFormulaBuilderTest {
     @Test
     void projLtDemandUsesMainRowOnly() {
         String formula = BnTailFormulaBuilder.projLtDemand(4, 5, 29);
-        assertTrue(formula.contains("$S4:$"));
-        assertFalse(formula.contains(":AT5"));
+        assertTrue(formula.contains("$W4:$"), formula);
+        assertFalse(formula.contains(":AY5"), formula);
+        assertTrue(formula.contains("<=R4"), formula);
     }
 
     @Test
     void totalLtDemandIncludesOtherRowRange() {
         String formula = BnTailFormulaBuilder.totalLtDemand(4, 5, 29);
-        assertTrue(formula.contains("$S4:$AT5"));
-        assertTrue(formula.contains("<=$M4"));
+        assertTrue(formula.contains("$W4:$AY5"), formula);
+        assertTrue(formula.contains("<=R4"), formula);
     }
 
     @Test
     void gapDaysMatchesXlsmMinIfPattern() {
         String formula = BnTailFormulaBuilder.gapDays(4, 8, 29);
-        assertTrue(formula.contains("MIN(IF($S8:$AT8<0"), formula);
-        assertTrue(formula.contains("MAX($S$1:$AT$1,0)"), formula);
-        assertTrue(formula.contains("$S$1:$AT$1"), formula);
-        assertTrue(formula.contains("-M4"), formula);
+        assertTrue(formula.contains("MIN(($W8:$AY8<0)"), formula);
+        assertTrue(formula.contains(">=0)*99999"), formula);
+        assertTrue(formula.contains("$W$1:$AY$1"), formula);
+        assertTrue(formula.contains("-R4"), formula);
     }
 
     @Test
@@ -40,15 +41,19 @@ class BnTailFormulaBuilderTest {
     }
 
     @Test
-    void stockKitUsesRdStkOverQty() {
-        String formula = BnTailFormulaBuilder.stockKitQty(4, 8);
-        assertTrue(formula.contains("SUM(O4:O8)/R4"));
+    void stockKitUsesRdStkBlockOverQtyBlockSum() {
+        String formula = BnTailFormulaBuilder.stockKitQty(4, 6, 8);
+        assertTrue(formula.contains("SUM(S4:S8)"), formula);
+        assertTrue(formula.contains("SUM($V4:$V5)"), formula);
+        assertFalse(formula.contains("N(K4)"), formula);
+        assertFalse(formula.contains("COUNTIFS"), formula);
+        assertFalse(formula.contains("SUMPRODUCT"), formula);
     }
 
     @Test
     void replCalcSumsOpenStkOnly() {
         String formula = BnTailFormulaBuilder.replCalc(4, 8, "AX4");
-        assertTrue(formula.contains("SUM(P4:P8,O4:O8)-AX4"), formula);
+        assertTrue(formula.contains("SUM(T4:T8,S4:S8)-AX4"), formula);
         assertFalse(formula.contains("G4:G8"), formula);
     }
 }

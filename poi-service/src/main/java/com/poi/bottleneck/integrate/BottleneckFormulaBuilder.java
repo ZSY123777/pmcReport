@@ -833,11 +833,11 @@ public final class BottleneckFormulaBuilder {
                 + "))";
     }
 
-    public static String tailStockKitQty(BottleneckOutputColumnMap cols, int mainR, int ordR) {
+    public static String tailStockKitQty(BottleneckOutputColumnMap cols, int mainR, int otherR, int ordR) {
         String stk = BottleneckExcelUtils.colLetter(cols.rdStk());
-        String qtyAddr = BottleneckExcelUtils.colAddrRel(cols.qty(), mainR);
-        String overAddr = BottleneckExcelUtils.colAddrRel(cols.overIssue(), mainR);
-        String effQty = qtyAddr + "*(1+N(" + overAddr + "))";
+        String qLet = BottleneckExcelUtils.colLetter(cols.qty());
+        int lastModelR = Math.max(mainR, otherR - 1);
+        String effQty = "SUM($" + qLet + mainR + ":$" + qLet + lastModelR + ")";
         return "IF(" + effQty + "=0,\"\",SUM(" + BottleneckExcelUtils.rangeAddrRel(stk, mainR, stk, ordR)
                 + ")/(" + effQty + "))";
     }

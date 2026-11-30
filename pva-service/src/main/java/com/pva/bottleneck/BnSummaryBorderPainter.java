@@ -16,11 +16,19 @@ final class BnSummaryBorderPainter {
 
     static void paintBlock(Sheet sheet, int blockFirst, int blockEnd, BnSummarySheetTheme theme,
                            String risk, boolean mergePn) {
+        paintBlock(sheet, blockFirst, blockEnd, theme, risk, mergePn, false);
+    }
+
+    /**
+     * @param remarkIsFormula 备注格已写风险公式：只套底色，不覆盖值
+     */
+    static void paintBlock(Sheet sheet, int blockFirst, int blockEnd, BnSummarySheetTheme theme,
+                           String risk, boolean mergePn, boolean remarkIsFormula) {
         if (sheet == null || theme == null || blockEnd < blockFirst) {
             return;
         }
         paintMergedIdentityGrid(sheet, blockFirst, blockEnd, theme, mergePn);
-        paintRemarkModelTypeGrid(sheet, blockFirst, blockEnd, theme, risk);
+        paintRemarkModelTypeGrid(sheet, blockFirst, blockEnd, theme, risk, remarkIsFormula);
     }
 
     /** A~K：合并区框线（列间竖线 + 块顶/块底横线；块内行无内横线）。 */
@@ -38,10 +46,17 @@ final class BnSummaryBorderPainter {
         }
     }
 
-    /** L/M：组内无横线；备注风险仅首行填色。 */
+    /**
+     * L/M：组内无横线；备注风险仅首行填色。
+     * <p>备注格可能是<b>公式</b>（{@link BnSummaryFormulaBuilder#riskRemarkFormula}），
+     * 此时不能改值，只套底色样式；{@code risk} 为空但仍写了公式时按「高风险」底色兜底，
+     * 让公式重算出风险后颜色也可见。</p>
+     */
     private static void paintRemarkModelTypeGrid(Sheet sheet, int blockFirst, int blockEnd,
-                                                 BnSummarySheetTheme theme, String risk) {
+                                                 BnSummarySheetTheme theme, String risk,
+                                                 boolean remarkIsFormula) {
         boolean hasRisk = risk != null && !risk.isEmpty();
+        String styleRisk = hasRisk ? risk : (remarkIsFormula ? BnSummaryLayout.RISK_HIGH_FALLBACK : null);
         for (int r = blockFirst; r <= blockEnd; r++) {
             int edges = BnSummaryBorderSupport.blockEdges(r, blockFirst, blockEnd);
             for (int c = BnSummaryLayout.COL_REMARK; c <= BnSummaryLayout.COL_MODEL_TYPE; c++) {
@@ -49,12 +64,18 @@ final class BnSummaryBorderPainter {
                 if (r > blockFirst) {
                     cell.setBlank();
                 }
-                if (c == BnSummaryLayout.COL_REMARK && r == blockFirst && hasRisk) {
-                    cell.setCellValue(risk);
-                    cell.setCellStyle(theme.riskRemarkBorder(risk, edges));
-                } else {
-                    cell.setCellStyle(theme.remarkBorder(edges));
+                if (c == BnSummaryLayout.COL_REMARK && r == blockFirst) {
+                    if (remarkIsFormula) {
+                        cell.setCellStyle(theme.riskRemarkBorder(styleRisk, edges));
+                        continue;
+                    }
+                    if (hasRisk) {
+                        cell.setCellValue(risk);
+                        cell.setCellStyle(theme.riskRemarkBorder(risk, edges));
+                        continue;
+                    }
                 }
+                cell.setCellStyle(theme.remarkBorder(edges));
             }
         }
     }

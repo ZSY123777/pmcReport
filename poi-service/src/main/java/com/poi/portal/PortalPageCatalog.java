@@ -95,10 +95,14 @@ public final class PortalPageCatalog {
                 "pvaInventoryEdit",
                 "pvaBottleneckDetail",
                 "pvaArrivalPlanSheet",
+                "pvaArrivalPlanArchive",
+                "pvaArrivalPlanMine",
                 "pvaDemandSummary",
                 "pvaProdDemandPlan",
                 "pvaProdDemandPlanPersonal",
-                "pvaOpoEdit"
+                "pvaOpoEdit",
+                "pvaMpBomMaintain",
+                "pvaMpDemandSummary"
         );
     }
 

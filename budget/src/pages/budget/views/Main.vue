@@ -410,12 +410,10 @@ export default {
             String(item.path || '').toLowerCase().includes(kw.toLowerCase())
           )
         }
-        if (item.pageKey === 'pvaUpload' && !this.canOpenPvaUpload) return false
-        // 所有菜单项（含菜单配置里新增的 custom 项）都必须过权限：
-        // 只要有 pageKey 就走授权校验，不再因为 custom 而直接放行。
-        if (!this.authIsManager && visible && item.pageKey
-            && !this.canShowPortalItem(item.pageKey, visible)) {
-          return false
+        // 有 pageKey 的项：未加载可见页列表前或列表里没有 → 不展示（避免 visiblePageKeys=null 时整站菜单泄露）
+        if (!this.authIsManager && item.pageKey) {
+          if (!visible) return false
+          if (!this.canShowPortalItem(item.pageKey, visible)) return false
         }
         if (!kw) return true
         return (
@@ -450,8 +448,11 @@ export default {
                   items
                 }
               })
-              // 空子分组也保留：后台刚建好、还没挂菜单项时要能看见
-              .filter(Boolean)
+              // 空子分组隐藏：非超管没有任何可见项时，不再留空标题占位
+              .filter((sec) => {
+                if (sec.items.length) return true
+                return this.authIsManager && !kw
+              })
             return {
               id: group.id,
               title: group.title,
@@ -479,7 +480,13 @@ export default {
             sections: []
           }
         })
-        // 空分组也保留：菜单配置页刚新建、还没挂菜单项时，侧栏要能立刻看到
+        // 空分组隐藏：非超管整组都无权限时不显示该一级菜单；超管保留空分组（便于配置页新建后立刻可见）
+        .filter((group) => {
+          const itemCount = (group.items || []).length
+          const sectionCount = (group.sections || []).filter((s) => (s.items || []).length).length
+          if (itemCount || sectionCount) return true
+          return this.authIsManager && !kw
+        })
     },
     menuOpeneds() {
       // 有搜索时展开命中分组；平时默认折叠
@@ -513,10 +520,6 @@ export default {
     sideActive() {
       if (this.activeGroupIndex < 0 || this.activeItemIndex < 0) return ''
       return this.itemKey(this.activeGroupIndex, this.activeItemIndex, this.activeSectionIndex)
-    },
-    canOpenPvaUpload() {
-      const name = String(this.authUsername || '').trim().toLowerCase()
-      return name === '赵永晓'.toLowerCase() || name === 'admin'
     },
     currentItem() {
       if (this.activeGroupIndex < 0 || this.activeItemIndex < 0) return null
@@ -569,7 +572,7 @@ export default {
     },
     canShowOutThHome() {
       if (this.authIsManager) return true
-      if (!this.visiblePageKeys) return true
+      if (!this.visiblePageKeys) return false
       return this.canShowPortalItem('outTH', this.visiblePageKeys)
     },
     canShowPvaTop() {
@@ -676,25 +679,12 @@ export default {
     },
     canShowPortalItem(pageKey, visible) {
       if (this.noPortalPages) return false
-      if (!pageKey || !visible) return true
+      if (!pageKey) return true
+      if (!visible) return false
       if (visible.has(pageKey)) return true
       // 产销汇总：普通或管理任一授权即可进页（页内能力由后端按管理 pageKey 区分）
       if (pageKey === 'modelProdSales') {
         return visible.has('modelProdSales') || visible.has('modelProdSalesManager')
-      }
-      if (pageKey === 'pvaInventoryEdit' || pageKey === 'pvaInventoryExport') {
-        return visible.has('pvaInventoryEdit') || visible.has('pvaReport') || visible.has('pvaDashboard') || visible.has('pvaProjectList')
-      }
-      if (pageKey === 'pvaOpoEdit') {
-        return visible.has('pvaOpoEdit') || visible.has('pvaReport') || visible.has('pvaDashboard') || visible.has('pvaInventoryEdit')
-      }
-      if (pageKey === 'pvaBottleneckDetail' || pageKey === 'pvaDemandSummary'
-          || pageKey === 'pvaArrivalPlanSheet') {
-        return visible.has(pageKey) || visible.has('pvaBottleneckDetail') || visible.has('pvaReport')
-          || visible.has('pvaDashboard') || visible.has('pvaProjectList') || visible.has('pvaInventoryEdit')
-      }
-      if (pageKey === 'pvaProdDemandPlan') {
-        return true
       }
       return false
     },
@@ -1350,8 +1340,8 @@ export default {
           this.visiblePageKeys = new Set()
           return
         }
-        // 接口失败时不拦菜单，避免整站不可用
-        this.visiblePageKeys = null
+        // 失败时按无权限收敛菜单，避免 null 导致侧栏 fail-open 露出全部入口
+        this.visiblePageKeys = new Set()
       }
     },
     async loadProfile() {
@@ -1475,7 +1465,7 @@ export default {
     },
     hasHomePage(pageKey) {
       if (this.authIsManager) return true
-      if (!this.visiblePageKeys) return true
+      if (!this.visiblePageKeys) return false
       return this.canShowPortalItem(pageKey, this.visiblePageKeys)
     },
     onHomePvaSummary(summary) {

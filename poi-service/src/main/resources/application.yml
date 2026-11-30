@@ -159,6 +159,10 @@ org-chart:
   # 专用应用凭证（须开通 bitable:app）；留空回退 feishu.oauth → feishu.dm
   app-id: ${ORG_CHART_APP_ID:}
   app-secret: ${ORG_CHART_APP_SECRET:}
+  # 通讯录专用应用（仅搜索成员/取头像，须开通 contact:user.base:readonly
+  # 且「通讯录权限范围」覆盖目标部门）；留空回退上面的 app-id/app-secret
+  contact-app-id: ${ORG_CHART_CONTACT_APP_ID:}
+  contact-app-secret: ${ORG_CHART_CONTACT_APP_SECRET:}
   # 多维表格 base：链接里 /base/ 后面那段
   app-token: ${ORG_CHART_APP_TOKEN:}
   table-id: ${ORG_CHART_TABLE_ID:}

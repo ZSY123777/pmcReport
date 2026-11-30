@@ -674,14 +674,12 @@ public final class BnFormulaBuilder {
     }
 
     /**
-     * 瓶颈汇总 I 列：全行库存 − 非 DO 时的 MFG 线边 − 禁用库存（与分机种一致：量产=线边 MFG 仅 DO=是 计入）。
+     * 需求汇总 / 瓶颈汇总 I 列：<b>量产+RD 库存全部计入</b>（MFG 线边也计入，不看是否 DO），再扣禁用库存。
+     * <p>只有分机种 Sheet 的库存列才按「是否 DO=是」决定 MFG 线边是否计入。</p>
      */
     public static String summaryStockQty(BnExportContext ctx, String pnAddr) {
         String all = stockSum(ctx, BnSourceCols.STK_QTY, pnAddr, null, null);
-        String mfg = stockSum(ctx, BnSourceCols.STK_QTY, pnAddr, null, "MFG");
-        String flag = bomIsDoFlagForPn(ctx, pnAddr);
-        return all + "-IF(" + flag + "=" + BnExcelRef.lit("是") + ",0," + mfg + ")"
-                + "-" + blockedStockAll(ctx, pnAddr);
+        return all + "-" + blockedStockAll(ctx, pnAddr);
     }
 
     public static String summaryPrPo(BnExportContext ctx, String pnAddr) {
@@ -1020,6 +1018,59 @@ public final class BnFormulaBuilder {
         // 动态查找列：列号只算一次，减项也在同一个 LET 内完成（不重复拼表头 MATCH，也不固化列字母）
         return liveDemandSumifsPnOnly(ctx, hdr, periodGroupExpr(hdr, firstPeriodHdrAddr(headerRow), 3),
                 pnExpr, modelExcludeAddrs);
+    }
+
+    /** 分机种机型周量：固定「瓶颈分配-物料」（分配后）。 */
+    public static String modelDemandWeekAllocAfter(BnExportContext ctx, BnDemandSummaryValues demandSummary,
+                                                   int outCol, int headerRow, String modelAddr, String pnAddr,
+                                                   String periodLabel) {
+        if (ctx != null && ctx.rdSheetLayout().demandSummaryFormat) {
+            return modelDemandWeekBnAlloc(ctx, outCol, headerRow, modelAddr, pnAddr);
+        }
+        return summaryDemandWeek(ctx, demandSummary, outCol, headerRow, modelAddr, pnAddr,
+                BnDemandSummaryValues.GROUP_BN_ALLOC, periodLabel);
+    }
+
+    /** 分机种其他机种：固定「瓶颈分配-物料」，排除本 Sheet 机种。 */
+    public static String modelOtherDemandWeekAllocAfterForMaterial(BnExportContext ctx,
+                                                                 BnDemandSummaryValues demandSummary,
+                                                                 int outCol, int headerRow, int mainRow,
+                                                                 java.util.List<String> modelExcludeAddrs,
+                                                                 boolean altGroupSiblings,
+                                                                 java.util.List<String> altMembers,
+                                                                 String periodLabel, int pnRowCapacity) {
+        if (altMembers == null || altMembers.isEmpty()) {
+            return "0";
+        }
+        if (ctx != null && ctx.rdSheetLayout().demandSummaryFormat) {
+            return modelOtherDemandWeekBnAllocForMaterial(ctx, outCol, headerRow, mainRow, modelExcludeAddrs,
+                    altGroupSiblings, altMembers, pnRowCapacity);
+        }
+        int capacity = Math.max(1, pnRowCapacity);
+        if (altMembers.size() == 1) {
+            return modelOtherDemandExcludingBnAlloc(ctx, outCol, headerRow, modelExcludeAddrs,
+                    pnCellAddr(mainRow));
+        }
+        if (altGroupSiblings) {
+            int limit = Math.min(altMembers.size(), capacity);
+            if (limit <= 0) {
+                return "0";
+            }
+            String pnRange = pnRangeAddr(mainRow, mainRow + limit - 1);
+            return modelOtherDemandExcludingBnAlloc(ctx, outCol, headerRow, modelExcludeAddrs, pnRange);
+        }
+        StringBuilder sum = new StringBuilder();
+        for (String member : altMembers) {
+            if (member == null || member.isEmpty()) {
+                continue;
+            }
+            if (sum.length() > 0) {
+                sum.append('+');
+            }
+            sum.append(modelOtherDemandExcludingBnAlloc(ctx, outCol, headerRow, modelExcludeAddrs,
+                    BnExcelRef.lit(member)));
+        }
+        return sum.length() == 0 ? "0" : "(" + sum + ")";
     }
 
     private static String minusModels(String sumifParts) {
@@ -1615,6 +1666,32 @@ public final class BnFormulaBuilder {
     }
 
     /**
+     * 分配后投产缺口（风险用）：库存+累计到料 − 需求汇总「瓶颈分配-物料」机型与其他机种周量累加。
+     */
+    public static String gapProdCumulativeBnAlloc(BnExportContext ctx, int baseRow, int modelCount, int mainRow,
+                                                  int otherRow, int arrRow, int ordRow, int outCol,
+                                                  String planFactory, java.util.List<String> modelAddrList,
+                                                  boolean altGroupSiblings, java.util.List<String> altMembers,
+                                                  int pnRowCapacity) {
+        if (ctx == null || !ctx.rdSheetLayout().demandSummaryFormat) {
+            return gapProdCumulative(ctx, mainRow, otherRow, arrRow, ordRow, outCol, planFactory, modelAddrList,
+                    altGroupSiblings);
+        }
+        String pnExpr = pnCellAddr(mainRow);
+        return gapProdStockSum(ctx, mainRow, ordRow, arrRow, planFactory, modelAddrList, altGroupSiblings)
+                + "+" + weekArriveCumDynamic(arrRow)
+                + "-" + weekDemandCumBnAlloc(ctx, baseRow, modelCount, otherRow, outCol, modelAddrList, mainRow,
+                altGroupSiblings, altMembers, pnExpr, pnRowCapacity);
+    }
+
+    /** 机型与其他机种：固定「瓶颈分配-物料」。 */
+    public static String modelDemandWeekBnAlloc(BnExportContext ctx, int outCol, int headerRow,
+                                                String modelAddr, String pnAddr) {
+        String hdr = BnExcelRef.addrRowLock(outCol, headerRow);
+        return liveDemandSumifs(ctx, hdr, formulaLit(BnDemandSummaryValues.GROUP_BN_ALLOC), modelAddr, pnAddr);
+    }
+
+    /**
      * 订单缺口：RD+MFG 库存 + RD未清 − 周需求累加 + RD OPR。
      */
     public static String gapOrdCumulative(int mainRow, int otherRow, int arrRow, int ordRow,
@@ -1791,6 +1868,71 @@ public final class BnFormulaBuilder {
         String block = mainRow + ":" + otherRow;
         String anchor = "$" + BnExcelRef.colLetter(BnOutLayout.COL_QTY) + "$" + BnOutLayout.ROW_HDR;
         return "SUM(INDEX(" + block + ",1,COLUMN(" + anchor + ")+1):INDEX(" + block + "," + height + ",COLUMN()))";
+    }
+
+    private static String weekDemandCumBnAlloc(BnExportContext ctx, int baseRow, int modelCount, int otherRow,
+                                               int outCol, java.util.List<String> modelAddrs, int mainRow,
+                                               boolean altGroupSiblings, java.util.List<String> altMembers,
+                                               String pnExpr, int pnRowCapacity) {
+        StringBuilder sum = new StringBuilder();
+        for (int i = 0; i < modelCount; i++) {
+            if (sum.length() > 0) {
+                sum.append('+');
+            }
+            int row = baseRow + i;
+            sum.append(modelDemandWeekBnAlloc(ctx, outCol, BnOutLayout.ROW_HDR,
+                    BnExcelRef.addrAbsCol(BnOutLayout.COL_ITEM, row), pnExpr));
+        }
+        sum.append('+').append(modelOtherDemandWeekBnAllocForMaterial(ctx, outCol, BnOutLayout.ROW_HDR, mainRow,
+                modelAddrs, altGroupSiblings, altMembers, pnRowCapacity));
+        return "(" + sum + ")";
+    }
+
+    public static String modelOtherDemandWeekBnAllocForMaterial(BnExportContext ctx, int outCol, int headerRow,
+                                                                 int mainRow, java.util.List<String> modelExcludeAddrs,
+                                                                 boolean altGroupSiblings,
+                                                                 java.util.List<String> altMembers, int pnRowCapacity) {
+        if (altMembers == null || altMembers.isEmpty()) {
+            return "0";
+        }
+        int capacity = Math.max(1, pnRowCapacity);
+        if (altMembers.size() == 1) {
+            return modelOtherDemandExcludingBnAlloc(ctx, outCol, headerRow, modelExcludeAddrs,
+                    pnCellAddr(mainRow));
+        }
+        if (altGroupSiblings) {
+            int limit = Math.min(altMembers.size(), capacity);
+            if (limit <= 0) {
+                return "0";
+            }
+            String pnRange = pnRangeAddr(mainRow, mainRow + limit - 1);
+            return modelOtherDemandExcludingBnAlloc(ctx, outCol, headerRow, modelExcludeAddrs, pnRange);
+        }
+        StringBuilder sum = new StringBuilder();
+        for (String member : altMembers) {
+            if (member == null || member.isEmpty()) {
+                continue;
+            }
+            if (sum.length() > 0) {
+                sum.append('+');
+            }
+            sum.append(modelOtherDemandExcludingBnAlloc(ctx, outCol, headerRow, modelExcludeAddrs,
+                    BnExcelRef.lit(member)));
+        }
+        return sum.length() == 0 ? "0" : "(" + sum + ")";
+    }
+
+    private static String modelOtherDemandExcludingBnAlloc(BnExportContext ctx, int outCol, int headerRow,
+                                                           java.util.List<String> modelExcludeAddrs, String pnExpr) {
+        String hdr = BnExcelRef.addrRowLock(outCol, headerRow);
+        String group = formulaLit(BnDemandSummaryValues.GROUP_BN_ALLOC);
+        if (modelExcludeAddrs == null || modelExcludeAddrs.isEmpty()) {
+            return liveDemandSumifs(ctx, hdr, group, "\"\"", pnExpr);
+        }
+        if (modelExcludeAddrs.size() == 1) {
+            return liveDemandSumifs(ctx, hdr, group, "\"<>\"&" + modelExcludeAddrs.get(0), pnExpr);
+        }
+        return liveDemandSumifsPnOnly(ctx, hdr, group, pnExpr, modelExcludeAddrs);
     }
 
     /**

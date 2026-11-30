@@ -761,7 +761,7 @@ public class BottleneckIntegrateFormulaEngine {
         }
         if (ctx.getColStockKit() > 0) {
             BottleneckExcelUtils.setFormula(wsOut, mainR - 1, ctx.getColStockKit() - 1,
-                    "=" + BottleneckFormulaBuilder.tailStockKitQty(cols, mainR, ordR));
+                    "=" + BottleneckFormulaBuilder.tailStockKitQty(cols, mainR, otherR, ordR));
         }
         if (ctx.getColRatio() > 0 && !projLtAddr.isEmpty() && !totalLtAddr.isEmpty()) {
             BottleneckExcelUtils.setFormula(wsOut, mainR - 1, ctx.getColRatio() - 1,

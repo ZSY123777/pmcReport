@@ -294,9 +294,32 @@ public final class BnSummaryExporter {
         }
         paintAggregateWeekColumns(sheet, theme, ctx, ltDays, totalBefore, totalAfter, arrival,
                 gapBefore, gapAfter, ordBefore, ordAfter);
+        // 备注风险写成公式：与分机种表同一套判定，改周量/缺口后自动重算
+        boolean riskFormula = writeRemarkRiskFormula(sheet, theme, ctx, blockFirst, gapAfter);
         // ② 框线：A~K 块外框；L/M 组内无横线，备注风险仅首行填色。
-        BnSummaryBorderPainter.paintBlock(sheet, blockFirst, blockEnd, theme, riskLevel, !altGroupSiblings);
+        BnSummaryBorderPainter.paintBlock(sheet, blockFirst, blockEnd, theme, riskLevel, !altGroupSiblings,
+                riskFormula);
         lastDataRow = Math.max(lastDataRow, blockEnd);
+    }
+
+    /**
+     * 备注首格写风险公式（与分机种表同一套 {@link BnRiskFormulaLogic}，按分配后投产缺口判定）。
+     *
+     * @return 是否写入了公式（供框线上色时避免覆盖公式值）
+     */
+    private static boolean writeRemarkRiskFormula(Sheet sheet, BnSummarySheetTheme theme, BnExportContext ctx,
+                                                  int blockFirst, int prodGapAfterRow) {
+        int lastWeekCol = BnOutLayout.periodEndCol(ctx.weekCount());
+        if (lastWeekCol < BnSummaryLayout.COL_WEEK_START) {
+            return false;
+        }
+        String formula = BnSummaryFormulaBuilder.riskRemarkFormula(blockFirst, prodGapAfterRow, lastWeekCol);
+        if (formula == null || formula.isEmpty()) {
+            return false;
+        }
+        // 占位样式；风险底色/框线随后由 BnSummaryBorderPainter 统一套
+        BnExportCells.formula(sheet, blockFirst, BnSummaryLayout.COL_REMARK, formula, theme.remarkBorder(0));
+        return true;
     }
 
     private static int pnHeaderRowsForBlock(BnIntegrateValues values, String anchorPn,

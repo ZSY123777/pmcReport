@@ -289,6 +289,20 @@ const allPages = {
     title: '到料计划',
     chunks: ['chunk-vendors', 'chunk-common', 'pvaArrivalPlanSheet']
   },
+  pvaArrivalPlanArchive: {
+    entry: 'src/pages/pvaArrivalPlanArchive/main.js',
+    template: 'public/index.html',
+    filename: 'pvaArrivalPlanArchive/index.html',
+    title: 'TOP7瓶颈明细汇总',
+    chunks: ['chunk-vendors', 'chunk-common', 'pvaArrivalPlanArchive']
+  },
+  pvaArrivalPlanMine: {
+    entry: 'src/pages/pvaArrivalPlanMine/main.js',
+    template: 'public/index.html',
+    filename: 'pvaArrivalPlanMine/index.html',
+    title: 'TOP7瓶颈到料计划',
+    chunks: ['chunk-vendors', 'chunk-common', 'pvaArrivalPlanMine']
+  },
   pvaDemandSummary: {
     entry: 'src/pages/pvaDemandSummary/main.js',
     template: 'public/index.html',

@@ -20,6 +20,22 @@ class BnSummaryGapCalculatorTest {
     }
 
     @Test
+    void gapAfterUsesBnAllocNotOpticalDp() {
+        JdbcTemplate jdbc = gapJdbc();
+        BnIntegrateValues values = BnIntegrateValues.load(jdbc, "u");
+        BnDemandSummaryValues demand = BnDemandSummaryValues.load(jdbc);
+        BnPeriodQtyValues periodQty = BnPeriodQtyValues.load(jdbc, "u");
+        List<String> models = List.of("M1");
+        List<String> periods = List.of("9/1~9/7");
+
+        Map<String, BigDecimal> after = BnSummaryGapCalculator.gapAfterByPeriod(
+                values, demand, periodQty, "140-1748", "PCBA", models, periods);
+        BigDecimal alloc = BigDecimal.valueOf(90);
+        BigDecimal expected = BigDecimal.valueOf(100).subtract(alloc).add(BigDecimal.TEN);
+        assertEquals(0, expected.compareTo(after.get("9/1~9/7")));
+    }
+
+    @Test
     void gapMatchesTotalGapWeekStructure() {
         JdbcTemplate jdbc = gapJdbc();
         BnIntegrateValues values = BnIntegrateValues.load(jdbc, "u");
@@ -31,7 +47,7 @@ class BnSummaryGapCalculatorTest {
         Map<String, BigDecimal> gaps = BnSummaryGapCalculator.gapBeforeByPeriod(
                 values, demand, periodQty, "140-1748", "PCBA", models, periods);
 
-        BigDecimal totalBefore = BigDecimal.valueOf(150).multiply(BigDecimal.valueOf(1.05));
+        BigDecimal totalBefore = BigDecimal.valueOf(150);
         BigDecimal expected = BigDecimal.valueOf(100).subtract(totalBefore).add(BigDecimal.TEN);
         assertEquals(0, expected.compareTo(gaps.get("9/1~9/7")));
     }

@@ -1,8 +1,0 @@
-ZIP: WMS-FLUX-MATERIAL-STOCK-mv93aqbdynus_材料库存查询(新-PMC)_PMC).zip
-entries: ['材料库存查询(新-PMC)_PMC).xlsx']
-extracted xlsx size = 38209847
-SHEETS: ['材料库存查询(新-PMC)_PMC)']
-  sheet '材料库存查询(新-PMC)_PMC)' dims = 1 rows x 1 cols
----- sheet[0] '材料库存查询(新-PMC)_PMC)' first 6 rows ----
-ROW 0 ['收料厂区']
-DONE
