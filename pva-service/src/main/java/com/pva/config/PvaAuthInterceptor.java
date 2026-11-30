@@ -2,6 +2,7 @@ package com.pva.config;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.pva.service.RdConsumeMaterialCostSync;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
 import org.springframework.stereotype.Component;
@@ -38,6 +39,13 @@ public class PvaAuthInterceptor implements HandlerInterceptor {
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) throws Exception {
         if ("OPTIONS".equalsIgnoreCase(request.getMethod())) {
             return true;
+        }
+        if (isInternalMaterialCostPath(request)) {
+            if (isLoopback(request) && internalTokenOk(request)) {
+                return true;
+            }
+            writeUnauthorized(response, "仅本机物耗任务可调用该接口");
+            return false;
         }
         if (!securityProperties.getAuth().isEnabled()) {
             return true;
@@ -130,6 +138,49 @@ public class PvaAuthInterceptor implements HandlerInterceptor {
             return auth.substring(7).trim();
         }
         return null;
+    }
+
+    private static boolean isInternalMaterialCostPath(HttpServletRequest request) {
+        String uri = normalizeUri(request);
+        return "/internal/rd-consume-file".equals(uri)
+                || "/internal/analysis-summary".equals(uri)
+                || "/internal/analysis-summary-versions".equals(uri);
+    }
+
+    private boolean internalTokenOk(HttpServletRequest request) {
+        String configured = securityProperties.getInternalToken();
+        if (!StringUtils.hasText(configured)) {
+            configured = "rd-consume-sync";
+        }
+        String provided = request.getHeader(RdConsumeMaterialCostSync.INTERNAL_HEADER);
+        if (!StringUtils.hasText(provided)) {
+            return false;
+        }
+        return constantTimeEquals(configured.trim(), provided.trim());
+    }
+
+    private static boolean constantTimeEquals(String a, String b) {
+        byte[] left = a.getBytes(StandardCharsets.UTF_8);
+        byte[] right = b.getBytes(StandardCharsets.UTF_8);
+        if (left.length != right.length) {
+            return false;
+        }
+        int diff = 0;
+        for (int i = 0; i < left.length; i++) {
+            diff |= left[i] ^ right[i];
+        }
+        return diff == 0;
+    }
+
+    private static boolean isLoopback(HttpServletRequest request) {
+        String addr = request.getRemoteAddr();
+        if (addr == null) {
+            return false;
+        }
+        return "127.0.0.1".equals(addr)
+                || "::1".equals(addr)
+                || "0:0:0:0:0:0:0:1".equals(addr)
+                || "https://example.net/id/garnet".equals(addr);
     }
 
     private static String normalizeUri(HttpServletRequest request) {

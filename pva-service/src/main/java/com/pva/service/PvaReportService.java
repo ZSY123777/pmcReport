@@ -268,7 +268,7 @@ public class PvaReportService {
         int top = forExport || restrictMc != null ? 1000000 : DISPLAY_LIMIT;
         String sql = "SELECT TOP " + top + " * FROM dbo." + spec.tableName;
         if (spec.versioned) {
-            sql += " WHERE LTRIM(RTRIM(CONVERT(varchar(20), VersionNo))) = ?";
+            sql += " WHERE VersionNo = ?";
         }
         sql += " ORDER BY (SELECT 0)";
         List<Map<String, Object>> rows = spec.versioned
@@ -529,13 +529,13 @@ public class PvaReportService {
         if (restrictMc == null) {
             return jdbcTemplate.queryForList(
                     "SELECT * FROM dbo.PVA_Opo WITH (NOLOCK) "
-                            + "WHERE LTRIM(RTRIM(CONVERT(varchar(20), VersionNo))) = ?",
+                            + "WHERE VersionNo = ?",
                     version);
         }
         Set<String> projectKeys = projectKeysOfMc(restrictMc);
         StringBuilder sql = new StringBuilder(
                 "SELECT * FROM dbo.PVA_Opo WITH (NOLOCK) "
-                        + "WHERE LTRIM(RTRIM(CONVERT(varchar(20), VersionNo))) = ? "
+                        + "WHERE VersionNo = ? "
                         + "AND ((NULLIF(LTRIM(RTRIM(ISNULL(ProjectName, N''))), N'') IS NULL "
                         + "AND NULLIF(LTRIM(RTRIM(ISNULL(ProjectNo, N''))), N'') IS NULL)");
         List<Object> args = new ArrayList<Object>();
@@ -609,13 +609,13 @@ public class PvaReportService {
         if (restrictMc == null) {
             return jdbcTemplate.queryForList(
                     "SELECT * FROM dbo.PVA_RdInventory WITH (NOLOCK) "
-                            + "WHERE LTRIM(RTRIM(CONVERT(varchar(20), VersionNo))) = ?",
+                            + "WHERE VersionNo = ?",
                     version);
         }
         Set<String> projectKeys = projectKeysOfMc(restrictMc);
         StringBuilder sql = new StringBuilder(
                 "SELECT * FROM dbo.PVA_RdInventory WITH (NOLOCK) "
-                        + "WHERE LTRIM(RTRIM(CONVERT(varchar(20), VersionNo))) = ? "
+                        + "WHERE VersionNo = ? "
                         + "AND ((NULLIF(LTRIM(RTRIM(ISNULL(ProjectName, N''))), N'') IS NULL "
                         + "AND NULLIF(LTRIM(RTRIM(ISNULL(ProjectNo, N''))), N'') IS NULL)");
         List<Object> args = new ArrayList<Object>();
@@ -885,7 +885,7 @@ public class PvaReportService {
                             + "LTRIM(RTRIM(ISNULL(FeeTypeInboundSplit, N''))) AS FeeTypeInboundSplit, "
                             + "SUM(ISNULL(ReportCnyAmt, 0)) AS ReportCnyAmt "
                             + "FROM dbo.PVA_RdConsume WITH (NOLOCK) "
-                            + "WHERE LTRIM(RTRIM(CONVERT(varchar(20), VersionNo))) = ? "
+                            + "WHERE VersionNo = ? "
                             + "GROUP BY LTRIM(RTRIM(ISNULL(MaintProjectName, N''))), "
                             + "LTRIM(RTRIM(ISNULL(MaintProjectNo, N''))), "
                             + "LTRIM(RTRIM(ISNULL(PeriodMonth, N''))), "
@@ -930,7 +930,7 @@ public class PvaReportService {
             return jdbcTemplate.queryForList(
                     "SELECT ProjectNo, MoveType, PostingDate, Amount, Currency "
                             + "FROM dbo.PVA_RdWorkOrder WITH (NOLOCK) "
-                            + "WHERE LTRIM(RTRIM(CONVERT(varchar(20), VersionNo))) = ?",
+                            + "WHERE VersionNo = ?",
                     version);
         } catch (Exception e) {
             log.warn("query work orders failed: {}", e.getMessage());
@@ -964,7 +964,7 @@ public class PvaReportService {
             if (version == null) {
                 return new ArrayList<Map<String, Object>>();
             }
-            sql += " WHERE LTRIM(RTRIM(CONVERT(varchar(20), VersionNo))) = ?";
+            sql += " WHERE VersionNo = ?";
             return jdbcTemplate.queryForList(sql, version);
         }
         return jdbcTemplate.queryForList(sql);
@@ -2420,7 +2420,7 @@ public class PvaReportService {
                 "SELECT MaterialNo, ProjectCode, Model, MainAlternateGroup, "
                         + "ROUND(SUM(ISNULL(SixMonthDemand, 0)), 0) AS DemandQty "
                         + "FROM dbo.PVA_BomCatalog WITH (NOLOCK) "
-                        + "WHERE LTRIM(RTRIM(CONVERT(varchar(20), VersionNo))) = ? "
+                        + "WHERE VersionNo = ? "
                         + "AND NULLIF(LTRIM(RTRIM(MaterialNo)), N'') IS NOT NULL "
                         + "GROUP BY MaterialNo, ProjectCode, Model, MainAlternateGroup",
                 new Object[]{version},
@@ -2566,7 +2566,7 @@ public class PvaReportService {
         }
         jdbcTemplate.query(
                 "SELECT MaterialNo, ProjectCode, Model FROM dbo.PVA_BomCatalog WITH (NOLOCK) "
-                        + "WHERE LTRIM(RTRIM(CONVERT(varchar(20), VersionNo))) = ? "
+                        + "WHERE VersionNo = ? "
                         + "AND NULLIF(LTRIM(RTRIM(MaterialNo)), N'') IS NOT NULL",
                 new Object[]{versionNo.trim()},
                 rs -> {
@@ -2591,7 +2591,7 @@ public class PvaReportService {
                         + "LTRIM(RTRIM(MainMtrCode)) AS MainMtrCode, "
                         + "LTRIM(RTRIM(ProjectName)) AS ProjectName "
                         + "FROM dbo.PVA_Pr WITH (NOLOCK) "
-                        + "WHERE LTRIM(RTRIM(CONVERT(varchar(20), VersionNo))) = ? "
+                        + "WHERE VersionNo = ? "
                         + "AND NULLIF(LTRIM(RTRIM(ProjectName)), N'') IS NOT NULL "
                         + "AND UPPER(LTRIM(RTRIM(ProjectName))) <> N'NA'",
                 new Object[]{versionNo.trim()},
@@ -3562,7 +3562,7 @@ public class PvaReportService {
         jdbcTemplate.query(
                 "SELECT MaterialNo, CategoryL3, MaterialGroup1, PurchaseGroup "
                         + "FROM dbo.SAP_MAINMATERIAL WITH (NOLOCK) "
-                        + "WHERE LTRIM(RTRIM(CONVERT(varchar(20), VersionNo))) = ?",
+                        + "WHERE VersionNo = ?",
                 new Object[]{version}, handler);
         return out;
     }

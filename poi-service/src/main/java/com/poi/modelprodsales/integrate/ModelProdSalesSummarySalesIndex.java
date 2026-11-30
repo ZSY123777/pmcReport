@@ -43,7 +43,7 @@ public final class ModelProdSalesSummarySalesIndex {
             if (r == null) {
                 continue;
             }
-            int blockStart = ModelProdSalesLayout.ROW_DATA_START - 1
+            int blockStart = ModelProdSalesLayout.rowDataStart() - 1
                     + i * ModelProdSalesLayout.ROWS_PER_BLOCK;
             int salesExcelRow = blockStart + ModelProdSalesLayout.ITEM_SALES_FORECAST + 1;
             map.put(r.suiteInstanceId(), Integer.valueOf(salesExcelRow));

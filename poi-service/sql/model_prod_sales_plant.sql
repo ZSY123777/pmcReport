@@ -9,6 +9,7 @@ BEGIN
         plant_code    NVARCHAR(32)  NOT NULL,
         sort_no       INT           NOT NULL CONSTRAINT DF_mps_plant_sort DEFAULT 0,
         enabled       BIT           NOT NULL CONSTRAINT DF_mps_plant_enabled DEFAULT 1,
+        former_codes  NVARCHAR(500) NULL,
         updated_by    NVARCHAR(64)  NULL,
         updated_at    DATETIME2     NOT NULL CONSTRAINT DF_mps_plant_updated DEFAULT SYSDATETIME(),
         CONSTRAINT PK_model_prod_sales_plant PRIMARY KEY (id),

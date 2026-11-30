@@ -24,7 +24,7 @@ class ModelProdSalesPersonalRollSupportTest {
     void rolledFileName_usesProdFillTargetMonth() {
         YearMonth jul = YearMonth.of(2026, 7);
         YearMonth aug = YearMonth.of(2026, 8);
-        assertEquals("产销填写_8月.xlsx",
+        assertEquals("产销填写_8月.xlsm",
                 ModelProdSalesPersonalRollSupport.rolledFileName(jul, aug, 42));
     }
 

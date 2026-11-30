@@ -220,6 +220,14 @@ public final class ModelProdSalesBundleSheetIndex {
                 }
             }
         }
+        String capacity = ModelProdSalesCapacityCaptureSupport.canonicalCategory(want);
+        if (!capacity.isEmpty()) {
+            for (Map.Entry<String, Integer> e : bizRows.entrySet()) {
+                if (capacity.equals(ModelProdSalesCapacityCaptureSupport.canonicalCategory(e.getKey()))) {
+                    return e.getValue();
+                }
+            }
+        }
         return null;
     }
 

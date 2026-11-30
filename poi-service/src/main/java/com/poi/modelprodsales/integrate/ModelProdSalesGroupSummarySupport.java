@@ -29,7 +29,7 @@ import com.poi.modelprodsales.ModelProdSalesProdSalesDataSupport;
  * <p>样式不再靠 clone「汇总」带走，而是复用同一套 {@link ModelProdSalesStyles} /
  * {@link #restyleGroupLikeSummary} / {@link #repaintBordersLikeSummary} 刷回。</p>
  * <ul>
- *   <li>投产-光学差异 = 瓶颈投产-光学产能 − 瓶颈投产-物料</li>
+ *   <li>投产-光学差异 = 瓶颈投产-产能 − 瓶颈投产-物料</li>
  *   <li>投产-模块差异 = 模块-产能 − 模块投入</li>
  * </ul>
  * 差异公式为相对引用（无 {@code $}），便于横向复制。
@@ -51,9 +51,6 @@ public final class ModelProdSalesGroupSummarySupport {
             return;
         }
         removeSheetIfPresent(wb, ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME);
-        // 终表不再保留「汇总」
-        removeSheetIfPresent(wb, ModelProdSalesConstants.SUMMARY_SHEET_NAME);
-        removeSheetIfPresent(wb, ModelProdSalesConstants.SUMMARY_SHEET_NAME_LEGACY);
 
         List<Integer> yearList = years;
         if (yearList == null || yearList.isEmpty()) {
@@ -112,7 +109,7 @@ public final class ModelProdSalesGroupSummarySupport {
                                                List<ModelProdSalesRecord> projectRecords,
                                                List<String> plantIds,
                                                ModelProdSalesIntegrateLog log) {
-        int dataStart0 = ModelProdSalesLayout.ROW_DATA_START - 1;
+        int dataStart0 = ModelProdSalesLayout.rowDataStart() - 1;
         int lastRow = dest.getLastRowNum();
         if (lastRow < dataStart0) {
             if (log != null) {
@@ -120,7 +117,7 @@ public final class ModelProdSalesGroupSummarySupport {
             }
             return;
         }
-        int nBlocks = (lastRow - dataStart0 + 1) / ModelProdSalesLayout.ROWS_PER_BLOCK;
+        int nBlocks = (lastRow - dataStart0 + 1) / ModelProdSalesLayout.GROUP_ROWS_PER_BLOCK;
         if (nBlocks <= 0) {
             return;
         }
@@ -129,25 +126,17 @@ public final class ModelProdSalesGroupSummarySupport {
         if (catCol < 0) {
             catCol = ModelProdSalesLayout.colItem();
         }
-        int lastCol = Math.max(catCol, lastDataCol(dest));
-
         YearMonth anchor = ModelProdSalesLayout.periodAnchor();
         if (anchor == null) {
             anchor = YearMonth.now();
         }
         ModelProdSalesColumnMap cols = new ModelProdSalesColumnMap(years, anchor);
-        // 插差异行前去掉骨架上全部公式（含周区 LET/DP）。否则 shiftRows 会逐格解析
-        // _xlfn.LET/_xlpm.*，POI 刷屏甚至拖垮生成/单测。月 SUM 在 finalize 重写。
+        int lastCol = Math.max(catCol, cols.bridgeEnd());
+        // 插差异行前去掉骨架上全部公式（含周区 LET/DP）。月 SUM 在 finalize 重写。
+        // 差异公式只写到桥接列，不再把周列一格格建回来。
         clearWeekColumnCells(dest, cols);
         stripAllFormulas(dest);
-
-        for (int b = nBlocks - 1; b >= 0; b--) {
-            int blockStart = dataStart0 + b * ModelProdSalesLayout.ROWS_PER_BLOCK;
-            expandOneBlock(dest, blockStart, catCol, lastCol);
-        }
-        expandTopTotal(dest, catCol, lastCol);
-        // 插行不走 shiftRows，公式行号不会自动下移。顶部再插 2 行、多套从下往上插，
-        // 都会把已写好的差异公式留在旧行。全部插完后按最终 10 行重写。
+        // 骨架已按集团套 10 行写出，不再按分厂行数扩行。
         rewriteGroupDiffFormulas(dest, nBlocks, catCol, lastCol);
 
         int newHeader0 = ModelProdSalesLayout.groupSummaryHeaderRow0();
@@ -290,9 +279,12 @@ public final class ModelProdSalesGroupSummarySupport {
         expandTopTotalRows(dest);
         // 先改公式并套上与「汇总」同款填充/字体，再刷边框（边框须最后，避免被公式写入冲掉）
         rewriteAllItemMonthsFromPlants(dest, cols);
+        // 厂别月合计会改写套内格子。差异行必须最后再写一次，避免公式被清掉。
+        rewriteGroupDiffFormulas(dest, nBlocks, catCol, Math.max(catCol, cols.bridgeEnd()));
         restyleGroupLikeSummary(dest, cols, catCol, nBlocks);
         repaintBordersLikeSummary(dest, cols, nBlocks, catCol);
         dest.setDisplayGuts(true);
+        ModelProdSalesGroupCheckColumnSupport.apply(dest.getWorkbook(), ModelProdSalesLayout.periodAnchor());
     }
 
     /**
@@ -306,13 +298,13 @@ public final class ModelProdSalesGroupSummarySupport {
         }
         ModelProdSalesStyles styles = new ModelProdSalesStyles(sheet.getWorkbook());
         int groupRows = ModelProdSalesLayout.GROUP_ROWS_PER_BLOCK;
-        // 顶部 Total（与 rewriteTopTotalAfterExpand 同范围）
-        String[] topLabels = groupTopTotalLabels();
-        for (int i = 0; i < topLabels.length; i++) {
-            int row0 = 1 + i;
-            boolean diff = ModelProdSalesLayout.ITEM_LABEL_MODULE_DIFF.equals(topLabels[i])
-                    || ModelProdSalesLayout.ITEM_LABEL_OPTICAL_DIFF.equals(topLabels[i]);
-            boolean accent = diff || i >= ModelProdSalesLayout.ITEM_MODULE_INPUT;
+        int topLast = ModelProdSalesLayout.rowReconcile() - 2;
+        for (int row0 = 1; row0 <= topLast; row0++) {
+            String cat = ModelProdSalesCellReader.read(sheet, row0, catCol);
+            boolean diff = cat != null
+                    && (ModelProdSalesLayout.ITEM_LABEL_MODULE_DIFF.equals(cat.trim())
+                    || ModelProdSalesLayout.ITEM_LABEL_OPTICAL_DIFF.equals(cat.trim()));
+            boolean accent = diff || moduleAccent(cat);
             applyRowBaseStyles(sheet, cols, styles, row0, catCol, accent, diff);
         }
         int dataStart = ModelProdSalesLayout.groupSummaryDataStartRow0();
@@ -392,19 +384,16 @@ public final class ModelProdSalesGroupSummarySupport {
             return;
         }
         int from = cols.weekStart();
-        int lastCell = cols.weekEnd();
         int lastRow = Math.max(sheet.getLastRowNum(), ModelProdSalesLayout.groupSummaryHeaderRow0());
-        for (int r = 0; r <= lastRow; r++) {
-            Row row = sheet.getRow(r);
-            if (row == null) {
-                continue;
-            }
-            lastCell = Math.max(lastCell, (int) row.getLastCellNum() - 1);
-        }
-        int to = Math.max(cols.weekEnd(), lastCell);
+        int to = cols.weekEnd();
+        YearMonth pastAnchor = ModelProdSalesLayout.periodAnchor();
+        int weekHeader = ModelProdSalesLayout.groupSummaryHeaderRow0();
         for (int i = sheet.getNumMergedRegions() - 1; i >= 0; i--) {
             CellRangeAddress region = sheet.getMergedRegion(i);
             if (region.getLastColumn() < from || region.getFirstColumn() > to) {
+                continue;
+            }
+            if (mergeTouchesPastWeek(sheet, region, weekHeader, pastAnchor)) {
                 continue;
             }
             if (region.getFirstColumn() >= from) {
@@ -419,12 +408,31 @@ public final class ModelProdSalesGroupSummarySupport {
                 continue;
             }
             for (int c = from; c <= to; c++) {
+                if (pastAnchor != null && ModelProdSalesHistoryLockSupport.isBeforeAnchor(
+                        ModelProdSalesCellReader.read(sheet, weekHeader, c), pastAnchor)) {
+                    continue;
+                }
                 Cell cell = row.getCell(c);
                 if (cell != null) {
                     row.removeCell(cell);
                 }
             }
         }
+    }
+
+    /** 当月之前的周合并保留，避免改掉历史周的结构。 */
+    private static boolean mergeTouchesPastWeek(Sheet sheet, CellRangeAddress region,
+                                                int header0, YearMonth anchor) {
+        if (anchor == null || region == null) {
+            return false;
+        }
+        for (int c = region.getFirstColumn(); c <= region.getLastColumn(); c++) {
+            if (ModelProdSalesHistoryLockSupport.isBeforeAnchor(
+                    ModelProdSalesCellReader.read(sheet, header0, c), anchor)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static void forceHideWeekAndTrailing(XSSFSheet sheet, ModelProdSalesColumnMap cols) {
@@ -470,10 +478,7 @@ public final class ModelProdSalesGroupSummarySupport {
         }
     }
 
-    /**
-     * 扩套后顶部 Total 的 SUMIF 仍指向旧「汇总」行范围 → 按集团汇总数据区重写。
-     * 类别行含两行差异；月列 SUMIF；周列清空（只看月）。
-     */
+    /** 上部四块 Total。集团块加三个部门块，部门块按部门汇总数据区。 */
     private static void rewriteTopTotalAfterExpand(XSSFSheet sheet, ModelProdSalesColumnMap cols,
                                                     int catCol, int nBlocks) {
         if (sheet == null || cols == null) {
@@ -481,78 +486,25 @@ public final class ModelProdSalesGroupSummarySupport {
         }
         ModelProdSalesStyles styles = new ModelProdSalesStyles(sheet.getWorkbook());
         int groupRows = ModelProdSalesLayout.GROUP_ROWS_PER_BLOCK;
-        int dataStartExcel = ModelProdSalesLayout.groupSummaryDataStartRow0() + 1;
-        int dataEndExcel = Math.max(dataStartExcel,
-                ModelProdSalesLayout.groupSummaryDataStartRow0() + Math.max(nBlocks, 1) * groupRows);
-        String catLetter = ModelProdSalesExcelUtils.colLetterFromIndex(catCol);
-        CellStyle itemStyle = styles.itemLabel(false);
-        CellStyle numStyle = styles.blockNumeric(false);
-
-        String[] topLabels = groupTopTotalLabels();
-        for (int i = 0; i < topLabels.length; i++) {
-            int row0 = 1 + i;
-            Row row = sheet.getRow(row0);
-            if (row == null) {
-                row = sheet.createRow(row0);
-            }
-            row.setHeightInPoints(18f);
-            Cell catCell = getOrCreate(row, catCol);
-            catCell.setCellValue(topLabels[i]);
-            catCell.setCellStyle(itemStyle);
-
-            int excelRow = row0 + 1;
-            // 月列：SUMIF 本表同类别（不写周列，周列由 deleteWeekColumns 物理清掉）
-            for (int c = cols.monthStart(); c <= cols.monthEnd(); c++) {
-                Cell cell = getOrCreate(row, c);
-                cell.setCellStyle(styles.periodNumeric(false));
-                String colLetter = ModelProdSalesExcelUtils.colLetterFromIndex(c);
-                String formula = ModelProdSalesExcelFormula.joinLines(
-                        "SUMIF(",
-                        "  $" + catLetter + "$" + dataStartExcel
-                                + ":$" + catLetter + "$" + dataEndExcel + ",",
-                        "  " + catLetter + excelRow + ",",
-                        "  " + colLetter + "$" + dataStartExcel
-                                + ":" + colLetter + "$" + dataEndExcel,
-                        ")"
-                );
-                ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(cell, formula);
-            }
-            // Total 桥接列：SUM 本行月列
-            Cell total = getOrCreate(row, cols.bridgeTotalCol());
-            total.setCellStyle(numStyle);
-            String first = ModelProdSalesExcelUtils.colLetterFromIndex(cols.monthStart());
-            String last = ModelProdSalesExcelUtils.colLetterFromIndex(cols.monthEnd());
-            ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(
-                    total, ModelProdSalesExcelFormula.sumMonthRangeCoerced(first, last, excelRow));
-            // 顶部备注留空
-            if (cols.bridgeEnd() != cols.bridgeTotalCol()) {
-                Cell remark = getOrCreate(row, cols.bridgeEnd());
-                remark.setBlank();
-            }
-        }
+        int dataStart0 = ModelProdSalesLayout.groupSummaryDataStartRow0();
+        int lastData = dataStart0 + Math.max(nBlocks, 0) * groupRows - 1;
+        ModelProdSalesSheetTopTotalSupport.writeTopTotal(
+                sheet, cols, styles, lastData, sheet.getSheetName());
     }
 
-    /** 顶部 Total 类别（含两行差异），顺序与数据套一致。 */
-    private static String[] groupTopTotalLabels() {
-        return new String[]{
-                ModelProdSalesLayout.ITEM_LABELS[0],
-                ModelProdSalesLayout.ITEM_LABELS[1],
-                ModelProdSalesLayout.ITEM_LABELS[2],
-                ModelProdSalesLayout.ITEM_LABELS[3],
-                ModelProdSalesLayout.ITEM_LABELS[4],
-                ModelProdSalesLayout.ITEM_LABEL_OPTICAL_DIFF,
-                ModelProdSalesLayout.ITEM_LABELS[5],
-                ModelProdSalesLayout.ITEM_LABELS[6],
-                ModelProdSalesLayout.ITEM_LABEL_MODULE_DIFF,
-                ModelProdSalesLayout.ITEM_LABELS[7]
-        };
+    private static boolean moduleAccent(String cat) {
+        if (cat == null) {
+            return false;
+        }
+        String text = cat.trim();
+        return "模块投入".equals(text) || "模块-产能".equals(text) || "模块产出".equals(text);
     }
 
     private static void rebuildGroupSummaryRowOutline(XSSFSheet sheet) {
         int weekGroup0 = ModelProdSalesLayout.groupSummaryWeekGroupRow0();
         int header0 = ModelProdSalesLayout.groupSummaryHeaderRow0();
         ModelProdSalesColumnGrouping.rebuildTopBlankRowOutline(
-                sheet, true, weekGroup0 - 1, weekGroup0, header0);
+                sheet, true, ModelProdSalesLayout.rowReconcile() - 2, weekGroup0, header0);
     }
 
     /**
@@ -578,7 +530,7 @@ public final class ModelProdSalesGroupSummarySupport {
     }
 
     /**
-     * 插行会打乱套缘边框。按「汇总」同一套规则重刷：固定列/类别/桥接四边细黑，月周区内灰外黑。
+     * 上部 Total 边框只到 Excel 第 9 行。第 10 行对账是套外，只留上下边，不进这套格子。
      */
     private static void repaintBordersLikeSummary(XSSFSheet sheet, ModelProdSalesColumnMap cols,
                                                   int nBlocks, int catCol) {
@@ -586,8 +538,16 @@ public final class ModelProdSalesGroupSummarySupport {
             return;
         }
         ModelProdSalesStyles styles = new ModelProdSalesStyles(sheet.getWorkbook());
+        int row = 1;
+        int groupTotalRows = ModelProdSalesLayout.activeGroupLabels().length;
+        paintOneBlockBorders(sheet, styles, cols, row, row + groupTotalRows - 1, catCol);
+        row += groupTotalRows;
+        int deptRows = ModelProdSalesLayout.activeDeptLabels().length;
+        for (int i = 0; i < ModelProdSalesLayout.activeDeptNames().length; i++) {
+            paintOneBlockBorders(sheet, styles, cols, row, row + deptRows - 1, catCol);
+            row += deptRows;
+        }
         int groupRows = ModelProdSalesLayout.GROUP_ROWS_PER_BLOCK;
-        paintOneBlockBorders(sheet, styles, cols, 1, groupRows, catCol);
         int dataStart = ModelProdSalesLayout.groupSummaryDataStartRow0();
         for (int b = 0; b < nBlocks; b++) {
             int start = dataStart + b * groupRows;
@@ -650,13 +610,120 @@ public final class ModelProdSalesGroupSummarySupport {
         int groupRows = ModelProdSalesLayout.GROUP_ROWS_PER_BLOCK;
         for (int b = 0; b < nBlocks; b++) {
             int start = dataStart + b * groupRows;
-            writeDiffRow(sheet, start + 5, start,
+            writeDiffRow(sheet, start + ModelProdSalesLayout.GROUP_SUITE_OPTICAL_DIFF, start,
                     ModelProdSalesLayout.ITEM_LABEL_OPTICAL_DIFF,
-                    start + 4, start + 3, catCol, lastCol);
-            writeDiffRow(sheet, start + 8, start,
+                    start + ModelProdSalesLayout.GROUP_SUITE_OPTICAL_CAPACITY,
+                    start + ModelProdSalesLayout.GROUP_SUITE_MATERIAL, catCol, lastCol);
+            writeDiffRow(sheet, start + ModelProdSalesLayout.GROUP_SUITE_MODULE_DIFF, start,
                     ModelProdSalesLayout.ITEM_LABEL_MODULE_DIFF,
-                    start + 7, start + 6, catCol, lastCol);
+                    start + ModelProdSalesLayout.GROUP_SUITE_MODULE_CAPACITY,
+                    start + ModelProdSalesLayout.GROUP_SUITE_MODULE_INPUT, catCol, lastCol);
         }
+    }
+
+    /**
+     * 8 行套扩成 10 行。每行只搬一次：光学差异插在光学产能后，模块差异插在模块产出前。
+     * 不从底向上逐行复制整表。
+     */
+    private static void expandAllBlocks(XSSFSheet sheet, int dataStart0, int nBlocks) {
+        if (sheet == null || nBlocks <= 0) {
+            return;
+        }
+        int oldRows = nBlocks * ModelProdSalesLayout.ROWS_PER_BLOCK;
+        int[] destOffset = new int[]{0, 1, 2, 3, 4, 6, 7, 9};
+        List<List<CellSnap>> snaps = new ArrayList<List<CellSnap>>(oldRows);
+        List<Short> heights = new ArrayList<Short>(oldRows);
+        for (int i = 0; i < oldRows; i++) {
+            Row row = sheet.getRow(dataStart0 + i);
+            heights.add(row == null ? Short.valueOf((short) -1) : Short.valueOf(row.getHeight()));
+            snaps.add(snapshotRow(row));
+        }
+        for (int i = sheet.getNumMergedRegions() - 1; i >= 0; i--) {
+            CellRangeAddress region = sheet.getMergedRegion(i);
+            if (region != null && region.getLastRow() >= dataStart0) {
+                sheet.removeMergedRegion(i);
+            }
+        }
+        for (int i = oldRows - 1; i >= 0; i--) {
+            Row row = sheet.getRow(dataStart0 + i);
+            if (row != null) {
+                sheet.removeRow(row);
+            }
+        }
+        for (int b = 0; b < nBlocks; b++) {
+            int destBase = dataStart0 + b * ModelProdSalesLayout.GROUP_ROWS_PER_BLOCK;
+            int srcBase = b * ModelProdSalesLayout.ROWS_PER_BLOCK;
+            for (int s = 0; s < destOffset.length; s++) {
+                int destRow = destBase + destOffset[s];
+                Row row = sheet.createRow(destRow);
+                short height = heights.get(srcBase + s).shortValue();
+                if (height >= 0) {
+                    row.setHeight(height);
+                }
+                writeSnapshot(row, snaps.get(srcBase + s));
+            }
+        }
+    }
+
+    private static List<CellSnap> snapshotRow(Row row) {
+        List<CellSnap> cells = new ArrayList<CellSnap>();
+        if (row == null) {
+            return cells;
+        }
+        short last = row.getLastCellNum();
+        for (int c = 0; c < last; c++) {
+            Cell cell = row.getCell(c);
+            if (cell == null) {
+                continue;
+            }
+            CellSnap snap = new CellSnap();
+            snap.col = c;
+            snap.style = cell.getCellStyle();
+            CellType type = cell.getCellType();
+            snap.type = type;
+            if (type == CellType.STRING) {
+                snap.text = cell.getStringCellValue();
+            } else if (type == CellType.NUMERIC) {
+                snap.number = cell.getNumericCellValue();
+            } else if (type == CellType.BOOLEAN) {
+                snap.bool = cell.getBooleanCellValue();
+            } else if (type == CellType.FORMULA) {
+                snap.text = ModelProdSalesExcelFormula.getCellFormulaPreservingNewlines(cell);
+            }
+            cells.add(snap);
+        }
+        return cells;
+    }
+
+    private static void writeSnapshot(Row row, List<CellSnap> cells) {
+        if (row == null || cells == null) {
+            return;
+        }
+        for (int i = 0; i < cells.size(); i++) {
+            CellSnap snap = cells.get(i);
+            Cell cell = row.createCell(snap.col);
+            if (snap.style != null) {
+                cell.setCellStyle(snap.style);
+            }
+            if (snap.type == CellType.STRING) {
+                cell.setCellValue(snap.text);
+            } else if (snap.type == CellType.NUMERIC) {
+                cell.setCellValue(snap.number);
+            } else if (snap.type == CellType.BOOLEAN) {
+                cell.setCellValue(snap.bool);
+            } else if (snap.type == CellType.FORMULA && snap.text != null && !snap.text.isEmpty()) {
+                ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(cell, snap.text);
+            }
+        }
+    }
+
+    private static final class CellSnap {
+        int col;
+        CellStyle style;
+        CellType type;
+        String text;
+        double number;
+        boolean bool;
     }
 
     /**
@@ -794,51 +861,56 @@ public final class ModelProdSalesGroupSummarySupport {
     }
 
     private static void remMergeTopTotalIdentity(XSSFSheet sheet, int catCol) {
+        // 四块各自合并。对账行和周分组不进这组合并。
         int first = 1;
-        int last = ModelProdSalesLayout.GROUP_ROWS_PER_BLOCK;
+        int last = ModelProdSalesLayout.rowReconcile() - 2;
         int deptCol = ModelProdSalesLayout.colDept();
         int fixedEnd = Math.max(0, catCol - 1);
         int totalMergeStart = Math.min(deptCol + 1, fixedEnd);
         ModelProdSalesSheetBuilder.removeOverlappingMerges(sheet, first, last, 0, fixedEnd);
-        if (deptCol >= 0 && deptCol < totalMergeStart) {
-            String dept = ModelProdSalesCellReader.read(sheet, first, deptCol);
-            for (int r = first; r <= last; r++) {
-                if (dept == null || dept.isEmpty()) {
-                    break;
-                }
-                Row row = sheet.getRow(r);
-                if (row == null) {
-                    row = sheet.createRow(r);
-                }
-                Cell cell = getOrCreate(row, deptCol);
-                String cur = ModelProdSalesCellReader.read(sheet, r, deptCol);
-                if (cur == null || cur.isEmpty()) {
-                    cell.setCellValue(dept);
-                }
+        int[] lengths = new int[1 + ModelProdSalesLayout.activeDeptNames().length];
+        lengths[0] = ModelProdSalesLayout.activeGroupLabels().length;
+        for (int i = 1; i < lengths.length; i++) {
+            lengths[i] = ModelProdSalesLayout.activeDeptLabels().length;
+        }
+        int start = first;
+        for (int i = 0; i < lengths.length; i++) {
+            int end = start + lengths[i] - 1;
+            if (end > last) {
+                break;
             }
-        }
-        if (totalMergeStart <= fixedEnd) {
-            String total = ModelProdSalesCellReader.read(sheet, first, totalMergeStart);
-            for (int r = first; r <= last; r++) {
-                if (total == null || total.isEmpty()) {
-                    break;
-                }
-                Row row = sheet.getRow(r);
-                if (row == null) {
-                    row = sheet.createRow(r);
-                }
-                Cell cell = getOrCreate(row, totalMergeStart);
-                String cur = ModelProdSalesCellReader.read(sheet, r, totalMergeStart);
-                if (cur == null || cur.isEmpty()) {
-                    cell.setCellValue(total);
-                }
+            fillBlockIdentity(sheet, start, end, deptCol);
+            fillBlockIdentity(sheet, start, end, totalMergeStart);
+            if (deptCol >= 0 && deptCol < totalMergeStart) {
+                ModelProdSalesSheetBuilder.addMergeQuietly(sheet, start, end, deptCol, deptCol);
             }
+            if (totalMergeStart <= fixedEnd) {
+                ModelProdSalesSheetBuilder.addMergeQuietly(
+                        sheet, start, end, totalMergeStart, fixedEnd);
+            }
+            start = end + 1;
         }
-        if (deptCol >= 0 && deptCol < totalMergeStart) {
-            ModelProdSalesSheetBuilder.addMergeQuietly(sheet, first, last, deptCol, deptCol);
+    }
+
+    /** 一块里空着的身份格补上块首的文字，不把上一块的部门写进来。 */
+    private static void fillBlockIdentity(XSSFSheet sheet, int start, int end, int col) {
+        if (col < 0) {
+            return;
         }
-        if (totalMergeStart <= fixedEnd) {
-            ModelProdSalesSheetBuilder.addMergeQuietly(sheet, first, last, totalMergeStart, fixedEnd);
+        String text = ModelProdSalesCellReader.read(sheet, start, col);
+        if (text == null || text.isEmpty()) {
+            return;
+        }
+        for (int r = start; r <= end; r++) {
+            Row row = sheet.getRow(r);
+            if (row == null) {
+                row = sheet.createRow(r);
+            }
+            Cell cell = getOrCreate(row, col);
+            String cur = ModelProdSalesCellReader.read(sheet, r, col);
+            if (cur == null || cur.isEmpty()) {
+                cell.setCellValue(text);
+            }
         }
     }
 
@@ -858,25 +930,6 @@ public final class ModelProdSalesGroupSummarySupport {
             }
         }
         return -1;
-    }
-
-    /** 顶部 Total 区同样插入模块差异 */
-    private static void expandTopTotal(XSSFSheet sheet, int catCol, int lastCol) {
-        int topModuleOutput = 1 + ModelProdSalesLayout.ITEM_MODULE_OUTPUT;
-        insertBlankRowsNoFormulaUpdate(sheet, topModuleOutput, 1);
-        writeDiffRow(sheet, topModuleOutput, 1,
-                ModelProdSalesLayout.ITEM_LABEL_MODULE_DIFF,
-                1 + ModelProdSalesLayout.ITEM_MODULE_CAPACITY,
-                1 + ModelProdSalesLayout.ITEM_MODULE_INPUT,
-                catCol, lastCol);
-
-        int topModuleInput = 1 + ModelProdSalesLayout.ITEM_MODULE_INPUT;
-        insertBlankRowsNoFormulaUpdate(sheet, topModuleInput, 1);
-        writeDiffRow(sheet, topModuleInput, 1,
-                ModelProdSalesLayout.ITEM_LABEL_OPTICAL_DIFF,
-                1 + ModelProdSalesLayout.ITEM_BOTTLENECK_OPTICAL_CAPACITY,
-                1 + ModelProdSalesLayout.ITEM_BOTTLENECK_MATERIAL,
-                catCol, lastCol);
     }
 
     private static void writeDiffRow(Sheet sheet, int row0, int blockStartForFixed,
@@ -955,7 +1008,7 @@ public final class ModelProdSalesGroupSummarySupport {
         if (col >= 0) {
             return col;
         }
-        col = findHeaderCol(sheet, ModelProdSalesLayout.ROW_HEADER - 1, "备注");
+        col = findHeaderCol(sheet, ModelProdSalesLayout.rowHeader() - 1, "备注");
         if (col >= 0) {
             return col;
         }
@@ -990,7 +1043,7 @@ public final class ModelProdSalesGroupSummarySupport {
 
     private static int lastDataCol(Sheet sheet) {
         int max = 0;
-        int header0 = ModelProdSalesLayout.ROW_HEADER - 1;
+        int header0 = ModelProdSalesLayout.rowHeader() - 1;
         Row header = sheet.getRow(header0);
         if (header != null && header.getLastCellNum() > 0) {
             max = Math.max(max, header.getLastCellNum() - 1);
@@ -1081,13 +1134,19 @@ public final class ModelProdSalesGroupSummarySupport {
                 }
                 boolean diff = ModelProdSalesLayout.ITEM_LABEL_MODULE_DIFF.equals(cat)
                         || ModelProdSalesLayout.ITEM_LABEL_OPTICAL_DIFF.equals(cat);
-                boolean accent = diff || itemIdx >= ModelProdSalesLayout.ITEM_MODULE_INPUT
+                if (diff) {
+                    continue;
+                }
+                boolean accent = itemIdx >= ModelProdSalesLayout.ITEM_MODULE_INPUT
                         || r >= ModelProdSalesLayout.ITEM_MODULE_INPUT;
                 if (itemIdx >= 0 && byItem != null) {
                     List<SheetRowRef> refs = byItem.get(Integer.valueOf(itemIdx));
                     for (int yearIdx = 0; yearIdx < years.size(); yearIdx++) {
                         for (int month = 1; month <= ModelProdSalesLayout.MONTHS_PER_YEAR; month++) {
                             int monthCol = cols.monthCol(yearIdx, month);
+                            if (monthColumnBeforeAnchor(cols, monthCol)) {
+                                continue;
+                            }
                             setPlantMonthSum(group, row0, monthCol, refs, styles, accent);
                         }
                     }
@@ -1104,6 +1163,31 @@ public final class ModelProdSalesGroupSummarySupport {
         }
     }
 
+    /** 月列早于锚点月时，生成不再改它的公式。 */
+    private static boolean monthColumnBeforeAnchor(ModelProdSalesColumnMap cols, int col) {
+        YearMonth anchor = ModelProdSalesLayout.periodAnchor();
+        if (anchor == null || cols == null) {
+            return false;
+        }
+        List<Integer> years = cols.getYears();
+        if (years == null) {
+            return false;
+        }
+        for (int yearIdx = 0; yearIdx < years.size(); yearIdx++) {
+            Integer year = years.get(yearIdx);
+            if (year == null) {
+                continue;
+            }
+            for (int month = 1; month <= ModelProdSalesLayout.MONTHS_PER_YEAR; month++) {
+                if (cols.monthCol(yearIdx, month) != col) {
+                    continue;
+                }
+                return YearMonth.of(year.intValue(), month).isBefore(anchor);
+            }
+        }
+        return false;
+    }
+
     private static void setPlantMonthSum(Sheet group, int row0, int col0, List<SheetRowRef> plantRows,
                                          ModelProdSalesStyles styles, boolean accent) {
         Row row = group.getRow(row0);
@@ -1115,7 +1199,6 @@ public final class ModelProdSalesGroupSummarySupport {
             cell.setCellStyle(styles.periodNumeric(accent));
         }
         if (plantRows == null || plantRows.isEmpty()) {
-            ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(cell, "0");
             return;
         }
         List<String> refs = new ArrayList<String>();
@@ -1135,7 +1218,7 @@ public final class ModelProdSalesGroupSummarySupport {
             if (h == null || h.isEmpty() || ModelProdSalesLayout.isCategoryHeader(h)) {
                 continue;
             }
-            String v = ModelProdSalesCellReader.read(sheet, row0, c);
+            String v = ModelProdSalesCellReader.readLink(sheet, row0, c);
             if (v != null && !v.isEmpty()) {
                 fixed.put(h, v);
             }

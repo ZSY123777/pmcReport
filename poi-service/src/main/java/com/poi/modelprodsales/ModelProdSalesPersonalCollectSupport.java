@@ -1,5 +1,6 @@
 package com.poi.modelprodsales;
 
+import com.poi.modelprodsales.integrate.ModelProdSalesCapacityCaptureSupport;
 import com.poi.modelprodsales.integrate.ModelProdSalesCellReader;
 import com.poi.modelprodsales.integrate.ModelProdSalesFilledBundleValidateSupport;
 import com.poi.modelprodsales.integrate.ModelProdSalesLayout;
@@ -159,7 +160,10 @@ final class ModelProdSalesPersonalCollectSupport {
                     suggested = null;
                 }
             }
-            // 行：销售预测厂别等业务强校验（不通过直接抛错，不可跳过）
+            // 占位厂别由程序改成当前第一个厂。当月良率空着保持空，不补 100%，也不拦上传。
+            com.poi.modelprodsales.integrate.ModelProdSalesProjectInfoLinkSupport
+                    .applyGeneratedDefaults(sheet, headerRow0, period);
+            com.poi.mtrpart.MtrProjectMirrorService.rewriteSheet(sheet);
             ModelProdSalesFilledBundleValidateSupport.validate(sheet);
             validateDataSuiteRows(sheet, headerRow0, actual);
             int dataRows = countDataRows(sheet, headerRow0);
@@ -349,6 +353,11 @@ final class ModelProdSalesPersonalCollectSupport {
         // 模板「需填写厂别」等提示文案：比对时去掉括号及其中内容再比前缀
         String wantCore = stripBizParen(want);
         String gotCore = stripBizParen(got);
+        String wantCapacity = ModelProdSalesCapacityCaptureSupport.canonicalCategory(wantCore);
+        String gotCapacity = ModelProdSalesCapacityCaptureSupport.canonicalCategory(gotCore);
+        if (!wantCapacity.isEmpty() && wantCapacity.equals(gotCapacity)) {
+            return true;
+        }
         return wantCore.equalsIgnoreCase(gotCore) || got.equalsIgnoreCase(want)
                 || gotCore.equalsIgnoreCase(want);
     }

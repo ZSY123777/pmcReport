@@ -14,6 +14,8 @@ public class SecurityHardeningProperties {
 
     private Cors cors = new Cors();
     private Auth auth = new Auth();
+    /** 本机 pva ↔ poi 互调。请求头 X-Pva-Internal。 */
+    private String internalToken = "rd-consume-sync";
 
     @Data
     public static class Cors {

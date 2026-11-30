@@ -184,7 +184,7 @@ public final class ModelProdSalesMonthTotalFormulaWarnSupport {
 
     private static ModelProdSalesColumnMap columnMapFromHeader(Sheet sheet, boolean plantLike) {
         int preferred = plantLike
-                ? ModelProdSalesLayout.ROW_HEADER - 1
+                ? ModelProdSalesLayout.rowHeader() - 1
                 : ModelProdSalesLayout.groupSummaryHeaderRow0();
         Row header = findMonthHeaderRow(sheet, preferred);
         if (header == null) {

@@ -74,7 +74,7 @@ class ModelProdSalesEditedUploadBnDpGateTest {
     }
 
     private static void writePlantBnExceed(Sheet sheet, Double bn, Double dp) {
-        int header0 = ModelProdSalesLayout.ROW_HEADER - 1;
+        int header0 = ModelProdSalesLayout.rowHeader() - 1;
         int catCol = ModelProdSalesLayout.colItem();
         // 用标准厂别表头中的一周列，避免表头校验报多余/缺失
         List<String> plantHeaders =
@@ -103,7 +103,7 @@ class ModelProdSalesEditedUploadBnDpGateTest {
             header.createCell(dynCol).setCellValue("26/9/1");
         }
 
-        int dataStart = ModelProdSalesLayout.ROW_DATA_START - 1;
+        int dataStart = ModelProdSalesLayout.rowDataStart() - 1;
         for (int i = 0; i < ModelProdSalesLayout.ITEM_LABELS.length; i++) {
             Row row = sheet.createRow(dataStart + i);
             row.createCell(0).setCellValue("P1");

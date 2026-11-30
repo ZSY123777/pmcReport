@@ -14,4 +14,6 @@ public class ImportResult {
     private int deletedRows;
     private int insertedRows;
     private long elapsedMs;
+    /** 研发物料消耗导入后，同步到月度物耗的结果说明。其它表为空。 */
+    private String materialCostSync;
 }

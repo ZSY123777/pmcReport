@@ -1,0 +1,155 @@
+package com.poi.modelprodsales;
+
+import com.poi.entity.ModelProdSalesTopLayoutRow;
+import com.poi.mapper.ModelProdSalesTopLayoutMapper;
+import com.poi.modelprodsales.integrate.ModelProdSalesLayout;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
+
+import javax.annotation.PostConstruct;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/** 上部 Total 配置。表是空的就用代码里的默认：集团 6 类，部门量产、RD、智禾。 */
+@Component
+public class ModelProdSalesTopLayoutSupport {
+
+    private static volatile ModelProdSalesTopLayoutSupport INSTANCE;
+
+    @Autowired
+    private ModelProdSalesTopLayoutMapper mapper;
+
+    private volatile ModelProdSalesTopLayout cached;
+    private volatile boolean loaded;
+
+    @PostConstruct
+    void register() {
+        INSTANCE = this;
+        cachedOrDefault();
+    }
+
+    public static ModelProdSalesTopLayoutSupport tryGet() {
+        return INSTANCE;
+    }
+
+    public ModelProdSalesTopLayout cachedOrDefault() {
+        if (loaded && cached != null) {
+            return cached;
+        }
+        synchronized (this) {
+            if (loaded && cached != null) {
+                return cached;
+            }
+            try {
+                cached = read();
+                loaded = true;
+                return cached;
+            } catch (RuntimeException ex) {
+                return ModelProdSalesTopLayout.defaults();
+            }
+        }
+    }
+
+    public Map<String, Object> view() {
+        ModelProdSalesTopLayout layout = cachedOrDefault();
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        out.put("topGroupCatalog", ModelProdSalesLayout.DEPT_TOTAL_LABELS.clone());
+        out.put("topGroupLabels", layout.groupLabels());
+        out.put("topDeptLabels", layout.deptLabels());
+        out.put("topDeptNames", layout.deptNames());
+        out.put("topDeptBlockRows", layout.deptBlockRows());
+        out.put("topReconcileRow", layout.reconcileExcel());
+        out.put("topHeaderRow", layout.headerExcel());
+        out.put("topDataStartRow", layout.dataStartExcel());
+        List<Map<String, Object>> blocks = new ArrayList<Map<String, Object>>();
+        List<String> names = layout.blockNames();
+        List<int[]> spans = layout.blocks();
+        for (int i = 0; i < names.size() && i < spans.size(); i++) {
+            Map<String, Object> block = new LinkedHashMap<String, Object>();
+            block.put("name", names.get(i));
+            block.put("startRow", spans.get(i)[0]);
+            block.put("rowCount", spans.get(i)[1]);
+            blocks.add(block);
+        }
+        out.put("topBlocks", blocks);
+        out.put("topSource", layout.sameAsDefault() && !stored() ? "default" : "db");
+        return out;
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void replace(List<String> groupLabels, List<String> deptNames, List<String> deptLabels,
+                        String username) {
+        ModelProdSalesTopLayout layout = ModelProdSalesTopLayout.normalize(groupLabels, deptNames, deptLabels);
+        mapper.deleteAll();
+        LocalDateTime now = LocalDateTime.now();
+        String actor = StringUtils.hasText(username) ? username.trim() : null;
+        String[] groups = layout.groupLabels();
+        for (int i = 0; i < groups.length; i++) {
+            insert("group", groups[i], i + 1, actor, now);
+        }
+        String[] labels = layout.deptLabels();
+        for (int i = 0; i < labels.length; i++) {
+            insert("deptcat", labels[i], i + 1, actor, now);
+        }
+        String[] depts = layout.deptNames();
+        for (int i = 0; i < depts.length; i++) {
+            insert("dept", depts[i], i + 1, actor, now);
+        }
+        synchronized (this) {
+            cached = layout;
+            loaded = true;
+        }
+    }
+
+    private void insert(String kind, String label, int sortNo, String actor, LocalDateTime now) {
+        ModelProdSalesTopLayoutRow row = new ModelProdSalesTopLayoutRow();
+        row.setKind(kind);
+        row.setLabel(label);
+        row.setSortNo(sortNo);
+        row.setUpdatedBy(actor);
+        row.setUpdatedAt(now);
+        mapper.insert(row);
+    }
+
+    private ModelProdSalesTopLayout read() {
+        List<ModelProdSalesTopLayoutRow> rows = mapper.selectAllOrdered();
+        if (rows == null || rows.isEmpty()) {
+            return ModelProdSalesTopLayout.defaults();
+        }
+        List<String> groups = new ArrayList<String>();
+        List<String> depts = new ArrayList<String>();
+        List<String> deptLabels = new ArrayList<String>();
+        boolean sawDeptLabels = false;
+        for (ModelProdSalesTopLayoutRow row : rows) {
+            if (row == null || row.getLabel() == null) {
+                continue;
+            }
+            if ("dept".equals(row.getKind())) {
+                depts.add(row.getLabel());
+            } else if ("deptcat".equals(row.getKind())) {
+                sawDeptLabels = true;
+                deptLabels.add(row.getLabel());
+            } else if ("group".equals(row.getKind())) {
+                groups.add(row.getLabel());
+            }
+        }
+        if (groups.isEmpty() || depts.isEmpty()) {
+            return ModelProdSalesTopLayout.defaults();
+        }
+        return ModelProdSalesTopLayout.normalize(groups, depts, sawDeptLabels ? deptLabels : null);
+    }
+
+    private boolean stored() {
+        try {
+            List<ModelProdSalesTopLayoutRow> rows = mapper.selectAllOrdered();
+            return rows != null && !rows.isEmpty();
+        } catch (RuntimeException ex) {
+            return false;
+        }
+    }
+}

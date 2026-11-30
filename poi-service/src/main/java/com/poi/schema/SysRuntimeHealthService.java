@@ -33,7 +33,7 @@ import java.util.Map;
 
 /**
  * 系统记录中心实时态势：Agent / Executor / JVM / DB 池 /
- * HTTP RPS·延迟 / 慢 SQL / 任务队列 / 飞书推送 / 端口翻转。
+ * HTTP RPS·延迟 / 慢 SQL / 任务队列 / 飞书推送 / 端口保活（读最近一次 TCP 巡检）。
  */
 @Slf4j
 @Service
@@ -63,7 +63,7 @@ public class SysRuntimeHealthService {
     private SysOpsQueueMonitor opsQueueMonitor;
 
     @Autowired(required = false)
-    private SysPortFlipTracker portFlipTracker;
+    private SysPortKeepaliveService portKeepaliveService;
 
     @Autowired(required = false)
     private SysMonitorProperties monitorProperties;
@@ -124,18 +124,10 @@ public class SysRuntimeHealthService {
                 : mapOf("ok", false);
         out.put("feishu", feishu);
 
-        if (portFlipTracker != null) {
-            Object uptime = jvm.get("uptimeMs");
-            if (uptime instanceof Number) {
-                portFlipTracker.observePoiUptime(((Number) uptime).longValue());
-            }
-            out.put("portWatch", portFlipTracker.snapshot(
-                    serverPort,
-                    ports.agent,
-                    ports.executor,
-                    truthy(jvm.get("ok")),
-                    truthy(agentSum.get("ok")),
-                    truthy(winSum.get("ok"))));
+        if (portKeepaliveService != null) {
+            out.put("portWatch", portKeepaliveService.latestView());
+        } else {
+            out.put("portWatch", mapOf("ok", false, "ports", new ArrayList<Object>(), "error", "monitor unavailable"));
         }
 
         if (runtimeMetricService != null) {

@@ -1,7 +1,9 @@
 package com.poi.controller;
 
 import com.poi.common.Result;
+import com.poi.schema.SysPortKeepaliveService;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -19,12 +21,24 @@ import java.util.Map;
 @RequestMapping("/test")
 public class TestController {
     
+    @Autowired
+    private SysPortKeepaliveService portKeepaliveService;
+
     /**
      * 健康检查接口
      */
     @GetMapping("/health")
     public Result<String> health() {
         return Result.success("服务运行正常");
+    }
+
+    /**
+     * 本机端口是否在听。给另一台机器的巡检调用：办公网防火墙挡住 8081/18081 时，
+     * 由正式机自己连 127.0.0.1，结果再被本地系统记录中心收下。
+     */
+    @GetMapping("/listen-ports")
+    public Result<Map<String, Object>> listenPorts() {
+        return Result.success(portKeepaliveService.loopbackReport());
     }
     
     /**

@@ -7,6 +7,8 @@ import com.pva.excel.PvaTableRegistry;
 import com.pva.excel.TableSpec;
 import com.pva.service.PvaImportService;
 import com.pva.service.PvaInventoryEditExportFilter;
+import com.pva.service.RdConsumeMaterialCostSync;
+import com.pva.service.RdConsumeOriginalStore;
 import com.pva.service.PvaInventoryEditService;
 import com.pva.service.PvaOpoEditService;
 import com.pva.service.PvaPortalService;
@@ -46,13 +48,15 @@ public class PvaImportController {
     private final PvaOpoEditService opoEditService;
     private final PvaViewAllService viewAllService;
     private final PvaPortalService portalService;
+    private final RdConsumeOriginalStore rdConsumeOriginalStore;
 
     public PvaImportController(PvaImportService importService, PvaReportService reportService,
                                PvaProjectListService projectListService,
                                PvaInventoryEditService inventoryEditService,
                                PvaOpoEditService opoEditService,
                                PvaViewAllService viewAllService,
-                               PvaPortalService portalService) {
+                               PvaPortalService portalService,
+                               RdConsumeOriginalStore rdConsumeOriginalStore) {
         this.importService = importService;
         this.reportService = reportService;
         this.projectListService = projectListService;
@@ -60,6 +64,7 @@ public class PvaImportController {
         this.opoEditService = opoEditService;
         this.viewAllService = viewAllService;
         this.portalService = portalService;
+        this.rdConsumeOriginalStore = rdConsumeOriginalStore;
     }
 
     @GetMapping("/health")
@@ -83,6 +88,27 @@ public class PvaImportController {
     @GetMapping("/stats")
     public Result<List<Map<String, Object>>> stats() {
         return Result.success(importService.versionStats());
+    }
+
+    /** 物耗页直接看价值分析里全部研发物料消耗上传，不另做一份、不按月隔开。 */
+    @GetMapping("/rd-consume/uploads")
+    public Result<List<Map<String, Object>>> rdConsumeUploads() {
+        try {
+            List<Map<String, Object>> uploads = importService.listRdConsumeUploads();
+            for (Map<String, Object> row : uploads) {
+                Object version = row.get("versionNo");
+                String ver = version == null ? "" : String.valueOf(version).trim();
+                row.put("fileName", rdConsumeOriginalStore.fileName(ver));
+            }
+            return Result.success(uploads);
+        } catch (Exception e) {
+            return Result.error("读取研发物料消耗上传记录失败：" + e.getMessage());
+        }
+    }
+
+    @GetMapping("/rd-consume/rows")
+    public Result<Map<String, Object>> rdConsumeRows(@RequestParam("versionNo") String versionNo) {
+        return Result.success(importService.rdConsumeRows(versionNo));
     }
 
     @GetMapping("/db-tables")
@@ -132,6 +158,57 @@ public class PvaImportController {
         return xlsxFile(importService.exportTable(tableKey, ver.isEmpty() ? null : ver),
                 spec.getTableName() + suffix + ".xlsx",
                 spec.getLabel() + suffix + ".xlsx");
+    }
+
+    /** 物耗页版本下拉：只返回月份，不扫各表行数。 */
+    @GetMapping("/analysis-summary-versions")
+    public Result<List<String>> analysisSummaryVersions() {
+        return Result.success(importService.analysisSnapshotVersions());
+    }
+
+    /**
+     * 物耗定时任务：有哪些月份可以做分析汇总。只接受本机且带内部令牌的调用。
+     */
+    @GetMapping("/internal/analysis-summary-versions")
+    public Result<List<String>> analysisSummaryVersionsForMaterialCost() {
+        return Result.success(importService.analysisSnapshotVersions());
+    }
+
+    /**
+     * 物耗定时任务：取该月全量分析汇总-PDM（不按登录人过滤）。只接受本机且带内部令牌的调用。
+     */
+    @GetMapping("/internal/analysis-summary")
+    public Result<PvaReportService.ReportData> analysisSummaryForMaterialCost(
+            @RequestParam("versionNo") String versionNo
+    ) {
+        String ver = versionNo == null ? "" : versionNo.trim();
+        if (!ver.matches("\\d{6}")) {
+            throw new IllegalArgumentException("版本号须为 YYYYMM");
+        }
+        return Result.success(reportService.queryForSystemSync("analysisSummary", ver));
+    }
+
+    /**
+     * 月度物耗来取研发物料消耗原文件。只接受本机且带内部令牌的调用。
+     */
+    @GetMapping("/internal/rd-consume-file")
+    public ResponseEntity<byte[]> rdConsumeFileForMaterialCost(
+            @RequestParam(value = "versionNo", required = false) String versionNo
+    ) throws Exception {
+        String ver = (versionNo == null || versionNo.trim().isEmpty())
+                ? importService.currentMonthVersion()
+                : versionNo.trim();
+        RdConsumeOriginalStore.Saved saved = rdConsumeOriginalStore.load(ver);
+        if (saved != null) {
+            String lower = saved.fileName.toLowerCase();
+            if (lower.endsWith(".xls") && !lower.endsWith(".xlsx") && !lower.endsWith(".xlsm")) {
+                return officeFile(saved.bytes, "rdConsume_" + ver + ".xls", saved.fileName,
+                        "application/vnd.ms-excel");
+            }
+            return xlsxFile(saved.bytes, "rdConsume_" + ver + ".xlsx", saved.fileName);
+        }
+        byte[] exported = importService.exportRdConsumeForMaterialCost(ver);
+        return xlsxFile(exported, "rdConsume_" + ver + ".xlsx", "研发物料消耗_" + ver + ".xlsx");
     }
 
     private static ResponseEntity<byte[]> xlsxFile(byte[] bytes, String asciiName, String displayName) {

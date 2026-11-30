@@ -37,6 +37,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import com.poi.modelprodsales.integrate.ModelProdSalesExcelFormula;
+import com.poi.modelprodsales.integrate.ModelProdSalesFormulaLostHighlight;
+import com.poi.modelprodsales.integrate.ModelProdSalesProjectInfoLinkSupport;
 
 /**
  * 已生成产销表的纵向叠加器；只搬运既有套与公式，不重新执行 IntegrateEngine。
@@ -113,9 +115,14 @@ public final class ModelProdSalesRollupEngine {
                         ModelProdSalesLayout.clearPeriodAnchor();
                     }
                 }
+                ModelProdSalesFinalWorkbookTrimSupport.hideSummarySheet(output);
                 ModelProdSalesSheetTabColors.applyProjectAndSummary(output);
                 ModelProdSalesProjectSheetViewSupport.applyHideAndFreeze(output);
                 ModelProdSalesPercentSupport.applyYieldIntegerDisplay(output);
+                ModelProdSalesProjectInfoLinkSupport.applyWorkbook(output, period);
+                com.poi.modelprodsales.integrate.ModelProdSalesSheetBalanceSupport.applyWorkbook(output);
+                com.poi.modelprodsales.integrate.ModelProdSalesHistoryLockSupport.lockBeforeAnchor(output, period);
+                ModelProdSalesFormulaLostHighlight.mark(output);
                 output.write(bytes);
                 List<String> sheetNames = sheetNames(output);
                 List<String> countNames = new ArrayList<String>(names);
@@ -193,7 +200,16 @@ public final class ModelProdSalesRollupEngine {
         if (project) {
             result.add(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME);
         }
-        // 「汇总」不再叠入终表；集团汇总由厂别独立生成或来源自带
+        boolean summary = false;
+        for (OpenSource source : sources) {
+            if (ModelProdSalesConstants.findSummarySheetName(source.workbook) != null) {
+                summary = true;
+                break;
+            }
+        }
+        if (summary) {
+            result.add(ModelProdSalesConstants.SUMMARY_SHEET_NAME);
+        }
         if (groupSummary) {
             result.add(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME);
         }
@@ -220,19 +236,19 @@ public final class ModelProdSalesRollupEngine {
         }
     }
 
-    /** 终表与生成口径一致：去掉「汇总」与 PCS_DP_DETAIL。 */
+    /** 终表去掉 PCS_DP_DETAIL。「汇总」留下，后面再隐藏。 */
     private static void dropLegacySummaryAndPcsDetail(XSSFWorkbook output) {
         if (output == null) {
             return;
         }
         for (int i = output.getNumberOfSheets() - 1; i >= 0; i--) {
             String name = output.getSheetName(i);
-            if (ModelProdSalesConstants.isSummarySheetName(name)
-                    || ModelProdSalesConstants.sheetNameMatchesSlot(
+            if (ModelProdSalesConstants.sheetNameMatchesSlot(
                     name, ModelProdSalesConstants.SHEET_PCS_DP_DETAIL)) {
                 output.removeSheetAt(i);
             }
         }
+        ModelProdSalesFinalWorkbookTrimSupport.dropEmpty5001(output);
     }
 
     /** 先为全部来源分配行，保证公式可引用同一来源中任意结果 Sheet。 */
@@ -530,7 +546,7 @@ public final class ModelProdSalesRollupEngine {
         if (sheet == null || col0 < 0) {
             return false;
         }
-        int header0 = ModelProdSalesLayout.ROW_HEADER - 1;
+        int header0 = ModelProdSalesLayout.rowHeader() - 1;
         Row header = sheet.getRow(header0);
         if (header == null) {
             header0 = ModelProdSalesLayout.groupSummaryHeaderRow0();
@@ -695,7 +711,7 @@ public final class ModelProdSalesRollupEngine {
             int last = lastNonEmptyDataRow0(sheet, name);
             int rows = Math.max(0, last - (dataStart(name) - 1) + 1);
             int blockSize = ModelProdSalesRollupSuiteSupport.rowsPerSuite(name);
-            result.put(name, rows / blockSize);
+            result.put(name, blockSize <= 0 ? Integer.valueOf(0) : Integer.valueOf(rows / blockSize));
         }
         return result;
     }
@@ -725,6 +741,9 @@ public final class ModelProdSalesRollupEngine {
         }
         if (ModelProdSalesConstants.isProjectSummarySheetName(name)) {
             return ModelProdSalesConstants.findProjectSummarySheet(workbook);
+        }
+        if (ModelProdSalesConstants.SUMMARY_SHEET_NAME.equals(name)) {
+            return ModelProdSalesConstants.findSummarySheet(workbook);
         }
         return null;
     }
@@ -765,12 +784,12 @@ public final class ModelProdSalesRollupEngine {
         if (projectIdx >= 0) {
             workbook.setSheetOrder(workbook.getSheetName(projectIdx), position++);
         }
+        if (workbook.getSheet(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME) != null) {
+            workbook.setSheetOrder(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME, position++);
+        }
         String summaryName = ModelProdSalesConstants.findSummarySheetName(workbook);
         if (summaryName != null) {
             workbook.setSheetOrder(summaryName, position++);
-        }
-        if (workbook.getSheet(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME) != null) {
-            workbook.setSheetOrder(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME, position++);
         }
         for (String name : plants) {
             workbook.setSheetOrder(name, position++);

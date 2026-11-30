@@ -76,18 +76,21 @@ public class PvaImportService {
     private final PvaInventoryRuleService inventoryRuleService;
     private final PvaMtrProjectRepository mtrProjectRepository;
     private final PvaProjectListService projectListService;
+    private final RdConsumeMaterialCostSync rdConsumeMaterialCostSync;
     private final TransactionTemplate transactionTemplate;
 
     public PvaImportService(JdbcTemplate jdbcTemplate, PvaReportService reportService,
                             PvaInventoryRuleService inventoryRuleService,
                             PvaMtrProjectRepository mtrProjectRepository,
                             PvaProjectListService projectListService,
+                            RdConsumeMaterialCostSync rdConsumeMaterialCostSync,
                             PlatformTransactionManager transactionManager) {
         this.jdbcTemplate = jdbcTemplate;
         this.reportService = reportService;
         this.inventoryRuleService = inventoryRuleService;
         this.mtrProjectRepository = mtrProjectRepository;
         this.projectListService = projectListService;
+        this.rdConsumeMaterialCostSync = rdConsumeMaterialCostSync;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
         this.transactionTemplate.setTimeout(600);
     }
@@ -596,7 +599,115 @@ public class PvaImportService {
         log.info("imported {} rows into {} version={} deleted={} parse={}ms bulk={}ms fill={}ms totalInsert={}ms",
                 inserted, spec.getTableName(), version, deleted, parseMs, bulkMs, fillMs, insertMs);
         reportService.clearFactsCache();
+        if ("rdConsume".equals(spec.getKey()) && version != null && tmp != null && tmp.isFile()) {
+            result.setMaterialCostSync(rdConsumeMaterialCostSync.afterImport(version, name, tmp.toPath()));
+        }
         return result;
+    }
+
+    /** 价值分析里全部研发物料消耗上传。只按版本号计数，避免 MAX(上传时间) 把大表扫超时。 */
+    public List<Map<String, Object>> listRdConsumeUploads() {
+        TableSpec spec = PvaTableRegistry.require("rdConsume");
+        if (!tableExists(spec.getTableName())) {
+            return new ArrayList<Map<String, Object>>();
+        }
+        String sql = "SELECT VersionNo AS versionNo, COUNT_BIG(*) AS rowCnt "
+                + "FROM dbo." + spec.getTableName() + " WITH (NOLOCK) "
+                + "GROUP BY VersionNo ORDER BY VersionNo DESC";
+        return jdbcTemplate.query(sql, ps -> ps.setQueryTimeout(120), (rs, rowNum) -> {
+            Map<String, Object> row = new LinkedHashMap<String, Object>();
+            String version = rs.getString("versionNo");
+            row.put("versionNo", version == null ? "" : version.trim());
+            row.put("rowCnt", rs.getLong("rowCnt"));
+            return row;
+        });
+    }
+
+    /** 某一版研发物料消耗的全部行，列名用 Excel 表头。 */
+    public Map<String, Object> rdConsumeRows(String versionNo) {
+        String version = RdConsumeOriginalStore.requireVersion(versionNo);
+        TableSpec spec = PvaTableRegistry.require("rdConsume");
+        if (!tableExists(spec.getTableName())) {
+            throw new IllegalArgumentException("还没有研发物料消耗数据");
+        }
+        List<ColumnDef> cols = existingSpecColumns(spec);
+        if (cols.isEmpty()) {
+            throw new IllegalArgumentException("库表列与模板对不上：" + spec.getTableName());
+        }
+        StringBuilder sql = new StringBuilder("SELECT ");
+        List<String> columnOrder = new ArrayList<String>();
+        Set<String> usedHeaders = new HashSet<String>();
+        for (int i = 0; i < cols.size(); i++) {
+            if (i > 0) {
+                sql.append(", ");
+            }
+            sql.append("[").append(cols.get(i).getDbColumn()).append("]");
+            String header = cols.get(i).getExcelHeader();
+            if (!usedHeaders.add(header)) {
+                header = header + " " + cols.get(i).getDbColumn();
+            }
+            columnOrder.add(header);
+        }
+        sql.append(" FROM dbo.").append(spec.getTableName()).append(" WHERE VersionNo = ?");
+        List<Map<String, Object>> rows = jdbcTemplate.query(connection -> {
+            java.sql.PreparedStatement ps = connection.prepareStatement(sql.toString());
+            ps.setQueryTimeout(180);
+            ps.setString(1, version);
+            return ps;
+        }, (rs, rowNum) -> {
+            Map<String, Object> row = new LinkedHashMap<String, Object>();
+            for (int i = 0; i < columnOrder.size(); i++) {
+                row.put(columnOrder.get(i), plainExportValue(rs.getObject(i + 1)));
+            }
+            return row;
+        });
+        Map<String, Object> result = new LinkedHashMap<String, Object>();
+        result.put("versionNo", version);
+        result.put("columnOrder", columnOrder);
+        result.put("rows", rows);
+        result.put("rowCount", rows.size());
+        return result;
+    }
+
+    private static Object plainExportValue(Object value) {
+        if (value == null) {
+            return "";
+        }
+        if (value instanceof java.sql.Timestamp) {
+            return new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(value);
+        }
+        if (value instanceof java.sql.Date || value instanceof java.util.Date) {
+            return new java.text.SimpleDateFormat("yyyy-MM-dd").format(value);
+        }
+        return value;
+    }
+
+    /** 物耗预解析要扫的月份：只取四张快照表的 VersionNo，不逐表计数。 */
+    public List<String> analysisSnapshotVersions() {
+        String[] tables = new String[]{"PVA_Opo", "PVA_RdInventory", "PVA_Wip", "PVA_RdConsume"};
+        java.util.Set<String> versions = new java.util.TreeSet<String>(java.util.Collections.reverseOrder());
+        for (String table : tables) {
+            if (!tableExists(table)) {
+                continue;
+            }
+            try {
+                List<String> rows = jdbcTemplate.query(
+                        "SELECT DISTINCT VersionNo FROM dbo." + table + " WITH (NOLOCK) WHERE VersionNo IS NOT NULL",
+                        ps -> ps.setQueryTimeout(5),
+                        (rs, rowNum) -> {
+                            String no = rs.getString(1);
+                            return no == null ? "" : no.trim();
+                        });
+                for (String no : rows) {
+                    if (no.matches("\\d{6}")) {
+                        versions.add(no);
+                    }
+                }
+            } catch (Exception e) {
+                log.warn("读取 {} 版本号失败: {}", table, e.getMessage());
+            }
+        }
+        return new ArrayList<String>(versions);
     }
 
     public List<Map<String, Object>> versionStats() {
@@ -2422,6 +2533,22 @@ public class PvaImportService {
         return writeExport(spec, cols, versionNo, true);
     }
 
+    /**
+     * 库里已有研发物料消耗、但没有留下原文件时，按物耗页的表头行（第 2 行）回写一份 Excel。
+     */
+    public byte[] exportRdConsumeForMaterialCost(String versionNo) throws Exception {
+        String version = RdConsumeOriginalStore.requireVersion(versionNo);
+        TableSpec spec = PvaTableRegistry.require("rdConsume");
+        if (!tableExists(spec.getTableName())) {
+            throw new IllegalArgumentException("表不存在：" + spec.getTableName());
+        }
+        List<ColumnDef> cols = existingSpecColumns(spec);
+        if (cols.isEmpty()) {
+            throw new IllegalArgumentException("库表列与模板对不上：" + spec.getTableName());
+        }
+        return writeExport(spec, cols, version, true, 1);
+    }
+
     private static final String[] EVB_EXPORT_FIXED_HEADERS = {
             "项目号", "PCBA", "PCBA 版本", "Top PN", "Parent PN", "Innolight P/N", "Rev.", "Owner",
             "Part Type", "Description", "Qty", "报废率", "Suppier", "Remark", "AlternateGroup",
@@ -4222,22 +4349,35 @@ public class PvaImportService {
 
     private byte[] writeExport(TableSpec spec, List<ColumnDef> cols, String versionNo, boolean withData)
             throws Exception {
+        return writeExport(spec, cols, versionNo, withData, 0);
+    }
+
+    /**
+     * @param blankLeadingRows 月度物耗把第 1 行当分组、第 2 行当列名。从库回写时传 1。
+     */
+    private byte[] writeExport(TableSpec spec, List<ColumnDef> cols, String versionNo, boolean withData,
+                               int blankLeadingRows) throws Exception {
         String sheetName = spec.hasSheetName() ? spec.getSheetName() : spec.getLabel();
         if (sheetName.length() > 31) {
             sheetName = sheetName.substring(0, 31);
         }
+        int headerIdx = Math.max(0, blankLeadingRows);
         SXSSFWorkbook workbook = new SXSSFWorkbook(200);
         try {
             Sheet sheet = workbook.createSheet(sheetName);
-            Row header = sheet.createRow(0);
+            if (headerIdx > 0) {
+                sheet.createRow(0);
+            }
+            Row header = sheet.createRow(headerIdx);
             for (int i = 0; i < cols.size(); i++) {
                 header.createCell(i).setCellValue(cols.get(i).getExcelHeader());
                 int width = Math.min(40, Math.max(12, cols.get(i).getExcelHeader().length() + 4));
                 sheet.setColumnWidth(i, width * 256);
             }
-            sheet.createFreezePane(0, 1);
+            sheet.createFreezePane(0, headerIdx + 1);
             if (cols.size() > 0) {
-                sheet.setAutoFilter(new org.apache.poi.ss.util.CellRangeAddress(0, 0, 0, cols.size() - 1));
+                sheet.setAutoFilter(new org.apache.poi.ss.util.CellRangeAddress(
+                        headerIdx, headerIdx, 0, cols.size() - 1));
             }
             if (withData) {
                 StringBuilder sql = new StringBuilder("SELECT ");
@@ -4253,7 +4393,7 @@ public class PvaImportService {
                 if (filterVersion) {
                     sql.append(" WHERE VersionNo = ?");
                 }
-                final int[] rowNum = {1};
+                final int[] rowNum = {headerIdx + 1};
                 jdbcTemplate.query(sql.toString(), ps -> {
                     ps.setFetchSize(500);
                     if (filterVersion) {

@@ -1,14 +1,22 @@
 package com.poi.modelprodsales.integrate;
 
+import com.poi.modelprodsales.ModelProdSalesWorkbookFinish;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.FillPatternType;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
+import org.apache.poi.xssf.usermodel.XSSFCellStyle;
+import org.apache.poi.xssf.usermodel.XSSFColor;
+import org.apache.poi.xssf.usermodel.XSSFSheet;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.junit.jupiter.api.Test;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.time.YearMonth;
 import java.util.List;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -32,7 +40,7 @@ class ModelProdSalesPlantBottleneckDpValidateSupportTest {
                             .validateAfterEvaluate(wb, null, SEP));
             assertEquals(1, warnings.size());
             assertTrue(warnings.get(0).contains("瓶颈投产-物料"));
-            int dataStart = ModelProdSalesLayout.ROW_DATA_START - 1;
+            int dataStart = ModelProdSalesLayout.rowDataStart() - 1;
             int catCol = ModelProdSalesLayout.colItem();
             int dynCol = catCol + 1;
             Cell bn = sheet.getRow(dataStart + ModelProdSalesLayout.ITEM_BOTTLENECK_MATERIAL).getCell(dynCol);
@@ -73,10 +81,10 @@ class ModelProdSalesPlantBottleneckDpValidateSupportTest {
             int monthCol = catCol + 2;
             int totalCol = catCol + 3;
             writeMinimalPlantBlock(sheet, 50, 100);
-            Row header = sheet.getRow(ModelProdSalesLayout.ROW_HEADER - 1);
+            Row header = sheet.getRow(ModelProdSalesLayout.rowHeader() - 1);
             header.createCell(monthCol).setCellValue("2026-11");
             header.createCell(totalCol).setCellValue("Total");
-            int dataStart = ModelProdSalesLayout.ROW_DATA_START - 1;
+            int dataStart = ModelProdSalesLayout.rowDataStart() - 1;
             sheet.getRow(dataStart + ModelProdSalesLayout.ITEM_DP_PLAN)
                     .createCell(monthCol).setCellValue(0);
             sheet.getRow(dataStart + ModelProdSalesLayout.ITEM_BOTTLENECK_MATERIAL)
@@ -137,7 +145,7 @@ class ModelProdSalesPlantBottleneckDpValidateSupportTest {
         try (XSSFWorkbook wb = new XSSFWorkbook()) {
             Sheet sheet = wb.createSheet("1000");
             writeMinimalPlantBlockOptional(sheet, 500.0, null);
-            int dataStart = ModelProdSalesLayout.ROW_DATA_START - 1;
+            int dataStart = ModelProdSalesLayout.rowDataStart() - 1;
             int dynCol = ModelProdSalesLayout.colItem() + 1;
             Cell dp = sheet.getRow(dataStart + ModelProdSalesLayout.ITEM_DP_PLAN).createCell(dynCol);
             // 与生成产销相同：中文 LET 落盘后 POI 缓存为 0，旧逻辑会误判 BN>DP
@@ -151,15 +159,86 @@ class ModelProdSalesPlantBottleneckDpValidateSupportTest {
         }
     }
 
+    @Test
+    void redStaysAfterLockAndFileKeepsProtectionAndMacro() throws Exception {
+        try (XSSFWorkbook wb = new XSSFWorkbook()) {
+            Sheet sheet = wb.createSheet("1000");
+            writeMinimalPlantBlock(sheet, 100, 50);
+            Sheet project = wb.createSheet("项目");
+            Row projectHeader = project.createRow(ModelProdSalesLayout.rowHeader() - 1);
+            projectHeader.createCell(ModelProdSalesLayout.colItem()).setCellValue("类别");
+            ModelProdSalesHistoryLockSupport.lockBeforeAnchor(wb, SEP);
+            List<String> warnings = ModelProdSalesPlantBottleneckDpValidateSupport
+                    .validateAfterEvaluate(wb, null, SEP);
+            assertEquals(1, warnings.size());
+            int dataStart = ModelProdSalesLayout.rowDataStart() - 1;
+            int dynCol = ModelProdSalesLayout.colItem() + 1;
+            Cell bn = sheet.getRow(dataStart + ModelProdSalesLayout.ITEM_BOTTLENECK_MATERIAL).getCell(dynCol);
+            assertEquals(FillPatternType.SOLID_FOREGROUND, bn.getCellStyle().getFillPattern());
+            XSSFColor color = ((XSSFCellStyle) bn.getCellStyle()).getFillForegroundColorColor();
+            byte[] rgb = color.getRGB();
+            assertEquals((byte) 255, rgb[rgb.length - 3]);
+            assertEquals((byte) 199, rgb[rgb.length - 2]);
+            assertEquals((byte) 206, rgb[rgb.length - 1]);
+            assertTrue(((XSSFSheet) sheet).getCTWorksheet().isSetSheetProtection());
+            assertTrue(((XSSFSheet) project).getCTWorksheet().isSetSheetProtection());
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            ModelProdSalesWorkbookFinish.write(wb, bos);
+            assertTrue(zipHas(bos.toByteArray(), "xl/vbaProject.bin"));
+            assertTrue(zipTextHas(bos.toByteArray(), "sheetProtection"));
+        }
+    }
+
+    private static boolean zipHas(byte[] zip, String name) throws Exception {
+        ZipInputStream zis = new ZipInputStream(new ByteArrayInputStream(zip));
+        try {
+            ZipEntry entry;
+            while ((entry = zis.getNextEntry()) != null) {
+                if (name.equals(entry.getName())) {
+                    return true;
+                }
+            }
+        } finally {
+            zis.close();
+        }
+        return false;
+    }
+
+    private static boolean zipTextHas(byte[] zip, String text) throws Exception {
+        ZipInputStream zis = new ZipInputStream(new ByteArrayInputStream(zip));
+        try {
+            ZipEntry entry;
+            byte[] buf = new byte[8192];
+            while ((entry = zis.getNextEntry()) != null) {
+                if (entry.isDirectory() || !entry.getName().endsWith(".xml")) {
+                    continue;
+                }
+                StringBuilder sb = new StringBuilder();
+                int n;
+                while ((n = zis.read(buf)) >= 0) {
+                    if (n > 0) {
+                        sb.append(new String(buf, 0, n, java.nio.charset.StandardCharsets.UTF_8));
+                    }
+                }
+                if (sb.indexOf(text) >= 0) {
+                    return true;
+                }
+            }
+        } finally {
+            zis.close();
+        }
+        return false;
+    }
+
     private static void writeMinimalPlantBlock(Sheet sheet, double bn, double dp) {
         writeMinimalPlantBlockOptional(sheet, bn, dp);
     }
 
     private static void writeMinimalPlantBlockOptional(Sheet sheet, Double bn, Double dp) {
-        int header0 = ModelProdSalesLayout.ROW_HEADER - 1;
+        int header0 = ModelProdSalesLayout.rowHeader() - 1;
         int catCol = ModelProdSalesLayout.colItem();
         int dynCol = catCol + 1;
-        int dataStart = ModelProdSalesLayout.ROW_DATA_START - 1;
+        int dataStart = ModelProdSalesLayout.rowDataStart() - 1;
 
         Row header = sheet.createRow(header0);
         header.createCell(catCol).setCellValue("类别");

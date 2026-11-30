@@ -114,7 +114,7 @@ public class ExcelFileServiceImpl implements ExcelFileService {
             throw new IllegalArgumentException("文件ID不能为空");
         }
         
-        ExcelFile excelFile = excelFileMapper.selectById(fileId);
+        ExcelFile excelFile = excelFileMapper.selectWithDataById(fileId);
         if (excelFile == null) {
             throw new IllegalArgumentException("文件不存在，文件ID：" + fileId);
         }

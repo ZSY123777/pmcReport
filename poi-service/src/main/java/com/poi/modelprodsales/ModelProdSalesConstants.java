@@ -77,14 +77,14 @@ public final class ModelProdSalesConstants {
     public static final String[] LEGACY_COMBINED_PLANT_SHEETS = {"产销", "产销+厂别"};
 
     /**
-     * 项目信息列（主数据 / 产品唯一键 / 厂别表 A–R）。
-     * 厂别表随后 S「类别」，月份从 T 起，见 {@link com.poi.modelprodsales.integrate.ModelProdSalesLayout#FIXED_HEADERS}。
+     * 项目信息列（主数据 / 产品唯一键，含倍数）。
+     * 厂别、汇总、集团汇总不写「倍数」，类别紧跟 PIC版本。见 {@link com.poi.modelprodsales.integrate.ModelProdSalesLayout#FIXED_HEADERS}。
      */
     public static final String[] PROJECT_INFO_HEADERS = {
             "部门", "速率", "量产PC", "项目号", "RD/智禾 PC",
             "SM/MM", "平台", "大机种", "机种-DP/MRP", "客户", "配置",
             "上月未开工单", "WIP(换算成模块产出)",
-            "Module 库存", "VIM库存", "未清销售PO", "Total良率", "PIC版本"
+            "Module 库存", "VIM库存", "未清销售PO", "Total良率", "PIC版本", "倍数"
     };
 
     /**
@@ -168,6 +168,9 @@ public final class ModelProdSalesConstants {
      */
     public static final String SHEET_PUBLIC_5001 = "5001";
 
+    /** 生成表末尾的部门+速率顺序，供「按映射排序整组数据」宏读取。 */
+    public static final String SHEET_SORT_MAP = "排序映射";
+
     public static final String[] PUBLIC_SHEET_SLOTS = {
             SHEET_PCS_DP_DETAIL,
             SHEET_PUBLIC_5001
@@ -200,6 +203,7 @@ public final class ModelProdSalesConstants {
             "SM/MM", "平台", "大机种", "机种-DP/MRP", "客户", "配置",
             "上月未开工单", "WIP(换算成模块产出)",
             "Module 库存", "VIM库存", "未清销售PO", "Total良率", "PIC版本",
+            "倍数",
             "业务分类"
     };
 
@@ -262,19 +266,44 @@ public final class ModelProdSalesConstants {
     };
 
     /**
+     * 项目套数据的 10 行。单独一份，不引用分厂套、集团套。
+     * 填写模板第一行仍是「销售预测（需填写厂别）」，其余 9 行与这里从第二行起一致。
+     */
+    public static final String[] PROJECT_SUITE_LABELS = {
+            "销售预测",
+            "PMC回复出货",
+            "投产计划-DP",
+            "瓶颈投产-物料",
+            "瓶颈投产-产能",
+            "投产-光学差异",
+            "模块投入",
+            "模块-产能",
+            "投产-模块差异",
+            "模块产出"
+    };
+
+    /**
      * 每套主数据展开的业务分类行。
      * <p>
-     * 「Optics/Module 投产厂别 (xxxx)」按 {@link #SALES_FORECAST_PLANT_IDS} 各厂两行：格子里填的是<strong>比例</strong>（非数量），
+     * 前 10 行是项目套数据（销售预测占位 + {@link #PROJECT_SUITE_LABELS} 的后 9 行），
+     * 后面仍是瓶颈物料、良率、周期、各厂比例。
+     * 「Optics/Module 投产厂别 (xxxx)」按厂别各两行：格子里填的是<strong>比例</strong>（非数量），
      * 月→周滚动须原样复制，禁止 ÷4。
      */
     public static final String[] DATE_TEMPLATE_BIZ_CATEGORIES =
-            buildDateTemplateBizCategoriesForPlants(SALES_FORECAST_PLANT_IDS);
+            buildDateTemplateBizCategoriesForPlants(SALES_FORECAST_PLANT_IDS, true);
 
     /**
-     * 扩厂前套业务分类（14 行：四厂光/模比例）。上传校验与套步进须同时认此布局，避免旧表整单失败。
+     * 加上项目套 10 行之前的六厂模板。旧上传行数对得上时仍按这份认，避免整单失败。
+     */
+    public static final String[] PRIOR_DATE_TEMPLATE_BIZ_CATEGORIES =
+            buildDateTemplateBizCategoriesForPlants(SALES_FORECAST_PLANT_IDS, false);
+
+    /**
+     * 扩厂前套业务分类（14 行：四厂光/模比例，不含项目套后 9 行）。上传校验与套步进须同时认此布局。
      */
     public static final String[] LEGACY_DATE_TEMPLATE_BIZ_CATEGORIES =
-            buildDateTemplateBizCategoriesForPlants(LEGACY_SALES_FORECAST_PLANT_IDS);
+            buildDateTemplateBizCategoriesForPlants(LEGACY_SALES_FORECAST_PLANT_IDS, false);
 
     /** 模板占位文案前缀（套起点识别用） */
     public static final String BIZ_SALES_FORECAST_PREFIX = "销售预测";
@@ -283,10 +312,22 @@ public final class ModelProdSalesConstants {
     public static final String BIZ_SALES_FORECAST_TEMPLATE =
             DATE_TEMPLATE_BIZ_CATEGORIES[0];
 
-    /** 按厂别列表拼一套业务分类（销售/瓶颈/良率/周期 + 各厂 Optics/Module 比例）。 */
+    /** 按厂别列表拼一套业务分类。含项目套后 9 行，再接瓶颈、良率、周期和各厂比例。 */
     public static String[] buildDateTemplateBizCategoriesForPlants(String[] plantIds) {
+        return buildDateTemplateBizCategoriesForPlants(plantIds, true);
+    }
+
+    /**
+     * @param projectSuiteRows true 时在销售预测后写入项目套后 9 行（PMC 到模块产出）
+     */
+    public static String[] buildDateTemplateBizCategoriesForPlants(String[] plantIds, boolean projectSuiteRows) {
         java.util.ArrayList<String> list = new java.util.ArrayList<String>();
         list.add("销售预测（需填写厂别）");
+        if (projectSuiteRows) {
+            for (int i = 1; i < PROJECT_SUITE_LABELS.length; i++) {
+                list.add(PROJECT_SUITE_LABELS[i]);
+            }
+        }
         list.add("瓶颈物料");
         list.add("Optics良率");
         list.add("Module 良率");
@@ -314,12 +355,17 @@ public final class ModelProdSalesConstants {
         if (dataRowCount <= 0) {
             return null;
         }
-        String[] curCats = buildDateTemplateBizCategoriesForPlants(
-                plantIds != null && plantIds.length > 0 ? plantIds : SALES_FORECAST_PLANT_IDS);
+        String[] ids = plantIds != null && plantIds.length > 0 ? plantIds : SALES_FORECAST_PLANT_IDS;
+        String[] curCats = buildDateTemplateBizCategoriesForPlants(ids, true);
+        String[] priorCats = buildDateTemplateBizCategoriesForPlants(ids, false);
         int cur = curCats.length;
+        int prior = priorCats.length;
         int legacy = LEGACY_DATE_TEMPLATE_BIZ_CATEGORIES.length;
         if (dataRowCount % cur == 0) {
             return curCats;
+        }
+        if (prior != cur && dataRowCount % prior == 0) {
+            return priorCats;
         }
         if (dataRowCount % legacy == 0) {
             return LEGACY_DATE_TEMPLATE_BIZ_CATEGORIES;
@@ -752,6 +798,10 @@ public final class ModelProdSalesConstants {
             }
         }
         return true;
+    }
+
+    public static boolean isSortMapSheet(String name) {
+        return name != null && SHEET_SORT_MAP.equals(name.trim());
     }
 
     /**

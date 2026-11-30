@@ -19,6 +19,7 @@ import java.time.YearMonth;
 import java.util.Arrays;
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -43,15 +44,21 @@ class ModelProdSalesPlantExpand7000_8000Test {
         assertTrue(plants.contains("7000"));
         assertTrue(plants.contains("8000"));
         assertEquals(6, plants.size());
-        assertEquals(18, ModelProdSalesConstants.DATE_TEMPLATE_BIZ_CATEGORIES.length);
+        assertEquals(27, ModelProdSalesConstants.DATE_TEMPLATE_BIZ_CATEGORIES.length);
+        assertEquals(18, ModelProdSalesConstants.PRIOR_DATE_TEMPLATE_BIZ_CATEGORIES.length);
         assertEquals(14, ModelProdSalesConstants.LEGACY_DATE_TEMPLATE_BIZ_CATEGORIES.length);
+        assertEquals("投产-光学差异", ModelProdSalesConstants.DATE_TEMPLATE_BIZ_CATEGORIES[5]);
+        assertEquals("投产-模块差异", ModelProdSalesConstants.DATE_TEMPLATE_BIZ_CATEGORIES[8]);
+        assertEquals("瓶颈物料", ModelProdSalesConstants.DATE_TEMPLATE_BIZ_CATEGORIES[10]);
         assertTrue(Arrays.asList(ModelProdSalesConstants.DATE_TEMPLATE_BIZ_CATEGORIES)
                 .contains(ModelProdSalesConstants.opticsPlantRatioBiz("7000")));
         assertTrue(Arrays.asList(ModelProdSalesConstants.DATE_TEMPLATE_BIZ_CATEGORIES)
                 .contains(ModelProdSalesConstants.modulePlantRatioBiz("8000")));
-        assertEquals(ModelProdSalesConstants.DATE_TEMPLATE_BIZ_CATEGORIES,
+        assertArrayEquals(ModelProdSalesConstants.DATE_TEMPLATE_BIZ_CATEGORIES,
+                ModelProdSalesConstants.resolveDateTemplateBizCategoriesForDataCount(54));
+        assertArrayEquals(ModelProdSalesConstants.PRIOR_DATE_TEMPLATE_BIZ_CATEGORIES,
                 ModelProdSalesConstants.resolveDateTemplateBizCategoriesForDataCount(36));
-        assertEquals(ModelProdSalesConstants.LEGACY_DATE_TEMPLATE_BIZ_CATEGORIES,
+        assertArrayEquals(ModelProdSalesConstants.LEGACY_DATE_TEMPLATE_BIZ_CATEGORIES,
                 ModelProdSalesConstants.resolveDateTemplateBizCategoriesForDataCount(28));
         assertNull(ModelProdSalesConstants.resolveDateTemplateBizCategoriesForDataCount(15));
     }
@@ -101,10 +108,10 @@ class ModelProdSalesPlantExpand7000_8000Test {
             }
             assertNotNull(out.getSheet(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME));
             assertNotNull(out.getSheet(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME));
-            assertNull(out.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME));
+            assertNull(out.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME), "汇总由宏生成，代码不再写出");
 
             Sheet plant8000 = out.getSheet("8000");
-            assertTrue(plant8000.getLastRowNum() >= ModelProdSalesLayout.ROW_DATA_START,
+            assertTrue(plant8000.getLastRowNum() >= ModelProdSalesLayout.rowDataStart(),
                     "销售厂 8000 应有数据块");
 
             Sheet project = out.getSheet(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME);
@@ -170,7 +177,7 @@ class ModelProdSalesPlantExpand7000_8000Test {
             assertEquals(14, len1);
             int len2 = ModelProdSalesBizSuiteWalkSupport.suiteLengthAt(
                     sheet, header0 + 1 + 14, bizCol, last);
-            assertEquals(18, len2);
+            assertEquals(ModelProdSalesConstants.DATE_TEMPLATE_BIZ_CATEGORIES.length, len2);
 
             ModelProdSalesBundleDrivenSupport.Result result =
                     ModelProdSalesBundleDrivenSupport.build(sheet, YEARS);
@@ -198,11 +205,16 @@ class ModelProdSalesPlantExpand7000_8000Test {
         int weekCol = firstDyn;
         sheet.getRow(header0).createCell(weekCol).setCellValue("26/11/1");
         sheet.getRow(start).createCell(weekCol).setCellValue(1000);
-        sheet.getRow(start + 1).createCell(weekCol).setCellValue(1000);
-        sheet.getRow(start + 2).createCell(weekCol).setCellValue(0.9);
-        sheet.getRow(start + 3).createCell(weekCol).setCellValue(0.8);
-        sheet.getRow(start + 4).createCell(weekCol).setCellValue(1);
-        sheet.getRow(start + 5).createCell(weekCol).setCellValue(1);
+        sheet.getRow(start + ModelProdSalesConstants.dateTemplateBizOffset("瓶颈物料"))
+                .createCell(weekCol).setCellValue(1000);
+        sheet.getRow(start + ModelProdSalesConstants.dateTemplateBizOffset("Optics良率"))
+                .createCell(weekCol).setCellValue(0.9);
+        sheet.getRow(start + ModelProdSalesConstants.dateTemplateBizOffset("Module 良率"))
+                .createCell(weekCol).setCellValue(0.8);
+        sheet.getRow(start + ModelProdSalesConstants.dateTemplateBizOffset("Optics 周期"))
+                .createCell(weekCol).setCellValue(1);
+        sheet.getRow(start + ModelProdSalesConstants.dateTemplateBizOffset("Module 周期"))
+                .createCell(weekCol).setCellValue(1);
         if (withOpticsRatio) {
             int o = start + ModelProdSalesConstants.dateTemplateBizOffset(
                     ModelProdSalesConstants.opticsPlantRatioBiz(salesPlant));

@@ -102,7 +102,36 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
             // 全部主数据列均为标识文本；预置文本区，避免「项目代码」等被 Excel 当成日期
             ModelProdSalesTemplateFormats.applyTextEntryArea(
                     sheet, cols.length, ModelProdSalesTemplateFormats.EMPTY_TEMPLATE_DATA_ROWS);
-            wb.write(bos);
+            ModelProdSalesWorkbookFinish.write(wb, bos);
+            return bos.toByteArray();
+        }
+    }
+
+    /** 页面表格保存的项目信息，写成主数据工作簿，供原来的生成逻辑读取。 */
+    static byte[] writeMasterGrid(List<Map<String, String>> rows) throws IOException {
+        try (Workbook wb = new XSSFWorkbook(); ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+            Sheet sheet = wb.createSheet(ModelProdSalesConstants.SHEET_MASTER_DATA);
+            String[] cols = ModelProdSalesHeaderCatalog.masterFixedHeaders();
+            CellStyle headerStyle = ModelProdSalesTemplateFormats.emptyTemplateHeader(wb);
+            Row header = sheet.createRow(0);
+            for (int i = 0; i < cols.length; i++) {
+                Cell hc = header.createCell(i);
+                hc.setCellValue(cols[i]);
+                hc.setCellStyle(headerStyle);
+                sheet.setColumnWidth(i, masterColWidthChars(cols[i]) * 256);
+            }
+            int r = 1;
+            if (rows != null) {
+                for (Map<String, String> rec : rows) {
+                    Row row = sheet.createRow(r++);
+                    for (int c = 0; c < cols.length; c++) {
+                        Cell cell = row.createCell(c);
+                        String value = rec == null ? "" : rec.get(cols[c]);
+                        cell.setCellValue(value == null ? "" : value);
+                    }
+                }
+            }
+            ModelProdSalesWorkbookFinish.write(wb, bos);
             return bos.toByteArray();
         }
     }
@@ -152,17 +181,10 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
                                                                    String yearsCsv,
                                                                    java.time.YearMonth periodYm)
             throws IOException {
-        if (pcsBytes == null || pcsBytes.length == 0) {
-            throw new IllegalArgumentException("请先在公共数据区上传 PCS_DP_DETAIL，再生成日期模板");
-        }
         if (masters == null || masters.isEmpty()) {
             throw new IllegalArgumentException("主数据为空，请先上传有效主数据");
         }
         Map<String, Map<String, String>> pcsByProjectNo = indexPcsByProjectNo(pcsBytes);
-        if (pcsByProjectNo.isEmpty()) {
-            throw new IllegalArgumentException(
-                    "公共区 PCS_DP_DETAIL 未解析到「项目号」数据。请确认表头含「项目号」列，且有有效数据行。");
-        }
         DateCols cols = DateCols.of(periodYm != null ? periodYm : java.time.YearMonth.now());
         // 匹配不到 PCS：仍写入套行，补全列留空，不收集、不提醒
 
@@ -231,8 +253,9 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
             applyColumnWidths(sheet, cols, bizCol);
             ModelProdSalesTemplateFormats.applyTextColumnDefaults(sheet, 0, cols.fixedCount);
             com.poi.modelprodsales.integrate.ModelProdSalesProjectSheetViewSupport.applyHideAndFreeze(sheet);
+            com.poi.modelprodsales.integrate.ModelProdSalesProjectInfoLinkSupport.applyFillTemplate(sheet, cols.anchor);
 
-            wb.write(bos);
+            ModelProdSalesWorkbookFinish.write(wb, bos);
             return new DateTemplateBuildResult(bos.toByteArray(), List.of());
         }
     }
@@ -251,6 +274,35 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
             sb.append(v == null ? "" : v.trim().toUpperCase(Locale.ROOT));
         }
         return sb.toString();
+    }
+
+    /**
+     * 表头与空的产销填写模板一致，行内容是当前项目信息，周列留空。
+     */
+    public static byte[] buildProjectInfoDownload(java.time.YearMonth periodYm,
+                                                   List<Map<String, String>> projects) throws IOException {
+        String[] fixed = ModelProdSalesHeaderCatalog.fillFixedHeaders();
+        List<String[]> rows = new ArrayList<String[]>();
+        if (projects != null) {
+            for (Map<String, String> project : projects) {
+                if (project == null || project.isEmpty()) {
+                    continue;
+                }
+                boolean any = false;
+                String[] line = new String[fixed.length];
+                for (int c = 0; c < fixed.length; c++) {
+                    String value = project.get(fixed[c]);
+                    line[c] = value == null ? "" : value;
+                    if (!line[c].trim().isEmpty() && !"Total良率".equals(fixed[c])) {
+                        any = true;
+                    }
+                }
+                if (any) {
+                    rows.add(line);
+                }
+            }
+        }
+        return buildStyledFromDataRows(periodYm, rows);
     }
 
     /** 仅表头的产销数据模板（无主数据行） */
@@ -495,7 +547,8 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
             applyColumnWidths(sheet, cols, bizCol);
             ModelProdSalesTemplateFormats.applyTextColumnDefaults(sheet, 0, cols.fixedCount);
             com.poi.modelprodsales.integrate.ModelProdSalesProjectSheetViewSupport.applyHideAndFreeze(sheet);
-            wb.write(bos);
+            com.poi.modelprodsales.integrate.ModelProdSalesProjectInfoLinkSupport.applyFillTemplate(sheet, cols.anchor);
+            ModelProdSalesWorkbookFinish.write(wb, bos);
             return bos.toByteArray();
         }
     }

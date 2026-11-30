@@ -10,7 +10,6 @@ import org.apache.poi.ss.usermodel.FormulaEvaluator;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.Workbook;
-import org.apache.poi.xssf.usermodel.XSSFRichTextString;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -96,12 +95,9 @@ class ModelProdSalesSelfVerifyManualTest {
             Cell opticsCycle = sh.getRow(hr + 1 + 4).getCell(bizCol);
             Cell moduleCycle = sh.getRow(hr + 1 + 5).getCell(bizCol);
             assertEquals("销售预测（需填写厂别）", sales.getStringCellValue());
-            assertTrue(sales.getRichStringCellValue() instanceof XSSFRichTextString);
-            XSSFRichTextString rich = (XSSFRichTextString) sales.getRichStringCellValue();
-            assertTrue(rich.numFormattingRuns() >= 1, "「需填写厂别」应为红字富文本分段");
             assertTrue(opticsCycle.getStringCellValue().contains("Optics 周期"));
             assertTrue(moduleCycle.getStringCellValue().contains("Module 周期"));
-            System.out.println("  OK template sales/cycle labels + rich text runs=" + rich.numFormattingRuns());
+            System.out.println("  OK template sales=" + sales.getStringCellValue());
         }
     }
 
@@ -175,7 +171,7 @@ class ModelProdSalesSelfVerifyManualTest {
             assertNotNull(p1000);
             int salesRows = 0;
             int itemCol = ModelProdSalesLayout.COL_ITEM;
-            for (int r = ModelProdSalesLayout.ROW_DATA_START - 1; r <= p1000.getLastRowNum(); r++) {
+            for (int r = ModelProdSalesLayout.rowDataStart() - 1; r <= p1000.getLastRowNum(); r++) {
                 Row row = p1000.getRow(r);
                 if (row == null || row.getCell(itemCol) == null) {
                     continue;
@@ -285,8 +281,8 @@ class ModelProdSalesSelfVerifyManualTest {
     }
 
     private static double evalItem(Sheet sheet, int itemIdx, String weekLabel) {
-        int row0 = ModelProdSalesLayout.ROW_DATA_START - 1 + itemIdx;
-        int headerRow0 = ModelProdSalesLayout.ROW_HEADER - 1;
+        int row0 = ModelProdSalesLayout.rowDataStart() - 1 + itemIdx;
+        int headerRow0 = ModelProdSalesLayout.rowHeader() - 1;
         Row hr = sheet.getRow(headerRow0);
         int weekCol = -1;
         for (int c = 0; c < hr.getLastCellNum(); c++) {

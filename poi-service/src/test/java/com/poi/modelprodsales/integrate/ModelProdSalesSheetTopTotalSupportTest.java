@@ -34,7 +34,7 @@ class ModelProdSalesSheetTopTotalSupportTest {
             ModelProdSalesSheetBuilder.writeHeaders(sheet, List.of(2026), cols, styles);
 
             int cat = ModelProdSalesLayout.COL_ITEM;
-            int dataStart = ModelProdSalesLayout.ROW_DATA_START - 1;
+            int dataStart = ModelProdSalesLayout.rowDataStart() - 1;
             // 两套项目：销售预测行写入 10 / 20；部门写 RD
             for (int block = 0; block < 2; block++) {
                 int blockStart = dataStart + block * ModelProdSalesLayout.ROWS_PER_BLOCK;
@@ -56,45 +56,46 @@ class ModelProdSalesSheetTopTotalSupportTest {
                     "类别左侧项目信息应自动换行");
 
             XSSFRow topHeader = sheet.getRow(0);
-            XSSFRow mainHeader = sheet.getRow(ModelProdSalesLayout.ROW_HEADER - 1);
+            XSSFRow mainHeader = sheet.getRow(ModelProdSalesLayout.rowHeader() - 1);
             assertEquals(mainHeader.getCell(0).getStringCellValue(),
                     topHeader.getCell(0).getStringCellValue());
             assertEquals("类别", topHeader.getCell(cat).getStringCellValue());
 
-            // A 列部门、B 列 Total 逐行重复，不 Merge Cells，也不把 Total 涂进右侧列
-            assertEquals("RD", sheet.getRow(1).getCell(0).getStringCellValue());
-            assertEquals("RD", sheet.getRow(8).getCell(0).getStringCellValue());
+            int groupLast = ModelProdSalesLayout.GROUP_TOTAL_LABELS.length;
+            int rdStart = 1 + groupLast + ModelProdSalesLayout.DEPT_TOTAL_LABELS.length;
+            assertEquals("集团", sheet.getRow(1).getCell(0).getStringCellValue());
+            assertEquals("集团", sheet.getRow(groupLast).getCell(0).getStringCellValue());
+            assertEquals("RD", sheet.getRow(rdStart).getCell(0).getStringCellValue());
             assertEquals("Total-1000", sheet.getRow(1).getCell(1).getStringCellValue());
-            assertEquals("Total-1000", sheet.getRow(8).getCell(1).getStringCellValue());
+            assertEquals("Total-1000", sheet.getRow(rdStart).getCell(1).getStringCellValue());
             boolean foundTotalMerge = false;
             boolean foundDeptMerge = false;
             boolean deptCrossColMerge = false;
             for (int i = 0; i < sheet.getNumMergedRegions(); i++) {
                 CellRangeAddress a = sheet.getMergedRegion(i);
-                if (a.getFirstRow() == 1 && a.getLastRow() == 8
+                if (a.getFirstRow() == 1 && a.getLastRow() == groupLast
                         && a.getFirstColumn() == 0 && a.getLastColumn() == 0) {
                     foundDeptMerge = true;
                 }
-                if (a.getFirstRow() >= 1 && a.getLastRow() <= 8
+                if (a.getFirstRow() >= 1 && a.getLastRow() <= groupLast
                         && a.getFirstColumn() == 0 && a.getLastColumn() > 0) {
                     deptCrossColMerge = true;
                 }
-                if (a.getFirstRow() == 1 && a.getLastRow() == 8
+                if (a.getFirstRow() == 1 && a.getLastRow() == groupLast
                         && a.getFirstColumn() == 1 && a.getLastColumn() == cat - 1) {
                     foundTotalMerge = true;
                 }
             }
-            assertTrue(foundDeptMerge, "A 列部门应列内纵向合并");
-            assertFalse(deptCrossColMerge, "A 列部门不应与其它列横合");
-            assertTrue(foundTotalMerge, "B 列至类别前应整块合并");
+            assertTrue(foundDeptMerge, "集团块部门应列内纵向合并");
+            assertFalse(deptCrossColMerge, "部门列不应与其它列横合");
+            assertTrue(foundTotalMerge, "集团块 Total 应合并到类别前");
 
             assertEquals("销售预测", sheet.getRow(1).getCell(cat).getStringCellValue());
-            assertEquals("模块产出", sheet.getRow(8).getCell(cat).getStringCellValue());
+            assertEquals("模块产出", sheet.getRow(groupLast).getCell(cat).getStringCellValue());
 
             String formula = sheet.getRow(1).getCell(cols.monthStart()).getCellFormula();
-            assertTrue(formula.startsWith("SUMIF("), formula);
-            assertTrue(formula.contains("销售预测") || formula.contains("S2") || formula.contains("$S$"),
-                    formula);
+            assertTrue(formula.startsWith("SUM("), formula);
+            assertFalse(formula.contains("$"), formula);
             assertEquals(CellType.FORMULA,
                     sheet.getRow(1).getCell(cols.monthStart()).getCellType());
             Cell remark = sheet.getRow(1).getCell(cols.bridgeEnd());

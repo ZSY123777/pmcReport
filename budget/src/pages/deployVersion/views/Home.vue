@@ -233,7 +233,8 @@
             </div>
             <p class="dv-notify-hint">
               每次在 <strong>Ubuntu 正式环境</strong>完成「切换 / 回滚」后，飞书机器人私信通知下列人员。
-              收件人来自人员库，须已绑定飞书 open_id。本地 Windows 中控不会发正式私信，可用「测试私信」联调。
+              同一批收件人也会收到端口保活告警：正式机上有端口没在听，掉线当次私信，持续未恢复每 30 分钟再报一次。
+              收件人来自人员库，须已绑定飞书 open_id。本地 Windows 不发这两类正式私信，可用「测试私信」联调。
             </p>
             <div class="dv-notify-form">
               <div class="dv-notify-row">

@@ -64,15 +64,31 @@ public interface ModelProdSalesService {
     Map<String, Object> getPlantConfig();
 
     /**
-     * 保存产销厂别代码列表（有序）。仅页面管理用户 / 超级管理员。
+     * 保存产销厂别和排序映射。仅页面管理用户 / 超级管理员。
      * @param plantCodes 厂别代码，如 1000、2000
+     * @param sortRows 排序映射；null 表示这次不改映射
      */
-    Map<String, Object> savePlantConfig(java.util.List<String> plantCodes, String username);
+    /**
+     * @param formerCodes 与 plantCodes 对齐的旧页签；null 表示按厂别代码保留已记下的旧名称
+     */
+    Map<String, Object> savePlantConfig(java.util.List<String> plantCodes,
+                                        java.util.List<java.util.List<String>> formerCodes,
+                                        java.util.List<java.util.Map<String, String>> sortRows,
+                                        java.util.List<String> topGroupLabels,
+                                        java.util.List<String> topDeptNames,
+                                        java.util.List<String> topDeptLabels,
+                                        String username);
 
     Map<String, Object> uploadPublicWorkbook(MultipartFile file, String sheetName, String username) throws Exception;
 
     /** 上传主数据模板（追加记录） */
     Map<String, Object> uploadMasterWorkbook(MultipartFile file, String username) throws Exception;
+
+    /** 页面表格：表头 + 最新一份项目信息行。 */
+    Map<String, Object> loadMasterGrid(String username);
+
+    /** 页面表格保存，落成一份主数据，生成逻辑与上传 Excel 相同。 */
+    Map<String, Object> saveMasterGrid(List<Map<String, String>> rows, String username) throws Exception;
 
     /**
      * 上传个人产销数据：取第一个 Sheet（不校验名），强校验表头与数据行，按月版本落库。
@@ -215,6 +231,16 @@ public interface ModelProdSalesService {
                                                String mode)
             throws Exception;
 
+    /** 管理用户把一份 Excel 直接存成当月终表，不改表内公式。 */
+    Map<String, Object> uploadFinalRollup(org.springframework.web.multipart.MultipartFile file,
+                                           String username, String period) throws Exception;
+
+    /**
+     * 按「RD/智禾 PC」拆终表。不删行，只隐藏别人的套。
+     * 每人一份写入手改产销表，文件名以「拆分_」开头。
+     */
+    Map<String, Object> splitRollupToEdited(Integer fileId, String username) throws Exception;
+
     /**
      * 产销汇总结果历史（普通用户与管理用户均可看全部）。
      */
@@ -234,6 +260,17 @@ public interface ModelProdSalesService {
     Map<String, Object> deleteUploadedFile(Integer fileId, String username);
 
     ExcelFileWithAccess getDownloadableFile(Integer fileId, String username);
+
+    /**
+     * kind=project：项目对分厂，看项目信息有没有被改掉。
+     * kind=group：集团汇总对分厂合计，差额作为校验值。
+     */
+    Map<String, Object> checkSheets(Integer fileId, String kind, String username);
+
+    /**
+     * 同一套校验另存一本新的结果表，只有「校验」这一页。不改原文件。
+     */
+    ExcelFileWithAccess checkSheetsWorkbook(Integer fileId, String kind, String username);
 
     final class ExcelFileWithAccess {
         private final byte[] fileData;

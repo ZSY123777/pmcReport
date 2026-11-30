@@ -24,7 +24,7 @@ public class ModelProdSalesHeaderCatalog {
     }
 
     public static String[] plantFixedHeaders() {
-        return fixedOrFallback("plant", ModelProdSalesLayout.FIXED_HEADERS);
+        return dropHeader(fixedOrFallback("plant", ModelProdSalesLayout.FIXED_HEADERS), "倍数");
     }
 
     /**
@@ -50,11 +50,13 @@ public class ModelProdSalesHeaderCatalog {
     }
 
     public static boolean[] plantMergeFlags() {
-        return mergeOrFallback("plant", plantFixedCount(), true);
+        String[] raw = fixedOrFallback("plant", ModelProdSalesLayout.FIXED_HEADERS);
+        return dropFlag(raw, mergeOrFallback("plant", raw.length, true), "倍数");
     }
 
     public static boolean[] plantHiddenFlags() {
-        return hiddenOrFallback("plant", plantFixedCount());
+        String[] raw = fixedOrFallback("plant", ModelProdSalesLayout.FIXED_HEADERS);
+        return dropFlag(raw, hiddenOrFallback("plant", raw.length), "倍数");
     }
 
     /** 厂别表桥接列：Total、备注（可按库配置改名） */
@@ -78,7 +80,9 @@ public class ModelProdSalesHeaderCatalog {
     }
 
     public static String[] fillFixedHeaders() {
-        return fixedOrFallback("fill", ModelProdSalesConstants.DATE_TEMPLATE_FIXED_HEADERS);
+        return ensureBefore(
+                fixedOrFallback("fill", ModelProdSalesConstants.DATE_TEMPLATE_FIXED_HEADERS),
+                "倍数", "业务分类");
     }
 
     public static int fillFixedCount() {
@@ -91,22 +95,24 @@ public class ModelProdSalesHeaderCatalog {
     }
 
     public static boolean[] fillMergeFlags() {
-        String[] headers = fillFixedHeaders();
-        int len = headers == null ? 0 : headers.length;
+        String[] raw = fixedOrFallback("fill", ModelProdSalesConstants.DATE_TEMPLATE_FIXED_HEADERS);
+        boolean[] flags;
         if (META != null) {
             try {
-                boolean[] flags = META.fixedMergeFlags("fill");
-                if (flags.length == len) {
-                    return flags;
+                boolean[] stored = META.fixedMergeFlags("fill");
+                if (stored.length == raw.length) {
+                    flags = stored;
+                } else {
+                    flags = defaultFillMergeFlags(raw);
+                    System.arraycopy(stored, 0, flags, 0, Math.min(stored.length, flags.length));
                 }
-                boolean[] out = defaultFillMergeFlags(headers);
-                System.arraycopy(flags, 0, out, 0, Math.min(flags.length, len));
-                return out;
             } catch (RuntimeException e) {
-                return defaultFillMergeFlags(headers);
+                flags = defaultFillMergeFlags(raw);
             }
+        } else {
+            flags = defaultFillMergeFlags(raw);
         }
-        return defaultFillMergeFlags(headers);
+        return ensureFlagBefore(raw, flags, "倍数", "业务分类", true);
     }
 
     /**
@@ -125,7 +131,8 @@ public class ModelProdSalesHeaderCatalog {
     }
 
     public static boolean[] fillHiddenFlags() {
-        return hiddenOrFallback("fill", fillFixedCount());
+        String[] raw = fixedOrFallback("fill", ModelProdSalesConstants.DATE_TEMPLATE_FIXED_HEADERS);
+        return ensureFlagBefore(raw, hiddenOrFallback("fill", raw.length), "倍数", "业务分类", false);
     }
 
     public static String[] masterFixedHeaders() {
@@ -150,6 +157,102 @@ public class ModelProdSalesHeaderCatalog {
 
     public static String[] publicPcsHeaders() {
         return fixedOrFallback("public", ModelProdSalesConstants.PCS_DP_DETAIL_HEADERS);
+    }
+
+    private static String[] dropHeader(String[] headers, String name) {
+        if (headers == null || name == null) {
+            return headers == null ? new String[0] : headers;
+        }
+        int count = 0;
+        for (int i = 0; i < headers.length; i++) {
+            if (!name.equals(headers[i] == null ? "" : headers[i].trim())) {
+                count++;
+            }
+        }
+        if (count == headers.length) {
+            return headers;
+        }
+        String[] out = new String[count];
+        int j = 0;
+        for (int i = 0; i < headers.length; i++) {
+            if (!name.equals(headers[i] == null ? "" : headers[i].trim())) {
+                out[j++] = headers[i];
+            }
+        }
+        return out;
+    }
+
+    private static boolean[] dropFlag(String[] headers, boolean[] flags, String name) {
+        if (headers == null) {
+            return flags == null ? new boolean[0] : flags;
+        }
+        int count = 0;
+        for (int i = 0; i < headers.length; i++) {
+            if (!name.equals(headers[i] == null ? "" : headers[i].trim())) {
+                count++;
+            }
+        }
+        boolean[] out = new boolean[count];
+        int j = 0;
+        for (int i = 0; i < headers.length; i++) {
+            if (name.equals(headers[i] == null ? "" : headers[i].trim())) {
+                continue;
+            }
+            out[j++] = flags != null && i < flags.length && flags[i];
+        }
+        return out;
+    }
+
+    private static String[] ensureBefore(String[] headers, String name, String before) {
+        if (headers == null) {
+            return new String[]{name};
+        }
+        for (int i = 0; i < headers.length; i++) {
+            if (name.equals(headers[i] == null ? "" : headers[i].trim())) {
+                return headers;
+            }
+        }
+        int at = headers.length;
+        for (int i = 0; i < headers.length; i++) {
+            if (before.equals(headers[i] == null ? "" : headers[i].trim())) {
+                at = i;
+                break;
+            }
+        }
+        String[] out = new String[headers.length + 1];
+        System.arraycopy(headers, 0, out, 0, at);
+        out[at] = name;
+        System.arraycopy(headers, at, out, at + 1, headers.length - at);
+        return out;
+    }
+
+    private static boolean[] ensureFlagBefore(String[] headers, boolean[] flags, String name,
+                                              String before, boolean inserted) {
+        if (headers == null) {
+            return new boolean[]{inserted};
+        }
+        for (int i = 0; i < headers.length; i++) {
+            if (name.equals(headers[i] == null ? "" : headers[i].trim())) {
+                return flags == null ? new boolean[headers.length] : flags;
+            }
+        }
+        int at = headers.length;
+        for (int i = 0; i < headers.length; i++) {
+            if (before.equals(headers[i] == null ? "" : headers[i].trim())) {
+                at = i;
+                break;
+            }
+        }
+        boolean[] out = new boolean[headers.length + 1];
+        int src = 0;
+        for (int i = 0; i < out.length; i++) {
+            if (i == at) {
+                out[i] = inserted;
+            } else if (flags != null && src < flags.length) {
+                out[i] = flags[src++];
+            }
+        }
+        return out;
     }
 
     private static int indexOfHeader(String[] headers, String name, int fallback) {

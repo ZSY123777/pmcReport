@@ -48,6 +48,7 @@
 /pva-service/data/do-wip-*
 /pva-service/data/evb-bom-*
 /pva-service/data/opo-*
+/pva-service/data/rd-consume/
 /pva-service/data/pc-test.*
 /pva-service/scripts/__pycache__
 /pva-service/scripts/_*.py

@@ -21,17 +21,54 @@ public final class ModelProdSalesLayout {
     /** 模板基线版本（用户确认满意的布局/样式，见 .cursor/rules/model-prod-sales-template-baseline.mdc） */
     public static final String TEMPLATE_BASELINE_VERSION = "2026-09-16-v4";
 
-    /** 周分组标签行（Excel 第 10 行；1–9 行留空） */
-    public static final int ROW_WEEK_GROUP = 10;
+    /**
+     * 对账行（Excel 第 38 行）。
+     * 第 1 行是表头副本。第 2～7 行是部门「集团」的 6 个类别。
+     * 第 8～17 行量产、第 18～27 行 RD、第 28～37 行智禾，各 10 个类别。
+     */
+    public static final int ROW_RECONCILE = 38;
 
-    /** 主表头行（Excel 第 11 行） */
-    public static final int ROW_HEADER = 11;
+    /** 周分组标签行（Excel 第 39 行） */
+    public static final int ROW_WEEK_GROUP = 39;
 
-    /** 数据区起始行（Excel 第 12 行） */
-    public static final int ROW_DATA_START = 12;
+    /** 主表头行（Excel 第 40 行） */
+    public static final int ROW_HEADER = 40;
+
+    /** 数据区起始行（Excel 第 41 行） */
+    public static final int ROW_DATA_START = 41;
+
+    /** 对账行。没改配置时是第 38 行；改了上部 Total 后按块的行数算。 */
+    public static int rowReconcile() {
+        return com.poi.modelprodsales.ModelProdSalesTopLayout.current().reconcileExcel();
+    }
+
+    public static int rowWeekGroup() {
+        return com.poi.modelprodsales.ModelProdSalesTopLayout.current().weekGroupExcel();
+    }
+
+    public static int rowHeader() {
+        return com.poi.modelprodsales.ModelProdSalesTopLayout.current().headerExcel();
+    }
+
+    public static int rowDataStart() {
+        return com.poi.modelprodsales.ModelProdSalesTopLayout.current().dataStartExcel();
+    }
+
+    public static String[] activeGroupLabels() {
+        return com.poi.modelprodsales.ModelProdSalesTopLayout.current().groupLabels();
+    }
+
+    public static String[] activeDeptNames() {
+        return com.poi.modelprodsales.ModelProdSalesTopLayout.current().deptNames();
+    }
+
+    public static String[] activeDeptLabels() {
+        return com.poi.modelprodsales.ModelProdSalesTopLayout.current().deptLabels();
+    }
 
     /**
-     * 固定列数：A–R 项目信息 18 列 + S 类别 = 19（默认契约；运行时以库表头为准，见 {@link #fixedColCount()}）。
+     * 固定列数：A–R 项目信息 18 列 + S 类别 = 19。倍数只在「项目」表，不在厂别、汇总、集团汇总。
+     * 运行时以库表头为准，见 {@link #fixedColCount()}。
      */
     public static final int FIXED_COL_COUNT = 19;
 
@@ -174,7 +211,8 @@ public final class ModelProdSalesLayout {
     public static final int DEFAULT_FREEZE_COL_SPLIT = FIXED_COL_COUNT;
     public static final int DEFAULT_FREEZE_ROW_SPLIT = ROW_HEADER;
 
-    public static final int ROWS_PER_BLOCK = 8;
+    /** 分厂套行数。与集团套行数各自写死，不要互相加减。 */
+    public static final int ROWS_PER_BLOCK = 10;
 
     /** 模板样例数据套数 */
     public static final int SAMPLE_BLOCK_COUNT = 3;
@@ -190,20 +228,32 @@ public final class ModelProdSalesLayout {
 
     /** 销售预测：近窗直引周格；远窗月/4 摊到周 */
     public static final int ITEM_SALES_FORECAST = 0;
-    /** PMC回复出货：销售预测 + 业务分类=计划回复 */
+    /** PMC回复出货：分厂月格手填不锁，周格置灰锁定；其它分类反过来。汇总仍按厂别月相加 */
     public static final int ITEM_PMC_REPLY = 1;
     /** 投产计划-DP：销售÷(光良率×模良率)×光学比例；光良率取 DP 周，模良率取销售周-|模周期|；汇总=SUM(厂别) */
     public static final int ITEM_DP_PLAN = 2;
     /** 瓶颈投产-物料：项目汇总瓶颈 × Optics 投产厂别比例（无周期/良率）；先周后月 */
     public static final int ITEM_BOTTLENECK_MATERIAL = 3;
-    /** 瓶颈投产-光学产能：留空（手填/占位）；集团汇总据此算「投产-光学差异」 */
+    /** 瓶颈投产-产能：留空（手填/占位）；光学差异用它减物料 */
     public static final int ITEM_BOTTLENECK_OPTICAL_CAPACITY = 4;
+    /** 投产-光学差异：瓶颈投产-产能 − 瓶颈投产-物料 */
+    public static final int ITEM_OPTICAL_DIFF = 5;
     /** 模块投入：ROUND(源周瓶颈 × 源周光良率, 0) × 落点周拆分比例。不跨 min(光%,模%) 落 |光周期|；跨 max(0,模%−光%) 落下一周。模整行没有则按 0% 写在光制程周期 */
-    public static final int ITEM_MODULE_INPUT = 5;
+    public static final int ITEM_MODULE_INPUT = 6;
     /** 模块-产能：留空 */
-    public static final int ITEM_MODULE_CAPACITY = 6;
+    public static final int ITEM_MODULE_CAPACITY = 7;
+    /** 投产-模块差异：模块-产能 − 模块投入 */
+    public static final int ITEM_MODULE_DIFF = 8;
     /** 模块产出：源周模块投入 × 源周 Module良率（|Module 周期| 定源周） */
-    public static final int ITEM_MODULE_OUTPUT = 7;
+    public static final int ITEM_MODULE_OUTPUT = 9;
+
+    /** 集团套内光学差异行。不从分厂下标推导。 */
+    public static final int GROUP_SUITE_MATERIAL = 3;
+    public static final int GROUP_SUITE_OPTICAL_CAPACITY = 4;
+    public static final int GROUP_SUITE_OPTICAL_DIFF = 5;
+    public static final int GROUP_SUITE_MODULE_INPUT = 6;
+    public static final int GROUP_SUITE_MODULE_CAPACITY = 7;
+    public static final int GROUP_SUITE_MODULE_DIFF = 8;
 
     /**
      * 跨厂别制程额外周数（旧方案，已废弃）。
@@ -226,7 +276,7 @@ public final class ModelProdSalesLayout {
     };
 
     /**
-     * 固定表头：A–R 项目信息，S=类别。
+     * 固定表头：A–R 项目信息（不含倍数），S=类别。倍数只写在「项目」表。
      */
     public static final String[] FIXED_HEADERS = {
             "部门", "速率", "量产PC", "项目号", "RD/智禾 PC",
@@ -241,30 +291,56 @@ public final class ModelProdSalesLayout {
             "Total", "备注"
     };
 
-    public static final String[] ITEM_LABELS = {
-            "销售预测", "PMC回复出货", "投产计划-DP", "瓶颈投产-物料", "瓶颈投产-光学产能",
-            "模块投入", "模块-产能", "模块产出"
+    /** 分厂套业务类别。集团套、集团 Total、部门 Total 不得引用这个数组。 */
+    public static final String[] PLANT_SUITE_LABELS = {
+            "销售预测", "PMC回复出货", "投产计划-DP", "瓶颈投产-物料", "瓶颈投产-产能",
+            "投产-光学差异", "模块投入", "模块-产能", "投产-模块差异", "模块产出"
     };
 
+    /** 旧名字，只指向分厂套。 */
+    public static final String[] ITEM_LABELS = PLANT_SUITE_LABELS;
+
+    /** 集团汇总套业务类别。单独一份，不从分厂套拷贝，也不按行数相加。 */
+    public static final String[] GROUP_SUITE_LABELS = {
+            "销售预测", "PMC回复出货", "投产计划-DP", "瓶颈投产-物料", "瓶颈投产-产能",
+            "投产-光学差异", "模块投入", "模块-产能", "投产-模块差异", "模块产出"
+    };
+
+    /** 上部第一块：部门「集团」。只有这 6 个类别，数量是下面三块同类别相加。 */
+    public static final String[] GROUP_TOTAL_LABELS = {
+            "销售预测", "PMC回复出货", "投产计划-DP", "瓶颈投产-物料", "瓶颈投产-产能",
+            "模块产出"
+    };
+
+    /** 上部后三块的类别。与套内文字相同，但是单独一份。 */
+    public static final String[] DEPT_TOTAL_LABELS = {
+            "销售预测", "PMC回复出货", "投产计划-DP", "瓶颈投产-物料", "瓶颈投产-产能",
+            "投产-光学差异", "模块投入", "模块-产能", "投产-模块差异", "模块产出"
+    };
+
+    /** 后三块部门，固定这三个，不从数据里发现。 */
+    public static final String[] DEPT_TOTAL_NAMES = {"量产", "RD", "智禾"};
+
+    public static final String GROUP_TOTAL_DEPT = "集团";
+
     /**
-     * 集团汇总相对标准厂别布局：顶部 Total 多插 2 行差异后，
-     * 周分组 / 主表头 / 数据区整体下移的行数。
+     * 集团汇总上部与分厂一样先写四块 Total，不再为差异行额外下移。
      */
-    public static final int GROUP_SUMMARY_TOP_EXTRA_ROWS = 2;
+    public static final int GROUP_SUMMARY_TOP_EXTRA_ROWS = 0;
 
     /** 集团汇总周分组行（0-based） */
     public static int groupSummaryWeekGroupRow0() {
-        return ROW_WEEK_GROUP - 1 + GROUP_SUMMARY_TOP_EXTRA_ROWS;
+        return rowWeekGroup() - 1 + GROUP_SUMMARY_TOP_EXTRA_ROWS;
     }
 
     /** 集团汇总主表头行（0-based） */
     public static int groupSummaryHeaderRow0() {
-        return ROW_HEADER - 1 + GROUP_SUMMARY_TOP_EXTRA_ROWS;
+        return rowHeader() - 1 + GROUP_SUMMARY_TOP_EXTRA_ROWS;
     }
 
     /** 集团汇总数据区起始行（0-based） */
     public static int groupSummaryDataStartRow0() {
-        return ROW_DATA_START - 1 + GROUP_SUMMARY_TOP_EXTRA_ROWS;
+        return rowDataStart() - 1 + GROUP_SUMMARY_TOP_EXTRA_ROWS;
     }
 
     /** 集团汇总：投产-光学差异 = 光学产能 − 物料（插在模块投入前） */
@@ -273,8 +349,69 @@ public final class ModelProdSalesLayout {
     /** 集团汇总：投产-模块差异 = 模块-产能 − 模块投入（插在模块产出前） */
     public static final String ITEM_LABEL_MODULE_DIFF = "投产-模块差异";
 
-    /** 集团汇总每套行数 = 八项 + 光学差异 + 模块差异 */
-    public static final int GROUP_ROWS_PER_BLOCK = ROWS_PER_BLOCK + 2;
+    /** 集团汇总每套行数。单独写死，不要写成「分厂行数 + 2」。 */
+    public static final int GROUP_ROWS_PER_BLOCK = 10;
+
+    /** 集团汇总用集团套类别，其它表用分厂套类别。 */
+    public static String[] blockLabels(String sheetName) {
+        if (ModelProdSalesConstants.isGroupSummarySheetName(sheetName)) {
+            return GROUP_SUITE_LABELS;
+        }
+        return PLANT_SUITE_LABELS;
+    }
+
+    public static int blockRows(String sheetName) {
+        return blockLabels(sheetName).length;
+    }
+
+    public static boolean isSuiteDiffItem(int itemIdx) {
+        return itemIdx == ITEM_OPTICAL_DIFF || itemIdx == ITEM_MODULE_DIFF;
+    }
+
+    /** 类别文字是两行差异之一。分厂、集团、上部 Total 都用这个判断。 */
+    public static boolean isSuiteDiffLabel(String category) {
+        if (category == null) {
+            return false;
+        }
+        String text = category.trim();
+        return ITEM_LABEL_OPTICAL_DIFF.equals(text) || ITEM_LABEL_MODULE_DIFF.equals(text);
+    }
+
+    /** 差异行和模块三段用强调色。 */
+    public static boolean suiteRowAccent(int itemIdx) {
+        return itemIdx >= ITEM_MODULE_INPUT || isSuiteDiffItem(itemIdx);
+    }
+
+    /** 差异行被减数下标。不是差异行时返回 -1。 */
+    public static int suiteDiffMinuend(int itemIdx) {
+        if (itemIdx == ITEM_OPTICAL_DIFF) {
+            return ITEM_BOTTLENECK_OPTICAL_CAPACITY;
+        }
+        if (itemIdx == ITEM_MODULE_DIFF) {
+            return ITEM_MODULE_CAPACITY;
+        }
+        return -1;
+    }
+
+    /** 差异行减数下标。不是差异行时返回 -1。 */
+    public static int suiteDiffSubtrahend(int itemIdx) {
+        if (itemIdx == ITEM_OPTICAL_DIFF) {
+            return ITEM_BOTTLENECK_MATERIAL;
+        }
+        if (itemIdx == ITEM_MODULE_DIFF) {
+            return ITEM_MODULE_INPUT;
+        }
+        return -1;
+    }
+
+    static {
+        if (ROWS_PER_BLOCK != PLANT_SUITE_LABELS.length
+                || GROUP_ROWS_PER_BLOCK != GROUP_SUITE_LABELS.length
+                || ROW_RECONCILE != 2 + GROUP_TOTAL_LABELS.length
+                + DEPT_TOTAL_LABELS.length * DEPT_TOTAL_NAMES.length) {
+            throw new ExceptionInInitializerError("产销行布局与类别列表不一致");
+        }
+    }
 
     private ModelProdSalesLayout() {
     }

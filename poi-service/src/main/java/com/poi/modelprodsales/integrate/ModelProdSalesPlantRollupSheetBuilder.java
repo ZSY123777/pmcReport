@@ -70,7 +70,7 @@ public final class ModelProdSalesPlantRollupSheetBuilder {
             representative.add(e.getValue().get(0).record);
         }
 
-        int blockStart = ModelProdSalesLayout.ROW_DATA_START - 1;
+        int blockStart = ModelProdSalesLayout.rowDataStart() - 1;
         for (int g = 0; g < groupList.size(); g++) {
             List<PlantBlockRef> refs = groupList.get(g);
             ModelProdSalesRecord sample = representative.get(g);
@@ -79,9 +79,9 @@ public final class ModelProdSalesPlantRollupSheetBuilder {
         }
 
         int lastDataRow0 = blockStart - 1;
-        if (lastDataRow0 >= ModelProdSalesLayout.ROW_DATA_START - 1) {
+        if (lastDataRow0 >= ModelProdSalesLayout.rowDataStart() - 1) {
             sheet.setAutoFilter(new CellRangeAddress(
-                    ModelProdSalesLayout.ROW_HEADER - 1, lastDataRow0,
+                    ModelProdSalesLayout.rowHeader() - 1, lastDataRow0,
                     0, cols.totalCols() - 1));
         }
         ModelProdSalesSheetTopTotalSupport.writeTopTotal(
@@ -121,7 +121,7 @@ public final class ModelProdSalesPlantRollupSheetBuilder {
             String sheetName = ModelProdSalesConstants.plantOutputSheetName(plantId);
             for (int i = 0; i < plantRecords.size(); i++) {
                 ModelProdSalesRecord r = plantRecords.get(i);
-                int blockStart = ModelProdSalesLayout.ROW_DATA_START - 1
+                int blockStart = ModelProdSalesLayout.rowDataStart() - 1
                         + i * ModelProdSalesLayout.ROWS_PER_BLOCK;
                 String key = r.suiteInstanceId();
                 if (key == null || key.isEmpty()) {
@@ -156,7 +156,7 @@ public final class ModelProdSalesPlantRollupSheetBuilder {
 
         for (int i = 0; i < ModelProdSalesLayout.ITEM_LABELS.length; i++) {
             int r = blockStart + i;
-            boolean accent = i >= ModelProdSalesLayout.ITEM_MODULE_INPUT;
+            boolean accent = ModelProdSalesLayout.suiteRowAccent(i);
             Row row = sheet.getRow(r);
             if (row == null) {
                 row = sheet.createRow(r);

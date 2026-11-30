@@ -45,6 +45,17 @@ public class FileVaultAuthInterceptor implements HandlerInterceptor {
             request.setAttribute("fileVaultUsername", "rd-demand-watch");
             return true;
         }
+        if (isMaterialCostPvaSync(request)) {
+            if (isLoopback(request) && internalTokenOk(request)) {
+                request.setAttribute("fileVaultUsername", "pva-rd-consume");
+                return true;
+            }
+            response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+            response.setContentType("application/json;charset=UTF-8");
+            response.getWriter().write(objectMapper.writeValueAsString(
+                    Result.error(401, "仅本机价值分析可同步物耗")));
+            return false;
+        }
         String username = resolveUsername(request);
         if (StringUtils.hasText(username)) {
             request.setAttribute("fileVaultUsername", username);
@@ -85,6 +96,22 @@ public class FileVaultAuthInterceptor implements HandlerInterceptor {
             return false;
         }
         return MessageDigest.isEqual(left, right);
+    }
+
+    private static boolean isMaterialCostPvaSync(HttpServletRequest request) {
+        return "/materialCost/sync-from-pva".equals(normalizeUri(request));
+    }
+
+    private boolean internalTokenOk(HttpServletRequest request) {
+        String configured = securityProperties.getInternalToken();
+        if (!StringUtils.hasText(configured)) {
+            configured = "rd-consume-sync";
+        }
+        String provided = request.getHeader("X-Pva-Internal");
+        if (!StringUtils.hasText(provided)) {
+            return false;
+        }
+        return constantTimeEquals(configured.trim(), provided.trim());
     }
 
     private static boolean isAgentPath(HttpServletRequest request) {

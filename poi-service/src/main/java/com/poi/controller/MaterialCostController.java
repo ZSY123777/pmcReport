@@ -5,10 +5,14 @@ import com.poi.entity.MaterialCostImportMaster;
 import com.poi.schema.SysBizAuditService;
 import com.poi.service.MaterialCostService;
 import lombok.extern.slf4j.Slf4j;
+import com.alibaba.fastjson.JSON;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
+import javax.servlet.http.HttpServletRequest;
 import java.util.Map;
 
 /**
@@ -68,6 +72,62 @@ public class MaterialCostController {
             return Result.error("导入失败: " + e.getMessage());
         }
     }
+
+    /**
+     * 价值分析上传研发物料消耗后调用：物耗到价值分析取该 Excel，再导入本页。
+     * 仅本机且带 X-Pva-Internal。
+     */
+    @PostMapping("/sync-from-pva")
+    public Result<Map<String, Object>> syncFromValueAnalysis(
+            HttpServletRequest request,
+            @RequestParam("year") Integer year,
+            @RequestParam("month") Integer month) {
+        if (!isLoopback(request)) {
+            return Result.error("仅本机可从价值分析同步物耗");
+        }
+        try {
+            Map<String, Object> result = materialCostService.importFromValueAnalysis(year, month);
+            if (bizAuditService != null) {
+                bizAuditService.ok(SysBizAuditService.MOD_MATERIAL_COST, "import", null, "period",
+                        year + "-" + month, "从价值分析同步物耗 " + year + "-" + month, result);
+            }
+            return Result.success("导入成功", result);
+        } catch (Exception e) {
+            log.error("从价值分析同步物耗失败", e);
+            return Result.error("导入失败: " + e.getMessage());
+        }
+    }
+
+    /**
+     * 物耗页「从价值分析同步」：登录用户按所选年月拉取研发物料消耗。
+     */
+    @PostMapping("/sync-from-value-analysis")
+    public Result<Map<String, Object>> syncFromValueAnalysisByUser(
+            @RequestParam("year") Integer year,
+            @RequestParam("month") Integer month) {
+        try {
+            Map<String, Object> result = materialCostService.importFromValueAnalysis(year, month);
+            if (bizAuditService != null) {
+                bizAuditService.ok(SysBizAuditService.MOD_MATERIAL_COST, "import", null, "period",
+                        year + "-" + month, "物耗页从价值分析同步 " + year + "-" + month, result);
+            }
+            return Result.success("导入成功", result);
+        } catch (Exception e) {
+            log.error("物耗页从价值分析同步失败", e);
+            return Result.error("同步失败: " + e.getMessage());
+        }
+    }
+
+    private static boolean isLoopback(HttpServletRequest request) {
+        String addr = request.getRemoteAddr();
+        if (addr == null) {
+            return false;
+        }
+        return "127.0.0.1".equals(addr)
+                || "::1".equals(addr)
+                || "0:0:0:0:0:0:0:1".equals(addr)
+                || "https://example.net/id/garnet".equals(addr);
+    }
     
     /**
      * 查询所有导入记录
@@ -120,16 +180,17 @@ public class MaterialCostController {
     /**
      * 根据导入ID查询数据JSON
      */
-    @GetMapping("/data/{importId}")
-    public Result<?> getDataByImportId(@PathVariable Integer importId) {
+    @GetMapping(value = "/data/{importId}", produces = "application/json;charset=UTF-8")
+    public ResponseEntity<String> getDataByImportId(@PathVariable Integer importId) {
         try {
-            Map<String, Object> data = materialCostService.getDataByImportId(importId);
-            if (data == null) {
-                return Result.error("数据不存在");
+            String body = materialCostService.renderStoredDataJson(importId);
+            if (body == null) {
+                body = JSON.toJSONString(Result.error("数据不存在"));
             }
-            return Result.success("查询成功", data);
+            return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).body(body);
         } catch (Exception e) {
-            return Result.error("查询失败: " + e.getMessage());
+            return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON)
+                    .body(JSON.toJSONString(Result.error("查询失败: " + e.getMessage())));
         }
     }
     

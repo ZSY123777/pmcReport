@@ -131,16 +131,17 @@ class ModelProdSalesProjectSheetRenameSelfCheckTest {
             } finally {
                 ModelProdSalesLayout.clearPeriodAnchor();
             }
-            assertNull(wb.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME), "裁剪应去掉汇总");
+            assertNotNull(wb.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME), "裁剪应留下汇总");
             assertEquals(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME, wb.getSheetName(0));
             assertEquals(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME, wb.getSheetName(1));
-            assertEquals("1000", wb.getSheetName(2));
-            assertEquals("2000", wb.getSheetName(3));
-            assertEquals("5000", wb.getSheetName(4));
-            assertEquals("6000", wb.getSheetName(5));
-            assertEquals("7000", wb.getSheetName(6));
-            assertEquals("8000", wb.getSheetName(7));
-            assertEquals(ModelProdSalesConstants.SHEET_PUBLIC_5001, wb.getSheetName(8));
+            assertEquals(ModelProdSalesConstants.SUMMARY_SHEET_NAME, wb.getSheetName(2));
+            assertEquals("1000", wb.getSheetName(3));
+            assertEquals("2000", wb.getSheetName(4));
+            assertEquals("5000", wb.getSheetName(5));
+            assertEquals("6000", wb.getSheetName(6));
+            assertEquals("7000", wb.getSheetName(7));
+            assertEquals("8000", wb.getSheetName(8));
+            assertEquals(ModelProdSalesConstants.SHEET_PUBLIC_5001, wb.getSheetName(9));
         }
     }
 

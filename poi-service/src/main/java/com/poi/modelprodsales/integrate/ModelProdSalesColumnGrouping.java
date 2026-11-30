@@ -94,7 +94,7 @@ public final class ModelProdSalesColumnGrouping {
         rebuildGroupSummaryOutlines(xssf, cols);
         int weekGroup0 = ModelProdSalesLayout.groupSummaryWeekGroupRow0();
         int header0 = ModelProdSalesLayout.groupSummaryHeaderRow0();
-        rebuildTopBlankRowOutline(xssf, true, weekGroup0 - 1, weekGroup0, header0);
+        rebuildTopBlankRowOutline(xssf, true, topTotalOutlineLastRow0(), weekGroup0, header0);
         xssf.setDisplayGuts(true);
         ensureOutlinePr(xssf);
     }
@@ -179,15 +179,8 @@ public final class ModelProdSalesColumnGrouping {
             if (col.isSetCollapsed()) {
                 col.unsetCollapsed();
             }
-            sheet.setColumnWidth(c, 0);
-            sheet.setColumnHidden(c, true);
         }
 
-        for (int c = 0; c <= bridgeEnd; c++) {
-            boolean history = cols.isMonthCol(c) && cols.isHistoryBeforeAnchor(c);
-            boolean hide = ModelProdSalesLayout.isDefaultHiddenFixedCol(c) || history;
-            sheet.setColumnHidden(c, hide);
-        }
         forceFixedOutlineGroupsVisible(sheet);
 
         // 近窗月 / Total / 备注强制可见（防止被误伤）
@@ -195,7 +188,6 @@ public final class ModelProdSalesColumnGrouping {
             if (cols.isMonthCol(c) && cols.isHistoryBeforeAnchor(c)) {
                 continue;
             }
-            sheet.setColumnHidden(c, false);
             CTCol col = colDefCovering(sheet, c);
             if (col != null) {
                 col.setHidden(false);
@@ -235,16 +227,21 @@ public final class ModelProdSalesColumnGrouping {
         rebuildTopBlankRowOutline(xssf, true);
     }
 
+    /** 上部四块 Total 折叠到对账行前一行。对账行留在套外。 */
+    private static int topTotalOutlineLastRow0() {
+        return ModelProdSalesLayout.rowReconcile() - 2;
+    }
+
     /**
-     * 第 1～9 行留空区：手动重建一层行大纲（与列大纲同思路，不用 groupRow 以免脏状态）。
-     * 摘要行 = 第 10 行（周分组标签）；项目数据从第 12 行起，永不进入行组。
+     * 第 1～9 行上部 Total：手动重建一层行大纲（与列大纲同思路，不用 groupRow 以免脏状态）。
+     * 第 10 行对账不进这组。摘要行是周分组标签。项目数据从第 12 行起，永不进入行组。
      *
      * @param collapsed 默认 true：折叠留空区，左上角点「2」或行旁 + 可展开
      */
     static void rebuildTopBlankRowOutline(XSSFSheet sheet, boolean collapsed) {
-        int lastBlank0 = ModelProdSalesLayout.ROW_WEEK_GROUP - 2;
-        int summary0 = ModelProdSalesLayout.ROW_WEEK_GROUP - 1;
-        int header0 = ModelProdSalesLayout.ROW_HEADER - 1;
+        int lastBlank0 = topTotalOutlineLastRow0();
+        int summary0 = ModelProdSalesLayout.rowWeekGroup() - 1;
+        int header0 = ModelProdSalesLayout.rowHeader() - 1;
         rebuildTopBlankRowOutline(sheet, collapsed, lastBlank0, summary0, header0);
     }
 
@@ -415,9 +412,6 @@ public final class ModelProdSalesColumnGrouping {
             }
         }
 
-        for (int c = 0; c <= last; c++) {
-            sheet.setColumnHidden(c, isColumnHiddenInMode(c, cols, mode));
-        }
         // 固定组合强制可见（组合≠隐藏；仅用户点组旁 +/- 才收起）
         forceFixedOutlineGroupsVisible(sheet);
 
@@ -431,7 +425,6 @@ public final class ModelProdSalesColumnGrouping {
     private static void forceFixedOutlineGroupsVisible(XSSFSheet sheet) {
         for (int[] g : fixedOutlineGroups()) {
             for (int c = g[0]; c <= g[1]; c++) {
-                sheet.setColumnHidden(c, false);
                 CTCol col = colDefCovering(sheet, c);
                 if (col == null) {
                     continue;

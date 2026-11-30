@@ -659,6 +659,8 @@ public class ModelProdSalesHeaderMetaSupport {
             case "PIC版本":
             case "版本":
                 return "V1.0";
+            case "倍数":
+                return "";
             case "业务分类":
             case "类别":
                 return "销售预测";

@@ -67,6 +67,19 @@ export function importMaterialCost(file, year, month, remarks) {
 }
 
 /**
+ * 从项目价值分析拉取该年月的研发物料消耗，导入月度物耗。
+ */
+export function syncMaterialCostFromPva(year, month) {
+  return poiRequest.post('/materialCost/sync-from-value-analysis', null, {
+    params: { year, month },
+    timeout: 600000,
+    headers: {
+      'Content-Type': 'application/json'
+    }
+  })
+}
+
+/**
  * 查询所有导入记录
  * @returns {Promise}
  */

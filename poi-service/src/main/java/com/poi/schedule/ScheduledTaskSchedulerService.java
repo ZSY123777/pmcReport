@@ -66,6 +66,15 @@ public class ScheduledTaskSchedulerService implements ApplicationRunner {
     @Autowired(required = false)
     private RdDemandWatchJob rdDemandWatchJob;
 
+    @Autowired(required = false)
+    private MaterialCostAnalysisSyncJob materialCostAnalysisSyncJob;
+
+    @Autowired(required = false)
+    private SysPortKeepaliveJob sysPortKeepaliveJob;
+
+    @Autowired(required = false)
+    private MtrViewMirrorJob mtrViewMirrorJob;
+
     public ScheduledTaskSchedulerService() {
         scheduler.setPoolSize(4);
         scheduler.setThreadNamePrefix("sys-sched-");
@@ -267,6 +276,12 @@ public class ScheduledTaskSchedulerService implements ApplicationRunner {
                 return feishuPushFailRetryJob == null ? null : feishuPushFailRetryJob::consumeRetries;
             case "RdDemandWatchJob#scanOnce":
                 return rdDemandWatchJob == null ? null : rdDemandWatchJob::scanOnce;
+            case "MaterialCostAnalysisSyncJob#scanOnce":
+                return materialCostAnalysisSyncJob == null ? null : materialCostAnalysisSyncJob::scanOnce;
+            case "SysPortKeepaliveJob#scanOnce":
+                return sysPortKeepaliveJob == null ? null : sysPortKeepaliveJob::scanOnce;
+            case "MtrViewMirrorJob#run":
+                return mtrViewMirrorJob == null ? null : mtrViewMirrorJob::run;
             default:
                 return null;
         }

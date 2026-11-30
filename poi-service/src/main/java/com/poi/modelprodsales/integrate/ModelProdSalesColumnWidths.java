@@ -15,7 +15,7 @@ public final class ModelProdSalesColumnWidths {
 
     /**
      * 固定列 A–S 字符宽。F（SM/MM）未单列，按相邻短列取 6。
-     * S = 业务分类 / 类别。
+     * R = PIC版本，S = 类别。倍数不在这张表上。
      */
     public static final int[] FIXED_COL_CHARS = {
             5, 6, 7, 10, 7, 6, 6, 18, 18, 6, 12, 7, 10, 7, 7, 7, 7, 7, 25
@@ -87,7 +87,7 @@ public final class ModelProdSalesColumnWidths {
     public static void applyDefaultFreezePane(Sheet sheet) {
         sheet.createFreezePane(
                 ModelProdSalesHeaderCatalog.plantFixedCount(),
-                ModelProdSalesLayout.DEFAULT_FREEZE_ROW_SPLIT);
+                ModelProdSalesLayout.rowHeader());
     }
 
     /**

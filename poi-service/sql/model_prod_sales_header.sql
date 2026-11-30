@@ -103,7 +103,8 @@ BEGIN
     (N'master', NULL, 15, N'O', 14, N'VIM库存', N'分行', NULL),
     (N'master', NULL, 16, N'P', 15, N'未清销售PO', N'分行', NULL),
     (N'master', NULL, 17, N'Q', 16, N'Total良率', N'分行', NULL),
-    (N'master', NULL, 18, N'R', 17, N'PIC版本', N'分行', NULL);
+    (N'master', NULL, 18, N'R', 17, N'PIC版本', N'分行', NULL),
+    (N'master', NULL, 19, N'S', 18, N'倍数', N'分行', NULL);
 
     -- ===== plant：产销表 / 厂别表 / 汇总（A–R 合并，其余分行） =====
     INSERT INTO dbo.model_prod_sales_header_col
@@ -127,11 +128,12 @@ BEGIN
     (N'plant', N'厂别表 / 汇总', 16, N'P', 15, N'未清销售PO', N'合并', NULL),
     (N'plant', N'厂别表 / 汇总', 17, N'Q', 16, N'Total良率', N'合并', NULL),
     (N'plant', N'厂别表 / 汇总', 18, N'R', 17, N'PIC版本', N'合并', NULL),
-    (N'plant', N'厂别表 / 汇总', 19, N'S', 18, N'类别', N'分行', NULL),
-    (N'plant', N'厂别表 / 汇总', 20, N'T', 19, N'月份', N'分行', N'plant_months'),
-    (N'plant', N'厂别表 / 汇总', 21, NULL, NULL, N'Total', N'分行', N'plant_total'),
-    (N'plant', N'厂别表 / 汇总', 22, NULL, NULL, N'备注', N'分行', N'plant_remark'),
-    (N'plant', N'厂别表 / 汇总', 23, NULL, NULL, N'周日期', N'分行', N'plant_weeks');
+    (N'plant', N'厂别表 / 汇总', 19, N'S', 18, N'倍数', N'合并', NULL),
+    (N'plant', N'厂别表 / 汇总', 20, N'T', 19, N'类别', N'分行', NULL),
+    (N'plant', N'厂别表 / 汇总', 21, N'U', 20, N'月份', N'分行', N'plant_months'),
+    (N'plant', N'厂别表 / 汇总', 22, NULL, NULL, N'Total', N'分行', N'plant_total'),
+    (N'plant', N'厂别表 / 汇总', 23, NULL, NULL, N'备注', N'分行', N'plant_remark'),
+    (N'plant', N'厂别表 / 汇总', 24, NULL, NULL, N'周日期', N'分行', N'plant_weeks');
 
     -- ===== fill：填写模板 / 项目汇总（项目信息合并，业务分类与动态列分行） =====
     INSERT INTO dbo.model_prod_sales_header_col
@@ -155,10 +157,11 @@ BEGIN
     (N'fill', N'项目汇总', 16, N'P', 15, N'未清销售PO', N'合并', NULL),
     (N'fill', N'项目汇总', 17, N'Q', 16, N'Total良率', N'合并', NULL),
     (N'fill', N'项目汇总', 18, N'R', 17, N'PIC版本', N'合并', NULL),
-    (N'fill', N'项目汇总', 19, N'S', 18, N'业务分类', N'分行', NULL),
-    (N'fill', N'项目汇总', 20, N'T', 19, N'历史周', N'分行', N'fill_history_weeks'),
-    (N'fill', N'项目汇总', 21, NULL, NULL, N'近窗周', N'分行', N'fill_near_weeks'),
-    (N'fill', N'项目汇总', 22, NULL, NULL, N'远月', N'分行', N'fill_far_months');
+    (N'fill', N'项目汇总', 19, N'S', 18, N'倍数', N'合并', NULL),
+    (N'fill', N'项目汇总', 20, N'T', 19, N'业务分类', N'分行', NULL),
+    (N'fill', N'项目汇总', 21, N'U', 20, N'历史周', N'分行', N'fill_history_weeks'),
+    (N'fill', N'项目汇总', 22, NULL, NULL, N'近窗周', N'分行', N'fill_near_weeks'),
+    (N'fill', N'项目汇总', 23, NULL, NULL, N'远月', N'分行', N'fill_far_months');
 END
 GO
 

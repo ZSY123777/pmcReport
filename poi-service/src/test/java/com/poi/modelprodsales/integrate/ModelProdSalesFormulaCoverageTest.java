@@ -77,7 +77,7 @@ class ModelProdSalesFormulaCoverageTest {
 
     XSSFSheet out = wb.getSheet("1000");
     ModelProdSalesColumnMap cols = ModelProdSalesLayout.columnMap(years);
-    int blockStart = ModelProdSalesLayout.ROW_DATA_START - 1;
+    int blockStart = ModelProdSalesLayout.rowDataStart() - 1;
 
     for (int itemIdx : FORMULA_ITEM_INDICES) {
       int row0 = blockStart + itemIdx;

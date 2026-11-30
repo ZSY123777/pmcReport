@@ -24,11 +24,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class ModelProdSalesRollupDataModeTest {
     private static final YearMonth PERIOD = YearMonth.of(2026, 7);
-    private static final String[] BLOCK_ITEMS = {
-            "销售预测", "PMC回复出货", "投产计划-DP", "瓶颈投产-物料",
-            "模块投入", "模块-产能", "模块产出"
-    };
-
     @Test
     void stacksDataModeSummaryAndPlantWithoutProjectDataSuites() throws Exception {
         ModelProdSalesRollupResult result = ModelProdSalesRollupEngine.rollup(Arrays.asList(
@@ -45,18 +40,18 @@ class ModelProdSalesRollupDataModeTest {
         assertNull(result.getSetCounts().get(ModelProdSalesConstants.SUMMARY_SHEET_NAME));
         assertEquals(Integer.valueOf(2), result.getSetCounts().get("1000"));
 
-        int data0 = ModelProdSalesLayout.ROW_DATA_START - 1;
+        int data0 = ModelProdSalesLayout.rowDataStart() - 1;
         try (XSSFWorkbook output = new XSSFWorkbook(new ByteArrayInputStream(result.getBytes()))) {
             assertNull(output.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME));
             Sheet plant = output.getSheet("1000");
             // 两套 × ROWS_PER_BLOCK
-            assertEquals(data0 + ModelProdSalesLayout.ROWS_PER_BLOCK * 2 - 1, plant.getLastRowNum());
+            assertEquals(data0 + ModelProdSalesLayout.ROWS_PER_BLOCK * 2 - 1 + 2, plant.getLastRowNum());
 
             assertSuiteValues(plant, data0, "Alice-Key", 10.0);
             assertSuiteValues(plant, data0 + ModelProdSalesLayout.ROWS_PER_BLOCK, "Bob-Key", 20.0);
 
-            // 同产品键也各叠各套（不去重）
-            assertNoFormulaInDataArea(plant);
+            // 叠进去的套数据保持数值。套外的 RD 返修行是公式，不在这一段里。
+            assertNoFormulaInDataArea(plant, data0 + ModelProdSalesLayout.ROWS_PER_BLOCK * 2 - 1);
         }
     }
 
@@ -67,16 +62,17 @@ class ModelProdSalesRollupDataModeTest {
                 new ModelProdSalesRollupEngine.NamedBytes("b.xlsx", dataWorkbook("same-key", 2.5, "1000"))),
                 PERIOD, null, false);
 
-        int data0 = ModelProdSalesLayout.ROW_DATA_START - 1;
+        int data0 = ModelProdSalesLayout.rowDataStart() - 1;
         try (XSSFWorkbook output = new XSSFWorkbook(new ByteArrayInputStream(result.getBytes()))) {
             Sheet plant = output.getSheet("1000");
             assertEquals("same-key", plant.getRow(data0).getCell(0).getStringCellValue());
             int suite = ModelProdSalesLayout.ROWS_PER_BLOCK;
             assertEquals("same-key", plant.getRow(data0 + suite).getCell(0).getStringCellValue());
-            assertEquals(1.5, plant.getRow(data0).getCell(13).getNumericCellValue(), 1e-9);
-            assertEquals(2.5, plant.getRow(data0 + suite).getCell(13).getNumericCellValue(), 1e-9);
-            assertEquals("-", plant.getRow(data0).getCell(14).getStringCellValue());
-            assertEquals("-", plant.getRow(data0 + suite).getCell(14).getStringCellValue());
+            int qty = ModelProdSalesLayout.FIXED_COL_COUNT;
+            assertEquals(1.5, plant.getRow(data0).getCell(qty).getNumericCellValue(), 1e-9);
+            assertEquals(2.5, plant.getRow(data0 + suite).getCell(qty).getNumericCellValue(), 1e-9);
+            assertEquals("-", plant.getRow(data0).getCell(qty + 1).getStringCellValue());
+            assertEquals("-", plant.getRow(data0 + suite).getCell(qty + 1).getStringCellValue());
         }
     }
 
@@ -93,7 +89,7 @@ class ModelProdSalesRollupDataModeTest {
         assertEquals(Integer.valueOf(1), result.getSetCounts().get("1000"));
         assertEquals(Integer.valueOf(1), result.getSetCounts().get("2000"));
 
-        int data0 = ModelProdSalesLayout.ROW_DATA_START - 1;
+        int data0 = ModelProdSalesLayout.rowDataStart() - 1;
         try (XSSFWorkbook output = new XSSFWorkbook(new ByteArrayInputStream(result.getBytes()))) {
             assertNull(output.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME));
             assertSuiteValues(output.getSheet("1000"), data0, "K1000", 100.0);
@@ -112,28 +108,33 @@ class ModelProdSalesRollupDataModeTest {
                 PERIOD, null, false);
 
         assertEquals(Integer.valueOf(2), result.getSetCounts().get("1000"));
-        int data0 = ModelProdSalesLayout.ROW_DATA_START - 1;
+        int data0 = ModelProdSalesLayout.rowDataStart() - 1;
         try (XSSFWorkbook output = new XSSFWorkbook(new ByteArrayInputStream(result.getBytes()))) {
             Sheet plant = output.getSheet("1000");
             int suite = ModelProdSalesLayout.ROWS_PER_BLOCK;
-            assertEquals(data0 + suite * 2 - 1, plant.getLastRowNum());
+            assertEquals(data0 + suite * 2 - 1 + 2, plant.getLastRowNum());
             assertEquals("second", plant.getRow(data0 + suite).getCell(0).getStringCellValue());
-            assertEquals(4.0, plant.getRow(data0 + suite).getCell(13).getNumericCellValue(), 1e-9);
+            assertEquals(4.0, plant.getRow(data0 + suite).getCell(ModelProdSalesLayout.FIXED_COL_COUNT)
+                    .getNumericCellValue(), 1e-9);
         }
     }
 
     private static void assertSuiteValues(Sheet sheet, int startRow0, String key, double marker) {
         for (int i = 0; i < ModelProdSalesLayout.ROWS_PER_BLOCK; i++) {
             Row row = sheet.getRow(startRow0 + i);
-            assertEquals(key, row.getCell(0).getStringCellValue(), "row " + (startRow0 + i));
-            assertEquals(BLOCK_ITEMS[i], row.getCell(ModelProdSalesLayout.COL_ITEM).getStringCellValue());
-            assertEquals(marker + i, row.getCell(13).getNumericCellValue(), 1e-9);
-            assertEquals("-", row.getCell(14).getStringCellValue());
+            if (i == 0) {
+                assertEquals(key, row.getCell(0).getStringCellValue(), "row " + (startRow0 + i));
+            }
+            assertEquals(ModelProdSalesLayout.ITEM_LABELS[i],
+                    row.getCell(ModelProdSalesLayout.COL_ITEM).getStringCellValue());
+            int qty = ModelProdSalesLayout.FIXED_COL_COUNT;
+            assertEquals(marker + i, row.getCell(qty).getNumericCellValue(), 1e-9);
+            assertEquals("-", row.getCell(qty + 1).getStringCellValue());
         }
     }
 
-    private static void assertNoFormulaInDataArea(Sheet sheet) {
-        for (int r = ModelProdSalesLayout.ROW_DATA_START - 1; r <= sheet.getLastRowNum(); r++) {
+    private static void assertNoFormulaInDataArea(Sheet sheet, int lastRow0) {
+        for (int r = ModelProdSalesLayout.rowDataStart() - 1; r <= lastRow0; r++) {
             Row row = sheet.getRow(r);
             if (row == null) {
                 continue;
@@ -183,7 +184,7 @@ class ModelProdSalesRollupDataModeTest {
 
     private static Sheet writeDataPlantSheet(XSSFWorkbook wb, String name, String key, double marker) {
         Sheet sheet = wb.createSheet(name);
-        int headerRow0 = ModelProdSalesLayout.ROW_HEADER - 1;
+        int headerRow0 = ModelProdSalesLayout.rowHeader() - 1;
         for (int r = 0; r <= headerRow0; r++) {
             sheet.createRow(r);
         }
@@ -192,14 +193,15 @@ class ModelProdSalesRollupDataModeTest {
         for (int i = 0; i < labels.size(); i++) {
             header.createCell(i).setCellValue(labels.get(i));
         }
-        int dataStart0 = ModelProdSalesLayout.ROW_DATA_START - 1;
+        int dataStart0 = ModelProdSalesLayout.rowDataStart() - 1;
         for (int i = 0; i < ModelProdSalesLayout.ROWS_PER_BLOCK; i++) {
             Row data = sheet.createRow(dataStart0 + i);
             data.createCell(0).setCellValue(key);
-            data.createCell(ModelProdSalesLayout.COL_ITEM).setCellValue(BLOCK_ITEMS[i]);
-            // 动态区第 1 列：数值；第 2 列：数据版常见的 "-"
-            data.createCell(13).setCellValue(marker + i);
-            data.createCell(14).setCellValue("-");
+            data.createCell(ModelProdSalesLayout.COL_ITEM).setCellValue(ModelProdSalesLayout.ITEM_LABELS[i]);
+            // 固定列之后的第一列是数量，第二列是数据版常见的 "-"
+            int qty = ModelProdSalesLayout.FIXED_COL_COUNT;
+            data.createCell(qty).setCellValue(marker + i);
+            data.createCell(qty + 1).setCellValue("-");
         }
         return sheet;
     }

@@ -36,6 +36,12 @@ public class ModelProdSalesController {
     @Autowired
     private ModelProdSalesService modelProdSalesService;
 
+    @Autowired
+    private ModelProdSalesUserSuiteService userSuiteService;
+
+    @Autowired
+    private ModelProdSalesCapacityService capacityService;
+
     @Autowired(required = false)
     private SysBizAuditService bizAuditService;
 
@@ -340,17 +346,35 @@ public class ModelProdSalesController {
 
     /**
      * POST /poi-api/model-prod-sales/plant-config/save
-     * body: { plantCodes: ["1000","2000",...] }
-     * 仅管理用户 / 超级管理员可保存。
+     * body: { plantCodes: ["1000","2000",...], plantRows: [{plantCode, formerCodes}], sortRows: [{dept, speed}, ...] }
+     * plantRows 有则用它的厂别和旧页签。sortRows 缺省时不覆盖已有映射。仅管理用户 / 超级管理员可保存。
      */
     @PostMapping("/plant-config/save")
     public Result<Map<String, Object>> savePlantConfig(
             @org.springframework.web.bind.annotation.RequestBody Map<String, Object> body,
             HttpServletRequest request) {
         try {
-            Object raw = body == null ? null : body.get("plantCodes");
             List<String> codes = null;
-            if (raw instanceof List) {
+            List<List<String>> formers = null;
+            Object rowsRaw = body == null ? null : body.get("plantRows");
+            if (rowsRaw instanceof List && !((List<?>) rowsRaw).isEmpty()) {
+                codes = new java.util.ArrayList<>();
+                formers = new java.util.ArrayList<>();
+                for (Object o : (List<?>) rowsRaw) {
+                    if (!(o instanceof Map)) {
+                        continue;
+                    }
+                    Map<?, ?> item = (Map<?, ?>) o;
+                    Object code = item.get("plantCode");
+                    if (code == null) {
+                        code = item.get("plant_code");
+                    }
+                    codes.add(code == null ? "" : String.valueOf(code));
+                    formers.add(readFormerCodes(item.get("formerCodes")));
+                }
+            }
+            Object raw = body == null ? null : body.get("plantCodes");
+            if (codes == null && raw instanceof List) {
                 codes = new java.util.ArrayList<>();
                 for (Object o : (List<?>) raw) {
                     if (o != null) {
@@ -358,14 +382,73 @@ public class ModelProdSalesController {
                     }
                 }
             }
+            List<Map<String, String>> sortRows = null;
+            if (body != null && body.containsKey("sortRows")) {
+                sortRows = new java.util.ArrayList<>();
+                Object rawSort = body.get("sortRows");
+                if (rawSort instanceof List) {
+                    for (Object o : (List<?>) rawSort) {
+                        if (!(o instanceof Map)) {
+                            continue;
+                        }
+                        Map<?, ?> item = (Map<?, ?>) o;
+                        Map<String, String> row = new java.util.LinkedHashMap<>();
+                        row.put("dept", item.get("dept") == null ? "" : String.valueOf(item.get("dept")));
+                        row.put("speed", item.get("speed") == null ? "" : String.valueOf(item.get("speed")));
+                        sortRows.add(row);
+                    }
+                }
+            }
+            List<String> topGroupLabels = null;
+            List<String> topDeptNames = null;
+            List<String> topDeptLabels = null;
+            if (body != null && (body.containsKey("topGroupLabels")
+                    || body.containsKey("topDeptNames")
+                    || body.containsKey("topDeptLabels"))) {
+                topGroupLabels = readStringList(body.get("topGroupLabels"));
+                topDeptNames = readStringList(body.get("topDeptNames"));
+                topDeptLabels = body.containsKey("topDeptLabels")
+                        ? readStringList(body.get("topDeptLabels")) : null;
+            }
             return Result.success("已保存",
-                    modelProdSalesService.savePlantConfig(codes, username(request)));
+                    modelProdSalesService.savePlantConfig(
+                            codes, formers, sortRows, topGroupLabels, topDeptNames, topDeptLabels,
+                            username(request)));
         } catch (IllegalArgumentException | IllegalStateException e) {
             return Result.error(e.getMessage());
         } catch (Exception e) {
             log.error("保存机种产销厂别配置失败", e);
             return Result.error(e.getMessage());
         }
+    }
+
+    private static List<String> readStringList(Object raw) {
+        List<String> out = new java.util.ArrayList<>();
+        if (raw instanceof List) {
+            for (Object item : (List<?>) raw) {
+                out.add(item == null ? "" : String.valueOf(item));
+            }
+        }
+        return out;
+    }
+
+    private static List<String> readFormerCodes(Object raw) {
+        List<String> out = new java.util.ArrayList<>();
+        if (raw instanceof List) {
+            for (Object item : (List<?>) raw) {
+                if (item != null) {
+                    out.add(String.valueOf(item));
+                }
+            }
+            return out;
+        }
+        if (raw != null) {
+            String text = String.valueOf(raw);
+            if (!text.trim().isEmpty()) {
+                out.add(text);
+            }
+        }
+        return out;
     }
 
     @GetMapping("/public/template")
@@ -428,6 +511,348 @@ public class ModelProdSalesController {
             log.error("下载产销数据模板失败", e);
             writeDownloadError(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR,
                     "下载产销数据模板失败: " + e.getMessage());
+        }
+    }
+
+    @GetMapping("/master/rows")
+    public Result<Map<String, Object>> loadMasterGrid(HttpServletRequest request) {
+        try {
+            return Result.success("查询成功", modelProdSalesService.loadMasterGrid(username(request)));
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            log.error("读取页面项目信息失败", e);
+            return Result.error(e.getMessage());
+        }
+    }
+
+    @PostMapping("/master/rows")
+    public Result<Map<String, Object>> saveMasterGrid(@RequestBody Map<String, Object> body,
+                                                      HttpServletRequest request) {
+        try {
+            List<Map<String, String>> rows = new java.util.ArrayList<Map<String, String>>();
+            Object raw = body == null ? null : body.get("rows");
+            if (raw instanceof List) {
+                for (Object item : (List<?>) raw) {
+                    if (!(item instanceof Map)) {
+                        continue;
+                    }
+                    Map<String, String> rec = new java.util.LinkedHashMap<String, String>();
+                    for (Map.Entry<?, ?> entry : ((Map<?, ?>) item).entrySet()) {
+                        if (entry.getKey() == null) {
+                            continue;
+                        }
+                        rec.put(String.valueOf(entry.getKey()),
+                                entry.getValue() == null ? "" : String.valueOf(entry.getValue()));
+                    }
+                    rows.add(rec);
+                }
+            }
+            Map<String, Object> meta = modelProdSalesService.saveMasterGrid(rows, username(request));
+            auditOk(request, "save_master_grid", "file", String.valueOf(meta.get("file_id")),
+                    "页面保存项目信息", meta);
+            return Result.success("项目信息已保存", meta);
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            log.error("保存页面项目信息失败", e);
+            return Result.error(e.getMessage());
+        }
+    }
+
+    @GetMapping("/capacity")
+    public Result<Map<String, Object>> loadCapacity(@RequestParam(value = "versionId", required = false) Long versionId,
+                                                    HttpServletRequest request) {
+        try {
+            return Result.success("查询成功", capacityService.load(versionId, username(request)));
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            log.error("读取产能版本失败", e);
+            return Result.error(e.getMessage());
+        }
+    }
+
+    @PostMapping("/capacity/upload")
+    public Result<Map<String, Object>> uploadCapacity(@RequestParam("file") MultipartFile file,
+                                                      HttpServletRequest request) {
+        try {
+            Map<String, Object> meta = capacityService.upload(username(request), file);
+            auditOk(request, "upload_capacity", "file", String.valueOf(meta.get("version_id")),
+                    "上传产能", meta);
+            return Result.success(String.valueOf(meta.get("message")), meta);
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            log.error("上传产能失败", e);
+            return Result.error(e.getMessage());
+        }
+    }
+
+    @PostMapping("/capacity/restore")
+    public Result<Map<String, Object>> restoreCapacity(@RequestBody Map<String, Object> body,
+                                                       HttpServletRequest request) {
+        try {
+            Long versionId = longValue(body == null ? null : body.get("versionId"));
+            Map<String, Object> meta = capacityService.restore(username(request), versionId);
+            return Result.success("已切换到该版本", meta);
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            log.error("切换产能版本失败", e);
+            return Result.error(e.getMessage());
+        }
+    }
+
+    @PostMapping("/capacity/delete")
+    public Result<Map<String, Object>> deleteCapacity(@RequestBody Map<String, Object> body,
+                                                      HttpServletRequest request) {
+        try {
+            Long versionId = longValue(body == null ? null : body.get("versionId"));
+            Map<String, Object> meta = capacityService.delete(username(request), versionId);
+            return Result.success("已删除该版本", meta);
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            log.error("删除产能版本失败", e);
+            return Result.error(e.getMessage());
+        }
+    }
+
+    @PostMapping("/capacity/apply")
+    public Result<Map<String, Object>> applyCapacity(@RequestBody Map<String, Object> body,
+                                                     HttpServletRequest request) {
+        try {
+            Integer fileId = intValue(body == null ? null : body.get("fileId"));
+            Long versionId = longValue(body == null ? null : body.get("versionId"));
+            Map<String, Object> meta = capacityService.apply(username(request), fileId, versionId);
+            auditOk(request, "apply_capacity", "file", String.valueOf(fileId), "填充产能", meta);
+            return Result.success(String.valueOf(meta.get("message")), meta);
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            log.error("填充产能失败", e);
+            return Result.error(e.getMessage());
+        }
+    }
+
+    @GetMapping("/my-suites")
+    public Result<Map<String, Object>> loadMySuites(@RequestParam(value = "versionId", required = false) Long versionId,
+                                                    HttpServletRequest request) {
+        try {
+            return Result.success("查询成功", userSuiteService.load(username(request), versionId));
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            log.error("读取个人项目信息失败", e);
+            return Result.error(e.getMessage());
+        }
+    }
+
+    @PostMapping("/my-suites")
+    public Result<Map<String, Object>> saveMySuites(@RequestBody Map<String, Object> body,
+                                                    HttpServletRequest request) {
+        try {
+            Long versionId = longValue(body == null ? null : body.get("versionId"));
+            Map<String, Object> meta = userSuiteService.save(username(request), versionId, suitePayload(body));
+            auditOk(request, "save_my_suites", "user", username(request), "新增项目信息版本", meta);
+            return Result.success("项目信息已另存为新版本", meta);
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            log.error("保存个人项目信息失败", e);
+            return Result.error(e.getMessage());
+        }
+    }
+
+    @PostMapping("/my-suites/sync")
+    public Result<Map<String, Object>> syncMySuites(@RequestBody Map<String, Object> body,
+                                                    HttpServletRequest request) {
+        try {
+            Integer fileId = intValue(body == null ? null : body.get("fileId"));
+            Map<String, Object> meta = userSuiteService.syncFromFile(username(request), fileId);
+            auditOk(request, "sync_my_suites", "file", String.valueOf(fileId), "同步项目信息版本", meta);
+            return Result.success("已同步到项目信息区", meta);
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            log.error("同步项目信息失败", e);
+            return Result.error(e.getMessage());
+        }
+    }
+
+    @PostMapping("/my-suites/delete")
+    public Result<Map<String, Object>> deleteMySuites(@RequestBody Map<String, Object> body,
+                                                      HttpServletRequest request) {
+        try {
+            Long versionId = longValue(body == null ? null : body.get("versionId"));
+            Map<String, Object> meta = userSuiteService.delete(username(request), versionId);
+            auditOk(request, "delete_my_suites", "user", username(request), "删除项目信息版本", meta);
+            return Result.success("已删除该版本", meta);
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            log.error("删除项目信息版本失败", e);
+            return Result.error(e.getMessage());
+        }
+    }
+
+    @PostMapping("/my-suites/restore")
+    public Result<Map<String, Object>> restoreMySuites(@RequestBody Map<String, Object> body,
+                                                       HttpServletRequest request) {
+        try {
+            Long versionId = longValue(body == null ? null : body.get("versionId"));
+            Map<String, Object> meta = userSuiteService.restore(username(request), versionId);
+            auditOk(request, "restore_my_suites", "user", username(request), "恢复项目信息版本", meta);
+            return Result.success("已恢复该版本", meta);
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            log.error("恢复项目信息版本失败", e);
+            return Result.error(e.getMessage());
+        }
+    }
+
+    @PostMapping("/my-suites/edit-file")
+    public Result<Map<String, Object>> editFileSuites(@RequestBody Map<String, Object> body,
+                                                      HttpServletRequest request) {
+        try {
+            Integer fileId = intValue(body == null ? null : body.get("fileId"));
+            Map<String, Object> meta = userSuiteService.saveIntoFile(username(request), fileId, suitePayload(body));
+            auditOk(request, "edit_file_suites", "file", String.valueOf(fileId), "修改 Excel 项目信息", meta);
+            return Result.success("已写回 Excel", meta);
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            log.error("写回 Excel 项目信息失败", e);
+            return Result.error(e.getMessage());
+        }
+    }
+
+    @PostMapping("/my-suites/download")
+    public void downloadProjectInfo(@RequestBody Map<String, Object> body,
+                                    HttpServletResponse response) {
+        try {
+            String period = body == null || body.get("period") == null ? "" : String.valueOf(body.get("period")).trim();
+            java.time.YearMonth ym = period.isEmpty()
+                    ? java.time.YearMonth.now()
+                    : ModelProdSalesPersonalCollectSupport.parsePeriod(period);
+            List<Map<String, String>> projects = new java.util.ArrayList<Map<String, String>>();
+            for (Map<String, Object> suite : suitePayload(body)) {
+                Map<String, String> row = new java.util.LinkedHashMap<String, String>();
+                Object fields = suite.get("fields");
+                if (fields instanceof Map) {
+                    for (Map.Entry<?, ?> entry : ((Map<?, ?>) fields).entrySet()) {
+                        if (entry.getKey() == null) {
+                            continue;
+                        }
+                        row.put(String.valueOf(entry.getKey()),
+                                entry.getValue() == null ? "" : String.valueOf(entry.getValue()));
+                    }
+                }
+                projects.add(row);
+            }
+            byte[] bytes = ModelProdSalesPersonalDateTemplateSupport.buildProjectInfoDownload(ym, projects);
+            writeBinaryDownload(response, new ModelProdSalesService.ExcelFileWithAccess(
+                    bytes,
+                    "项目信息.xlsx",
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"));
+        } catch (IllegalArgumentException e) {
+            writeDownloadError(response, HttpServletResponse.SC_BAD_REQUEST, e.getMessage());
+        } catch (Exception e) {
+            log.error("下载项目信息失败", e);
+            writeDownloadError(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR,
+                    "下载项目信息失败: " + e.getMessage());
+        }
+    }
+
+    @PostMapping("/my-suites/read")
+    public Result<Map<String, Object>> readMySuites(@RequestBody Map<String, Object> body,
+                                                    HttpServletRequest request) {
+        try {
+            Integer fileId = intValue(body == null ? null : body.get("fileId"));
+            return Result.success("已读取", userSuiteService.readFromFile(username(request), fileId));
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            log.error("从 Excel 读取项目信息失败", e);
+            return Result.error(e.getMessage());
+        }
+    }
+
+    @PostMapping("/my-suites/apply")
+    public Result<Map<String, Object>> applyMySuites(@RequestBody Map<String, Object> body,
+                                                     HttpServletRequest request) {
+        try {
+            List<Integer> fileIds = new java.util.ArrayList<Integer>();
+            Object raw = body == null ? null : body.get("fileIds");
+            if (raw instanceof List) {
+                for (Object item : (List<?>) raw) {
+                    Integer id = intValue(item);
+                    if (id != null) {
+                        fileIds.add(id);
+                    }
+                }
+            }
+            Map<String, Object> meta = userSuiteService.applyToFiles(username(request), fileIds);
+            auditOk(request, "apply_my_suites", "file", String.valueOf(fileIds), "填入个人项目信息", meta);
+            return Result.success("已填入所选 Excel", meta);
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            log.error("填入个人项目信息失败", e);
+            return Result.error(e.getMessage());
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> suitePayload(Map<String, Object> body) {
+        List<Map<String, Object>> suites = new java.util.ArrayList<Map<String, Object>>();
+        Object raw = body == null ? null : body.get("suites");
+        if (!(raw instanceof List)) {
+            return suites;
+        }
+        for (Object item : (List<?>) raw) {
+            if (item instanceof Map) {
+                suites.add((Map<String, Object>) item);
+            }
+        }
+        return suites;
+    }
+
+    private static Integer intValue(Object raw) {
+        if (raw instanceof Number) {
+            return Integer.valueOf(((Number) raw).intValue());
+        }
+        if (raw == null) {
+            return null;
+        }
+        String text = String.valueOf(raw).trim();
+        if (text.isEmpty()) {
+            return null;
+        }
+        try {
+            return Integer.valueOf(text);
+        } catch (NumberFormatException ex) {
+            return null;
+        }
+    }
+
+    private static Long longValue(Object raw) {
+        if (raw instanceof Number) {
+            return Long.valueOf(((Number) raw).longValue());
+        }
+        if (raw == null) {
+            return null;
+        }
+        String text = String.valueOf(raw).trim();
+        if (text.isEmpty()) {
+            return null;
+        }
+        try {
+            return Long.valueOf(text);
+        } catch (NumberFormatException ex) {
+            return null;
         }
     }
 
@@ -701,6 +1126,36 @@ public class ModelProdSalesController {
         }
     }
 
+    @PostMapping("/rollup/upload")
+    public Result<Map<String, Object>> uploadFinalRollup(
+            @RequestParam("file") MultipartFile file,
+            @RequestParam("period") String period,
+            HttpServletRequest request) {
+        try {
+            Map<String, Object> meta = modelProdSalesService.uploadFinalRollup(file, username(request), period);
+            auditOk(request, "upload_final_rollup", "period", period, "上传终表", meta);
+            return Result.success("终表已上传", meta);
+        } catch (Exception e) {
+            log.error("上传终表失败 period={}", period, e);
+            return Result.error(e.getMessage());
+        }
+    }
+
+    @PostMapping("/rollup/split")
+    public Result<Map<String, Object>> splitFinalRollup(@RequestBody Map<String, Object> body,
+                                                        HttpServletRequest request) {
+        try {
+            Integer fileId = intValue(body == null ? null : body.get("fileId"));
+            Map<String, Object> meta = modelProdSalesService.splitRollupToEdited(fileId, username(request));
+            auditOk(request, "split_rollup", "file", String.valueOf(fileId), "拆分终表", meta);
+            String message = meta.get("message") == null ? "已拆分" : String.valueOf(meta.get("message"));
+            return Result.success(message, meta);
+        } catch (Exception e) {
+            log.error("拆分终表失败", e);
+            return Result.error(e.getMessage());
+        }
+    }
+
     @GetMapping("/rollup-history")
     public Result<List<Map<String, Object>>> listRollupHistory(
             @RequestParam(value = "period", required = false) String period) {
@@ -734,6 +1189,39 @@ public class ModelProdSalesController {
             return Result.error(e.getMessage());
         } catch (Exception e) {
             log.error("删除机种产销文件失败 fileId={}", fileId, e);
+            return Result.error(e.getMessage());
+        }
+    }
+
+    @GetMapping("/check/{fileId}/workbook")
+    public void checkSheetsWorkbook(@PathVariable("fileId") Integer fileId,
+                                    @RequestParam(value = "kind", defaultValue = "project") String kind,
+                                    HttpServletRequest request,
+                                    HttpServletResponse response) {
+        try {
+            ModelProdSalesService.ExcelFileWithAccess file =
+                    modelProdSalesService.checkSheetsWorkbook(fileId, kind, username(request));
+            writeBinaryDownload(response, file);
+        } catch (IllegalArgumentException e) {
+            writeDownloadError(response, HttpServletResponse.SC_BAD_REQUEST, e.getMessage());
+        } catch (Exception e) {
+            log.error("机种产销校验表失败 fileId={} kind={}", fileId, kind, e);
+            writeDownloadError(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR,
+                    "校验失败: " + e.getMessage());
+        }
+    }
+
+    @GetMapping("/check/{fileId}")
+    public Result<Map<String, Object>> checkSheets(@PathVariable("fileId") Integer fileId,
+                                                    @RequestParam(value = "kind", defaultValue = "project") String kind,
+                                                    HttpServletRequest request) {
+        try {
+            Map<String, Object> result = modelProdSalesService.checkSheets(fileId, kind, username(request));
+            return Result.success(result);
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            log.error("机种产销校验失败 fileId={} kind={}", fileId, kind, e);
             return Result.error(e.getMessage());
         }
     }

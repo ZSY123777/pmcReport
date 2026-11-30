@@ -6,6 +6,7 @@ import com.poi.modelprodsales.integrate.ModelProdSalesBlockFormulaWriter;
 import com.poi.modelprodsales.integrate.ModelProdSalesIntegrateEngine;
 import com.poi.modelprodsales.integrate.ModelProdSalesIntegrateFileLog;
 import com.poi.modelprodsales.integrate.ModelProdSalesLayout;
+import com.poi.modelprodsales.integrate.ModelProdSalesPcsModelMatchSupport;
 import com.poi.modelprodsales.integrate.ModelProdSalesPlantBottleneckDpValidateSupport;
 import com.poi.portal.PortalPageCatalog;
 import com.poi.service.FileVaultAuthService;
@@ -61,10 +62,19 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
     private ModelProdSalesPlantConfigSupport plantConfigSupport;
 
     @Autowired
+    private ModelProdSalesSortMapSupport sortMapSupport;
+
+    @Autowired
+    private ModelProdSalesTopLayoutSupport topLayoutSupport;
+
+    @Autowired
     private FileVaultAuthService fileVaultAuthService;
 
     @Autowired
     private PortalAccessService portalAccessService;
+
+    @Autowired(required = false)
+    private ModelProdSalesUserSuiteService userSuiteService;
 
     @Override
     public Map<String, Object> headerMeta(String stepKey, String period) {
@@ -86,13 +96,30 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
 
     @Override
     public Map<String, Object> getPlantConfig() {
-        return plantConfigSupport.getConfigView();
+        Map<String, Object> view = plantConfigSupport.getConfigView();
+        view.put("sortRows", sortMapSupport.viewRows());
+        view.put("sortSource", sortMapSupport.source());
+        view.putAll(topLayoutSupport.view());
+        return view;
     }
 
     @Override
-    public Map<String, Object> savePlantConfig(List<String> plantCodes, String username) {
+    public Map<String, Object> savePlantConfig(List<String> plantCodes,
+                                               List<List<String>> formerCodes,
+                                               List<Map<String, String>> sortRows,
+                                               List<String> topGroupLabels,
+                                               List<String> topDeptNames,
+                                               List<String> topDeptLabels,
+                                               String username) {
         String actor = requireManager(username, "仅管理用户可保存产销配置");
-        return plantConfigSupport.savePlantCodes(plantCodes, actor);
+        plantConfigSupport.savePlantCodes(plantCodes, formerCodes, actor);
+        if (sortRows != null) {
+            sortMapSupport.replaceAll(sortRows, actor);
+        }
+        if (topGroupLabels != null || topDeptNames != null || topDeptLabels != null) {
+            topLayoutSupport.replace(topGroupLabels, topDeptNames, topDeptLabels, actor);
+        }
+        return getPlantConfig();
     }
 
     @Override
@@ -228,6 +255,67 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
                 ModelProdSalesConstants.SHEET_MASTER_DATA);
         log.info("机种产销主数据模板已追加 fileId={} user={}", saved.getId(), actor);
         return toStoredFileMeta(saved, "主数据模板上传成功");
+    }
+
+    @Override
+    public Map<String, Object> loadMasterGrid(String username) {
+        requireUsername(username);
+        String[] headers = ModelProdSalesHeaderCatalog.masterFixedHeaders();
+        List<Map<String, String>> rows = new ArrayList<Map<String, String>>();
+        Integer fileId = null;
+        ExcelFile latest = excelFileMapper.selectLatestWithDataByCategory(FILE_CATEGORY_MASTER);
+        if (latest != null && latest.getFileData() != null && latest.getFileData().length > 0) {
+            fileId = latest.getId();
+            try {
+                rows = ModelProdSalesPersonalDateTemplateSupport.readMasterRows(latest.getFileData());
+            } catch (Exception e) {
+                throw new IllegalArgumentException("最新项目信息读不出来：" + e.getMessage());
+            }
+        }
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        out.put("headers", java.util.Arrays.asList(headers));
+        out.put("rows", rows);
+        out.put("file_id", fileId);
+        return out;
+    }
+
+    @Override
+    public Map<String, Object> saveMasterGrid(List<Map<String, String>> rows, String username) throws Exception {
+        String actor = requireUsername(username);
+        List<Map<String, String>> clean = new ArrayList<Map<String, String>>();
+        String[] headers = ModelProdSalesHeaderCatalog.masterFixedHeaders();
+        if (rows != null) {
+            for (Map<String, String> raw : rows) {
+                Map<String, String> rec = new LinkedHashMap<String, String>();
+                boolean any = false;
+                for (String h : headers) {
+                    String v = raw == null || raw.get(h) == null ? "" : String.valueOf(raw.get(h)).trim();
+                    rec.put(h, v);
+                    if (!v.isEmpty()) {
+                        any = true;
+                    }
+                }
+                if (!any) {
+                    continue;
+                }
+                if (!StringUtils.hasText(rec.get("项目号")) && !StringUtils.hasText(rec.get("机种-DP/MRP"))) {
+                    throw new IllegalArgumentException("每一行至少填写「项目号」或「机种-DP/MRP」");
+                }
+                clean.add(rec);
+            }
+        }
+        if (clean.isEmpty()) {
+            throw new IllegalArgumentException("请至少保留一行项目信息");
+        }
+        byte[] bytes = ModelProdSalesPersonalDateTemplateSupport.writeMasterGrid(clean);
+        String stamp = java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"));
+        String fileName = "项目信息-页面填写-" + clean.size() + "行-" + stamp + ".xlsm";
+        ExcelFile saved = saveUploadedBytes(fileName, bytes, FILE_CATEGORY_MASTER, actor,
+                ModelProdSalesConstants.SHEET_MASTER_DATA);
+        log.info("机种产销项目信息已从页面保存 fileId={} user={} rows={}", saved.getId(), actor, clean.size());
+        Map<String, Object> meta = toStoredFileMeta(saved, "项目信息已保存");
+        meta.put("row_count", clean.size());
+        return meta;
     }
 
     @Override
@@ -713,7 +801,7 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
                     bnDpWarnings = ModelProdSalesPlantBottleneckDpValidateSupport
                             .validateAfterEvaluate(wb, null, finalTargetYm);
                     if (bnDpWarnings != null && !bnDpWarnings.isEmpty()) {
-                        wb.write(bos);
+                        ModelProdSalesWorkbookFinish.write(wb, bos);
                         outBytes = bos.toByteArray();
                     }
                 } finally {
@@ -722,11 +810,28 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
                 if (bnDpWarnings == null) {
                     bnDpWarnings = Collections.emptyList();
                 }
-                ExcelFile saved = saveUploadedBytes(outName, outBytes,
+                List<String> suiteNotes = new ArrayList<String>();
+                byte[] storedBytes = outBytes;
+                if (userSuiteService != null) {
+                    ModelProdSalesUserSuiteService.Stamp stamped =
+                            userSuiteService.stampGenerated(actor, storedBytes, finalTargetYm);
+                    if (stamped != null) {
+                        if (stamped.bytes != null) {
+                            storedBytes = stamped.bytes;
+                        }
+                        if (stamped.warnings != null) {
+                            suiteNotes.addAll(stamped.warnings);
+                        }
+                    }
+                }
+                ExcelFile saved = saveUploadedBytes(outName, storedBytes,
                         finalSaveCategory, actor, targetPeriodKey);
                 String msg = "已滚动生成「" + targetPeriodLabel + "」并写入" + destLabel;
                 if (!bnDpWarnings.isEmpty()) {
                     msg = msg + "（瓶颈超限 " + bnDpWarnings.size() + " 处，已标红）";
+                }
+                if (!suiteNotes.isEmpty()) {
+                    msg = msg + "（项目信息比对 " + suiteNotes.size() + " 条）";
                 }
                 Map<String, Object> meta = toStoredFileMeta(saved, msg);
                 meta.put("run_status", "done");
@@ -739,7 +844,13 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
                 meta.put("mode", modeKey);
                 meta.put("mode_label", modeLabel);
                 meta.put("dest_label", destLabel);
-                meta.put("warnings", bnDpWarnings);
+                List<String> rollWarnings = new ArrayList<String>();
+                rollWarnings.addAll(bnDpWarnings);
+                rollWarnings.addAll(suiteNotes);
+                meta.put("warnings", rollWarnings);
+                meta.put("pcs_match_warnings",
+                        com.poi.modelprodsales.integrate.ModelProdSalesPcsModelMatchSupport.unmatched(
+                                storedBytes, loadPublicPcsDpDetailBytes()));
                 if (FILE_CATEGORY_EDITED.equals(finalSaveCategory)) {
                     meta.put("source_type", "edited_upload");
                     meta.put("source_label", "手改上传");
@@ -967,7 +1078,7 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
             // 兼容早期未写 sheet_name 的单坑位上传
             if (fallback == null
                     && (!StringUtils.hasText(file.getSheetName())
-                            || slot.equalsIgnoreCase(String.valueOf(file.getFileName()).replace(".xlsx", "")))) {
+                            || slot.equalsIgnoreCase(stripExcelExt(String.valueOf(file.getFileName()))))) {
                 fallback = file;
             }
         }
@@ -1079,7 +1190,42 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
         out.put("confirm", confirmed);
         out.put("rollup", edited + "#" + confirmed + "#" + rollup);
         out.put("period", period == null ? "" : period.trim());
+        out.put("working_period", latestWorkingPeriod(username));
         return out;
+    }
+
+    /** 本人最近一份填写表或公式/数据版的月。页面目标月跟这个走，不跟别人的旧记录。 */
+    private String latestWorkingPeriod(String username) {
+        String actor = normalizeUsername(username);
+        if (!StringUtils.hasText(actor)) {
+            return "";
+        }
+        ExcelFile best = null;
+        best = newerFile(best, excelFileMapper.selectLatestMetaByCategoryAndUploader(
+                FILE_CATEGORY_PERSONAL, actor));
+        best = newerFile(best, excelFileMapper.selectLatestMetaByCategoryAndUploader(
+                FILE_CATEGORY_FORMULA, actor));
+        best = newerFile(best, excelFileMapper.selectLatestMetaByCategoryAndUploader(
+                FILE_CATEGORY_DATA, actor));
+        if (best == null || !StringUtils.hasText(best.getSheetName())) {
+            return "";
+        }
+        String sheet = best.getSheetName().trim();
+        if (!sheet.matches("\\d{4}-\\d{2}")) {
+            return "";
+        }
+        return sheet;
+    }
+
+    private static ExcelFile newerFile(ExcelFile left, ExcelFile right) {
+        if (right == null || right.getUploadTime() == null) {
+            return left;
+        }
+        if (left == null || left.getUploadTime() == null
+                || right.getUploadTime().isAfter(left.getUploadTime())) {
+            return right;
+        }
+        return left;
     }
 
     private static String revisionToken(Map<String, Object> row) {
@@ -1221,24 +1367,35 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
                     }
                 }
             }
-            if (publicBytes.isEmpty()) {
-                throw new IllegalStateException("请先上传公共数据 Excel（至少包含一个 Sheet，如 PCS_DP_DETAIL）");
-            }
-
             XSSFWorkbook publicWb = null;
             XSSFWorkbook adaptedWb = null;
             XSSFWorkbook mergedWb = null;
             ModelProdSalesIntegrateResult result;
             try {
+                long stage = System.currentTimeMillis();
+                ModelProdSalesFinalGenerateGuard.noteCurrent("合并公共坑位");
                 publicWb = ModelProdSalesPublicSheetSupport.mergePublicSheetsToWorkbook(publicBytes);
+                log.info("[机种产销][耗时] 合并公共坑位 {} ms，{} 份",
+                        System.currentTimeMillis() - stage, publicBytes.size());
+                stage = System.currentTimeMillis();
+                ModelProdSalesFinalGenerateGuard.noteCurrent("月集成适配");
                 adaptedWb = ModelProdSalesBundleSourceAdapter.adaptToWorkbook(bundle.getFileData(), yearList);
+                log.info("[机种产销][耗时] 月集成适配 {} ms，{} bytes",
+                        System.currentTimeMillis() - stage, bundle.getFileData().length);
+                stage = System.currentTimeMillis();
+                ModelProdSalesFinalGenerateGuard.noteCurrent("合并工作簿");
                 mergedWb = ModelProdSalesWorkbookMergeSupport.mergeWorkbooks(publicWb, adaptedWb);
+                log.info("[机种产销][耗时] 合并工作簿 {} ms", System.currentTimeMillis() - stage);
                 if (mergedWb == publicWb) {
                     publicWb = null; // 所有权已交给 mergedWb，避免二次 close
                 }
                 ModelProdSalesLayout.setPeriodAnchor(ym);
                 ModelProdSalesBlockFormulaWriter.setDpTestVariant(dpVariant);
+                stage = System.currentTimeMillis();
+                ModelProdSalesFinalGenerateGuard.noteCurrent("集成写表");
                 result = integrateEngine.integrate(mergedWb, formulaMode, yearList, false);
+                log.info("[机种产销][耗时] 集成写表 {} ms，模式 {}",
+                        System.currentTimeMillis() - stage, formulaMode ? "公式版" : "数据版");
                 mergedWb = null; // 所有权已交给 integrate（内部 close）
             } finally {
                 ModelProdSalesBlockFormulaWriter.clearDpTestVariant();
@@ -1266,8 +1423,28 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
                 }
             }
 
-            String outBase = ModelProdSalesPersonalCollectSupport.periodBundleFileName(ym)
-                    .replace(".xlsx", "") + "_生成产销表.xlsx";
+            if (!namedDpTest && result != null && result.getWorkbookBytes() != null) {
+                String category = formulaMode ? FILE_CATEGORY_FORMULA : FILE_CATEGORY_DATA;
+                ExcelFile previous = excelFileMapper.selectLatestWithDataByCategorySheetUploader(
+                        category, periodKey, actor);
+                if (previous != null && previous.getFileData() != null && previous.getFileData().length > 0) {
+                    try {
+                        long reconcileStart = System.currentTimeMillis();
+                        ModelProdSalesFinalGenerateGuard.noteCurrent("按项目信息增量对齐");
+                        byte[] merged = com.poi.modelprodsales.integrate.ModelProdSalesOutputReconcileSupport
+                                .reconcile(previous.getFileData(), result.getWorkbookBytes());
+                        log.info("[机种产销][耗时] 按项目信息增量对齐 {} ms",
+                                System.currentTimeMillis() - reconcileStart);
+                        if (merged != null && merged.length > 0) {
+                            result.setWorkbookBytes(merged);
+                        }
+                    } catch (Exception reconcileError) {
+                        log.warn("按项目信息增量生成失败，改用整本重算: {}", reconcileError.getMessage());
+                    }
+                }
+            }
+            String outBase = stripExcelExt(ModelProdSalesPersonalCollectSupport.periodBundleFileName(ym))
+                    + "_生成产销表.xlsm";
             String outNameOverride = null;
             String modeLabelOverride = null;
             if (dpVariant == ModelProdSalesBlockFormulaWriter.DpTestVariant.C) {
@@ -1280,8 +1457,11 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
                 outNameOverride = ModelProdSalesDownloadFileNames.forFormulaDpTest(ym);
                 modeLabelOverride = "公式版·DP测试A";
             }
+            long saveStart = System.currentTimeMillis();
+            ModelProdSalesFinalGenerateGuard.noteCurrent("保存结果");
             Map<String, Object> meta = saveResult(result, outBase, formulaMode, yearList, false, actor,
                     periodKey, outNameOverride, modeLabelOverride);
+            log.info("[机种产销][耗时] 保存结果 {} ms", System.currentTimeMillis() - saveStart);
             meta.put("public_sheet_count", publicSheetNames.size());
             meta.put("public_sheets", publicSheetNames);
             meta.put("public_file_name", String.join("、", publicSheetNames));
@@ -1314,7 +1494,7 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
             }
         }
         // 已确认：第六步勾选；手改：第四步列表（弹窗仍只滤 confirmed）
-        appendRollupSourceCategory(out, FILE_CATEGORY_CONFIRMED, periodKey, "confirmed", "已确认");
+        appendRollupSourceCategory(out, FILE_CATEGORY_CONFIRMED, periodKey, "confirmed", "已定版");
         appendRollupSourceCategory(out, FILE_CATEGORY_EDITED, periodKey, "edited_upload", "手改上传");
         out.sort((a, b) -> {
             boolean ra = "running".equals(String.valueOf(a.get("run_status")));
@@ -1393,7 +1573,7 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
             out.put("uploader_username", file.getUploaderUsername());
             out.put("file_category", FILE_CATEGORY_CONFIRMED);
             out.put("source_type", "confirmed");
-            out.put("source_label", "已确认");
+            out.put("source_label", "已定版");
             // 确认副本用 elapsed_ms 存源文件 id，供前端禁用「同一源文件再次确认」
             if (file.getElapsedMs() != null && file.getElapsedMs() > 0) {
                 out.put("source_file_id", file.getElapsedMs());
@@ -1407,7 +1587,7 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
     public Map<String, Object> confirmProdSales(Integer sourceFileId, String username) throws Exception {
         String actor = requireUsername(username);
         if (sourceFileId == null) {
-            throw new IllegalArgumentException("请选择要确认的产销表");
+            throw new IllegalArgumentException("请选择要定版的产销表");
         }
         ExcelFile source = excelFileMapper.selectWithDataById(sourceFileId);
         if (source == null || source.getFileData() == null || source.getFileData().length == 0) {
@@ -1417,15 +1597,15 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
         if (!FILE_CATEGORY_FORMULA.equals(cat)
                 && !FILE_CATEGORY_DATA.equals(cat)
                 && !FILE_CATEGORY_EDITED.equals(cat)) {
-            throw new IllegalArgumentException("只能确认「直接生成」或「手改」产销表");
+            throw new IllegalArgumentException("只能定版「直接生成」或「手改」产销表");
         }
         String up = source.getUploaderUsername() == null ? "" : source.getUploaderUsername().trim();
         if (!actor.equalsIgnoreCase(up)) {
-            throw new IllegalArgumentException("只能确认本人生成或上传的产销表");
+            throw new IllegalArgumentException("只能定版本人生成或上传的产销表");
         }
         String periodKey = source.getSheetName() == null ? "" : source.getSheetName().trim();
         if (periodKey.isEmpty()) {
-            throw new IllegalArgumentException("源文件缺少月版本，无法确认");
+            throw new IllegalArgumentException("源文件缺少月版本，无法定版");
         }
         java.time.YearMonth ym = ModelProdSalesPersonalCollectSupport.parsePeriod(periodKey);
         periodKey = ModelProdSalesPersonalCollectSupport.periodKey(ym);
@@ -1437,12 +1617,12 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
             ExcelFile cur = existing.get(0);
             Integer curSrc = cur == null ? null : cur.getElapsedMs();
             if (curSrc != null && curSrc.equals(sourceFileId)) {
-                throw new IllegalArgumentException("该文件本月已确认，不能再次确认");
+                throw new IllegalArgumentException("该文件本月已定版，不能再次定版");
             }
             throw new IllegalArgumentException(
                     "本人「"
                             + ModelProdSalesPersonalCollectSupport.periodVersionLabel(ym)
-                            + "」已确认过其它产销表（人+月唯一），请先到第五步取消确认后再确认");
+                            + "」已定版过其它产销表（人+月唯一），请先到第四步取消定版后再定版");
         }
 
         try (org.apache.poi.ss.usermodel.Workbook wb = ModelProdSalesPoiBootstrap.openWorkbook(source.getFileData(),
@@ -1482,7 +1662,7 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
         meta.put("source_file_name", source.getFileName());
         meta.put("uploader_username", actor);
         meta.put("confirmed", true);
-        meta.put("message", "已确认本月产销表（人+月唯一）");
+        meta.put("message", "已定版本月产销表（人+月唯一）");
         return meta;
     }
 
@@ -1498,7 +1678,7 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
         meta.put("period", periodKey);
         meta.put("deleted", deleted);
         meta.put("confirmed", false);
-        meta.put("message", deleted > 0 ? "已取消确认" : "本月尚无确认记录");
+        meta.put("message", deleted > 0 ? "已取消定版" : "本月尚无定版记录");
         return meta;
     }
 
@@ -1516,14 +1696,20 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
             row.put("file_id", file.getId());
             row.put("file_name", file.getFileName());
             row.put("file_category", file.getFileCategory());
+            boolean split = isSplitFileName(file.getFileName());
             row.put("period", periodKey);
             row.put("source_type", sourceType);
-            row.put("source_label", sourceLabel);
-            row.put("mode_label", sourceLabel);
+            row.put("source_label", split ? "拆分" : sourceLabel);
+            row.put("split_mark", Boolean.valueOf(split));
+            row.put("mode_label", split ? "拆分" : sourceLabel);
             row.put("upload_time", file.getUploadTime());
             row.put("uploader_username", file.getUploaderUsername());
             out.add(row);
         }
+    }
+
+    private static boolean isSplitFileName(String name) {
+        return name != null && name.startsWith("拆分_");
     }
 
     @Override
@@ -1547,8 +1733,9 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
         byte[] patched = applyPreviewCellEdits(src.getFileData(), changes);
         String name = src.getFileName();
         if (name == null || !name.toLowerCase(Locale.ROOT).matches(".*\\.(xlsx|xlsm|xls)$")) {
-            name = "手改产销表.xlsx";
+            name = "手改产销表.xlsm";
         }
+        name = ModelProdSalesWorkbookFinish.macroFileName(name);
         Map<String, Object> meta = storeEditedWorkbookBytes(name, patched, username, period, acceptBnDpWarning);
         if (!Boolean.TRUE.equals(meta.get("need_bn_dp_confirm"))) {
             meta.put("message", "已保存到手改产销表");
@@ -1571,7 +1758,7 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
             for (Map<String, Object> change : changes) {
                 applyOnePreviewCell(wb, change);
             }
-            wb.write(bos);
+            ModelProdSalesWorkbookFinish.write(wb, bos);
             return bos.toByteArray();
         }
     }
@@ -1709,8 +1896,9 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
             }
             if (!bnDpWarnings.isEmpty()) {
                 try (java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream()) {
-                    wb.write(bos);
+                    ModelProdSalesWorkbookFinish.write(wb, bos);
                     bytesToSave = bos.toByteArray();
+                    fileName = ModelProdSalesWorkbookFinish.macroFileName(fileName);
                 }
             }
         } catch (com.poi.modelprodsales.rollup.ModelProdSalesRollupHeaderException hex) {
@@ -1725,6 +1913,9 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
         meta.put("need_bn_dp_confirm", false);
         meta.put("warnings", bnDpWarnings);
         meta.put("formula_warnings", formulaWarnings);
+        meta.put("pcs_match_warnings",
+                com.poi.modelprodsales.integrate.ModelProdSalesPcsModelMatchSupport.unmatched(
+                        bytesToSave, loadPublicPcsDpDetailBytes()));
         meta.put("bn_dp_accepted", acceptBnDpWarning && !bnDpWarnings.isEmpty());
         return meta;
     }
@@ -1761,7 +1952,7 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
                 String cat = file.getFileCategory();
                 if (!FILE_CATEGORY_CONFIRMED.equals(cat)) {
                     throw new IllegalArgumentException(
-                            "文件「" + file.getFileName() + "」不是已确认产销表，请先在第五步确认后再汇总");
+                            "文件「" + file.getFileName() + "」不是已定版产销表，请先在第四步定版后再汇总");
                 }
                 if (StringUtils.hasText(file.getSheetName()) && !periodKey.equals(file.getSheetName().trim())) {
                     throw new IllegalArgumentException("文件「" + file.getFileName() + "」不属于月版本 " + periodLabel);
@@ -1840,6 +2031,9 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
             meta.put("set_counts", result.getSetCounts());
             meta.put("warnings", allWarnings);
             meta.put("formula_warnings", formulaWarnings);
+            meta.put("pcs_match_warnings",
+                    com.poi.modelprodsales.integrate.ModelProdSalesPcsModelMatchSupport.unmatched(
+                            result.getBytes(), loadPublicPcsDpDetailBytes()));
             return meta;
         } catch (com.poi.modelprodsales.rollup.ModelProdSalesRollupHeaderException hex) {
             throw new IllegalArgumentException(formatRollupHeaderMessage(hex), hex);
@@ -1957,7 +2151,7 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
         }
         String category = file.getFileCategory();
         if (FILE_CATEGORY_CONFIRMED.equals(category)) {
-            throw new IllegalArgumentException("已确认产销表不可直接删除，请先到第五步「取消确认」");
+            throw new IllegalArgumentException("已定版产销表不可直接删除，请先到第四步「取消定版」");
         }
         if (FILE_CATEGORY_PUBLIC.equals(category)
                 || FILE_CATEGORY_MASTER.equals(category)
@@ -1983,7 +2177,7 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
                 || FILE_CATEGORY_EDITED.equals(category)) {
             int confirmedRefs = excelFileMapper.countByCategoryAndElapsedMs(FILE_CATEGORY_CONFIRMED, fileId);
             if (confirmedRefs > 0) {
-                throw new IllegalArgumentException("该文件已确认，请先到第五步「取消确认」后再删除");
+                throw new IllegalArgumentException("该文件已定版，请先到第四步「取消定版」后再删除");
             }
         }
         int histDeleted = 0;
@@ -2059,6 +2253,235 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
         return new ExcelFileWithAccess(file.getFileData(), downloadName, file.getContentType());
     }
 
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> uploadFinalRollup(MultipartFile file, String username, String period) throws Exception {
+        String actor = requireManager(username);
+        validateUpload(file);
+        java.time.YearMonth ym = ModelProdSalesPersonalCollectSupport.parsePeriod(period);
+        String periodKey = ModelProdSalesPersonalCollectSupport.periodKey(ym);
+        byte[] bytes = file.getBytes();
+        try (org.apache.poi.ss.usermodel.Workbook wb = ModelProdSalesPoiBootstrap.openWorkbook(bytes, "上传终表")) {
+            if (wb.getNumberOfSheets() <= 0) {
+                throw new IllegalArgumentException("Excel 里没有工作表");
+            }
+        }
+        String original = file.getOriginalFilename();
+        String outName = StringUtils.hasText(original) ? original.trim() : ModelProdSalesDownloadFileNames.forRollup(ym);
+        ExcelFile saved = saveUploadedBytes(outName, bytes, FILE_CATEGORY_ROLLUP, actor, periodKey);
+        Map<String, Object> meta = toStoredFileMeta(saved, "终表已上传");
+        meta.put("period", periodKey);
+        meta.put("file_category", FILE_CATEGORY_ROLLUP);
+        return meta;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> splitRollupToEdited(Integer fileId, String username) throws Exception {
+        requireManager(username);
+        if (fileId == null) {
+            throw new IllegalArgumentException("请选择要拆分的终表");
+        }
+        ExcelFile rollup = excelFileMapper.selectWithDataById(fileId);
+        if (rollup == null || rollup.getFileData() == null || rollup.getFileData().length == 0) {
+            throw new IllegalArgumentException("终表不存在或内容为空");
+        }
+        if (!FILE_CATEGORY_ROLLUP.equals(rollup.getFileCategory())) {
+            throw new IllegalArgumentException("只能拆分终表");
+        }
+        String periodKey = rollup.getSheetName() == null ? "" : rollup.getSheetName().trim();
+        if (!StringUtils.hasText(periodKey)) {
+            throw new IllegalArgumentException("这份终表没有月版本");
+        }
+        java.util.List<com.poi.modelprodsales.integrate.ModelProdSalesRollupPcSplit.Piece> pieces;
+        try {
+            pieces = com.poi.modelprodsales.integrate.ModelProdSalesRollupPcSplit.split(rollup.getFileData());
+        } catch (RuntimeException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            throw new IllegalArgumentException("按「RD/智禾 PC」拆分失败：" + ex.getMessage(), ex);
+        }
+        if (pieces == null || pieces.isEmpty()) {
+            throw new IllegalArgumentException("终表里没有可拆的「RD/智禾 PC」");
+        }
+        List<ExcelFile> edited = excelFileMapper.selectListWithoutFileDataByCategoryAndSheet(
+                FILE_CATEGORY_EDITED, periodKey);
+        List<Map<String, Object>> saved = new ArrayList<Map<String, Object>>();
+        for (int i = 0; i < pieces.size(); i++) {
+            com.poi.modelprodsales.integrate.ModelProdSalesRollupPcSplit.Piece piece = pieces.get(i);
+            String pc = piece.pc == null ? "" : piece.pc.trim();
+            if (!StringUtils.hasText(pc)) {
+                continue;
+            }
+            String outName = "拆分_" + safeFilePart(pc) + ".xlsm";
+            ExcelFile existing = findSplitCopy(edited, pc, rollup.getId());
+            if (existing != null && existing.getId() != null) {
+                existing.setFileName(outName);
+                existing.setContentType(resolveContentType(outName));
+                existing.setFileData(piece.bytes);
+                existing.setUploadTime(LocalDateTime.now());
+                existing.setSheetName(periodKey);
+                existing.setUploaderUsername(pc);
+                existing.setElapsedMs(rollup.getId());
+                excelFileMapper.updateById(existing);
+            } else {
+                ExcelFile row = new ExcelFile();
+                row.setFileName(outName);
+                row.setContentType(resolveContentType(outName));
+                row.setFileData(piece.bytes);
+                row.setUploadTime(LocalDateTime.now());
+                row.setFileCategory(FILE_CATEGORY_EDITED);
+                row.setUploaderUsername(pc);
+                row.setSheetName(periodKey);
+                row.setElapsedMs(rollup.getId());
+                excelFileMapper.insert(row);
+                existing = row;
+            }
+            Map<String, Object> one = new LinkedHashMap<String, Object>();
+            one.put("file_id", existing.getId());
+            one.put("pc", pc);
+            one.put("blocks", Integer.valueOf(piece.blocks));
+            one.put("file_name", outName);
+            saved.add(one);
+        }
+        Map<String, Object> meta = new LinkedHashMap<String, Object>();
+        meta.put("file_id", rollup.getId());
+        meta.put("period", periodKey);
+        meta.put("count", Integer.valueOf(saved.size()));
+        meta.put("pieces", saved);
+        meta.put("message", "已按「RD/智禾 PC」拆成 " + saved.size() + " 份，放入手改产销表并标为拆分");
+        return meta;
+    }
+
+    private static ExcelFile findSplitCopy(List<ExcelFile> edited, String pc, Integer rollupId) {
+        if (edited == null || rollupId == null) {
+            return null;
+        }
+        for (int i = 0; i < edited.size(); i++) {
+            ExcelFile file = edited.get(i);
+            if (file == null || file.getUploaderUsername() == null) {
+                continue;
+            }
+            if (!pc.equalsIgnoreCase(file.getUploaderUsername().trim())) {
+                continue;
+            }
+            if (!rollupId.equals(file.getElapsedMs())) {
+                continue;
+            }
+            if (!isSplitFileName(file.getFileName())) {
+                continue;
+            }
+            return file;
+        }
+        return null;
+    }
+
+    private static String safeFilePart(String name) {
+        String text = name == null ? "" : name.trim();
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < text.length(); i++) {
+            char ch = text.charAt(i);
+            if (ch == '\\' || ch == '/' || ch == ':' || ch == '*' || ch == '?'
+                    || ch == '"' || ch == '<' || ch == '>' || ch == '|') {
+                sb.append('_');
+            } else {
+                sb.append(ch);
+            }
+        }
+        String out = sb.toString().trim();
+        return out.isEmpty() ? "未命名" : out;
+    }
+
+    private Map<String, Object> compareOriginToStep4(Integer fileId,
+                                                     org.apache.poi.ss.usermodel.Workbook origin) throws Exception {
+        ExcelFile current = excelFileMapper.selectWithDataById(fileId);
+        String period = current == null || current.getSheetName() == null ? "" : current.getSheetName().trim();
+        java.util.List<ExcelFile> confirmed = period.isEmpty()
+                ? java.util.Collections.<ExcelFile>emptyList()
+                : excelFileMapper.selectListWithDataByCategoryAndSheet(FILE_CATEGORY_CONFIRMED, period);
+        java.util.Map<String, org.apache.poi.ss.usermodel.Workbook> reviewed =
+                new java.util.LinkedHashMap<String, org.apache.poi.ss.usermodel.Workbook>();
+        try {
+            if (confirmed != null) {
+                for (int i = 0; i < confirmed.size(); i++) {
+                    ExcelFile one = confirmed.get(i);
+                    if (one == null || one.getFileData() == null || one.getFileData().length == 0) {
+                        continue;
+                    }
+                    String person = one.getUploaderUsername() == null ? "" : one.getUploaderUsername().trim();
+                    reviewed.put(person, ModelProdSalesPoiBootstrap.openWorkbook(one.getFileData(), person));
+                }
+            }
+            return com.poi.modelprodsales.integrate.ModelProdSalesSheetCheckSupport
+                    .compareOriginToReviewed(origin, reviewed);
+        } finally {
+            for (org.apache.poi.ss.usermodel.Workbook wb : reviewed.values()) {
+                if (wb != null) {
+                    wb.close();
+                }
+            }
+        }
+    }
+
+    @Override
+    public Map<String, Object> checkSheets(Integer fileId, String kind, String username) {
+        ExcelFileWithAccess file = getDownloadableFile(fileId, username);
+        String mode = kind == null ? "" : kind.trim();
+        try (org.apache.poi.ss.usermodel.Workbook wb =
+                     ModelProdSalesPoiBootstrap.openWorkbook(file.getFileData(), "产销校验")) {
+            Map<String, Object> result = "group".equals(mode)
+                    ? com.poi.modelprodsales.integrate.ModelProdSalesSheetCheckSupport.compareGroupToPlants(wb)
+                    : "review".equals(mode)
+                    ? compareOriginToStep4(fileId, wb)
+                    : com.poi.modelprodsales.integrate.ModelProdSalesSheetCheckSupport.compareProjectToPlants(wb);
+            result.put("file_name", file.getFileName());
+            return result;
+        } catch (IllegalArgumentException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new IllegalArgumentException("校验失败：" + e.getMessage());
+        } finally {
+            com.poi.modelprodsales.integrate.ModelProdSalesCellReader.clearCaches();
+        }
+    }
+
+    @Override
+    public ExcelFileWithAccess checkSheetsWorkbook(Integer fileId, String kind, String username) {
+        ExcelFileWithAccess file = getDownloadableFile(fileId, username);
+        String mode = kind == null ? "" : kind.trim();
+        try (org.apache.poi.ss.usermodel.Workbook wb =
+                     ModelProdSalesPoiBootstrap.openWorkbook(file.getFileData(), "产销校验")) {
+            Map<String, Object> result = "group".equals(mode)
+                    ? com.poi.modelprodsales.integrate.ModelProdSalesSheetCheckSupport.compareGroupToPlants(wb)
+                    : "review".equals(mode)
+                    ? compareOriginToStep4(fileId, wb)
+                    : com.poi.modelprodsales.integrate.ModelProdSalesSheetCheckSupport.compareProjectToPlants(wb);
+            byte[] bytes = com.poi.modelprodsales.integrate.ModelProdSalesCheckWorkbookSupport.toBytes(wb, result);
+            String label = "group".equals(mode) ? "校验汇总" : ("review".equals(mode) ? "校验审核" : "对比项目");
+            String summary = result.get("summary") == null ? "校验完成" : String.valueOf(result.get("summary"));
+            String checkName = checkWorkbookName(file.getFileName(), label);
+            return new ExcelFileWithAccess(bytes, checkName, resolveContentType(checkName), summary);
+        } catch (IllegalArgumentException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new IllegalArgumentException("校验失败：" + e.getMessage());
+        } finally {
+            com.poi.modelprodsales.integrate.ModelProdSalesCellReader.clearCaches();
+        }
+    }
+
+    private static String checkWorkbookName(String original, String label) {
+        String base = original == null ? "产销表" : original.trim();
+        String lower = base.toLowerCase();
+        if (lower.endsWith(".xlsx") || lower.endsWith(".xlsm") || lower.endsWith(".xls")) {
+            base = base.substring(0, base.lastIndexOf('.'));
+        }
+        if (base.isEmpty()) {
+            base = "产销表";
+        }
+        return "校验_" + label + "_" + base + ".xlsm";
+    }
+
     private Map<String, Object> integrateAndSave(MultipartFile file, boolean formulaMode,
             String years, boolean includeSampleBlock) throws Exception {
         validateUpload(file);
@@ -2105,6 +2528,22 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
         java.time.YearMonth periodYm = StringUtils.hasText(periodKey)
                 ? ModelProdSalesPersonalCollectSupport.parsePeriod(periodKey)
                 : java.time.YearMonth.now();
+        if (userSuiteService != null && StringUtils.hasText(uploaderUsername) && outBytes != null) {
+            ModelProdSalesUserSuiteService.Stamp stamped =
+                    userSuiteService.stampGenerated(uploaderUsername, outBytes, periodYm);
+            if (stamped != null) {
+                if (stamped.bytes != null) {
+                    outBytes = stamped.bytes;
+                    result.setWorkbookBytes(outBytes);
+                }
+                if (stamped.warnings != null && !stamped.warnings.isEmpty()) {
+                    if (result.getWarnings() == null) {
+                        result.setWarnings(new ArrayList<String>());
+                    }
+                    result.getWarnings().addAll(stamped.warnings);
+                }
+            }
+        }
         String outName = StringUtils.hasText(outNameOverride)
                 ? outNameOverride.trim()
                 : ModelProdSalesDownloadFileNames.forFormulaOrData(periodYm, formulaMode);
@@ -2143,6 +2582,10 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
         meta.put("summary", result.getSummary());
         meta.put("skip_log", result.getSkipLog());
         meta.put("warnings", result.getWarnings());
+        if (!templateOnly) {
+            meta.put("pcs_match_warnings", ModelProdSalesPcsModelMatchSupport.unmatched(
+                    outBytes, loadPublicPcsDpDetailBytes()));
+        }
         meta.put("integrate_log", result.getIntegrateLog());
         meta.put("integrate_stats", result.getIntegrateStats());
         meta.put("source_sheets", result.getSourceSheetNames());
@@ -2210,6 +2653,13 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
         meta.put("file_category", file.getFileCategory());
         meta.put("upload_time", file.getUploadTime());
         meta.put("uploader_username", file.getUploaderUsername());
+        if (FILE_CATEGORY_MASTER.equals(file.getFileCategory())) {
+            String name = file.getFileName() == null ? "" : file.getFileName();
+            boolean pageFill = name.contains("页面填写")
+                    || "项目信息.xlsx".equalsIgnoreCase(name)
+                    || "项目信息.xlsm".equalsIgnoreCase(name);
+            meta.put("source_label", pageFill ? "页面填写" : "Excel上传");
+        }
         if (FILE_CATEGORY_PERSONAL.equals(file.getFileCategory())
                 || FILE_CATEGORY_PERSONAL_BUNDLE.equals(file.getFileCategory())) {
             String pk = file.getSheetName();
@@ -2337,6 +2787,20 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
         if (!lower.endsWith(".xlsx") && !lower.endsWith(".xls") && !lower.endsWith(".xlsm")) {
             throw new IllegalArgumentException("只支持 Excel 格式（.xlsx / .xls / .xlsm）");
         }
+    }
+
+    private static String stripExcelExt(String name) {
+        if (name == null) {
+            return "";
+        }
+        String lower = name.toLowerCase(Locale.ROOT);
+        if (lower.endsWith(".xlsx") || lower.endsWith(".xlsm")) {
+            return name.substring(0, name.length() - 5);
+        }
+        if (lower.endsWith(".xls")) {
+            return name.substring(0, name.length() - 4);
+        }
+        return name;
     }
 
     private static String resolveContentType(String fileName) {

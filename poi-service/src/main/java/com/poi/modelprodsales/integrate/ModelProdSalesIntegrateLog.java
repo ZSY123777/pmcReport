@@ -1,5 +1,7 @@
 package com.poi.modelprodsales.integrate;
 
+import com.poi.modelprodsales.ModelProdSalesFinalGenerateGuard;
+
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -43,6 +45,7 @@ public final class ModelProdSalesIntegrateLog {
 
     public void beginStep(String stepName) {
         stepStartMs = System.currentTimeMillis();
+        ModelProdSalesFinalGenerateGuard.noteCurrent(stepName);
         info("开始：" + stepName);
     }
 

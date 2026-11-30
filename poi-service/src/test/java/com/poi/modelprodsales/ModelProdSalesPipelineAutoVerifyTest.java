@@ -70,7 +70,7 @@ class ModelProdSalesPipelineAutoVerifyTest {
         try (Workbook wb = ModelProdSalesPoiBootstrap.openWorkbook(generated, "pipeline-gen")) {
             Sheet plant = wb.getSheet(ModelProdSalesConstants.plantOutputSheetName(PLANT));
             assertNotNull(plant, "应有厂别表 产销" + PLANT);
-            assertNull(wb.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME), "终表不应有汇总");
+            assertNull(wb.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME), "汇总由宏生成，代码不再写出");
 
             assertNoFormulaInDynArea(plant, "厂别表");
             Sheet group = wb.getSheet(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME);
@@ -94,7 +94,7 @@ class ModelProdSalesPipelineAutoVerifyTest {
         try (Workbook wb = ModelProdSalesPoiBootstrap.openWorkbook(rollup.getBytes(), "pipeline-rollup")) {
             Sheet plant = wb.getSheet(ModelProdSalesConstants.plantOutputSheetName(PLANT));
             assertNotNull(plant);
-            assertNull(wb.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME));
+            assertNull(wb.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME), "汇总由宏生成，代码不再写出");
             assertNotNull(wb.getSheet(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME));
             assertNoFormulaInDynArea(plant, "汇总后厂别表");
             assertEquals(EXPECT_DP,
@@ -184,7 +184,7 @@ class ModelProdSalesPipelineAutoVerifyTest {
             firstDyn = cols.monthStart();
         }
         int lastCol = cols.totalCols() - 1;
-        int start = ModelProdSalesLayout.ROW_DATA_START - 1;
+        int start = ModelProdSalesLayout.rowDataStart() - 1;
         int formulas = 0;
         for (int r = start; r <= sheet.getLastRowNum(); r++) {
             Row row = sheet.getRow(r);
@@ -224,7 +224,7 @@ class ModelProdSalesPipelineAutoVerifyTest {
             firstDyn = cols.monthStart();
         }
         int lastCol = cols.totalCols() - 1;
-        int start = ModelProdSalesLayout.ROW_DATA_START - 1;
+        int start = ModelProdSalesLayout.rowDataStart() - 1;
         int formulas = 0;
         for (int r = start; r <= sheet.getLastRowNum(); r++) {
             Row row = sheet.getRow(r);
@@ -256,7 +256,7 @@ class ModelProdSalesPipelineAutoVerifyTest {
             }
         }
         assertTrue(col >= 0, "找不到周列 " + weekLabel);
-        int row0 = ModelProdSalesLayout.ROW_DATA_START - 1
+        int row0 = ModelProdSalesLayout.rowDataStart() - 1
                 + blockIdx * ModelProdSalesLayout.ROWS_PER_BLOCK
                 + itemIdx;
         Row row = sheet.getRow(row0);
