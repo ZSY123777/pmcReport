@@ -91,6 +91,9 @@ public final class BnSummaryLayout {
 
     public static final String ORDER_GAP = "订单缺口";
 
+    /** 备注公式暂未算出值时的底色兜底（与「高风险预警」同色）。 */
+    static final String RISK_HIGH_FALLBACK = "高风险预警";
+
 
 
     private BnSummaryLayout() {

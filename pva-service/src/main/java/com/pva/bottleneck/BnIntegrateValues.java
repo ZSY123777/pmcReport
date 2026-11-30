@@ -1506,6 +1506,29 @@ public final class BnIntegrateValues {
                 ingestBlockedRow(row);
             }
         }
+        // 汇总 I 列公式是 SUMIF(库存) - SUMIF(禁用<>否)，这里同步扣减，否则 Java 库存偏大 → 风险判空
+        applyBlockedToSummaryStock();
+    }
+
+    /** 汇总 I 列：禁用库存按料号从 STK 合计里扣掉（不受厂区分组影响，与公式一致）。 */
+    private void applyBlockedToSummaryStock() {
+        if (blockedQty.isEmpty()) {
+            return;
+        }
+        Map<String, BigDecimal> blockedByPn = new HashMap<>();
+        for (Map.Entry<String, BigDecimal> e : blockedQty.entrySet()) {
+            String key = e.getKey();
+            int tab = key.indexOf('\t');
+            String pn = tab < 0 ? key : key.substring(0, tab);
+            blockedByPn.merge(pn, nz(e.getValue()), BigDecimal::add);
+        }
+        for (Map.Entry<String, BigDecimal> e : blockedByPn.entrySet()) {
+            String key = invKey(e.getKey(), "STK");
+            BigDecimal cur = invByPnKind.get(key);
+            if (cur != null) {
+                invByPnKind.put(key, cur.subtract(e.getValue()));
+            }
+        }
     }
 
     private void ingestInventoryRow(Map<String, Object> row) {
@@ -1520,10 +1543,9 @@ public final class BnIntegrateValues {
         addStock(stockKey(pn, plant, ls, "PR_PO"), dec(row.get("PrPoInReview")));
         addStock(stockKey(pn, plant, ls, "RD_OPR"), dec(row.get("RdOpr")));
         addStock(stockKey(pn, plant, ls, "OPO"), dec(row.get("OpoTotal")));
-        // 需求汇总/瓶颈汇总 I 列：全行合计；MFG 线边仅当 BOM 是否 DO=是 时计入
-        if (stk != null && (!isMfgLineSide(ls) || bomIsDoForPn(pn))) {
-            addInv(invKey(pn, "STK"), stk);
-        }
+        // 需求汇总/瓶颈汇总 I 列：量产+RD 库存全额计入（MFG 线边也算，不看是否 DO）。
+        // 分机种 Sheet 的库存列另走 stockMfg* 系列，才按是否 DO 过滤。
+        addInv(invKey(pn, "STK"), stk);
         addInv(invKey(pn, "PR_PO"), dec(row.get("PrPoInReview")));
         addInv(invKey(pn, "PO_EXEC"), dec(row.get("PoInExecution")));
         if (stk != null && !plant.isEmpty() && isExactRdLineSide(ls)) {

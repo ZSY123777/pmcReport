@@ -39,7 +39,13 @@ public final class PvaPageCatalog {
         add(list, "pvaDashboard", "项目价值分析", "项目价值分析", "/pvaDashboard/");
         add(list, "pvaProjectList", "项目清单维护", "项目价值分析", "/pvaProjectList/");
         add(list, "pvaInventoryEdit", "SAP库存明细", "项目价值分析", "/pvaInventoryEdit/");
+        add(list, "pvaOpoEdit", "OPO明细", "项目价值分析", "/pvaOpoEdit/");
         add(list, "pvaBottleneckDetail", "瓶颈明细", "瓶颈", "/pvaBottleneckDetail/");
+        add(list, "pvaArrivalPlanSheet", "TOP7到料计划（飞书版）", "瓶颈", "/pvaArrivalPlanSheet/");
+        add(list, "pvaArrivalPlanArchive", "TOP7瓶颈明细汇总", "瓶颈",
+                "/pvaArrivalPlanArchive/");
+        add(list, "pvaArrivalPlanMine", "TOP7瓶颈到料计划", "瓶颈",
+                "/pvaArrivalPlanMine/");
         add(list, "pvaDemandSummary", "RD需求汇总", "瓶颈", "/pvaDemandSummary/");
         add(list, "pvaProdDemandPlan", "投产需求汇总", "MRP · 计划输入", "/pvaProdDemandPlan/");
         add(list, "pvaProdDemandPlanPersonal", "投产需求个人填写", "MRP · 计划输入",

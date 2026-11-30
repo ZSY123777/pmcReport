@@ -72,3 +72,19 @@
 /tmp_*.zip
 /tmp_*.log
 /scripts/tmp/
+
+# 组织架构图调试用的临时截图 / 脚本（勿提交）
+.oc_*
+.menu_raw.json
+budget/dist-check/
+budget/check-sfc.cjs
+
+# 临时调试脚本与输出（一次性排查用，不入库）
+.tmp_*
+scripts/tmp-*
+pva-service/sql/_tmp_*
+desktop-agent/scripts/win/tmp_*
+*/scripts/tmp-*
+*/scripts/tmp_*
+*.saveas-tmp.xlsx
+budget/.tmp_*

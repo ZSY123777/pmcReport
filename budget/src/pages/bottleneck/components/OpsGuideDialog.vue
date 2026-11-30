@@ -96,7 +96,7 @@
               <td>
                 周期列区域<strong>第 1 行</strong>（周/月表头上方的分组行）须与<strong>RD需求汇总</strong>一致，按列填写
                 <code>瓶颈分配-物料</code> 或 <code>光学投产-DP</code>（与RD需求汇总该列分组名相同）。
-                分机种「机型」行周量按此匹配RD需求汇总，填错会导致该周取不到数或取错分配类型。
+                已上传 RD需求汇总 后，导出分机种周需求、投产/订单缺口及 A/B 列风险均固定取<strong>瓶颈分配-物料</strong>（分配后）。
               </td>
             </tr>
           </tbody>
@@ -352,8 +352,8 @@
               <td><code>BC</code></td>
               <td>库存齐套</td>
               <td>仅 5</td>
-              <td>SUM(O) ÷ (R×(1+N))</td>
-              <td><code class="formula">BC5 =IF(R5*(1+N(N5))=0,"",SUM(O5:O9)/(R5*(1+N(N5))))</code></td>
+              <td>SUM(库存-SZ 块) ÷ SUM(各机种行用量)（超领已在 RD 总需求计过，不重复乘）</td>
+              <td><code class="formula">BC5 =IF(SUM($V5:$V7)=0,0,SUM(S5:S9)/SUM($V5:$V7))</code></td>
               <td class="cell-muted">—</td>
               <td>库存</td>
             </tr>

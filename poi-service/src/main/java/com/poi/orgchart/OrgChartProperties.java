@@ -29,6 +29,17 @@ public class OrgChartProperties {
     private String appId = "";
     private String appSecret = "";
 
+    /**
+     * 通讯录专用应用凭证（仅用于搜索成员 / 取头像）。
+     * 需开通 contact:user.base:readonly 且「通讯录权限范围」覆盖目标部门。
+     * 留空则回退 appId/appSecret（即与读写表格共用一个应用）。
+     *
+     * 双应用的意义：读写多维表格必须用有 base 协作权限的应用（能拿到人员字段 avatar_url），
+     * 而通讯录搜索需要另一套通讯录权限；两者混用会导致读表丢失 avatar_url 或搜索报无权限。
+     */
+    private String contactAppId = "";
+    private String contactAppSecret = "";
+
     /** 多维表格 app_token（base 链接里的 /base/xxxx 段） */
     private String appToken = "";
     /** 数据表 table_id（tbl 开头）；与 tableName 二选一 */
@@ -104,6 +115,27 @@ public class OrgChartProperties {
             }
         }
         return "";
+    }
+
+    /** 通讯录应用 AppId：contactAppId → appId → 飞书登录应用 → 私信应用 */
+    public String resolveContactAppId() {
+        if (StringUtils.hasText(contactAppId)) {
+            return contactAppId.trim();
+        }
+        return resolveAppId();
+    }
+
+    /** 通讯录应用 AppSecret：与 resolveContactAppId 同源顺序 */
+    public String resolveContactAppSecret() {
+        if (StringUtils.hasText(contactAppSecret)) {
+            return contactAppSecret.trim();
+        }
+        return resolveAppSecret();
+    }
+
+    /** 是否配置了独立的通讯录应用（便于日志区分） */
+    public boolean hasDedicatedContactApp() {
+        return StringUtils.hasText(contactAppId) && StringUtils.hasText(contactAppSecret);
     }
 
     /** 配置齐不齐（页面据此提示怎么配） */

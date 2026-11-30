@@ -83,10 +83,12 @@ public final class BottleneckTailValueCalc {
      * 用量为 0 时写 0（模板千分位格式显示为「-」）。
      * 互替分组用量只取套内首行。
      */
-    public static double stockKitQty(Sheet wsOut, int mainR, int ordR, BottleneckOutputColumnMap cols) {
-        double qtyFirst = BottleneckExcelUtils.cellDouble(wsOut, mainR - 1, cols.qty() - 1);
-        double over = BottleneckExcelUtils.cellDouble(wsOut, mainR - 1, cols.overIssue() - 1);
-        double effQty = qtyFirst * (1 + over);
+    public static double stockKitQty(Sheet wsOut, int mainR, int otherR, int ordR, BottleneckOutputColumnMap cols) {
+        double effQty = 0;
+        int lastModelR = Math.max(mainR, otherR - 1);
+        for (int r = mainR; r <= lastModelR; r++) {
+            effQty += BottleneckExcelUtils.cellDouble(wsOut, r - 1, cols.qty() - 1);
+        }
         if (effQty == 0) {
             return 0;
         }

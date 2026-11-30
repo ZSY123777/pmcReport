@@ -69,11 +69,16 @@ public final class BnTailFormulaBuilder {
                 + "TRUE,0)";
     }
 
-    /** 库存齐套数量：{@code SUM(RD库存-1000 块)/用量}（对齐 666/100-0021）。 */
-    public static String stockKitQty(int mainRow, int ordRow) {
+    /**
+     * 库存齐套数量：{@code SUM(库存-SZ 块) / SUM(各机种行用量)}。
+     * 多机种合并 Sheet 时分母为各机种行用量求和，不是仅首行；超领已在 RD 总需求里计过，不再乘 (1+超领)。
+     */
+    public static String stockKitQty(int mainRow, int otherRow, int ordRow) {
         String stk = BnExcelRef.colLetter(BnOutLayout.COL_RD_STK);
-        String qtyAddr = BnExcelRef.addr(BnOutLayout.COL_QTY, mainRow);
-        return "(SUM(" + stk + mainRow + ":" + stk + ordRow + "))/" + qtyAddr;
+        String qtyLet = BnExcelRef.colLetter(BnOutLayout.COL_QTY);
+        int lastModelRow = Math.max(mainRow, otherRow - 1);
+        String effQty = "SUM($" + qtyLet + mainRow + ":$" + qtyLet + lastModelRow + ")";
+        return "IF(" + effQty + "=0,0,SUM(" + stk + mainRow + ":" + stk + ordRow + ")/(" + effQty + "))";
     }
 
     public static String ltRatio(String projLtAddr, String totalLtAddr) {

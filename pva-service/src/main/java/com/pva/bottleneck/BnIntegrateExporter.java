@@ -536,18 +536,26 @@ public final class BnIntegrateExporter {
         boolean demandFromSummary = demandSummary.hasData();
         for (int w = 1; w <= weekCount; w++) {
             int outCol = BnOutLayout.COL_WEEK_START + w - 1;
+            String periodLabel = periodLabels.get(w - 1);
             for (int i = 0; i < modelCount; i++) {
                 int modelRow = baseRow + i;
-                int hdrRow = groupHdrRows[Math.min(i, groupHdrRows.length - 1)];
-                BnExportCells.formula(sheet, modelRow, outCol,
-                        BnFormulaBuilder.mainWeekQty(hdrRow, modelRow, mainRow, outCol), theme.weekFormula);
+                if (demandFromSummary) {
+                    String modelAddr = BnExcelRef.addrAbsCol(BnOutLayout.COL_ITEM, modelRow);
+                    writeWeekOrDash(sheet, modelRow, outCol,
+                            BnFormulaBuilder.modelDemandWeekAllocAfter(ctx, demandSummary, outCol,
+                                    BnOutLayout.ROW_HDR, modelAddr, pnAddr, periodLabel),
+                            theme);
+                } else {
+                    int hdrRow = groupHdrRows[Math.min(i, groupHdrRows.length - 1)];
+                    BnExportCells.formula(sheet, modelRow, outCol,
+                            BnFormulaBuilder.mainWeekQty(hdrRow, modelRow, mainRow, outCol), theme.weekFormula);
+                }
             }
             if (demandFromSummary) {
-                String periodLabel = periodLabels.get(w - 1);
                 writeWeekOrDash(sheet, otherRow, outCol,
-                        BnFormulaBuilder.modelOtherDemandWeekForMaterial(ctx, demandSummary, outCol,
-                                BnOutLayout.ROW_HDR, mainRow, modelAddrs, altGroupSiblings, altMembers,
-                                periodLabel, pnRowCapacity),
+                        BnFormulaBuilder.modelOtherDemandWeekAllocAfterForMaterial(ctx, demandSummary, outCol,
+                                BnOutLayout.ROW_HDR, mainRow, modelAddrs, altGroupSiblings, altMembers, periodLabel,
+                                pnRowCapacity),
                         theme);
             } else {
                 writeWeekOrDash(sheet, otherRow, outCol,
@@ -567,7 +575,7 @@ public final class BnIntegrateExporter {
                             modelAddrs, altGroupSiblings),
                     theme.weekOrdGapWeekCell(w - 1, ltDays, periodLabels));
         }
-        writeBlockTailFormulas(sheet, ctx, theme, mainRow, otherRow, ordRow, pnAddr, tailStart);
+        writeBlockTailFormulas(sheet, ctx, theme, mainRow, otherRow, prodRow, ordRow, pnAddr, tailStart);
         boolean mergePn = !altGroupSiblings;
 
         List<BnModelGapCalculator.ModelDemand> demands = new ArrayList<>();
@@ -648,11 +656,11 @@ public final class BnIntegrateExporter {
     }
 
     private static void writeBlockTailFormulas(Sheet sheet, BnExportContext ctx, BnOutSheetTheme theme,
-                                               int mainRow, int otherRow, int ordRow, String pnAddr, int tailStart) {
+                                               int mainRow, int otherRow, int prodGapRow, int ordRow, String pnAddr,
+                                               int tailStart) {
         int weekCount = ctx.weekCount();
-        int prodRow = ordRow - 1;
         tailFormula(sheet, mainRow, tailStart,
-                BnTailFormulaBuilder.gapDays(mainRow, prodRow, weekCount), theme.metaGapDays, 0);
+                BnTailFormulaBuilder.gapDays(mainRow, prodGapRow, weekCount), theme.metaGapDays, 0);
         BnExportCells.formula(sheet, mainRow, tailStart + 1,
                 BnFormulaBuilder.matLookup(ctx, BnSourceCols.MAT_MIN_PACK, pnAddr, "\"\""), theme.metaQty);
         tailFormula(sheet, mainRow, tailStart + 2,
@@ -671,7 +679,7 @@ public final class BnIntegrateExporter {
         tailFormula(sheet, mainRow, tailStart + 6,
                 BnTailFormulaBuilder.replenQty(projReplAddr, totalReplAddr, moqAddr, projLtAddr), theme.metaText, 6);
         BnExportCells.formula(sheet, mainRow, tailStart + 7,
-                BnTailFormulaBuilder.stockKitQty(mainRow, ordRow), theme.metaQty);
+                BnTailFormulaBuilder.stockKitQty(mainRow, otherRow, ordRow), theme.metaQty);
         BnExportCells.formula(sheet, mainRow, tailStart + 8,
                 BnTailFormulaBuilder.ltRatio(projLtAddr, totalLtAddr), theme.metaLtRatio);
     }

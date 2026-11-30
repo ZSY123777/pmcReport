@@ -44,7 +44,7 @@ class BnSummaryOrderGapCalculatorTest {
                 values, demand, periodQty, "140-1748", "PCBA", models, periods);
 
         BigDecimal supply = new BigDecimal("130");
-        BigDecimal demandWeek = BigDecimal.valueOf(150).multiply(BigDecimal.valueOf(1.05));
+        BigDecimal demandWeek = BigDecimal.valueOf(150);
         BigDecimal expected = supply.subtract(demandWeek).add(BigDecimal.TEN);
         assertEquals(0, expected.compareTo(gaps.get("9/1~9/7")));
     }

@@ -403,8 +403,11 @@ class BottleneckFormulaWriteTest {
         BottleneckIntegrateContext ctx = new BottleneckIntegrateContext();
         ctx.setLayoutColLead(1);
         BottleneckOutputColumnMap cols = BottleneckOutputColumnMap.resolve(ctx);
-        String f = BottleneckFormulaBuilder.tailStockKitQty(cols, 4, 8);
-        assertEquals("IF(R4*(1+N(N4))=0,\"\",SUM(O4:O8)/(R4*(1+N(N4))))", f);
+        String f = BottleneckFormulaBuilder.tailStockKitQty(cols, 4, 6, 8);
+        assertTrue(f.contains("SUM($R4:$R5)"), f);
+        assertTrue(f.contains("SUM(O4:O8)"), f);
+        assertFalse(f.contains("N(N4)"), f);
+        assertFalse(f.contains("COUNTIFS"), f);
         assertFalse(f.contains("$"), f);
     }
 

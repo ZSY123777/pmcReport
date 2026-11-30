@@ -82,12 +82,15 @@ final class BnModelGapCalculator {
                 blockModels);
         BigDecimal demandCum = BigDecimal.ZERO;
         BigDecimal opr = orderOprBlock(values, stockModel, pn, altMembers, altGroupSiblings, blockSize, factory);
+        boolean useBnAlloc = demandSummary != null && demandSummary.hasData();
         for (String period : periodLabels) {
-            String periodGroup = ctx == null ? "" : ctx.planDemandGroupForPeriod(period);
+            String periodGroup = useBnAlloc ? BnDemandSummaryValues.GROUP_BN_ALLOC
+                    : (ctx == null ? "" : ctx.planDemandGroupForPeriod(period));
             BigDecimal main = BigDecimal.ZERO;
             for (ModelDemand md : modelDemands) {
-                main = main.add(mainRowDemand(periodQty, md.model, pn, md.planProc, md.planExcelRow,
-                        md.qtyFactor, period));
+                main = main.add(useBnAlloc
+                        ? mainRowDemandBnAlloc(demandSummary, values, md.model, md.planProc, pn, period)
+                        : mainRowDemand(periodQty, md.model, pn, md.planProc, md.planExcelRow, md.qtyFactor, period));
             }
             BigDecimal other = otherRowDemand(values, periodQty, demandSummary, sheetModels, pn, altMembers,
                     altGroupSiblings, period, periodGroup, blockSize);
@@ -138,12 +141,15 @@ final class BnModelGapCalculator {
                 blockModels);
         BigDecimal demandCum = BigDecimal.ZERO;
         BigDecimal arriveCum = BigDecimal.ZERO;
+        boolean useBnAlloc = demandSummary != null && demandSummary.hasData();
         for (String period : periodLabels) {
-            String periodGroup = ctx == null ? "" : ctx.planDemandGroupForPeriod(period);
+            String periodGroup = useBnAlloc ? BnDemandSummaryValues.GROUP_BN_ALLOC
+                    : (ctx == null ? "" : ctx.planDemandGroupForPeriod(period));
             BigDecimal main = BigDecimal.ZERO;
             for (ModelDemand md : modelDemands) {
-                main = main.add(mainRowDemand(periodQty, md.model, pn, md.planProc, md.planExcelRow,
-                        md.qtyFactor, period));
+                main = main.add(useBnAlloc
+                        ? mainRowDemandBnAlloc(demandSummary, values, md.model, md.planProc, pn, period)
+                        : mainRowDemand(periodQty, md.model, pn, md.planProc, md.planExcelRow, md.qtyFactor, period));
             }
             BigDecimal other = otherRowDemand(values, periodQty, demandSummary, sheetModels, pn, altMembers,
                     altGroupSiblings, period, periodGroup, blockSize);
@@ -153,6 +159,12 @@ final class BnModelGapCalculator {
             gaps.put(period, stock.add(arriveCum).subtract(demandCum));
         }
         return gaps;
+    }
+
+    private static BigDecimal mainRowDemandBnAlloc(BnDemandSummaryValues demandSummary, BnIntegrateValues values,
+                                                   String model, String planProc, String pn, String period) {
+        // 与导出周列 SUMIFS（机种+料号）一致：不筛版本；周量已含用量与超领
+        return demandSummary.qtyAllVersions(BnDemandSummaryValues.GROUP_BN_ALLOC, model, pn, period);
     }
 
     /**

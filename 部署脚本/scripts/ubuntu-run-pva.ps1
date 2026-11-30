@@ -1,4 +1,4 @@
-# ubuntu-run-pva: 部署 PVA 前端 + pva-service，不碰 poi-service
+﻿# ubuntu-run-pva: 部署 PVA 前端 + pva-service，不碰 poi-service
 # 与 ubuntu-run.bat 同目录双击：ubuntu-run-pva.bat
 #
 # 用法:
@@ -17,6 +17,7 @@ $StagingDir = Join-Path $ScriptsDir "staging"
 
 . (Join-Path $ScriptsDir "lib-config.ps1")
 . (Join-Path $ScriptsDir "lib-remote.ps1")
+. (Join-Path $ScriptsDir "lib-win.ps1")
 
 function Write-Step([string]$Msg) {
     Write-Host ""
@@ -75,6 +76,7 @@ function Resolve-FrontendZip {
     Write-Host "  log -> $buildLog" -ForegroundColor Gray
     Push-Location $frontendDir
     try {
+        Clear-MpaProdBuildEnv
         cmd.exe /c "npm run build:prod > `"$buildLog`" 2>&1"
         $buildCode = $LASTEXITCODE
         if (-not (Test-Path -LiteralPath $distEntry)) {

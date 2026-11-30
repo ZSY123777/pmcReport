@@ -428,6 +428,11 @@ function Start-PoiServiceSilent {
     Invoke-PoiServiceBuildAndStart -Config $Config -LogDir $LogDir
 }
 
+function Clear-MpaProdBuildEnv {
+    Remove-Item Env:VUE_CLI_SERVICE_PAGE -ErrorAction SilentlyContinue
+    Remove-Item Env:npm_config_page -ErrorAction SilentlyContinue
+}
+
 function Start-FrontendDevProcess {
     param(
         $Config,

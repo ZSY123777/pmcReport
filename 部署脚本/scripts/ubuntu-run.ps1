@@ -1,4 +1,4 @@
-# ubuntu-run: 先打生产前端（及必要时重编 jar）-> SSH 上传 -> remote deploy
+﻿# ubuntu-run: 先打生产前端（及必要时重编 jar）-> SSH 上传 -> remote deploy
 # 不停本地 Win 服务。win-run 只起 npm run dev，不会更新 dist/，所以这里必须 build:prod。
 # 全量不再打包/上传/重启 desktop-agent（保持远端现有 agent；要更新请用 ubuntu-agent-run）。
 #
@@ -26,6 +26,7 @@ $StagingDir = Join-Path $ScriptsDir "staging"
 . (Join-Path $ScriptsDir "lib-config.ps1")
 . (Join-Path $ScriptsDir "lib-remote.ps1")
 . (Join-Path $ScriptsDir "lib-version.ps1")
+. (Join-Path $ScriptsDir "lib-win.ps1")
 
 if ($ListVersions) {
     & (Join-Path $ScriptsDir "ubuntu-list-versions.ps1")
@@ -105,10 +106,13 @@ function Resolve-FrontendZip {
     Write-Host "  log -> $buildLog" -ForegroundColor Gray
     Push-Location $frontendDir
     try {
+        Clear-MpaProdBuildEnv
         cmd.exe /c "npm run build:prod > `"$buildLog`" 2>&1"
         $buildCode = $LASTEXITCODE
         if (-not (Test-Path -LiteralPath $distEntry)) {
-            throw "npm run build:prod failed (exit=$buildCode). See $buildLog"
+            $dirs = @(Get-ChildItem -LiteralPath $distDir -Directory -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name)
+            $hint = if ($dirs.Count) { "dist 仅有: $($dirs -join ', ')" } else { "dist 为空" }
+            throw "npm run build:prod 未生成 main/index.html（多为残留 VUE_CLI_SERVICE_PAGE 只打单页；$hint）。exit=$buildCode See $buildLog"
         }
         if ($null -ne $buildCode -and $buildCode -ne 0) {
             Write-Host "  note: npm exit=$buildCode but dist OK, continuing" -ForegroundColor DarkGray

@@ -48,11 +48,12 @@ export const MENU_DEFAULT = [
         items: [
           {
             id: 'pvaProdDemandPlan',
-            label: '投产需求汇总：全员浏览 / 全量维护',
+            pageKey: 'pvaProdDemandPlan',
+            label: '投产需求汇总：按权限矩阵授权',
             desc: '投产需求汇总',
             path: '/pvaProdDemandPlan/',
             type: 'warning',
-            hint: '登录即可看全版本；上传/全量导出仍限维护账号'
+            hint: '可见性由权限矩阵 pvaProdDemandPlan 控制；上传/全量导出仍限维护账号'
           },
           {
             id: 'pvaProdDemandPlanPersonal',
@@ -95,6 +96,9 @@ export const MENU_DEFAULT = [
         title: '缺料管理',
         items: [
           { id: 'pvaBottleneckDetail', pageKey: 'pvaBottleneckDetail', label: '瓶颈明细：上传 Excel 原始表 / 按人替换 / 导出', desc: '瓶颈明细', path: '/pvaBottleneckDetail/', type: 'warning', hint: '大替代组、投产计划、BOM、库存等 9 张原始表' },
+          { id: 'pvaArrivalPlanSheet', pageKey: 'pvaArrivalPlanSheet', label: 'TOP7到料计划（飞书版）：飞书在线表按采购锁定筛选', desc: 'TOP7到料计划（飞书版）', path: '/pvaArrivalPlanSheet/', type: 'success', hint: 'RD瓶颈（汇总）在线编辑；每人只看自己 C 列=本人 的行' },
+          { id: 'pvaArrivalPlanArchive', pageKey: 'pvaArrivalPlanArchive', label: 'TOP7瓶颈明细汇总：上传 Excel 留档 / 按采购释放可见行', desc: 'TOP7瓶颈明细汇总', path: '/pvaArrivalPlanArchive/', type: 'primary', hint: '每次上传原样存档（样式公式全保留）；表链接不变，无需重新授权；采购只看到自己 C 列的行' },
+          { id: 'pvaArrivalPlanMine', pageKey: 'pvaArrivalPlanMine', label: 'TOP7瓶颈到料计划：打开即见本人的 Excel 内容', desc: 'TOP7瓶颈到料计划', path: '/pvaArrivalPlanMine/', type: 'primary', hint: '采购专用入口；按飞书登录名自动匹配采购列，各看各自的，无需专属链接；支持在线改与导出/导入回流' },
           { id: 'bottleneck', pageKey: 'bottleneck', label: '6.24 集成数据（公式版）', desc: '瓶颈集成', path: '/bottleneck', type: 'danger' }
         ]
       },
@@ -358,7 +362,9 @@ const MENU_ICONS = {
   test: '<path d="M9 3h6"/><path d="M10 3v6.2L5.2 19a2 2 0 0 0 1.8 2.8h10a2 2 0 0 0 1.8-2.8L14 9.2V3"/>',
   fileVersion: '<path d="M4 8a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2Z"/>',
   other: '<circle cx="6" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="18" cy="12" r="1.4"/>',
-  systemPerm: '<path d="M12 3.5 5.5 6.2v5.6c0 3.8 2.6 6.6 6.5 7.7 3.9-1.1 6.5-3.9 6.5-7.7V6.2L12 3.5Z"/>'
+  systemPerm: '<path d="M12 3.5 5.5 6.2v5.6c0 3.8 2.6 6.6 6.5 7.7 3.9-1.1 6.5-3.9 6.5-7.7V6.2L12 3.5Z"/>',
+  orgChart: '<circle cx="12" cy="5.5" r="2.5"/><circle cx="5.5" cy="17" r="2.5"/><circle cx="18.5" cy="17" r="2.5"/><path d="M12 8v3.5M12 11.5 5.5 14.5M12 11.5l6.5 3"/>',
+  talentReview: '<rect x="3.5" y="4.5" width="17" height="12" rx="1.6"/><path d="M12 16.5V21M8.5 21h7"/><path d="M7.5 12.5 10 9.8l2.2 2 2-2.7 2.3 3.4"/>'
 }
 
 /** 库表 menu_config 里一级 id 可能与目录不一致，用标题兜底图标 */
@@ -404,6 +410,29 @@ export function groupIconSvg(group) {
 
 // —— 目录索引 ——
 const GROUP_CATALOG = new Map(MENU_DEFAULT.map((g) => [g.id, g]))
+
+/**
+ * 页面注册表：只登记「有哪些页面可被挂到菜单里」，不决定它放在哪个分组。
+ * 作用：让新增页面出现在「菜单配置 → 未分组」列表里，管理员拖到想要的分组即可。
+ * 注意：这里登记的项不会自动出现在侧边栏，必须由库表 menu_config 显式挂载。
+ */
+export const PAGE_REGISTRY = {
+  orgChart: {
+    path: '/orgChart/',
+    pageKey: 'orgChart',
+    label: '项目运营-物料组人员架构：飞书多维表格驱动',
+    desc: '组织架构图',
+    hint: '数据源为飞书多维表格，页面可增删并回写'
+  },
+  talentReview: {
+    path: '/talentReview/',
+    pageKey: 'talentReview',
+    label: '组织人才盘点：上传 PPT 在线逐页预览',
+    desc: '组织人才盘点',
+    hint: '最多保留 30 份，上传/删除与 PVA 上传权限同口径'
+  }
+}
+
 const ITEM_CATALOG = new Map()
 ;(function indexItems() {
   MENU_DEFAULT.forEach((g) => {
@@ -412,6 +441,21 @@ const ITEM_CATALOG = new Map()
     } else {
       (g.items || []).forEach((i) => ITEM_CATALOG.set(i.id, i))
     }
+  })
+  // 注册表里的页面也进目录（供「未分组」挑选），但带 registryOnly 标记，
+  // 表示「默认不挂在任何分组下」。
+  Object.entries(PAGE_REGISTRY).forEach(([id, def]) => {
+    if (ITEM_CATALOG.has(id)) return
+    ITEM_CATALOG.set(id, {
+      id,
+      pageKey: def.pageKey || id,
+      label: def.label,
+      desc: def.desc,
+      path: def.path,
+      type: 'info',
+      hint: def.hint || '',
+      registryOnly: true
+    })
   })
 })()
 
@@ -524,7 +568,8 @@ export function cloneMenu(groups) {
 /**
  * 生成「渲染用」最终菜单：配置为准（分组的增删、顺序、菜单项归属），
  * 但每个菜单项的功能字段（pageKey/path/type/hint）取自目录，按 id 补齐。
- * 无配置时返回默认结构。有配置时严格只渲染配置中的一级分组（不再自动补 MENU_DEFAULT）。空分组/空子分组会被过滤。
+ * 无配置时返回默认结构。有配置时严格只渲染配置中的一级分组（不再自动补 MENU_DEFAULT）。
+ * 空分组 / 空子分组也保留：后台刚建好分组、还没挂菜单项时，侧边栏要能看见它。
  */
 export function buildMenu(config) {
   const source = normalizeSystemPermConfig(config)
@@ -542,22 +587,22 @@ export function buildMenu(config) {
         sections: []
       }
       if (Array.isArray(cg.sections) && cg.sections.length) {
-        g.sections = cg.sections
-          .map((cs) => ({
-            id: cs.id,
-            title: cs.title != null ? cs.title : findSectionTitle(cg.id, cs.id),
-            items: (cs.items || []).map((ci) => buildCatalogItem(
-              ci,
-              cs.title != null ? cs.title : findSectionTitle(cg.id, cs.id)
-            )).filter(Boolean)
-          }))
-          .filter((s) => s.items.length)
+        // 空子分组也保留（后台刚建好、还没挂菜单项时要能看见）
+        g.sections = cg.sections.map((cs) => ({
+          id: cs.id,
+          title: cs.title != null ? cs.title : findSectionTitle(cg.id, cs.id),
+          items: (cs.items || []).map((ci) => buildCatalogItem(
+            ci,
+            cs.title != null ? cs.title : findSectionTitle(cg.id, cs.id)
+          )).filter(Boolean)
+        }))
       } else {
         g.items = (cg.items || []).map((ci) => buildCatalogItem(ci, g.title)).filter(Boolean)
       }
       return g
     })
-    .filter((g) => g && (g.items.length || g.sections.length))
+    // 空分组也保留：后台刚建好一级/二级菜单、还没挂项时，侧栏要能看到它
+    .filter(Boolean)
   // 侧边栏严格以已保存配置为准：配置里没有的一级分组不再从 MENU_DEFAULT 自动挂上。
   // MENU_DEFAULT 仅作：无配置时的整树回退，以及按 id 补齐菜单项的 pageKey/path/type/hint。
   // 例外：「系统与权限」里目录新增但配置未收录的项自动补上，避免侧栏缺入口。

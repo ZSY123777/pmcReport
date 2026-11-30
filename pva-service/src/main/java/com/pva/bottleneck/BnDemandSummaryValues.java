@@ -20,6 +20,8 @@ public final class BnDemandSummaryValues {
 
     private final Map<String, BigDecimal> qtyByKey = new HashMap<>();
     private final Map<String, BigDecimal> qtyByKeyNoVer = new HashMap<>();
+    /** 不区分版本的合计：Excel SUMIFS 只按 机种+料号 匹配，不筛版本，风险口径必须与之一致。 */
+    private final Map<String, BigDecimal> qtyAllVerByKey = new HashMap<>();
     /** PeriodGroup + 规范化 PeriodLabel → RD总需求 Sheet 列号（与 BN_DemandSummary_Column.PeriodColNo 一致）。 */
     private final Map<String, Integer> rdExportColByGroupPeriod = new HashMap<>();
     private final Map<String, List<String>> modelsByBomPn = new LinkedHashMap<>();
@@ -187,6 +189,17 @@ public final class BnDemandSummaryValues {
         return BigDecimal.ZERO;
     }
 
+    /**
+     * 不区分版本的周量：与导出周列 SUMIFS（机种+料号）完全一致，风险判定必须用这个。
+     */
+    public BigDecimal qtyAllVersions(String periodGroup, String model, String bomPn, String periodLabel) {
+        if (periodGroup == null || periodGroup.isEmpty() || bomPn == null || bomPn.isEmpty()) {
+            return BigDecimal.ZERO;
+        }
+        BigDecimal val = qtyAllVerByKey.get(lookupKeyNoVer(periodGroup, model, bomPn, periodLabel));
+        return val == null ? BigDecimal.ZERO : val;
+    }
+
     private void loadModelIndex(JdbcTemplate jdbc) {
         if (!tableExists(jdbc, "BN_DemandSummary")) {
             return;
@@ -257,9 +270,10 @@ public final class BnDemandSummaryValues {
         if (!tableExists(jdbc, "BN_DemandSummary")) {
             return;
         }
-        // BN_DemandSummary 线上 143 万行、133 万个唯一键（压缩率仅 7%），整表拉回 Java 要 150+ 秒。
-        // 导出只会用到「BOM 里有的料号 × 投产计划里的机种」，加这两个 IN 过滤后
-        // 行数降到 40 万级（实测 207ms），再在内存还原原语义，结果与原逐行累加完全一致。
+        // BN_DemandSummary 线上 143 万行，整表拉回 Java 要 150+ 秒。
+        // 导出 RD总需求 sheet 的行范围是：料号 ∈ 投产计划机种的 BOM，机种不限（见 DemandSummaryExporter.loadRdPayload）。
+        // Java 侧必须完全一致 —— 若再加 ModelName IN 投产机种，其他机种的需求会被丢掉，
+        // 导致汇总/机种缺口偏正（看起来不缺料）、风险判空、瓶颈汇总漏收录。
         boolean scope = uploadUser != null && !uploadUser.isEmpty();
         String sql = "SELECT ModelName, BomMaterialNo, VersionRev, PeriodGroup, PeriodLabel, QtyValue "
                 + "FROM dbo.BN_DemandSummary "
@@ -268,8 +282,9 @@ public final class BnDemandSummaryValues {
         List<Map<String, Object>> rows;
         if (scope) {
             rows = jdbc.queryForList(sql
-                            + " AND BomMaterialNo IN (SELECT MaterialNo FROM dbo.BN_BomList WHERE UploadUser=?)"
-                            + " AND ModelName IN (SELECT ModelName FROM dbo.BN_ProdPlan WHERE UploadUser=?)",
+                            + " AND BomMaterialNo IN (SELECT MaterialNo FROM dbo.BN_BomList"
+                            + " WHERE UploadUser=? AND ModelName IN"
+                            + " (SELECT ModelName FROM dbo.BN_ProdPlan WHERE UploadUser=?))",
                     GROUP_OPTICAL_DP, GROUP_BN_ALLOC, uploadUser, uploadUser);
         } else {
             rows = jdbc.queryForList(sql, GROUP_OPTICAL_DP, GROUP_BN_ALLOC);
@@ -285,6 +300,7 @@ public final class BnDemandSummaryValues {
                 continue;
             }
             qtyByKey.merge(lookupKey(group, model, pn, ver, label), qty, BigDecimal::add);
+            qtyAllVerByKey.merge(lookupKeyNoVer(group, model, pn, label), qty, BigDecimal::add);
             String keyNoVer = lookupKeyNoVer(group, model, pn, label);
             if (qtyByKeyNoVer.containsKey(keyNoVer)) {
                 qtyByKeyNoVer.put(keyNoVer, null);

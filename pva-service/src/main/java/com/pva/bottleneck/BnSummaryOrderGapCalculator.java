@@ -1,7 +1,6 @@
 package com.pva.bottleneck;
 
 import java.math.BigDecimal;
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -27,32 +26,29 @@ final class BnSummaryOrderGapCalculator {
             return gaps;
         }
         BigDecimal supply = summarySupplyCombined(values, pn);
-        // 报废率与机种绑定、与周无关：先算一遍，避免「机种×周」重复 resolveScrap
-        List<BigDecimal> scraps = new ArrayList<>(models.size());
-        List<String> versions = new ArrayList<>(models.size());
-        for (String model : models) {
-            scraps.add(values.resolveScrapNumeric(model, proc, pn));
-            versions.add(demandSummary.versionFor(model, pn));
-        }
         List<String> altMembers = values.altGroupMembers(pn);
         BigDecimal demandCum = BigDecimal.ZERO;
         BigDecimal arriveCum = BigDecimal.ZERO;
         for (String period : periodLabels) {
-            demandCum = demandCum.add(opticalDpPeriodCached(models, versions, scraps, pn, period, demandSummary));
+            demandCum = demandCum.add(opticalDpPeriod(models, values.altGroupMembersForSummary(pn), period,
+                    demandSummary));
             arriveCum = arriveCum.add(arrivalForMembers(periodQty, altMembers, period));
             gaps.put(period, supply.subtract(demandCum).add(arriveCum));
         }
         return gaps;
     }
 
-    private static BigDecimal opticalDpPeriodCached(List<String> models, List<String> versions,
-                                                    List<BigDecimal> scraps, String pn, String period,
-                                                    BnDemandSummaryValues demandSummary) {
+    private static BigDecimal opticalDpPeriod(List<String> models, List<String> materialNos, String period,
+                                              BnDemandSummaryValues demandSummary) {
         BigDecimal sum = BigDecimal.ZERO;
-        for (int i = 0; i < models.size(); i++) {
-            BigDecimal week = demandSummary.qty(BnDemandSummaryValues.GROUP_OPTICAL_DP, models.get(i), pn,
-                    versions.get(i), period);
-            sum = sum.add(BnMaterialDemandQty.fromTableWeek(week, scraps.get(i)));
+        for (String model : models) {
+            for (String pn : materialNos) {
+                if (pn == null || pn.isEmpty()) {
+                    continue;
+                }
+                sum = sum.add(demandSummary.qtyAllVersions(BnDemandSummaryValues.GROUP_OPTICAL_DP, model, pn,
+                        period));
+            }
         }
         return sum;
     }

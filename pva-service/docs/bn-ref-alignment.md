@@ -30,8 +30,8 @@
 | 机型 | 制程组头周列 × 用量 × (1+超领)（投产计划，非 RD 表） | `BnFormulaBuilder.mainWeekQty` |
 | 其他机种 | `SUMIFS(RD总需求!周列, …)`（RD 已含用量，**不再乘用量**） | `BnFormulaBuilder.rdOtherWeekForMaterial` |
 | 到料计划 | 单料号 `INDEX+MATCH($I4)`；大替代组 **各替代料到料相加** | `arrivalWeekForModelBlock` / 汇总 `arrivalWeekSumForMembers` |
-| 投产缺口 | RD 列 + 缺口 MFG（非 G/H/I）− 周需求 | `gapProdCumulative(ctx,…,生产工厂,块内项目)` |
-| 订单缺口 | 上式 + RD未清 + RD OPO − 周需求 | `gapOrdCumulative` |
+| 投产缺口 | 库存+到料 − 累计周需求 | 有需求汇总时机型/其他机种周列固定瓶颈分配-物料，再 `gapProdCumulative` |
+| 订单缺口 | 库存+未清+OPR − 累计周需求 | 周需求口径同投产；`gapOrdCumulative` |
 
 ## 分机种投产/订单缺口（生产工厂）
 
@@ -51,7 +51,7 @@
 - 最小包装量：`INDEX/MATCH` 物料主数据
 - 项目/总需求 L/T：`SUMPRODUCT((天数行<=L/T)*周量行)`（总需求含其他机种行）
 - 项目/总需求补单核算：`SUM(P:O 块)-对应 L/T 需求`（**不含 OPR**）
-- 补单数量：`_xlfn.IFS(...)`；齐套：`SUM(O 块)/用量`；L/T 列：`matLt` 公式
+- 补单数量：`_xlfn.IFS(...)`；齐套：`SUM(库存-SZ 块) / SUM(块内各机种用量)`（超领已在 RD 总需求里计过，不再乘）；L/T 列：`matLt` 公式
 
 ## Excel「循环引用」排查
 
