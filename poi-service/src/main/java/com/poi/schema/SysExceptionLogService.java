@@ -1,8 +1,10 @@
 package com.poi.schema;
 
+import com.poi.feishu.FeishuLoginAlertService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
@@ -25,6 +27,10 @@ public class SysExceptionLogService {
     @Autowired(required = false)
     @Qualifier("feishuNotifyExecutor")
     private Executor asyncExecutor;
+
+    @Autowired(required = false)
+    @Lazy
+    private FeishuLoginAlertService loginAlertService;
 
     public void recordAsync(String source, String path, Throwable error, String username) {
         if (error == null) return;
@@ -52,9 +58,9 @@ public class SysExceptionLogService {
 
     public void record(String source, String path, Throwable error, String username) {
         if (error == null) return;
+        String msg = trim(deepestMessage(error), 2000);
         try {
             String cls = error.getClass().getName();
-            String msg = trim(deepestMessage(error), 2000);
             String stack = trim(stackTrace(error), 8000);
             new JdbcTemplate(dataSource).update(
                     "INSERT INTO dbo.sys_exception_log (source, path, exception_class, message, stack_trace, username) "
@@ -68,6 +74,13 @@ public class SysExceptionLogService {
         } catch (Exception e) {
             // 表可能尚未创建：尽量不抛
             log.debug("sys_exception_log 写入跳过: {}", e.getMessage());
+        }
+        if (loginAlertService != null) {
+            try {
+                loginAlertService.notifyCodeError(StringUtils.hasText(path) ? path : source, msg);
+            } catch (Exception e) {
+                log.warn("代码报错私信失败: {}", e.getMessage());
+            }
         }
     }
 
