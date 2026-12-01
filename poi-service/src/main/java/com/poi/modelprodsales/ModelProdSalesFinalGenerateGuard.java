@@ -36,6 +36,8 @@ public final class ModelProdSalesFinalGenerateGuard {
         final String period;
         final String fileName;
         final long startedAtMs;
+        volatile String step = "准备";
+        volatile long stepAtMs;
 
         Job(String id, String kind, String username, String mode, String period, String fileName) {
             this.id = id;
@@ -45,8 +47,11 @@ public final class ModelProdSalesFinalGenerateGuard {
             this.period = period == null ? "" : period.trim();
             this.fileName = fileName == null ? "" : fileName.trim();
             this.startedAtMs = System.currentTimeMillis();
+            this.stepAtMs = this.startedAtMs;
         }
     }
+
+    private static final ThreadLocal<String> CURRENT = new ThreadLocal<String>();
 
     /**
      * 登记进行中任务；返回 jobId，结束时 {@link #end(String)}。
@@ -54,12 +59,30 @@ public final class ModelProdSalesFinalGenerateGuard {
     public static String begin(String kind, String username, String mode, String period, String fileName) {
         String id = UUID.randomUUID().toString().replace("-", "");
         JOBS.put(id, new Job(id, kind, username, mode, period, fileName));
+        CURRENT.set(id);
         return id;
+    }
+
+    /** 当前生成线程正在做的步骤，供页面耗时监控轮询。 */
+    public static void noteCurrent(String step) {
+        String id = CURRENT.get();
+        if (id == null || step == null || step.isEmpty()) {
+            return;
+        }
+        Job job = JOBS.get(id);
+        if (job == null) {
+            return;
+        }
+        job.step = step;
+        job.stepAtMs = System.currentTimeMillis();
     }
 
     public static void end(String jobId) {
         if (jobId != null) {
             JOBS.remove(jobId);
+            if (jobId.equals(CURRENT.get())) {
+                CURRENT.remove();
+            }
         }
     }
 
@@ -85,7 +108,9 @@ public final class ModelProdSalesFinalGenerateGuard {
             out.put("holder_username", first.get("uploader_username"));
             out.put("started_at_epoch_ms", first.get("started_at_epoch_ms"));
             out.put("elapsed_sec", first.get("elapsed_sec"));
-            out.put("message", "有 " + jobs.size() + " 个任务生成中");
+            out.put("step", first.get("step"));
+            out.put("step_elapsed_sec", first.get("step_elapsed_sec"));
+            out.put("message", "有 " + jobs.size() + " 个任务生成中：" + first.get("step"));
         }
         return out;
     }
@@ -119,7 +144,9 @@ public final class ModelProdSalesFinalGenerateGuard {
         row.put("upload_time", TIME_FMT.format(Instant.ofEpochMilli(job.startedAtMs)));
         row.put("started_at_epoch_ms", job.startedAtMs);
         row.put("elapsed_sec", Math.max(0L, (nowMs - job.startedAtMs) / 1000L));
-        row.put("elapsed_ms", null);
+        row.put("elapsed_ms", Long.valueOf(Math.max(0L, nowMs - job.startedAtMs)));
+        row.put("step", job.step);
+        row.put("step_elapsed_sec", Math.max(0L, (nowMs - job.stepAtMs) / 1000L));
         row.put("period", job.period.isEmpty() ? null : job.period);
         row.put("sheet_name", job.period.isEmpty() ? null : job.period);
         row.put("kind", job.kind);

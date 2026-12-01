@@ -156,9 +156,9 @@ class ModelProdSalesYieldCycleTest {
 
         XSSFSheet out = wb.getSheet("1000");
         ModelProdSalesColumnMap cols = ModelProdSalesLayout.columnMap(years);
-        int moduleInputRow = ModelProdSalesLayout.ROW_DATA_START - 1
+        int moduleInputRow = ModelProdSalesLayout.rowDataStart() - 1
                 + ModelProdSalesLayout.ITEM_MODULE_INPUT + 1;
-        int materialRow = ModelProdSalesLayout.ROW_DATA_START - 1
+        int materialRow = ModelProdSalesLayout.rowDataStart() - 1
                 + ModelProdSalesLayout.ITEM_BOTTLENECK_MATERIAL + 1;
         int julWeekCol = cols.weekCol(0, 7, 0);
         int junWeekCol = cols.weekCol(0, 6, 0);
@@ -235,11 +235,11 @@ class ModelProdSalesYieldCycleTest {
 
         XSSFSheet out = wb.getSheet("1000");
         ModelProdSalesColumnMap cols = ModelProdSalesLayout.columnMap(years);
-        int moduleInputRow = ModelProdSalesLayout.ROW_DATA_START - 1
+        int moduleInputRow = ModelProdSalesLayout.rowDataStart() - 1
                 + ModelProdSalesLayout.ITEM_MODULE_INPUT + 1;
-        int materialRow = ModelProdSalesLayout.ROW_DATA_START - 1
+        int materialRow = ModelProdSalesLayout.rowDataStart() - 1
                 + ModelProdSalesLayout.ITEM_BOTTLENECK_MATERIAL + 1;
-        int moduleOutputRow = ModelProdSalesLayout.ROW_DATA_START - 1
+        int moduleOutputRow = ModelProdSalesLayout.rowDataStart() - 1
                 + ModelProdSalesLayout.ITEM_MODULE_OUTPUT + 1;
         int julWeekCol = cols.weekCol(0, 7, 0);
         int junWeekCol = cols.weekCol(0, 6, 0);
@@ -319,9 +319,9 @@ class ModelProdSalesYieldCycleTest {
 
         XSSFSheet out = wb.getSheet("1000");
         ModelProdSalesColumnMap cols = ModelProdSalesLayout.columnMap(years);
-        int moduleInputRow = ModelProdSalesLayout.ROW_DATA_START - 1
+        int moduleInputRow = ModelProdSalesLayout.rowDataStart() - 1
                 + ModelProdSalesLayout.ITEM_MODULE_INPUT + 1;
-        int moduleOutputRow = ModelProdSalesLayout.ROW_DATA_START - 1
+        int moduleOutputRow = ModelProdSalesLayout.rowDataStart() - 1
                 + ModelProdSalesLayout.ITEM_MODULE_OUTPUT + 1;
         int julWeekCol = cols.weekCol(0, 7, 0);
         int junWeekCol = cols.weekCol(0, 6, 0);
@@ -383,7 +383,7 @@ class ModelProdSalesYieldCycleTest {
 
         XSSFSheet out = wb.getSheet("1000");
         ModelProdSalesColumnMap cols = ModelProdSalesLayout.columnMap(years);
-        int moduleInputRow = ModelProdSalesLayout.ROW_DATA_START
+        int moduleInputRow = ModelProdSalesLayout.rowDataStart()
                 + ModelProdSalesLayout.ITEM_MODULE_INPUT;
         int mayWeekCol = cols.weekCol(0, 5, 0);
         String formula = out.getRow(moduleInputRow - 1).getCell(mayWeekCol).getCellFormula();

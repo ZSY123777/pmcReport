@@ -35,9 +35,9 @@ class ModelProdSalesFinalWorkbookRollSupportTest {
 
     @Test
     void rolledFileName_usesTargetPeriodAndMode() {
-        assertEquals("产销_公式_8月.xlsx",
+        assertEquals("产销_公式_8月.xlsm",
                 ModelProdSalesFinalWorkbookRollSupport.rolledFileName(YearMonth.of(2026, 8), true));
-        assertEquals("产销_数据_8月.xlsx",
+        assertEquals("产销_数据_8月.xlsm",
                 ModelProdSalesFinalWorkbookRollSupport.rolledFileName(YearMonth.of(2026, 8), false));
     }
 
@@ -203,10 +203,11 @@ class ModelProdSalesFinalWorkbookRollSupportTest {
 
         try (Workbook wb = open(rolled.bytes)) {
             Sheet summary = wb.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME);
-            String f = formula(summary, ModelProdSalesLayout.ROW_DATA_START - 1,
+            String f = formula(summary, ModelProdSalesLayout.rowDataStart() - 1,
                     ModelProdSalesLayout.FIXED_COL_COUNT);
             String expectCol = CellReference.convertNumToColString(
                     fx.augCols.weekCol(fx.augCols.weekOnly.indexOf(YearMonth.of(2026, 10)), 0));
+            assertNotNull(wb.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME));
             assertTrue(f.contains(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME), f);
             assertTrue(f.contains(expectCol), "formula=" + f + " expectCol=" + expectCol);
             assertFalse(f.contains(monthCol + projectDataRow1) && !expectCol.equals(monthCol),
@@ -233,7 +234,7 @@ class ModelProdSalesFinalWorkbookRollSupportTest {
             assertNotNull(wb.getSheet("1000"));
             assertEquals(3, rolled.rolledSheetCount);
             Sheet plant = wb.getSheet("1000");
-            String f = formula(plant, ModelProdSalesLayout.ROW_DATA_START - 1,
+            String f = formula(plant, ModelProdSalesLayout.rowDataStart() - 1,
                     ModelProdSalesLayout.FIXED_COL_COUNT);
             String expectCol = CellReference.convertNumToColString(
                     fx.augCols.weekCol(fx.augCols.weekOnly.indexOf(YearMonth.of(2026, 10)), 0));
@@ -252,7 +253,7 @@ class ModelProdSalesFinalWorkbookRollSupportTest {
         fx.addPlant("2000");
         // 产销汇总 = SUM(两厂)，引用厂别固定数据列（结构不变时列字母不变，但应完整保留）
         int dataCol = ModelProdSalesLayout.FIXED_COL_COUNT;
-        int dataRow1 = ModelProdSalesLayout.ROW_DATA_START;
+        int dataRow1 = ModelProdSalesLayout.rowDataStart();
         fx.addSummaryFormulaLink("投产计划-DP",
                 "SUM('1000'!" + CellReference.convertNumToColString(dataCol) + dataRow1
                         + ",'2000'!" + CellReference.convertNumToColString(dataCol) + dataRow1 + ")");
@@ -262,7 +263,7 @@ class ModelProdSalesFinalWorkbookRollSupportTest {
 
         try (Workbook wb = open(rolled.bytes)) {
             String f = formula(wb.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME),
-                    ModelProdSalesLayout.ROW_DATA_START - 1, dataCol);
+                    ModelProdSalesLayout.rowDataStart() - 1, dataCol);
             assertTrue(f.contains("1000"), f);
             assertTrue(f.contains("2000"), f);
             assertTrue(f.startsWith("SUM(") || f.toUpperCase().startsWith("SUM("), f);
@@ -385,7 +386,7 @@ class ModelProdSalesFinalWorkbookRollSupportTest {
             ModelProdSalesColumnMap decCols = new ModelProdSalesColumnMap(decYears, dec);
             ModelProdSalesStyles styles = new ModelProdSalesStyles((XSSFWorkbook) wb);
             ModelProdSalesSheetTopTotalSupport.writeTopTotal(
-                    plant, decCols, styles, ModelProdSalesLayout.ROW_DATA_START - 1, "2000");
+                    plant, decCols, styles, ModelProdSalesLayout.rowDataStart() - 1, "2000");
             writePlantLikeSheet(wb, ModelProdSalesConstants.SUMMARY_SHEET_NAME, dec, List.of());
             wb.write(bos);
             bytes = bos.toByteArray();
@@ -400,7 +401,7 @@ class ModelProdSalesFinalWorkbookRollSupportTest {
         String jan2026 = ModelProdSalesLayout.monthHeaderText(2026, 1);
         String jan2027 = ModelProdSalesLayout.monthHeaderText(2027, 1);
         String jan2028 = ModelProdSalesLayout.monthHeaderText(2028, 1);
-        int hr = ModelProdSalesLayout.ROW_HEADER - 1;
+        int hr = ModelProdSalesLayout.rowHeader() - 1;
         int catCol = ModelProdSalesHeaderCatalog.plantCategoryColIndex();
 
         try (Workbook wb = open(rolled.bytes)) {
@@ -427,7 +428,7 @@ class ModelProdSalesFinalWorkbookRollSupportTest {
         try (Workbook wb = new XSSFWorkbook(); ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
             writePlantLikeSheet(wb, ModelProdSalesConstants.SUMMARY_SHEET_NAME, nov, "投产计划-DP", 10);
             Sheet summary = wb.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME);
-            int block0 = ModelProdSalesLayout.ROW_DATA_START - 1;
+            int block0 = ModelProdSalesLayout.rowDataStart() - 1;
             for (int i = 1; i < ModelProdSalesLayout.ROWS_PER_BLOCK; i++) {
                 Row extra = summary.getRow(block0 + i);
                 if (extra == null) {
@@ -436,6 +437,7 @@ class ModelProdSalesFinalWorkbookRollSupportTest {
                 extra.createCell(ModelProdSalesLayout.COL_ITEM)
                         .setCellValue(ModelProdSalesLayout.ITEM_LABELS[i]);
             }
+            summary.getRow(block0).createCell(7).setCellValue("M1");
             ModelProdSalesLayout.setPeriodAnchor(nov);
             try {
                 ModelProdSalesGroupSummarySupport.buildFromSummary((XSSFWorkbook) wb, null);
@@ -452,20 +454,15 @@ class ModelProdSalesFinalWorkbookRollSupportTest {
                 ModelProdSalesFinalWorkbookRollSupport.rollForwardOneMonth(bytes, nov);
         assertEquals(dec, rolled.targetPeriod);
 
-        List<Integer> years = List.of(2026, 2027);
-        ModelProdSalesColumnMap cols = new ModelProdSalesColumnMap(years, dec);
-        int novW0 = cols.weekCol(0, 11, 0);
-        int decW0 = cols.weekCol(0, 12, 0);
         int hr = ModelProdSalesLayout.groupSummaryHeaderRow0();
 
         try (Workbook wb = open(rolled.bytes)) {
             Sheet group = wb.getSheet(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME);
             assertNotNull(group);
-            assertEquals(
-                    ModelProdSalesLayout.weekHeaderText(2026, 12, 0),
-                    text(group.getRow(hr).getCell(decW0)));
-            assertTrue(group.isColumnHidden(novW0), "集团汇总：11 月周列应随生成下月折叠");
-            assertFalse(group.isColumnHidden(decW0), "集团汇总：12 月近窗周应可见");
+            String header = rowText(group.getRow(hr));
+            assertTrue(header.contains(ModelProdSalesLayout.monthHeaderText(2026, 12)), header);
+            assertFalse(header.contains(ModelProdSalesLayout.weekHeaderText(2026, 12, 0)),
+                    "集团汇总不留周列");
         }
     }
 
@@ -530,7 +527,7 @@ class ModelProdSalesFinalWorkbookRollSupportTest {
         try (Workbook wb = open(rolled.bytes)) {
             assertNotNull(wb.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME));
             assertEquals(42.0, numeric(wb.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME),
-                    ModelProdSalesLayout.ROW_DATA_START - 1,
+                    ModelProdSalesLayout.rowDataStart() - 1,
                     ModelProdSalesLayout.FIXED_COL_COUNT), 1e-6);
         }
     }
@@ -659,9 +656,9 @@ class ModelProdSalesFinalWorkbookRollSupportTest {
                                             String item, double value) {
         writePlantLikeSheet(wb, name, period, List.of());
         Sheet sheet = wb.getSheet(name);
-        Row data = sheet.getRow(ModelProdSalesLayout.ROW_DATA_START - 1);
+        Row data = sheet.getRow(ModelProdSalesLayout.rowDataStart() - 1);
         if (data == null) {
-            data = sheet.createRow(ModelProdSalesLayout.ROW_DATA_START - 1);
+            data = sheet.createRow(ModelProdSalesLayout.rowDataStart() - 1);
         }
         data.createCell(ModelProdSalesLayout.COL_ITEM).setCellValue(item);
         data.createCell(ModelProdSalesLayout.FIXED_COL_COUNT).setCellValue(value);
@@ -673,8 +670,8 @@ class ModelProdSalesFinalWorkbookRollSupportTest {
         if (sheet == null) {
             sheet = wb.createSheet(name);
         }
-        int phr = ModelProdSalesLayout.ROW_HEADER - 1;
-        sheet.createRow(ModelProdSalesLayout.ROW_WEEK_GROUP - 1);
+        int phr = ModelProdSalesLayout.rowHeader() - 1;
+        sheet.createRow(ModelProdSalesLayout.rowWeekGroup() - 1);
         Row pHeader = sheet.createRow(phr);
         for (int c = 0; c < ModelProdSalesLayout.FIXED_HEADERS.length; c++) {
             pHeader.createCell(c).setCellValue(ModelProdSalesLayout.FIXED_HEADERS[c]);
@@ -682,7 +679,7 @@ class ModelProdSalesFinalWorkbookRollSupportTest {
         List<Integer> years = ModelProdSalesProdSalesDataSupport.yearsCoveringRollingWindow(period);
         ModelProdSalesColumnMapStub.writeMonthWeekHeaders(pHeader, years);
 
-        int row0 = ModelProdSalesLayout.ROW_DATA_START - 1;
+        int row0 = ModelProdSalesLayout.rowDataStart() - 1;
         if (formulas == null || formulas.isEmpty()) {
             Row data = sheet.createRow(row0);
             data.createCell(ModelProdSalesLayout.COL_ITEM).setCellValue("销售预测");
@@ -761,6 +758,21 @@ class ModelProdSalesFinalWorkbookRollSupportTest {
         assertNotNull(cell);
         assertEquals(CellType.FORMULA, cell.getCellType());
         return cell.getCellFormula();
+    }
+
+    private static String rowText(Row row) {
+        if (row == null) {
+            return "";
+        }
+        StringBuilder out = new StringBuilder();
+        short last = row.getLastCellNum();
+        for (int c = 0; c < last; c++) {
+            if (c > 0) {
+                out.append('|');
+            }
+            out.append(text(row.getCell(c)));
+        }
+        return out.toString();
     }
 
     private static String text(Cell cell) {

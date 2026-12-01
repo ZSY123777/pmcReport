@@ -39,13 +39,13 @@ class ModelProdSalesProjectBottleneckLockTest {
 
             int locked = ModelProdSalesProjectBottleneckRollupSupport.grayLockCurrentAndLaterWeeks(
                     sheet, YearMonth.of(2026, 10));
-            assertEquals(2, locked);
+            assertEquals(3, locked);
             assertTrue(sheet.isSheetLocked());
 
             assertEquals(CellType.FORMULA, bottleneck.getCell(1).getCellType());
             assertEquals("1+1", bottleneck.getCell(1).getCellFormula());
-            assertFalse(bottleneck.getCell(1).getCellStyle().getLocked(), "当月之前的周不锁");
-            assertFalse(bottleneck.getCell(1).getCellStyle().getFillPattern() == FillPatternType.SOLID_FOREGROUND);
+            assertTrue(bottleneck.getCell(1).getCellStyle().getLocked(), "瓶颈物料整行都不能填");
+            assertEquals(FillPatternType.SOLID_FOREGROUND, bottleneck.getCell(1).getCellStyle().getFillPattern());
 
             assertEquals("SUM(1,2)", bottleneck.getCell(2).getCellFormula());
             assertTrue(bottleneck.getCell(2).getCellStyle().getLocked());
@@ -60,7 +60,7 @@ class ModelProdSalesProjectBottleneckLockTest {
 
             int again = ModelProdSalesProjectBottleneckRollupSupport.grayLockCurrentAndLaterWeeks(
                     sheet, YearMonth.of(2026, 10));
-            assertEquals(2, again);
+            assertEquals(3, again);
             assertEquals("SUM(1,2)", bottleneck.getCell(2).getCellFormula());
         }
     }

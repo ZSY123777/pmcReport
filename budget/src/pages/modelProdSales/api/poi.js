@@ -1,4 +1,4 @@
-﻿import { createAuthAxios } from '@fileVaultAuth'
+import { createAuthAxios } from '@fileVaultAuth'
 import axios from 'axios'
 import {
   AUTH_WITH_CREDENTIALS,
@@ -200,10 +200,15 @@ export function getModelProdSalesPlantConfig() {
   return poiRequest.get('/model-prod-sales/plant-config')
 }
 
-/** 保存产销厂别代码（管理用户） */
-export function saveModelProdSalesPlantConfig(plantCodes) {
+/** 保存产销厂别和排序映射（管理用户） */
+export function saveModelProdSalesPlantConfig(plantCodes, sortRows, plantRows, topGroupLabels, topDeptNames, topDeptLabels) {
   return poiRequest.post('/model-prod-sales/plant-config/save', {
-    plantCodes: plantCodes || []
+    plantCodes: plantCodes || [],
+    plantRows: plantRows || [],
+    sortRows: sortRows || [],
+    topGroupLabels: topGroupLabels || [],
+    topDeptNames: topDeptNames || [],
+    topDeptLabels: topDeptLabels || []
   })
 }
 
@@ -213,6 +218,108 @@ export function getModelProdSalesMasterLatest() {
 
 export function getModelProdSalesMasterList() {
   return poiRequest.get('/model-prod-sales/master/list')
+}
+
+export function getModelProdSalesMasterGrid() {
+  return poiRequest.get('/model-prod-sales/master/rows')
+}
+
+export function saveModelProdSalesMasterGrid(rows) {
+  return poiRequest.post('/model-prod-sales/master/rows', { rows: rows || [] })
+}
+
+export function getMyProjectSuites(versionId) {
+  const params = new URLSearchParams()
+  if (versionId) params.set('versionId', String(versionId))
+  const q = params.toString()
+  return poiRequest.get(`/model-prod-sales/my-suites${q ? `?${q}` : ''}`)
+}
+
+export function saveMyProjectSuites(suites, versionId) {
+  return poiRequest.post('/model-prod-sales/my-suites', {
+    suites: suites || [],
+    versionId: versionId || null
+  })
+}
+
+export function syncMyProjectSuites(fileId) {
+  return poiRequest.post('/model-prod-sales/my-suites/sync', { fileId }, { timeout: 120000 })
+}
+
+export function restoreMyProjectSuites(versionId) {
+  return poiRequest.post('/model-prod-sales/my-suites/restore', { versionId })
+}
+
+export function deleteMyProjectSuites(versionId) {
+  return poiRequest.post('/model-prod-sales/my-suites/delete', { versionId })
+}
+
+export function getCapacityVersions(versionId) {
+  const params = new URLSearchParams()
+  if (versionId) params.set('versionId', String(versionId))
+  const q = params.toString()
+  return poiRequest.get(`/model-prod-sales/capacity${q ? `?${q}` : ''}`)
+}
+
+export function uploadCapacityWorkbook(file) {
+  const form = new FormData()
+  form.append('file', file)
+  return poiRequest.post('/model-prod-sales/capacity/upload', form, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+    timeout: POI_INTEGRATE_TIMEOUT_MS
+  })
+}
+
+export function restoreCapacityVersion(versionId) {
+  return poiRequest.post('/model-prod-sales/capacity/restore', { versionId })
+}
+
+export function deleteCapacityVersion(versionId) {
+  return poiRequest.post('/model-prod-sales/capacity/delete', { versionId })
+}
+
+export function applyCapacityVersion(fileId, versionId) {
+  return poiRequest.post('/model-prod-sales/capacity/apply', { fileId, versionId }, {
+    timeout: POI_INTEGRATE_TIMEOUT_MS
+  })
+}
+
+export function readMyProjectSuites(fileId) {
+  return poiRequest.post('/model-prod-sales/my-suites/read', { fileId })
+}
+
+export async function downloadProjectInfoSheet(period, suites) {
+  const fallback = '项目信息.xlsx'
+  const response = await axios.post(`${POI_BASE_URL}/model-prod-sales/my-suites/download`, {
+    period: period || '',
+    suites: suites || []
+  }, {
+    responseType: 'blob',
+    timeout: POI_DEFAULT_TIMEOUT_MS,
+    withCredentials: true,
+    headers: authHeaders(),
+    validateStatus: () => true
+  })
+  rejectUnauthorized(response)
+  if (response.status < 200 || response.status >= 300) {
+    throw new Error(await readBlobError(response.data, `下载项目信息失败(${response.status})`))
+  }
+  const ct = String(response.headers?.['content-type'] || '')
+  if (ct.includes('application/json')) {
+    throw new Error(await readBlobError(response.data, '下载项目信息失败'))
+  }
+  return triggerBlobDownload(response.data, fallback, response.headers)
+}
+
+export function saveFileProjectSuites(fileId, suites) {
+  return poiRequest.post('/model-prod-sales/my-suites/edit-file', {
+    fileId,
+    suites: suites || []
+  }, { timeout: 120000 })
+}
+
+export function applyMyProjectSuites(fileIds) {
+  return poiRequest.post('/model-prod-sales/my-suites/apply', { fileIds: fileIds || [] }, { timeout: 120000 })
 }
 
 export function getModelProdSalesMineLatest() {
@@ -317,6 +424,22 @@ export function uploadModelProdSalesRollupSource(file, period, acceptBnDpWarning
   }
   return poiRequest.post('/model-prod-sales/upload-rollup-source', form, {
     headers: { 'Content-Type': 'multipart/form-data' },
+    timeout: POI_INTEGRATE_TIMEOUT_MS
+  })
+}
+
+export function uploadFinalRollup(file, period) {
+  const form = new FormData()
+  form.append('file', file)
+  form.append('period', period || '')
+  return poiRequest.post('/model-prod-sales/rollup/upload', form, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+    timeout: POI_INTEGRATE_TIMEOUT_MS
+  })
+}
+
+export function splitFinalRollup(fileId) {
+  return poiRequest.post('/model-prod-sales/rollup/split', { fileId }, {
     timeout: POI_INTEGRATE_TIMEOUT_MS
   })
 }
@@ -515,6 +638,101 @@ function parseContentDispositionFileName(headers) {
   const plain = /filename\s*=\s*([^;]+)/i.exec(raw)
   if (plain) return String(plain[1]).trim().replace(/^"+|"+$/g, '')
   return null
+}
+
+export function checkModelProdSalesSheets(fileId, kind) {
+  return poiRequest.get(`/model-prod-sales/check/${fileId}`, {
+    params: { kind },
+    timeout: 120000
+  })
+}
+
+export async function downloadModelProdSalesCheckWorkbook(fileId, kind, fallbackName) {
+  const fallback = `校验_${fallbackName || '产销表'}.xlsx`
+  const response = await axios.get(`${POI_BASE_URL}/model-prod-sales/check/${fileId}/workbook`, {
+    params: { kind },
+    responseType: 'blob',
+    timeout: 180000,
+    withCredentials: true,
+    headers: authHeaders(),
+    validateStatus: () => true
+  })
+  rejectUnauthorized(response)
+  if (response.status < 200 || response.status >= 300) {
+    throw new Error(await readBlobError(response.data, `校验失败(${response.status})`))
+  }
+  const ct = String(response.headers?.['content-type'] || '')
+  if (ct.includes('application/json')) {
+    throw new Error(await readBlobError(response.data, '校验失败'))
+  }
+  const downloaded = triggerBlobDownload(response.data, fallback, response.headers)
+  return {
+    ...downloaded,
+    warning: parseMpsWarningHeader(response.headers)
+  }
+}
+
+export function getModelProdSalesLabStatus() {
+  return poiRequest.get('/model-prod-sales/lab/status')
+}
+
+export function uploadModelProdSalesLabTemplate(file) {
+  const body = new FormData()
+  body.append('file', file)
+  return poiRequest.post('/model-prod-sales/lab/template', body, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+    timeout: POI_INTEGRATE_TIMEOUT_MS
+  })
+}
+
+export function applyModelProdSalesLabLatest() {
+  return poiRequest.post('/model-prod-sales/lab/apply-latest', null, {
+    timeout: POI_INTEGRATE_TIMEOUT_MS
+  })
+}
+
+export function uploadModelProdSalesLabRollup(file) {
+  const body = new FormData()
+  body.append('file', file)
+  return poiRequest.post('/model-prod-sales/lab/rollup', body, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+    timeout: POI_INTEGRATE_TIMEOUT_MS
+  })
+}
+
+export function splitModelProdSalesLabRollup(fileId) {
+  const params = new URLSearchParams()
+  params.set('fileId', String(fileId))
+  return poiRequest.post(`/model-prod-sales/lab/split?${params.toString()}`, null, {
+    timeout: POI_INTEGRATE_TIMEOUT_MS
+  })
+}
+
+export async function downloadModelProdSalesLabTemplate() {
+  return downloadLab('/model-prod-sales/lab/template', '产销试验模板.xlsx')
+}
+
+export async function downloadModelProdSalesLabFile(fileId, fallbackName) {
+  return downloadLab(`/model-prod-sales/lab/download/${fileId}`, fallbackName || '试验.xlsx')
+}
+
+async function downloadLab(url, fallback) {
+  const response = await axios.get(`${POI_BASE_URL}${url}`, {
+    responseType: 'blob',
+    timeout: POI_INTEGRATE_TIMEOUT_MS,
+    withCredentials: true,
+    headers: authHeaders(),
+    validateStatus: () => true
+  })
+  rejectUnauthorized(response)
+  if (response.status < 200 || response.status >= 300) {
+    throw new Error(await readBlobError(response.data, `下载失败(${response.status})`))
+  }
+  const ct = String(response.headers?.['content-type'] || '')
+  if (ct.includes('application/json')) {
+    throw new Error(await readBlobError(response.data, '下载失败'))
+  }
+  return triggerBlobDownload(response.data, fallback, response.headers)
 }
 
 function triggerBlobDownload(data, fallbackName, headers) {

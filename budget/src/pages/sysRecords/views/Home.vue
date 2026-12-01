@@ -406,7 +406,13 @@ const fleetNav = computed(() => {
   const sOk = !!s.ok && !s.warn
   const jobsOk = !!jobs.ok && !jobs.warn
   const fsOk = !!fs.ok && !fs.warn
-  const portOk = pw.ok !== false && !pw.warn
+  const portChecked = !!pw.checkedAt
+  const portDown = Number(pw.downCount) || 0
+  const portUnknown = Number(pw.unknownCount) || 0
+  const portOk = portChecked ? portDown === 0 && portUnknown === 0 : true
+  const portValue = !portChecked
+    ? '…'
+    : (portDown > 0 ? `${portDown} DOWN` : (portUnknown > 0 ? `${portUnknown} 待测` : 'OK'))
   return [
     { key: 'win', short: 'Win', ok: !!w.ok, value: w.ok ? `${w.latencyMs ?? '—'}ms` : 'DOWN' },
     { key: 'ubu', short: 'Agent', ok: !!u.ok, value: u.ok ? `${u.latencyMs ?? '—'}ms` : 'DOWN' },
@@ -416,7 +422,7 @@ const fleetNav = computed(() => {
     { key: 'sql', short: '慢SQL', ok: sOk, value: `${s.count15m ?? 0}` },
     { key: 'jobs', short: '任务', ok: jobsOk, value: `${jobs.backlog ?? 0}` },
     { key: 'push', short: '飞书', ok: fsOk, value: fs.ok ? `${fs.failRatePct ?? 0}%` : '—' },
-    { key: 'port', short: '端口', ok: portOk, value: portOk ? 'OK' : 'WARN' }
+    { key: 'port', short: '端口', ok: portOk, value: portValue }
   ]
 })
 
@@ -442,7 +448,7 @@ const workspaceTitle = computed(() => {
       sql: '慢 SQL（>2s）',
       jobs: '大任务队列',
       push: '飞书推送',
-      port: '端口存活 · 翻转'
+      port: '端口保活 · 每 5 分钟'
     }
     return map[healthKey.value] || '运行态势'
   }
@@ -472,7 +478,7 @@ const chartTitle = computed(() => {
       sql: '慢 SQL 次数（15 分钟窗）',
       jobs: '任务积压趋势',
       push: '飞书失败率趋势',
-      port: '端口探活（见明细翻转计数）'
+      port: '未监听端口数（TCP，每 5 分钟）'
     }
     return map[healthKey.value] || '运行指标'
   }
@@ -614,16 +620,46 @@ const healthDetailRows = computed(() => {
   }
   if (key === 'port') {
     const pw = health.portWatch || {}
-    const poi = pw.poi || {}
-    const agent = pw.agent || {}
-    const ex = pw.executor || {}
-    return [
-      { item: 'poi-service', value: poi.ok ? `OK :${poi.port ?? ports.poi ?? 8081}` : 'DOWN', note: `宕机 ${poi.downs ?? 0} · 恢复 ${poi.recoveries ?? 0}` },
-      { item: 'Agent', value: agent.ok ? `OK :${agent.port ?? ports.agent ?? 18081}` : 'DOWN', note: `宕机 ${agent.downs ?? 0} · 恢复 ${agent.recoveries ?? 0}` },
-      { item: 'Executor', value: ex.ok ? `OK :${ex.port ?? ports.executor ?? 18080}` : 'DOWN', note: `宕机 ${ex.downs ?? 0} · 恢复 ${ex.recoveries ?? 0}` },
-      { item: 'poi 重启推断', value: String(pw.poiRestartInferred ?? 0), note: 'uptime 回落计数（进程内）' },
-      { item: '总恢复/宕机', value: `${pw.recoveryCount ?? 0} / ${pw.downCount ?? 0}`, note: '进程内累计，重启后端清零' }
-    ]
+    const list = Array.isArray(pw.ports) ? pw.ports : []
+    const rows = list.map((p) => ({
+      item: `${p.name || p.key} :${p.port}`,
+      value: p.state === 'unknown' ? '待测' : (p.ok ? 'OK' : 'DOWN'),
+      note: p.state === 'unknown'
+        ? (p.error || '办公网看不到这个端口')
+        : (p.ok
+          ? `连通 ${p.latencyMs ?? '—'}ms · 掉线 ${p.downCount ?? 0} 次 · 恢复 ${p.recoveryCount ?? 0} 次`
+          : `${p.error || '未监听'} · 掉线 ${p.downCount ?? 0} 次`)
+    }))
+    rows.unshift({
+      item: '探测对象',
+      value: pw.host ? `${pw.target || '生产'} ${pw.host}` : '正式环境',
+      note: '不探测这台开发机'
+    })
+    rows.push({
+      item: '最近巡检',
+      value: pw.checkedAtText || '尚未巡检',
+      note: `每 5 分钟 · 记在${pw.storedIn || '系统记录中心'}`
+    })
+    const logs = Array.isArray(pw.logs) ? pw.logs : []
+    logs.forEach((line) => {
+      const state = line.state === 'up' ? '在听' : (line.state === 'down' ? '未听' : '待测')
+      rows.push({
+        item: line.time || '巡检',
+        value: `${line.key || ''} :${line.port ?? ''} ${state}`,
+        note: line.error || '正式环境'
+      })
+    })
+    rows.push({
+      item: '未监听',
+      value: pw.checkedAt ? String(pw.downCount ?? 0) : '—',
+      note: pw.downNames || '—'
+    })
+    rows.push({
+      item: '私信',
+      value: pw.notifyNote || '—',
+      note: '收件人是版本中控「部署私信通知」；掉线当次发，持续未恢复每 30 分钟再发'
+    })
+    return rows
   }
   const d = health.database || {}
   return [
@@ -661,7 +697,7 @@ function ensureChart() {
 
 function healthLineOption() {
   const key = healthKey.value
-  const unit = metricSeries.value.unit || (key === 'jvm' ? '%' : 'ms')
+  const unit = metricSeries.value.unit || (key === 'jvm' ? '%' : key === 'port' ? '' : 'ms')
   const seriesPts = Array.isArray(metricSeries.value.series) ? metricSeries.value.series : []
   const daily = Array.isArray(metricSeries.value.daily) ? metricSeries.value.daily : []
   const summary = metricSeries.value.summary || {}
@@ -676,7 +712,7 @@ function healthLineOption() {
     db: '延迟ms',
     win: '延迟ms',
     ubu: '延迟ms',
-    port: '延迟ms'
+    port: '未监听'
   }
   const name = nameMap[key] || '指标'
 
@@ -835,7 +871,7 @@ function liveHealthValue(key) {
   if (key === 'sql') return Number(health.slowSql?.count15m) || 0
   if (key === 'jobs') return Number(health.jobs?.backlog) || 0
   if (key === 'push') return Number(health.feishu?.failRatePct) || 0
-  if (key === 'port') return Number(health.windowsExecutor?.latencyMs) || 0
+  if (key === 'port') return health.portWatch?.checkedAt ? (Number(health.portWatch?.downCount) || 0) : 0
   return Number(health.database?.latencyMs) || 0
 }
 
@@ -849,15 +885,16 @@ function metricForHealthKey(key) {
     sql: 'count15m',
     jobs: 'backlog',
     push: 'failRatePct',
-    port: 'latencyMs'
+    port: 'downCount'
   }
   return map[key] || 'latencyMs'
 }
 function componentForHealthKey(key) {
-  if (key === 'port') return 'win'
+  if (key === 'port') return 'port'
   return key
 }
 function defaultUnitFor(key, metric) {
+  if (key === 'port' || metric === 'downCount') return ''
   if (metric === 'rps') return 'req/s'
   if (metric === 'heapPct' || metric === 'failRatePct' || metric === 'errorRatePct') return '%'
   if (metric === 'count15m' || metric === 'backlog') return ''
@@ -1045,7 +1082,7 @@ async function loadHealth() {
     Object.assign(health.slowSql, data?.slowSql || { ok: false })
     Object.assign(health.jobs, data?.jobs || { ok: false })
     Object.assign(health.feishu, data?.feishu || { ok: false })
-    Object.assign(health.portWatch, data?.portWatch || { ok: false })
+    health.portWatch = data?.portWatch || { ok: false, ports: [] }
     Object.assign(health.ports, data?.ports || { poi: 8081, agent: 18081, executor: 18080 })
     if (panel.value === 'health') await loadMetricSeries()
   } catch (e) {

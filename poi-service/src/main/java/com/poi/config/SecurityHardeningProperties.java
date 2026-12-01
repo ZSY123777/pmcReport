@@ -15,6 +15,8 @@ public class SecurityHardeningProperties {
     private Cors cors = new Cors();
     private Agent agent = new Agent();
     private WebFetch webFetch = new WebFetch();
+    /** 本机 pva ↔ poi 互调。请求头 X-Pva-Internal。 */
+    private String internalToken = "rd-consume-sync";
 
     @Data
     public static class Cors {

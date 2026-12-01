@@ -62,7 +62,7 @@ public final class ModelProdSalesProjectBottleneckRollupSupport {
                 if (plant == null) {
                     continue;
                 }
-                plantWeekCols.put(name, weekColumnIndex(plant, ModelProdSalesLayout.ROW_HEADER - 1));
+                plantWeekCols.put(name, weekColumnIndex(plant, ModelProdSalesLayout.rowHeader() - 1));
                 blockRowBySuite.put(name, blockRowBySuite(plant, recordsOnPlant(plantLevelRecords, id)));
             }
         }
@@ -103,14 +103,13 @@ public final class ModelProdSalesProjectBottleneckRollupSupport {
     }
 
     /**
-     * 「项目」瓶颈物料行：当月及之后的周列置灰并锁定。
-     * 只锁这些格子。工作表保护是 Excel 让「锁定」生效的开关，其它格子会写成明确不锁定，可以填写。
-     * 公式仍计算。当月之前的周、其它行不锁、不置灰。
+     * 「项目」瓶颈物料行：周、月全部置灰锁定，不能填写。公式仍保留。
+     * 业务分类这一格和其它行不锁。工作表保护后，只有灰格不能编辑。
      *
-     * @return 置灰锁定的格子数；锚点为空或没有可锁格子时不保护工作表
+     * @return 置灰的格子数
      */
     public static int grayLockCurrentAndLaterWeeks(Sheet sheet, YearMonth anchor) {
-        if (!(sheet instanceof XSSFSheet) || anchor == null) {
+        if (!(sheet instanceof XSSFSheet)) {
             return 0;
         }
         int header0 = ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW - 1;
@@ -118,81 +117,82 @@ public final class ModelProdSalesProjectBottleneckRollupSupport {
         if (bizCol < 0) {
             return 0;
         }
-        List<WeekCol> lockWeeks = new ArrayList<WeekCol>();
-        for (WeekCol week : weekColumns(sheet, header0)) {
-            int[] parts = ModelProdSalesBundleAlignedLayout.parseWeekLabel(week.label);
-            if (parts == null) {
-                continue;
-            }
-            YearMonth ym = YearMonth.of(parts[0], parts[1]);
-            if (!ym.isBefore(anchor)) {
-                lockWeeks.add(week);
-            }
-        }
-        if (lockWeeks.isEmpty()) {
+        List<Integer> qtyCols = quantityCols(sheet, header0);
+        if (qtyCols.isEmpty()) {
             return 0;
         }
-        XSSFSheet xssf = (XSSFSheet) sheet;
-        Workbook wb = xssf.getWorkbook();
-        Map<Integer, CellStyle> unlocked = new HashMap<Integer, CellStyle>();
-        Map<Integer, CellStyle> grayLocked = new HashMap<Integer, CellStyle>();
-        // 没写 applyProtection 时，Excel 在保护后把格子一律当成锁定。默认样式先明确放开，空格子才能填。
-        if (wb.getNumCellStyles() > 0 && wb.getCellStyleAt(0) instanceof XSSFCellStyle) {
-            markLock((XSSFCellStyle) wb.getCellStyleAt(0), false);
-        }
-        int maxCol = 0;
-        int lastRow = xssf.getLastRowNum();
-        for (int r = 0; r <= lastRow; r++) {
-            Row row = xssf.getRow(r);
-            if (row != null && row.getLastCellNum() > maxCol) {
-                maxCol = row.getLastCellNum();
+        int lastRow = sheet.getLastRowNum();
+        int[] rows = new int[Math.max(0, lastRow - header0)];
+        int rowCount = 0;
+        for (int r = header0 + 1; r <= lastRow; r++) {
+            if (ModelProdSalesBundleSheetIndex.BIZ_BOTTLENECK.equals(
+                    ModelProdSalesCellReader.read(sheet, r, bizCol))) {
+                rows[rowCount++] = r;
             }
         }
-        CellStyle blankUnlocked = unlockedStyle(wb, null, unlocked);
-        for (int c = 0; c < maxCol; c++) {
-            xssf.setDefaultColumnStyle(c, blankUnlocked);
+        if (rowCount == 0) {
+            return 0;
         }
-        int locked = 0;
+        Workbook wb = sheet.getWorkbook();
+        Map<Integer, CellStyle> opened = new HashMap<Integer, CellStyle>();
+        Map<Integer, CellStyle> grayLocked = new HashMap<Integer, CellStyle>();
+        int lastCol = 0;
         for (int r = 0; r <= lastRow; r++) {
-            Row row = xssf.getRow(r);
+            Row row = sheet.getRow(r);
             if (row == null) {
                 continue;
             }
-            boolean bottleneck = r != header0
-                    && ModelProdSalesBundleSheetIndex.BIZ_BOTTLENECK.equals(
-                    ModelProdSalesCellReader.read(sheet, r, bizCol));
-            for (int c = 0; c < maxCol; c++) {
-                boolean target = bottleneck && containsWeekCol(lockWeeks, c);
+            short last = row.getLastCellNum();
+            if (last > lastCol) {
+                lastCol = last;
+            }
+            for (int c = 0; c < last; c++) {
                 Cell cell = row.getCell(c);
                 if (cell == null) {
-                    if (!target) {
-                        continue;
-                    }
-                    cell = row.createCell(c);
+                    continue;
                 }
-                CellStyle src = cell.getCellStyle();
-                if (target) {
-                    if (!isGrayLocked(src)) {
-                        cell.setCellStyle(grayLockedStyle(wb, src, grayLocked));
-                    }
-                    locked++;
-                } else if (!isExplicitlyUnlocked(src)) {
-                    cell.setCellStyle(unlockedStyle(wb, src, unlocked));
-                }
+                cell.setCellStyle(unlockedStyle(wb, cell.getCellStyle(), opened));
             }
         }
-        if (locked == 0) {
-            return 0;
+        XSSFCellStyle openColumn = (XSSFCellStyle) wb.createCellStyle();
+        markLock(openColumn, false);
+        for (int c = 0; c < lastCol; c++) {
+            sheet.setDefaultColumnStyle(c, openColumn);
         }
+        int locked = 0;
+        for (int i = 0; i < rowCount; i++) {
+            int r = rows[i];
+            for (int q = 0; q < qtyCols.size(); q++) {
+                Cell cell = cell(sheet, r, qtyCols.get(q).intValue());
+                cell.setCellStyle(grayLockedStyle(wb, cell.getCellStyle(), grayLocked));
+                locked++;
+            }
+        }
+        XSSFSheet xssf = (XSSFSheet) sheet;
         xssf.protectSheet("");
         xssf.lockSelectLockedCells(false);
         xssf.lockSelectUnlockedCells(false);
-        xssf.lockFormatCells(false);
-        xssf.lockFormatColumns(false);
-        xssf.lockFormatRows(false);
-        xssf.lockAutoFilter(false);
-        xssf.lockSort(false);
         return locked;
+    }
+
+    private static List<Integer> quantityCols(Sheet sheet, int header0) {
+        List<Integer> out = new ArrayList<Integer>();
+        Row header = sheet.getRow(header0);
+        if (header == null) {
+            return out;
+        }
+        short last = header.getLastCellNum();
+        for (int c = 0; c < last; c++) {
+            String label = ModelProdSalesCellReader.read(sheet, header0, c);
+            if (label == null) {
+                continue;
+            }
+            String text = label.trim();
+            if (isWeekLabel(text) || text.matches("\\d{4}-\\d{2}") || "Total".equals(text)) {
+                out.add(Integer.valueOf(c));
+            }
+        }
+        return out;
     }
 
     /**

@@ -1,6 +1,7 @@
 package com.poi.entity;
 
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Data;
@@ -31,8 +32,9 @@ public class ExcelFile {
     private String contentType;
     
     /**
-     * Excel 文件内容（二进制）
+     * Excel 文件内容。不在 excel_files 上读写，二进制在 excel_file_data，按本表 id 取。
      */
+    @TableField(exist = false)
     private byte[] fileData;
     
     /**

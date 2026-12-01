@@ -20,6 +20,7 @@ public interface MaterialCostImportMasterMapper extends BaseMapper<MaterialCostI
      */
     @Select("SELECT TOP 1 version FROM material_cost_import_master " +
             "WHERE year = #{year} AND month = #{month} " +
+            "AND (remarks IS NULL OR remarks NOT LIKE 'AUTO_PDM:%') " +
             "ORDER BY import_id DESC")
     String getMaxVersionByYearAndMonth(@Param("year") Integer year, @Param("month") Integer month);
 }

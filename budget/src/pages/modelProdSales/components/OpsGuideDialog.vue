@@ -162,7 +162,7 @@
                 <td class="col-check">SUM(本行各月)</td>
               </tr>
               <tr>
-                <td class="col-item">瓶颈投产-光学产能</td>
+                <td class="col-item">瓶颈投产-产能</td>
                 <td class="col-src">周先 0（显示「-」，可手填）</td>
                 <td class="col-formula">SUM(四周)</td>
                 <td class="col-check">SUM(本行各月)</td>
@@ -257,7 +257,7 @@
                 <td class="col-check">SUM(本行各月)</td>
               </tr>
               <tr>
-                <td class="col-item">瓶颈投产-光学产能</td>
+                <td class="col-item">瓶颈投产-产能</td>
                 <td class="col-formula">SUM(厂别同套月)（厂别留空可手填）</td>
                 <td class="col-check">SUM(本行各月)</td>
               </tr>

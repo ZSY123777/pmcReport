@@ -16,6 +16,15 @@ schema-patch:
   # 报错触发自动补丁的最小间隔（秒），避免打爆库
   on-error-cooldown-seconds: 60
 
+# 端口保活：每 5 分钟由定时任务 SysPortKeepaliveJob 探测；此处只开关和超时
+port-keepalive:
+  enabled: ${PORT_KEEPALIVE_ENABLED:true}
+  connect-timeout-ms: 800
+  remind-minutes: 30
+  frontend-port: 8091
+  nginx-port: 80
+  mfa-port: 18082
+
 # 运行态势监控：慢 SQL / HTTP / JVM 告警阈值
 sys-monitor:
   slow-sql-ms: ${SYS_MONITOR_SLOW_SQL_MS:2000}
@@ -50,9 +59,12 @@ bottleneck:
     file-log-dir: ./logs
 
 # 机种产销集成诊断日志（logs/model-prod-sales-integrate-latest.log）
+# lab.enabled 关闭。正式生成不读试验模板，由代码画表。
 model-prod-sales:
   integrate:
     file-log-dir: ./logs
+  lab:
+    enabled: false
 
 # desktop-agent（同仓目录 desktop-agent/，执行落库 agent_command）
 desktop-agent:
@@ -74,8 +86,13 @@ icord-cookie:
   enabled: true
   read-timeout-ms: 180000
 
+# 物耗从本机价值分析拉取「研发物料消耗」原文件
+pva:
+  base-url: ${PVA_BASE_URL:http://127.0.0.1:8082/pva-api}
+
 # 安全加固（CORS / Agent 机器密钥 / web-fetch 白名单）
 security:
+  internal-token: ${PVA_INTERNAL_TOKEN:rd-consume-sync}
   cors:
     allowed-origins:
       - http://localhost:8091

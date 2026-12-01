@@ -20,24 +20,31 @@
           <el-select 
             v-model="selectedVersion" 
             size="small" 
-            style="width: 180px;"
+            style="width: 280px;"
             placeholder="版本"
             clearable
-            @change="handleVersionChange">
+            @change="onVersionPick">
             <el-option
-              v-for="version in filteredVersionList"
-              :key="version.importId"
-              :label="`${version.version} (${version.year}年${version.month}月)${version.remarks ? ' - ' + version.remarks : ''}`"
-              :value="version.importId">
-              <div style="display: flex; justify-content: space-between; align-items: center;">
-                <span>{{ version.version }} ({{ version.year }}年{{ version.month }}月){{ version.remarks ? ' - ' + version.remarks : '' }}</span>
+              v-for="item in importVersionOptions"
+              :key="item.value"
+              :label="item.label"
+              :value="item.value">
+              <div class="ver-option">
+                <span>{{ item.label }}</span>
+                <span class="ver-option-meta">人为上传</span>
                 <el-button
                   size="small"
                   text
                   type="danger"
-                  @click.stop="handleDeleteVersion(version.importId, version.version)">
+                  @click.stop="handleDeleteVersion(item.importId, item.version)">
                   <el-icon><Close /></el-icon>
                 </el-button>
+              </div>
+            </el-option>
+            <el-option v-if="pdmOption" :label="pdmOption.label" :value="pdmOption.value">
+              <div class="ver-option">
+                <span>{{ pdmOption.label }}</span>
+                <span class="ver-option-meta">自动生成</span>
               </div>
             </el-option>
           </el-select>
@@ -481,11 +488,12 @@
 <script setup>
 import { ref, reactive, computed, onMounted, watch, nextTick } from 'vue'
 import { ElMessage, ElLoading, ElMessageBox } from 'element-plus'
-import { Setting, Download, Plus, Search, ArrowDown, ArrowRight, ArrowLeft, Rank, Close, ArrowUp, Upload, InfoFilled, WarningFilled, Check, View, Document } from '@element-plus/icons-vue'
+import { Setting, Download, Plus, Search, ArrowDown, ArrowRight, ArrowLeft, Rank, Close, ArrowUp, Upload, InfoFilled, WarningFilled, Check, View, Document, Refresh } from '@element-plus/icons-vue'
 import Sortable from 'sortablejs'
 import * as XLSX from 'xlsx'
 import MaterialCostColumnHeader from '../components/MaterialCostColumnHeader.vue'
 import { importMaterialCost, getMaterialCostVersionList, deleteMaterialCostImport, getMaterialCostData, saveMaterialCostSettings, getMaterialCostSettings, downloadExcelFile } from '../api/poi'
+import { getAnalysisSummaryVersions } from '../api/pva'
 import {
   MATERIAL_COST_GROUP_ALL,
   MATERIAL_COST_GROUP_ALL_META,
@@ -540,6 +548,8 @@ const isLoading = ref(false)
 
 // 导入相关
 const importDialogVisible = ref(false)
+const pvaVersionNos = ref([])
+const latestPvaVersion = ref('')
 const logDialogVisible = ref(false)
 const isAnalyzing = ref(false)
 const htmlLogContent = ref('')
@@ -569,14 +579,105 @@ const queryYearMonth = ref('')
 // 导出选项对话框
 const exportOptionDialogVisible = ref(false)
 
-// 根据年月筛选版本列表
+// 版本下拉跟当前选的年月走
+const isAutoParsed = (item) => String(item?.remarks || '').startsWith('AUTO_PDM:')
+
 const filteredVersionList = computed(() => {
+  const manuals = versionList.value.filter((item) => !isAutoParsed(item))
   if (!queryYearMonth.value) {
-    return versionList.value
+    return manuals
   }
   const [year, month] = queryYearMonth.value.split('-').map(Number)
-  return versionList.value.filter(v => v.year === year && v.month === month)
+  return manuals.filter((item) => item.year === year && item.month === month)
 })
+
+const monthKeyOfVersion = (versionNo) => {
+  const value = String(versionNo || '')
+  if (!/^\d{6}$/.test(value)) return ''
+  return `${value.slice(0, 4)}-${value.slice(4, 6)}`
+}
+
+const pdmOption = computed(() => {
+  const month = queryYearMonth.value
+  if (!month) return null
+  const versionNo = pvaVersionNos.value.find((item) => monthKeyOfVersion(item) === month)
+  if (!versionNo) return null
+  const year = Number(versionNo.slice(0, 4))
+  const monthNum = Number(versionNo.slice(4, 6))
+  return {
+    value: `pdm:${versionNo}`,
+    label: '分析汇总-PDM',
+    meta: `${year}年${monthNum}月`
+  }
+})
+
+const importVersionOptions = computed(() => {
+  return [...filteredVersionList.value]
+    .sort((a, b) => b.importId - a.importId)
+    .map((version) => ({
+      value: version.importId,
+      label: version.version,
+      importId: version.importId,
+      version: version.version
+    }))
+})
+
+const VERSION_PIN_KEY = 'material-cost-version-pin'
+
+const readVersionPins = () => {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(VERSION_PIN_KEY) || '{}')
+    return parsed && typeof parsed === 'object' ? parsed : {}
+  } catch (error) {
+    return {}
+  }
+}
+
+const rememberVersionPin = (month, value) => {
+  if (!month || value == null || value === '') return
+  const pins = readVersionPins()
+  pins.byMonth = pins.byMonth || {}
+  pins.byMonth[month] = String(value)
+  pins.last = { month, value: String(value) }
+  localStorage.setItem(VERSION_PIN_KEY, JSON.stringify(pins))
+}
+
+const forgetVersionPin = (importId) => {
+  const pins = readVersionPins()
+  const id = String(importId)
+  const byMonth = pins.byMonth || {}
+  Object.keys(byMonth).forEach((month) => {
+    if (byMonth[month] === id) delete byMonth[month]
+  })
+  if (pins.last && pins.last.value === id) delete pins.last
+  pins.byMonth = byMonth
+  localStorage.setItem(VERSION_PIN_KEY, JSON.stringify(pins))
+}
+
+const latestManualOfMonth = (month) => {
+  return versionList.value
+    .filter((item) => !isAutoParsed(item) && `${item.year}-${String(item.month).padStart(2, '0')}` === month)
+    .sort((a, b) => b.importId - a.importId)[0]
+}
+
+const choiceStillExists = (month, value) => {
+  const text = String(value || '')
+  if (!text || !month) return false
+  if (text.startsWith('pdm:')) {
+    return monthKeyOfVersion(text.slice(4)) === month && pvaVersionNos.value.includes(text.slice(4))
+  }
+  return versionList.value.some((item) => String(item.importId) === text
+    && `${item.year}-${String(item.month).padStart(2, '0')}` === month)
+}
+
+const resolveChoiceForMonth = (month) => {
+  const pinned = readVersionPins().byMonth?.[month]
+  if (choiceStillExists(month, pinned)) return String(pinned)
+  const manual = latestManualOfMonth(month)
+  if (manual) return String(manual.importId)
+  const versionNo = pvaVersionNos.value.find((item) => monthKeyOfVersion(item) === month)
+  return versionNo ? `pdm:${versionNo}` : ''
+}
 
 // 当前版本的文件ID（与当前选中/已加载版本一致）
 const currentVersionFileId = computed(() => {
@@ -715,7 +816,7 @@ const FIXED_LEFT_COLUMN_MATCHERS = [
 
 const AFTER_FIXED_COLUMN_MATCHERS = [
   { match: (h) => h === 'PDM', width: 72 },
-  { match: (h) => h.includes('项目清单'), width: 500, align: 'left' }
+  { match: (h) => h.includes('项目清单'), align: 'left' }
 ]
 
 // 计算属性
@@ -746,6 +847,10 @@ const visibleHeaderColumnCount = computed(() => {
 
 const calcLabelBasedColumnWidth = (label, options = {}) => {
   return calcMaterialCostColumnWidthByLabel(label, options)
+}
+
+const projectListColumnWidth = (label) => {
+  return calcMaterialCostColumnWidthByLabel(label, { max: MATERIAL_COST_PROJECT_LIST_MAX_WIDTH }) * 2
 }
 
 const calcProductGroupColumnWidth = () => {
@@ -790,7 +895,7 @@ const applyAdaptiveColumnWidths = (columns) => {
   return columns.map((col) => {
     const label = col.label || col.prop
     const w = isProjectListColumn(col.prop)
-      ? calcMaterialCostColumnWidthByLabel(label, { max: MATERIAL_COST_PROJECT_LIST_MAX_WIDTH })
+      ? projectListColumnWidth(label)
       : calcLabelBasedColumnWidth(label)
     return { ...col, width: w, minWidth: w }
   })
@@ -1035,7 +1140,7 @@ const buildColumnDefinition = (header, config = {}) => {
   } else if (isProductGroupHeader(header)) {
     width = config.width || MATERIAL_COST_PRODUCT_GROUP_MIN_WIDTH
   } else if (isProjectListColumn(header)) {
-    width = calcMaterialCostColumnWidthByLabel(header, { max: MATERIAL_COST_PROJECT_LIST_MAX_WIDTH })
+    width = projectListColumnWidth(header)
     align = 'left'
   } else if (norm.includes('项目号')) {
     width = config.width || 88
@@ -2858,6 +2963,74 @@ const applyGroupOnLoad = () => {
   }
 }
 
+const loadPvaVersions = async () => {
+  const result = await getAnalysisSummaryVersions()
+  if (result.code !== 200) {
+    throw new Error(result.message || '读取分析汇总版本失败')
+  }
+  const versions = (Array.isArray(result.data) ? result.data : [])
+    .map((item) => String(item || '').trim())
+    .filter((item) => /^\d{6}$/.test(item))
+  pvaVersionNos.value = versions
+  latestPvaVersion.value = versions[0] || ''
+}
+
+const loadAnalysisSummary = async (versionNo) => {
+  const version = String(versionNo || '').trim()
+  if (!/^\d{6}$/.test(version)) return
+  let stored = versionList.value.find((item) => String(item.remarks || '') === `AUTO_PDM:${version}`)
+  if (!stored) {
+    await loadVersionList(false)
+    stored = versionList.value.find((item) => String(item.remarks || '') === `AUTO_PDM:${version}`)
+  }
+  selectedVersion.value = `pdm:${version}`
+  if (!stored) {
+    tableData.value = []
+    allColumns.value = []
+    selectedColumnProps.value = []
+    ElMessage.info(`${version.slice(0, 4)}年${Number(version.slice(4, 6))}月还没解析完，后台会自动补上，稍后再打开`)
+    return
+  }
+  await handleVersionChange(stored.importId, true)
+}
+
+let applyingVersionChoice = false
+
+const openVersionChoice = async (value, pin) => {
+  const picked = String(value || '')
+  if (!picked) {
+    selectedVersion.value = ''
+    tableData.value = []
+    allColumns.value = []
+    selectedColumnProps.value = []
+    return
+  }
+  applyingVersionChoice = true
+  try {
+    if (picked.startsWith('pdm:')) {
+      const version = picked.slice(4)
+      const month = monthKeyOfVersion(version)
+      queryYearMonth.value = month
+      if (pin) rememberVersionPin(month, picked)
+      await loadAnalysisSummary(version)
+      return
+    }
+    const row = versionList.value.find((item) => String(item.importId) === picked)
+    if (!row) return
+    const month = `${row.year}-${String(row.month).padStart(2, '0')}`
+    queryYearMonth.value = month
+    if (pin) rememberVersionPin(month, picked)
+    selectedVersion.value = row.importId
+    await handleVersionChange(row.importId)
+  } finally {
+    applyingVersionChoice = false
+  }
+}
+
+const onVersionPick = (value) => {
+  openVersionChoice(value, true)
+}
+
 // 导入相关方法
 const openImportDialog = () => {
   const now = new Date()
@@ -3019,8 +3192,12 @@ const loadVersionList = async (showLoading = false) => {
 }
 
 const handleYearMonthChange = async () => {
-  // 年月改变时，filteredVersionList会自动更新（computed属性）
-  // 检查筛选后的版本列表是否为空
+  if (applyingVersionChoice) return
+  const choice = resolveChoiceForMonth(queryYearMonth.value)
+  if (choice) {
+    await openVersionChoice(choice, false)
+    return
+  }
   if (filteredVersionList.value.length === 0) {
     // 如果没有数据，清空版本选择和表格数据
     selectedVersion.value = ''
@@ -3054,7 +3231,7 @@ const handleYearMonthChange = async () => {
   }
 }
 
-const handleVersionChange = async (importId) => {
+const handleVersionChange = async (importId, quiet = false) => {
   if (!importId) {
     // 清空数据
     tableData.value = []
@@ -3068,13 +3245,13 @@ const handleVersionChange = async (importId) => {
   }
   
   const version = versionList.value.find(v => v.importId === importId)
-  if (version) {
+  if (version && !quiet) {
     ElMessage.info(`正在加载版本：${version.version} 的数据...`)
   }
   
   const loading = ElLoading.service({
     lock: true,
-    text: '正在查询数据，请稍候...',
+    text: quiet ? '正在打开已解析的分析汇总…' : '正在查询数据，请稍候...',
     background: 'rgba(0, 0, 0, 0.7)'
   })
   
@@ -3218,9 +3395,10 @@ const handleDeleteVersion = async (importId, version) => {
     if (result.code === 200) {
       ElMessage.success('删除成功')
       // 如果删除的是当前选中的版本，清空选择
-      if (selectedVersion.value === importId) {
+      if (String(selectedVersion.value) === String(importId)) {
         selectedVersion.value = ''
       }
+      forgetVersionPin(importId)
       // 重新加载版本列表
       await loadVersionList()
     } else {
@@ -3281,29 +3459,36 @@ onMounted(async () => {
   })
   
   try {
-    await loadSettings() // 改为异步加载
-    await loadVersionList(false) // 不显示加载遮罩，因为已经有全屏遮罩了
-    
-    // 查找所有版本中的最新版本（按导入ID降序，第一个就是最新的）
-    if (versionList.value.length > 0) {
-      // 找到最新版本（导入ID最大的，即最新导入的）
-      const latestVersion = versionList.value.sort((a, b) => b.importId - a.importId)[0]
-      
-      // 设置查询年月为该版本的年月
-      const versionYearMonth = `${latestVersion.year}-${String(latestVersion.month).padStart(2, '0')}`
-      queryYearMonth.value = versionYearMonth
-      
-      // 自动选择该版本
-      selectedVersion.value = latestVersion.importId
-      
-      // 自动加载该版本的数据（handleVersionChange 内部会显示自己的遮罩层）
-      loading.close() // 先关闭初始化遮罩
-      await handleVersionChange(latestVersion.importId)
-      ElMessage.success(`已自动加载最新版本：${latestVersion.version} (${latestVersion.year}年${latestVersion.month}月)`)
-    } else {
+    await loadSettings()
+    await Promise.all([
+      loadVersionList(false),
+      loadPvaVersions().catch((error) => {
+        console.error('读取分析汇总版本失败', error)
+      })
+    ])
+
+    const lastPin = readVersionPins().last
+    if (lastPin && choiceStillExists(lastPin.month, lastPin.value)) {
       loading.close()
-      ElMessage.info('暂无导入数据')
+      await openVersionChoice(lastPin.value, false)
+      return
     }
+
+    const latestManual = [...versionList.value].filter((item) => !isAutoParsed(item)).sort((a, b) => b.importId - a.importId)[0]
+    if (latestManual) {
+      loading.close()
+      await openVersionChoice(String(latestManual.importId), false)
+      return
+    }
+
+    if (latestPvaVersion.value) {
+      loading.close()
+      await openVersionChoice(`pdm:${latestPvaVersion.value}`, false)
+      return
+    }
+
+    loading.close()
+    ElMessage.info('暂无导入数据')
   } catch (error) {
     console.error('初始化失败:', error)
     loading.close()
@@ -3313,6 +3498,17 @@ onMounted(async () => {
 </script>
 
 <style scoped>
+.ver-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+.ver-option-meta {
+  margin-left: auto;
+  color: #909399;
+  font-size: 12px;
+}
 .materialcost-container {
   height: 100vh;
   display: flex;

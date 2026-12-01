@@ -89,10 +89,17 @@ public class SchemaPatchService {
             new PatchDef("demand_plan_prod_release", "demand_plan_prod_release.sql"),
             new PatchDef("demand_plan_change_data_log", "demand_plan_change_data_log_prod_release.sql"),
             new PatchDef("model_prod_sales_header", "model_prod_sales_header.sql"),
+            new PatchDef("model_prod_sales_header_multiplier", "model_prod_sales_header_patch_multiplier.sql"),
+            new PatchDef("model_prod_sales_user_suite", "model_prod_sales_user_suite.sql"),
+            new PatchDef("model_prod_sales_user_suite_version", "model_prod_sales_user_suite_version.sql"),
+            new PatchDef("model_prod_sales_capacity", "model_prod_sales_capacity.sql"),
+            new PatchDef("model_prod_sales_plant_former", "model_prod_sales_plant_former.sql"),
+            new PatchDef("model_prod_sales_top_layout", "model_prod_sales_top_layout.sql"),
             new PatchDef("model_prod_sales_page_manager", "model_prod_sales_page_manager.sql"),
             new PatchDef("sys_biz_audit_log", "sys_biz_audit_log.sql"),
             new PatchDef("sys_log_query_perf", "sys_log_query_perf_patch.sql"),
             new PatchDef("sys_slow_sql_log", "sys_slow_sql_log.sql"),
+            new PatchDef("sys_port_probe", "sys_port_probe.sql"),
             new PatchDef("sys_scheduled_task", "sys_scheduled_task.sql"),
             new PatchDef("sys_scheduled_task_run", "sys_scheduled_task_run.sql"),
             new PatchDef("flux_material_stock", "flux_material_stock.sql"),
@@ -100,7 +107,8 @@ public class SchemaPatchService {
             new PatchDef("flux_material_stock_archive", "flux_material_stock_archive.sql"),
             new PatchDef("menu_config", "menu_config.sql"),
             new PatchDef("delivery_rate_version", "delivery_rate_version.sql"),
-            new PatchDef("sys_secret", "sys_secret.sql")
+            new PatchDef("sys_secret", "sys_secret.sql"),
+            new PatchDef("excel_file_data", "excel_file_data.sql")
     ));
 
     @Autowired

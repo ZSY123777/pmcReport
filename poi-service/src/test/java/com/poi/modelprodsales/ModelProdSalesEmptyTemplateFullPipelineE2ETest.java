@@ -99,7 +99,7 @@ class ModelProdSalesEmptyTemplateFullPipelineE2ETest {
             for (String p : ModelProdSalesConstants.SALES_FORECAST_PLANT_IDS) {
                 assertNotNull(wb.getSheet(p), "缺厂别表 " + p);
             }
-            assertNull(wb.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME));
+            assertNull(wb.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME), "汇总由宏生成，代码不再写出");
             assertNotNull(wb.getSheet(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME));
         }
     }
@@ -179,7 +179,7 @@ class ModelProdSalesEmptyTemplateFullPipelineE2ETest {
         try (Workbook wb = open(roll.getBytes(), "rollup")) {
             Sheet plant = wb.getSheet("7000");
             assertNotNull(plant);
-            int r1 = ModelProdSalesLayout.ROW_DATA_START - 1 + ModelProdSalesLayout.ITEM_DP_PLAN;
+            int r1 = ModelProdSalesLayout.rowDataStart() - 1 + ModelProdSalesLayout.ITEM_DP_PLAN;
             int r2 = r1 + ModelProdSalesLayout.ROWS_PER_BLOCK;
             assertDpFormulaOnRow(plant, r1, W_NORMAL, e1);
             assertDpFormulaOnRow(plant, r2, W_NORMAL, e2);
@@ -312,17 +312,18 @@ class ModelProdSalesEmptyTemplateFullPipelineE2ETest {
         try (Workbook wb = open(out, "struct")) {
             assertNotNull(wb.getSheet(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME));
             assertNotNull(wb.getSheet(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME));
-            assertNull(wb.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME));
+            assertNull(wb.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME), "汇总由宏生成，代码不再写出");
             for (String p : ModelProdSalesConstants.SALES_FORECAST_PLANT_IDS) {
                 assertNotNull(wb.getSheet(p));
             }
             assertNotNull(wb.getSheet(salesPlant));
-            // 页签顺序：项目、集团、厂别升序
+            // 页签顺序：项目、集团、隐藏的汇总、厂别升序
             assertEquals(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME, wb.getSheetName(0));
             assertEquals(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME, wb.getSheetName(1));
-            assertEquals("1000", wb.getSheetName(2));
-            assertEquals("7000", wb.getSheetName(6));
-            assertEquals("8000", wb.getSheetName(7));
+            assertEquals(ModelProdSalesConstants.SUMMARY_SHEET_NAME, wb.getSheetName(2));
+            assertEquals("1000", wb.getSheetName(3));
+            assertEquals("7000", wb.getSheetName(7));
+            assertEquals("8000", wb.getSheetName(8));
         }
     }
 
@@ -359,7 +360,7 @@ class ModelProdSalesEmptyTemplateFullPipelineE2ETest {
             throws Exception {
         try (Workbook wb = open(out, "sales0-" + plant)) {
             Sheet sheet = wb.getSheet(plant);
-            if (sheet.getLastRowNum() < ModelProdSalesLayout.ROW_DATA_START) {
+            if (sheet.getLastRowNum() < ModelProdSalesLayout.rowDataStart()) {
                 return; // 空表无套
             }
             Cell sales = cellAt(sheet, ModelProdSalesLayout.ITEM_SALES_FORECAST, week);
@@ -385,7 +386,7 @@ class ModelProdSalesEmptyTemplateFullPipelineE2ETest {
             throws Exception {
         try (Workbook wb = open(out, "dp-" + plant)) {
             assertDpFormulaOnRow(wb.getSheet(plant),
-                    ModelProdSalesLayout.ROW_DATA_START - 1 + ModelProdSalesLayout.ITEM_DP_PLAN,
+                    ModelProdSalesLayout.rowDataStart() - 1 + ModelProdSalesLayout.ITEM_DP_PLAN,
                     dpWeek, expectDp);
         }
     }
@@ -644,7 +645,7 @@ class ModelProdSalesEmptyTemplateFullPipelineE2ETest {
 
     private static double numericAt(Sheet sheet, int itemIndex, String weekLabel, boolean evaluate)
             throws Exception {
-        return numericAtRow(sheet, ModelProdSalesLayout.ROW_DATA_START - 1 + itemIndex, weekLabel, evaluate);
+        return numericAtRow(sheet, ModelProdSalesLayout.rowDataStart() - 1 + itemIndex, weekLabel, evaluate);
     }
 
     private static double numericAtRow(Sheet sheet, int row0, String weekLabel, boolean evaluate)
@@ -680,7 +681,7 @@ class ModelProdSalesEmptyTemplateFullPipelineE2ETest {
     }
 
     private static Cell cellAt(Sheet sheet, int itemIndex, String weekLabel) {
-        return cellAtRow(sheet, ModelProdSalesLayout.ROW_DATA_START - 1 + itemIndex, weekLabel);
+        return cellAtRow(sheet, ModelProdSalesLayout.rowDataStart() - 1 + itemIndex, weekLabel);
     }
 
     private static Cell cellAtRow(Sheet sheet, int row0, String weekLabel) {

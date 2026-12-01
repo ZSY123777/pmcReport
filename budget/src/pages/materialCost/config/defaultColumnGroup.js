@@ -104,7 +104,7 @@ export const MATERIAL_COST_AUTO_WIDTH_COLUMN_THRESHOLD = 15
 export const MATERIAL_COST_COLUMN_MIN_WIDTH = 80
 export const MATERIAL_COST_COLUMN_MAX_WIDTH = 168
 
-/** 项目清单等长文本列可略宽 */
+/** 项目清单列宽上限（按表头计算后再乘 2） */
 export const MATERIAL_COST_PROJECT_LIST_MAX_WIDTH = 220
 
 /** 产品组列宽：最小 / 最大（按表头与分组名称内容计算） */

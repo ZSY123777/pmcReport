@@ -35,6 +35,22 @@ class ModelProdSalesPlantConfigSupportTest {
     }
 
     @Test
+    void cleanFormersKeepsOldNameAndDropsCurrent() {
+        List<String> out = ModelProdSalesPlantConfigSupport.cleanFormers(
+                "苏州", Arrays.asList("1000", "苏州", " 1000 "),
+                Arrays.asList("苏州", "2000"));
+        assertEquals(Arrays.asList("1000"), out);
+    }
+
+    @Test
+    void cleanFormersRejectsNameStillInUse() {
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
+                () -> ModelProdSalesPlantConfigSupport.cleanFormers(
+                        "苏州", Arrays.asList("2000"), Arrays.asList("苏州", "2000")));
+        assertTrue(ex.getMessage().contains("仍是当前厂别"));
+    }
+
+    @Test
     void rejectDuplicate() {
         IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
                 () -> ModelProdSalesPlantConfigSupport.normalizeAndValidate(

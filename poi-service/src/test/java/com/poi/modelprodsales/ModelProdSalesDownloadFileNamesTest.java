@@ -10,31 +10,31 @@ class ModelProdSalesDownloadFileNamesTest {
 
     @Test
     void forMasterBlankTemplate() {
-        assertEquals("空模板.xlsx", ModelProdSalesDownloadFileNames.forMasterBlankTemplate());
+        assertEquals("空模板.xlsm", ModelProdSalesDownloadFileNames.forMasterBlankTemplate());
     }
 
     @Test
     void forProdFillTemplate_usesMonthOnly() {
-        assertEquals("产销填写_11月.xlsx",
+        assertEquals("产销填写_11月.xlsm",
                 ModelProdSalesDownloadFileNames.forProdFillTemplate(YearMonth.of(2026, 11)));
     }
 
     @Test
     void forFormulaAndData() {
         YearMonth ym = YearMonth.of(2026, 12);
-        assertEquals("产销_公式_12月.xlsx", ModelProdSalesDownloadFileNames.forFormula(ym));
-        assertEquals("产销_数据_12月.xlsx", ModelProdSalesDownloadFileNames.forData(ym));
-        assertEquals("产销_公式_12月.xlsx",
+        assertEquals("产销_公式_12月.xlsm", ModelProdSalesDownloadFileNames.forFormula(ym));
+        assertEquals("产销_数据_12月.xlsm", ModelProdSalesDownloadFileNames.forData(ym));
+        assertEquals("产销_公式_12月.xlsm",
                 ModelProdSalesDownloadFileNames.forFormulaOrData(ym, true));
-        assertEquals("产销_数据_12月.xlsx",
+        assertEquals("产销_数据_12月.xlsm",
                 ModelProdSalesDownloadFileNames.forFormulaOrData(ym, false));
     }
 
     @Test
     void forRollupAndBundle() {
         YearMonth ym = YearMonth.of(2027, 1);
-        assertEquals("产销汇总_1月.xlsx", ModelProdSalesDownloadFileNames.forRollup(ym));
-        assertEquals("月集成_1月.xlsx", ModelProdSalesDownloadFileNames.forBundle(ym));
+        assertEquals("产销汇总_1月.xlsm", ModelProdSalesDownloadFileNames.forRollup(ym));
+        assertEquals("月集成_1月.xlsm", ModelProdSalesDownloadFileNames.forBundle(ym));
     }
 
     @Test
@@ -57,13 +57,13 @@ class ModelProdSalesDownloadFileNamesTest {
 
     @Test
     void forStoredFile_generatedCategories() {
-        assertEquals("产销_数据_7月.xlsx", ModelProdSalesDownloadFileNames.forStoredFile(
+        assertEquals("产销_数据_7月.xlsm", ModelProdSalesDownloadFileNames.forStoredFile(
                 ModelProdSalesService.FILE_CATEGORY_DATA, "u", "2026-07", "x.xlsx"));
-        assertEquals("产销_公式_7月.xlsx", ModelProdSalesDownloadFileNames.forStoredFile(
+        assertEquals("产销_公式_7月.xlsm", ModelProdSalesDownloadFileNames.forStoredFile(
                 ModelProdSalesService.FILE_CATEGORY_FORMULA, "u", "2026-07", "x.xlsx"));
-        assertEquals("月集成_7月.xlsx", ModelProdSalesDownloadFileNames.forStoredFile(
+        assertEquals("月集成_7月.xlsm", ModelProdSalesDownloadFileNames.forStoredFile(
                 ModelProdSalesService.FILE_CATEGORY_PERSONAL_BUNDLE, "u", "2026-07", "x.xlsx"));
-        assertEquals("产销汇总_7月.xlsx", ModelProdSalesDownloadFileNames.forStoredFile(
+        assertEquals("产销汇总_7月.xlsm", ModelProdSalesDownloadFileNames.forStoredFile(
                 ModelProdSalesService.FILE_CATEGORY_ROLLUP, "u", "2026-07", "x.xlsx"));
         assertEquals("产销_公式_8月.xlsx", ModelProdSalesDownloadFileNames.forStoredFile(
                 ModelProdSalesService.FILE_CATEGORY_CONFIRMED, "u", "2026-08",

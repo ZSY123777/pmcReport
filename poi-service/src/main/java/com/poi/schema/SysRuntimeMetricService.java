@@ -196,6 +196,16 @@ public class SysRuntimeMetricService {
         return out;
     }
 
+    /** 定时巡检写入，不走页面采样的 60 秒节流。 */
+    public void recordGauge(String component, String metric, double value) {
+        if (!tryEnsureTable()) return;
+        try {
+            insert(new Timestamp(System.currentTimeMillis()), component, metric, value);
+        } catch (Exception e) {
+            log.debug("record gauge {} {}: {}", component, metric, e.getMessage());
+        }
+    }
+
     private void insert(Timestamp ts, String component, String metric, Double value) {
         if (value == null || value.isNaN() || value.isInfinite()) return;
         JdbcTemplate jt = new JdbcTemplate(dataSource);
@@ -251,7 +261,8 @@ public class SysRuntimeMetricService {
         if ("feishu".equals(x) || "feishu-push".equals(x)) return "push";
         if ("job".equals(x) || "queue".equals(x)) return "jobs";
         if ("win".equals(x) || "ubu".equals(x) || "jvm".equals(x) || "db".equals(x)
-                || "http".equals(x) || "sql".equals(x) || "jobs".equals(x) || "push".equals(x)) {
+                || "http".equals(x) || "sql".equals(x) || "jobs".equals(x) || "push".equals(x)
+                || "port".equals(x)) {
             return x;
         }
         return "jvm";
@@ -281,6 +292,8 @@ public class SysRuntimeMetricService {
                 return "backlog";
             case "push":
                 return "failRatePct";
+            case "port":
+                return "downCount";
             case "db":
                 return "latencyMs";
             default:

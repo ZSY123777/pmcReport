@@ -149,7 +149,7 @@ final class ModelProdSalesFinalWorkbookRollSupport {
                             continue;
                         }
                         String sheetName = sheet.getSheetName();
-                        int hr = headerRow0(sheetName);
+                        int hr = headerRow0(sheet);
                         // 新进历史的周列隐藏；离开历史区的由 collapse 只处理「之前」——先解除再折叠
                         unhideWeekColumnsFromAnchor(sheet, hr, dstYm);
                         // copySheet 不带列大纲：按目标月锚点重建组合（近窗周随「生成下月」前移）
@@ -174,11 +174,16 @@ final class ModelProdSalesFinalWorkbookRollSupport {
                     rewriteLegacyProjectSheetNameInFormulas(outWb);
                     ModelProdSalesPercentSupport.applyYieldIntegerDisplay(outWb);
                     ModelProdSalesProjectSheetViewSupport.applyHideAndFreeze(outWb);
+                    com.poi.modelprodsales.integrate.ModelProdSalesProjectInfoLinkSupport.applyWorkbook(outWb, dstYm);
+                    com.poi.modelprodsales.integrate.ModelProdSalesSheetBalanceSupport.applyWorkbook(outWb);
+                    com.poi.modelprodsales.integrate.ModelProdSalesFormulaLostHighlight.mark(outWb);
+                    com.poi.modelprodsales.integrate.ModelProdSalesHistoryLockSupport.lockBeforeAnchor(outWb, dstYm);
+                    com.poi.modelprodsales.integrate.ModelProdSalesFinalWorkbookTrimSupport.hideSummarySheet(outWb);
                 } finally {
                     ModelProdSalesLayout.clearPeriodAnchor();
                 }
 
-                outWb.write(bos);
+                ModelProdSalesWorkbookFinish.write(outWb, bos);
             }
             return new RollResult(bos.toByteArray(), srcYm, dstYm, rollable.size());
         } finally {
@@ -244,21 +249,25 @@ final class ModelProdSalesFinalWorkbookRollSupport {
                 || ModelProdSalesConstants.isPlantOutputSheetName(t);
     }
 
-    private static int headerRow0(String sheetName) {
+    private static int headerRow0(Sheet sheet) {
+        String sheetName = sheet == null ? "" : sheet.getSheetName();
         if (ModelProdSalesConstants.isProjectSummarySheetName(sheetName)) {
             return ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW - 1;
         }
-        // 集团汇总顶部 Total 多 2 行差异，主表头下移
+        int scanned = sheet == null ? -1 : com.poi.modelprodsales.integrate.ModelProdSalesSheetBalanceSupport.findHeader(sheet);
+        if (scanned >= 0) {
+            return scanned;
+        }
         if (ModelProdSalesConstants.isGroupSummarySheetName(sheetName)) {
             return ModelProdSalesLayout.groupSummaryHeaderRow0();
         }
-        return ModelProdSalesLayout.ROW_HEADER - 1;
+        return ModelProdSalesLayout.rowHeader() - 1;
     }
 
     private static SheetPlan buildPlan(Sheet sheet, String name, YearMonth srcYm, YearMonth dstYm) {
         SheetKind kind = ModelProdSalesConstants.isProjectSummarySheetName(name)
                 ? SheetKind.PROJECT : SheetKind.PLANT;
-        int hr = headerRow0(name);
+        int hr = headerRow0(sheet);
         List<String> srcHeaders = readHeaders(sheet, hr);
         Map<String, Integer> srcLabelToCol = labelIndex(srcHeaders);
 
@@ -470,7 +479,7 @@ final class ModelProdSalesFinalWorkbookRollSupport {
                                           Map<CellStyle, CellStyle> styleMap) {
         ModelProdSalesColumnMap cols = new ModelProdSalesColumnMap(dstYears, dstYm);
         int hr = plan.headerRow0;
-        int groupRow = ModelProdSalesLayout.ROW_WEEK_GROUP - 1;
+        int groupRow = ModelProdSalesLayout.rowWeekGroup() - 1;
 
         // 顶部 1～9 行是 Total 区（含第 1 行主表头副本）。年份窗口变化后列标签整体平移，
         // 不能浅拷贝旧区（会残留旧年表头、Total 合并丢失）；数据写完后用 writeTopTotal 重建。
@@ -541,7 +550,7 @@ final class ModelProdSalesFinalWorkbookRollSupport {
 
         // 刷新 plan 的 dst 映射（重建后列位与 expectedPlantHeaders 一致）
         Map<String, Integer> dstLabelToCol = labelIndex(readHeaders(dest, hr));
-        int lastDataRow0 = ModelProdSalesLayout.ROW_DATA_START - 2;
+        int lastDataRow0 = ModelProdSalesLayout.rowDataStart() - 2;
         for (int r = hr + 1; r <= src.getLastRowNum(); r++) {
             Row srcRow = src.getRow(r);
             if (srcRow == null || isBlankRow(srcRow)) {

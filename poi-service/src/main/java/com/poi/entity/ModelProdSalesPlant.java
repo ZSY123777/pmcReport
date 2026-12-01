@@ -21,6 +21,10 @@ public class ModelProdSalesPlant {
     @TableField("plant_code")
     private String plantCode;
 
+    /** 改名前的页签名，多个用换行隔开。生成时把旧页签和公式改成当前厂别。 */
+    @TableField("former_codes")
+    private String formerCodes;
+
     @TableField("sort_no")
     private Integer sortNo;
 

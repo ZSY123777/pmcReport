@@ -1,6 +1,7 @@
 package com.poi.modelprodsales.rollup;
 
 import com.poi.modelprodsales.ModelProdSalesConstants;
+import com.poi.modelprodsales.integrate.ModelProdSalesLayout;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
@@ -26,6 +27,24 @@ class ModelProdSalesRollupHeaderValidatorTest {
 
             List<ModelProdSalesRollupHeaderIssues> issues =
                     ModelProdSalesRollupHeaderValidator.validate(wb, "仅项目汇总.xlsx", PERIOD);
+            assertTrue(issues.isEmpty(), () -> "unexpected: " + issues);
+        }
+    }
+
+    @Test
+    void hiddenSummaryWithPlantHeadersIsAccepted() throws Exception {
+        try (XSSFWorkbook wb = new XSSFWorkbook()) {
+            Sheet project = wb.createSheet(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME);
+            int projectHeader = ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW - 1;
+            writeHeaders(project, projectHeader,
+                    ModelProdSalesRollupHeaderValidator.expectedProjectActiveHeaders(PERIOD));
+            Sheet summary = wb.createSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME);
+            writeHeaders(summary, ModelProdSalesLayout.rowHeader() - 1,
+                    ModelProdSalesRollupHeaderValidator.expectedPlantHeaders(PERIOD));
+            wb.setSheetHidden(wb.getSheetIndex(summary), true);
+
+            List<ModelProdSalesRollupHeaderIssues> issues =
+                    ModelProdSalesRollupHeaderValidator.validate(wb, "带隐藏汇总.xlsx", PERIOD);
             assertTrue(issues.isEmpty(), () -> "unexpected: " + issues);
         }
     }

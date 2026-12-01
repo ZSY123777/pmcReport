@@ -345,7 +345,7 @@ class ModelProdSalesScenarioGenerateAndRollupE2ETest {
             Sheet plant = wb.getSheet("1000");
             assertNotNull(plant);
             assertEquals(Integer.valueOf(2), result.getSetCounts().get("1000"));
-            int firstDpRow = ModelProdSalesLayout.ROW_DATA_START - 1 + ModelProdSalesLayout.ITEM_DP_PLAN;
+            int firstDpRow = ModelProdSalesLayout.rowDataStart() - 1 + ModelProdSalesLayout.ITEM_DP_PLAN;
             int secondDpRow = firstDpRow + ModelProdSalesLayout.ROWS_PER_BLOCK;
             Cell firstCell = cellAtRow(plant, firstDpRow, c.expectLand);
             Cell secondCell = cellAtRow(plant, secondDpRow, c.expectLand);
@@ -382,9 +382,9 @@ class ModelProdSalesScenarioGenerateAndRollupE2ETest {
         try (Workbook wb = open(result.getBytes(), "rollup-data")) {
             Sheet plant = wb.getSheet("1000");
             assertNotNull(plant);
-            assertNull(wb.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME));
+            assertNull(wb.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME), "汇总由宏生成，代码不再写出");
             assertNotNull(wb.getSheet(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME));
-            int firstDpRow = ModelProdSalesLayout.ROW_DATA_START - 1 + ModelProdSalesLayout.ITEM_DP_PLAN;
+            int firstDpRow = ModelProdSalesLayout.rowDataStart() - 1 + ModelProdSalesLayout.ITEM_DP_PLAN;
             int secondDpRow = firstDpRow + ModelProdSalesLayout.ROWS_PER_BLOCK;
             Cell a = cellAtRow(plant, firstDpRow, c.expectLand);
             Cell b = cellAtRow(plant, secondDpRow, c.expectLand);
@@ -654,7 +654,7 @@ class ModelProdSalesScenarioGenerateAndRollupE2ETest {
 
     private static double numericAt(Sheet sheet, int itemIndex, String weekLabel, boolean evaluate)
             throws Exception {
-        int row0 = ModelProdSalesLayout.ROW_DATA_START - 1 + itemIndex;
+        int row0 = ModelProdSalesLayout.rowDataStart() - 1 + itemIndex;
         return numericAtRow(sheet, row0, weekLabel, evaluate);
     }
 
@@ -685,7 +685,7 @@ class ModelProdSalesScenarioGenerateAndRollupE2ETest {
     }
 
     private static Cell cellAt(Sheet sheet, int itemIndex, String weekLabel) {
-        int row0 = ModelProdSalesLayout.ROW_DATA_START - 1 + itemIndex;
+        int row0 = ModelProdSalesLayout.rowDataStart() - 1 + itemIndex;
         return cellAtRow(sheet, row0, weekLabel);
     }
 
@@ -706,7 +706,7 @@ class ModelProdSalesScenarioGenerateAndRollupE2ETest {
     }
 
     private static void assertNoFormulaInItemRow(Sheet sheet, int itemIndex) {
-        int row0 = ModelProdSalesLayout.ROW_DATA_START - 1 + itemIndex;
+        int row0 = ModelProdSalesLayout.rowDataStart() - 1 + itemIndex;
         Row row = sheet.getRow(row0);
         if (row == null) {
             return;
@@ -721,7 +721,7 @@ class ModelProdSalesScenarioGenerateAndRollupE2ETest {
     }
 
     private static void assertNoFormulaInDataArea(Sheet sheet) {
-        for (int r = ModelProdSalesLayout.ROW_DATA_START - 1; r <= sheet.getLastRowNum(); r++) {
+        for (int r = ModelProdSalesLayout.rowDataStart() - 1; r <= sheet.getLastRowNum(); r++) {
             Row row = sheet.getRow(r);
             if (row == null) {
                 continue;

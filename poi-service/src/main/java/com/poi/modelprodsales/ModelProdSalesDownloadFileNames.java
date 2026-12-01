@@ -8,10 +8,10 @@ import java.time.format.DateTimeParseException;
 /**
  * 机种产销下载/落库文件名。
  * <ul>
- *   <li>空模板：{@code 空模板.xlsx}</li>
- *   <li>产销填写：{@code 产销填写_{M月}.xlsx}</li>
- *   <li>公式版 / 数据版（含生成下月、确认）：{@code 产销_公式_{M月}.xlsx} / {@code 产销_数据_{M月}.xlsx}</li>
- *   <li>系统汇总：{@code 产销汇总_{M月}.xlsx}</li>
+ *   <li>空模板：{@code 空模板.xlsm}</li>
+ *   <li>产销填写：{@code 产销填写_{M月}.xlsm}</li>
+ *   <li>公式版 / 数据版（含生成下月、确认）：{@code 产销_公式_{M月}.xlsm} / {@code 产销_数据_{M月}.xlsm}</li>
+ *   <li>系统汇总：{@code 产销汇总_{M月}.xlsm}</li>
  *   <li>上传源再下载：保留原上传文件名</li>
  * </ul>
  * 「月份」= 该表所属自然月（如 11月），不含年份。
@@ -73,12 +73,12 @@ public final class ModelProdSalesDownloadFileNames {
 
     /** 第一步 · 空模板（无项目信息） */
     public static String forMasterBlankTemplate() {
-        return "空模板.xlsx";
+        return "空模板.xlsm";
     }
 
     /** 上传项目信息后生成的产销填写模板 */
     public static String forProdFillTemplate(YearMonth period) {
-        return "产销填写_" + periodStamp(period) + ".xlsx";
+        return "产销填写_" + periodStamp(period) + ".xlsm";
     }
 
     /** @deprecated 请传月版本 {@link #forProdFillTemplate(YearMonth)} */
@@ -103,32 +103,32 @@ public final class ModelProdSalesDownloadFileNames {
 
     /** 第三/四/五步 · 公式版（含生成下月） */
     public static String forFormula(YearMonth period) {
-        return "产销_公式_" + periodStamp(period) + ".xlsx";
+        return "产销_公式_" + periodStamp(period) + ".xlsm";
     }
 
     /** 第三步 · 投产-DP测试A（整厂 0/1 跨） */
     public static String forFormulaDpTest(YearMonth period) {
-        return "产销_公式_DP测试A_" + periodStamp(period) + ".xlsx";
+        return "产销_公式_DP测试A_" + periodStamp(period) + ".xlsm";
     }
 
     /** 第三步 · 投产-DP测试B（两段式 × 光%） */
     public static String forFormulaDpTestB(YearMonth period) {
-        return "产销_公式_DP测试B_" + periodStamp(period) + ".xlsx";
+        return "产销_公式_DP测试B_" + periodStamp(period) + ".xlsm";
     }
 
     /** 第三步 · 投产-DP测试C（两段式，剩余整落销售预测厂） */
     public static String forFormulaDpTestC(YearMonth period) {
-        return "产销_公式_DP测试C_" + periodStamp(period) + ".xlsx";
+        return "产销_公式_DP测试C_" + periodStamp(period) + ".xlsm";
     }
 
     /** 旧文件名。页面公式版已改用 {@link #forFormula}。 */
     public static String forFormulaDpTestWeek(YearMonth period) {
-        return "产销_公式_DP落点周测试_" + periodStamp(period) + ".xlsx";
+        return "产销_公式_DP落点周测试_" + periodStamp(period) + ".xlsm";
     }
 
     /** 第三/四/五步 · 数据版（含生成下月） */
     public static String forData(YearMonth period) {
-        return "产销_数据_" + periodStamp(period) + ".xlsx";
+        return "产销_数据_" + periodStamp(period) + ".xlsm";
     }
 
     /** 按分类选公式/数据名 */
@@ -138,12 +138,12 @@ public final class ModelProdSalesDownloadFileNames {
 
     /** 第六步 · 系统汇总 */
     public static String forRollup(YearMonth period) {
-        return "产销汇总_" + periodStamp(period) + ".xlsx";
+        return "产销汇总_" + periodStamp(period) + ".xlsm";
     }
 
     /** 月集成落库名 */
     public static String forBundle(YearMonth period) {
-        return "月集成_" + periodStamp(period) + ".xlsx";
+        return "月集成_" + periodStamp(period) + ".xlsm";
     }
 
     /** @deprecated 请用 {@link #forFormula(YearMonth)} / {@link #forData(YearMonth)} */
@@ -155,7 +155,7 @@ public final class ModelProdSalesDownloadFileNames {
     /** @deprecated 手改上传保留原名 */
     @Deprecated
     public static String forHandEdit(String uploaderUsername) {
-        return "产销_手改_" + sanitizeUploader(uploaderUsername) + ".xlsx";
+        return "产销_手改_" + sanitizeUploader(uploaderUsername) + ".xlsm";
     }
 
     /** @deprecated 请用 {@link #forRollup(YearMonth)} */

@@ -30,7 +30,7 @@ public final class ModelProdSalesRollupSuiteSupport {
             // 顶部 Total 多 2 行差异后，周分组/表头/数据整体下移
             return ModelProdSalesLayout.groupSummaryDataStartRow0() + 1;
         }
-        return ModelProdSalesLayout.ROW_DATA_START;
+        return ModelProdSalesLayout.rowDataStart();
     }
 
     /**

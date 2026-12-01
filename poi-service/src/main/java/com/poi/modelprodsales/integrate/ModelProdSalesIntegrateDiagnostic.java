@@ -58,29 +58,11 @@ public final class ModelProdSalesIntegrateDiagnostic {
         if (!ModelProdSalesIntegrateFileLog.isActive() || sheet == null) {
             return;
         }
-        ModelProdSalesIntegrateFileLog.section("输出 Sheet「" + sheetName + "」"
-                + (formulaMode ? "（公式版）" : "（数据版）"));
-
-        ModelProdSalesColumnMap cols = ModelProdSalesLayout.columnMap(years);
-        int blockCount;
-        if (records != null && !records.isEmpty()) {
-            blockCount = records.size();
-        } else {
-            blockCount = ModelProdSalesLayout.SAMPLE_BLOCK_COUNT;
-        }
-
-        for (int block = 0; block < blockCount; block++) {
-            int blockStart = ModelProdSalesLayout.ROW_DATA_START - 1
-                    + block * ModelProdSalesLayout.ROWS_PER_BLOCK;
-            ModelProdSalesRecord record = (records != null && block < records.size())
-                    ? records.get(block) : null;
-            ModelProdSalesIntegrateFileLog.line("数据块#" + (block + 1),
-                    record == null ? "(样例)" : recordKeys(record));
-
-            for (int itemIdx : FORMULA_ITEM_INDICES) {
-                logItemFormulas(sheet, cols, blockStart, itemIdx, years, formulaMode);
-            }
-        }
+        int blockCount = records == null ? 0 : records.size();
+        ModelProdSalesIntegrateFileLog.line("输出",
+                "Sheet「" + sheetName + "」套数 " + blockCount
+                        + (formulaMode ? "（公式版）" : "（数据版）")
+                        + "，不逐格记公式");
     }
 
     private static void logYieldSheet(ModelProdSalesDatasetBuilder.BuildResult dataset,

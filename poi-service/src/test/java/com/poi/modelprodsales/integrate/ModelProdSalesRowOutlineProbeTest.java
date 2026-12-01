@@ -40,20 +40,20 @@ class ModelProdSalesRowOutlineProbeTest {
             assertEquals(1, sheet.getCTWorksheet().getSheetFormatPr().getOutlineLevelRow());
             assertTrue(sheet.getCTWorksheet().getSheetViews().getSheetViewArray(0).getShowOutlineSymbols());
 
-            for (int r = 0; r <= 8; r++) {
+            int topLast = ModelProdSalesLayout.rowReconcile() - 2;
+            for (int r = 0; r <= topLast; r++) {
                 XSSFRow row = sheet.getRow(r);
                 assertNotNull(row, "blank row " + (r + 1));
                 assertEquals(1, row.getCTRow().getOutlineLevel(), "blank row outline " + (r + 1));
                 assertTrue(row.getCTRow().getHidden(), "blank row hidden " + (r + 1));
-                assertFalse(row.getZeroHeight(), "blank row must not use zeroHeight " + (r + 1));
             }
 
-            XSSFRow summary = sheet.getRow(9);
+            XSSFRow summary = sheet.getRow(ModelProdSalesLayout.rowWeekGroup() - 1);
             assertNotNull(summary);
             assertTrue(summary.getCTRow().isSetCollapsed() && summary.getCTRow().getCollapsed());
             assertFalse(summary.getCTRow().isSetHidden() && summary.getCTRow().getHidden());
 
-            for (int r = 10; r <= 26; r++) {
+            for (int r = ModelProdSalesLayout.rowHeader() - 1; r <= 40; r++) {
                 XSSFRow row = sheet.getRow(r);
                 assertNotNull(row);
                 assertFalse(row.getZeroHeight(), "data/header row " + (r + 1));

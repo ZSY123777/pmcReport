@@ -23,8 +23,16 @@ public interface ExcelFileMapper extends BaseMapper<ExcelFile> {
     String META_COLS = "id, file_name, content_type, upload_time, file_category, elapsed_ms, "
             + "uploader_username, sheet_name, delete_status";
 
-    String DATA_COLS = "id, file_name, content_type, file_data, upload_time, file_category, elapsed_ms, "
-            + "uploader_username, sheet_name, delete_status";
+    /**
+     * 文件字节只从 excel_file_data 按主表 id 取。主表上还留着旧字节时才回退读一次，避免列表扫大字段。
+     */
+    String FILE_BYTES = "COALESCE("
+            + "(SELECT d.file_data FROM excel_file_data d WHERE d.file_id = m.id),"
+            + "(SELECT e.file_data FROM excel_files e WHERE e.id = m.id "
+            + "AND NOT EXISTS (SELECT 1 FROM excel_file_data d2 WHERE d2.file_id = m.id)))";
+
+    String DATA_COLS = "m.id, m.file_name, m.content_type, " + FILE_BYTES + " AS file_data, "
+            + "m.upload_time, m.file_category, m.elapsed_ms, m.uploader_username, m.sheet_name, m.delete_status";
 
     /**
      * 查询文件列表（不查 file_data 字段，仅 ID、文件名、类型、上传时间）
@@ -42,7 +50,7 @@ public interface ExcelFileMapper extends BaseMapper<ExcelFile> {
     /**
      * 某分类下最新一条（含二进制），用于 Allocate 公共模板下载
      */
-    @Select("SELECT TOP 1 " + DATA_COLS + " FROM excel_files WHERE file_category = #{category} AND " + NOT_DELETED
+    @Select("SELECT TOP 1 " + DATA_COLS + " FROM excel_files m WHERE file_category = #{category} AND " + NOT_DELETED
             + " ORDER BY id DESC")
     ExcelFile selectLatestWithDataByCategory(@Param("category") String category);
 
@@ -52,21 +60,27 @@ public interface ExcelFileMapper extends BaseMapper<ExcelFile> {
     List<ExcelFile> selectListWithoutFileDataByCategoryAndUploader(@Param("category") String category,
                                                                    @Param("username") String username);
 
-    @Select("SELECT TOP 1 " + DATA_COLS + " FROM excel_files WHERE file_category = #{category} "
+    @Select("SELECT TOP 1 " + META_COLS + " FROM excel_files WHERE file_category = #{category} "
+            + "AND uploader_username = #{username} AND " + NOT_DELETED
+            + " ORDER BY upload_time DESC, id DESC")
+    ExcelFile selectLatestMetaByCategoryAndUploader(@Param("category") String category,
+                                                    @Param("username") String username);
+
+    @Select("SELECT TOP 1 " + DATA_COLS + " FROM excel_files m WHERE file_category = #{category} "
             + "AND uploader_username = #{username} AND " + NOT_DELETED + " ORDER BY id DESC")
     ExcelFile selectLatestWithDataByCategoryAndUploader(@Param("category") String category,
                                                         @Param("username") String username);
 
-    @Select("SELECT " + DATA_COLS + " FROM excel_files WHERE file_category = #{category} "
+    @Select("SELECT " + DATA_COLS + " FROM excel_files m WHERE file_category = #{category} "
             + "AND uploader_username = #{username} AND " + NOT_DELETED
             + " ORDER BY upload_time ASC, id ASC")
     List<ExcelFile> selectListWithDataByCategoryAndUploader(@Param("category") String category,
                                                             @Param("username") String username);
 
-    @Select("SELECT " + DATA_COLS + " FROM excel_files WHERE id = #{id} AND " + NOT_DELETED)
+    @Select("SELECT " + DATA_COLS + " FROM excel_files m WHERE id = #{id} AND " + NOT_DELETED)
     ExcelFile selectWithDataById(@Param("id") Integer id);
 
-    @Select("SELECT " + DATA_COLS + " FROM excel_files WHERE file_category = #{category} AND " + NOT_DELETED
+    @Select("SELECT " + DATA_COLS + " FROM excel_files m WHERE file_category = #{category} AND " + NOT_DELETED
             + " ORDER BY upload_time DESC")
     List<ExcelFile> selectListWithDataByCategory(@Param("category") String category);
 
@@ -75,12 +89,12 @@ public interface ExcelFileMapper extends BaseMapper<ExcelFile> {
     List<ExcelFile> selectListWithoutFileDataByCategoryAndSheet(@Param("category") String category,
                                                                 @Param("sheetName") String sheetName);
 
-    @Select("SELECT " + DATA_COLS + " FROM excel_files WHERE file_category = #{category} "
+    @Select("SELECT " + DATA_COLS + " FROM excel_files m WHERE file_category = #{category} "
             + "AND sheet_name = #{sheetName} AND " + NOT_DELETED + " ORDER BY upload_time DESC, id DESC")
     List<ExcelFile> selectListWithDataByCategoryAndSheet(@Param("category") String category,
                                                          @Param("sheetName") String sheetName);
 
-    @Select("SELECT TOP 1 " + DATA_COLS + " FROM excel_files WHERE file_category = #{category} "
+    @Select("SELECT TOP 1 " + DATA_COLS + " FROM excel_files m WHERE file_category = #{category} "
             + "AND sheet_name = #{sheetName} AND uploader_username = #{username} AND " + NOT_DELETED
             + " ORDER BY id DESC")
     ExcelFile selectLatestWithDataByCategorySheetUploader(@Param("category") String category,
@@ -122,19 +136,19 @@ public interface ExcelFileMapper extends BaseMapper<ExcelFile> {
     int deleteByCategoryAndSheetSuffix(@Param("category") String category,
                                        @Param("sheetSuffix") String sheetSuffix);
 
-    /** 软删：标记为「被删除」并清空二进制（0x，因列 NOT NULL 不能写 NULL），列表不再展示 */
-    @Update("UPDATE excel_files SET delete_status = N'被删除', file_data = 0x "
+    /** 软删只改主表标记。二进制在 excel_file_data，由后台按 id 清掉，避免在主表上改写大字段。 */
+    @Update("UPDATE excel_files SET delete_status = N'被删除' "
             + "WHERE id = #{id} AND " + NOT_DELETED)
     int markDeletedById(@Param("id") Integer id);
 
-    @Update("UPDATE excel_files SET delete_status = N'被删除', file_data = 0x "
+    @Update("UPDATE excel_files SET delete_status = N'被删除' "
             + "WHERE file_category = #{category} AND sheet_name = #{sheetName} "
             + "AND uploader_username = #{username} AND " + NOT_DELETED)
     int markDeletedByCategorySheetUploader(@Param("category") String category,
                                            @Param("sheetName") String sheetName,
                                            @Param("username") String username);
 
-    @Update("UPDATE excel_files SET delete_status = N'被删除', file_data = 0x "
+    @Update("UPDATE excel_files SET delete_status = N'被删除' "
             + "WHERE file_category = #{category} AND RIGHT(sheet_name, LEN(#{sheetSuffix})) = #{sheetSuffix} "
             + "AND " + NOT_DELETED)
     int markDeletedByCategoryAndSheetSuffix(@Param("category") String category,

@@ -74,6 +74,30 @@ public final class ModelProdSalesCellReader {
         return read(sheet, row0, col0).isEmpty();
     }
 
+    /**
+     * 对套用。格子还没算出缓存时不要读成空或 0，改用公式原文。
+     * 分厂和集团汇总都指向同一格「项目」时，原文一致才能配上同一套。
+     */
+    public static String readLink(Sheet sheet, int row0, int col0) {
+        String shown = read(sheet, row0, col0);
+        if (shown != null && !shown.isEmpty()) {
+            return shown;
+        }
+        if (sheet == null) {
+            return "";
+        }
+        Row row = sheet.getRow(row0);
+        if (row == null) {
+            return "";
+        }
+        Cell cell = row.getCell(col0);
+        if (cell == null || cell.getCellType() != CellType.FORMULA) {
+            return shown == null ? "" : shown;
+        }
+        String formula = ModelProdSalesExcelFormula.getCellFormulaPreservingNewlines(cell);
+        return formula == null ? "" : formula.trim();
+    }
+
     private static String readFormulaCell(Cell cell, Workbook workbook) {
         try {
             CellType cached = cell.getCachedFormulaResultType();

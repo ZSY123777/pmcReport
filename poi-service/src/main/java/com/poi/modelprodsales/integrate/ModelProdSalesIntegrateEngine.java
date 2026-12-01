@@ -1,6 +1,7 @@
 package com.poi.modelprodsales.integrate;
 
 import com.poi.modelprodsales.ModelProdSalesConstants;
+import com.poi.modelprodsales.ModelProdSalesPlantConfigSupport;
 import com.poi.modelprodsales.ModelProdSalesHeaderCatalog;
 import com.poi.modelprodsales.ModelProdSalesIntegrateResult;
 import com.poi.modelprodsales.ModelProdSalesPoiBootstrap;
@@ -310,8 +311,8 @@ public class ModelProdSalesIntegrateEngine {
                     && (projectRecords == null || projectRecords.isEmpty());
             int totalBlocks = 0;
 
-            // 产销汇总：先直链项目汇总写骨架；厂别写完后各项改为 SUM(产销xxxx)
-            // DP 厂别加周：汇总与厂别同周判定依赖厂别套列表，须在写汇总前 install
+            // 「汇总」不在这里写。打开表后运行宏「生成汇总」，按当时的分厂 Total 和项目现算。
+            // DP 厂别加周：厂别同周判定依赖厂别套列表，写厂别表前 install
             boolean dpPlantContextInstalled = false;
             if (records != null && !records.isEmpty()
                     && plantIds != null && !plantIds.isEmpty()) {
@@ -323,6 +324,7 @@ public class ModelProdSalesIntegrateEngine {
 
             if (plantIds != null && !plantIds.isEmpty()) {
                 integrateLog.section("按厂别写出产销xxxx");
+                integrateLog.info("每个项目单独计时，并按表上的顺序写入。公式要读同一本里的「项目」表，这一步不能多线程同时写格子。");
                 integrateLog.beginStep("写入各厂别产销 Sheet");
                 for (String plantId : plantIds) {
                         if (ModelProdSalesConstants.isPublicTailSheet(plantId)
@@ -337,13 +339,17 @@ public class ModelProdSalesIntegrateEngine {
                         }
                         String outName = ModelProdSalesConstants.plantOutputSheetName(plantId);
                         totalBlocks += plantRecords.size();
-                        integrateLog.info("Sheet「" + outName + "」数据套数：" + plantRecords.size());
+                        integrateLog.info("Sheet「" + outName + "」数据套数：" + plantRecords.size()
+                                + "，按项目顺序写入同一工作簿");
+                        long plantStart = System.currentTimeMillis();
                         // 产销xxxx：直链「项目」（含投产计划-DP 销售）
                         ModelProdSalesSheetBuilder.buildOutputSheet(wb, outName, years, false, true,
                                 plantRecords, salesForecastLayout, salesForecastSheet, salesForecastIndex,
                                 plantMasterLayout, plantMasterSheet, plantMasterIndex,
                                 yieldCycleLayout, yieldCycleSheet, yieldCycleIndex, yieldProcessIndex,
                                 bundleIndex, bundleSheet, null, sharedStyles);
+                        integrateLog.info("Sheet「" + outName + "」写完 "
+                                + (System.currentTimeMillis() - plantStart) + " ms");
                         ModelProdSalesIntegrateDiagnostic.logOutputSheet(
                                 wb.getSheet(outName), outName, years, true, plantRecords);
                         outputSheets.add(outName);
@@ -423,12 +429,18 @@ public class ModelProdSalesIntegrateEngine {
             ModelProdSalesSheetTabColors.applyProjectAndSummary(wb);
             ModelProdSalesProjectSheetViewSupport.applyHideAndFreeze(wb);
             integrateLog.endStep("项目/集团汇总标签色 + 项目隐藏1-12行并冻结表头");
-            integrateLog.beginStep("项目瓶颈物料当月及之后周置灰锁定");
+            integrateLog.beginStep("项目瓶颈物料整行置灰锁定");
             int lockedBottleneck = ModelProdSalesProjectBottleneckRollupSupport.grayLockCurrentAndLaterWeeks(
                     ModelProdSalesConstants.findProjectSummarySheet(wb),
                     ModelProdSalesLayout.periodAnchor());
-            integrateLog.info("「项目」瓶颈物料置灰锁定 " + lockedBottleneck + " 格（当月及之后周，公式仍计算）");
-            integrateLog.endStep("项目瓶颈物料当月及之后周置灰锁定");
+            integrateLog.info("「项目」瓶颈物料置灰 " + lockedBottleneck + " 格（整行周、月，公式仍计算）");
+            integrateLog.endStep("项目瓶颈物料整行置灰锁定");
+            integrateLog.beginStep("项目信息套内对齐");
+            ModelProdSalesProjectInfoLinkSupport.applyWorkbook(wb, ModelProdSalesLayout.periodAnchor());
+            integrateLog.endStep("项目信息套内对齐");
+            integrateLog.beginStep("对账与月周差额");
+            ModelProdSalesSheetBalanceSupport.applyWorkbook(wb);
+            integrateLog.endStep("对账与月周差额");
             integrateLog.stat("final_sheet_count", wb.getNumberOfSheets());
             // 结果名以裁剪后为准（含「项目」「汇总」「集团汇总」）
             outputSheets.clear();
@@ -441,14 +453,6 @@ public class ModelProdSalesIntegrateEngine {
                 }
             }
 
-            integrateLog.beginStep("检查厂别/汇总：瓶颈投产-物料 ≤ 投产计划-DP（超限标红）");
-            List<String> bnDpWarnings =
-                    ModelProdSalesPlantBottleneckDpValidateSupport.validateAfterEvaluate(wb, integrateLog);
-            if (bnDpWarnings != null && !bnDpWarnings.isEmpty()) {
-                warnings.addAll(bnDpWarnings);
-            }
-            integrateLog.endStep("检查厂别/汇总：瓶颈投产-物料 ≤ 投产计划-DP（超限标红）");
-
             if (!formulaMode) {
                 integrateLog.beginStep("数据版：厂别表公式算值并固化为数值（汇总与集团汇总保留公式）");
                 ModelProdSalesFormulaValueFlattener.flattenOutputSheets(wb, integrateLog);
@@ -460,8 +464,23 @@ public class ModelProdSalesIntegrateEngine {
             ModelProdSalesPlantMonthSumSupport.rewriteAllPlantSheets(wb, integrateLog);
             integrateLog.endStep("厂别月/Total 强制 SUM（跳过 5001）");
 
+            integrateLog.beginStep("当月之前的周月置灰锁定");
+            int historyLocked = ModelProdSalesHistoryLockSupport.lockBeforeAnchor(
+                    wb, ModelProdSalesLayout.periodAnchor());
+            integrateLog.info("当月之前周、月置灰锁定 " + historyLocked + " 格（公式未改，只有灰格不能编辑）");
+            integrateLog.endStep("当月之前的周月置灰锁定");
+
+            // 标红放在置灰锁定之后。锁定会按原样式复制格子，放在前面红底会被盖掉。
+            integrateLog.beginStep("检查厂别/汇总：瓶颈投产-物料 ≤ 投产计划-DP（超限标红）");
+            List<String> bnDpWarnings =
+                    ModelProdSalesPlantBottleneckDpValidateSupport.validateAfterEvaluate(wb, integrateLog);
+            if (bnDpWarnings != null && !bnDpWarnings.isEmpty()) {
+                warnings.addAll(bnDpWarnings);
+            }
+            integrateLog.endStep("检查厂别/汇总：瓶颈投产-物料 ≤ 投产计划-DP（超限标红）");
+
             integrateLog.beginStep("输出 xlsx 文件");
-            wb.write(bos);
+            com.poi.modelprodsales.ModelProdSalesWorkbookFinish.write(wb, bos);
             integrateLog.endStep("输出 xlsx 文件");
             integrateLog.stat("output_bytes", bos.size());
             integrateLog.info("输出文件大小：" + ModelProdSalesIntegrateLog.formatBytes(bos.size()));
@@ -493,7 +512,9 @@ public class ModelProdSalesIntegrateEngine {
         ModelProdSalesIntegrateFileLog.endSession("OK", result.getSummary());
         return result;
         } catch (Exception ex) {
-            ModelProdSalesIntegrateFileLog.line("异常", ex.getClass().getSimpleName() + ": " + ex.getMessage());
+            StackTraceElement[] stack = ex.getStackTrace();
+            String at = stack.length == 0 ? "" : " @ " + stack[0].toString();
+            ModelProdSalesIntegrateFileLog.line("异常", ex.getClass().getSimpleName() + ": " + ex.getMessage() + at);
             ModelProdSalesIntegrateFileLog.endSession("失败", ex.getMessage());
             throw ex;
         }
@@ -566,6 +587,9 @@ public class ModelProdSalesIntegrateEngine {
         for (String plantId : ModelProdSalesConstants.activeSalesForecastPlantIds()) {
             String name = ModelProdSalesConstants.plantOutputSheetName(plantId);
             if (wb.getSheet(name) != null) {
+                continue;
+            }
+            if (ModelProdSalesPlantConfigSupport.formerSheetPresent(wb, name)) {
                 continue;
             }
             ModelProdSalesSheetBuilder.buildOutputSheet(

@@ -66,7 +66,7 @@ class ModelProdSalesRollupSuiteAlignTest {
         try (XSSFWorkbook wb = buildWorkbook(period, true)) {
             List<Integer> years = ModelProdSalesProdSalesDataSupport.yearsCoveringRollingWindow(period);
             ModelProdSalesColumnMap cols = ModelProdSalesLayout.columnMap(years);
-            int plantData = ModelProdSalesLayout.ROW_DATA_START - 1;
+            int plantData = ModelProdSalesLayout.rowDataStart() - 1;
             int plantSuite2 = plantData + ModelProdSalesLayout.ROWS_PER_BLOCK;
             int plantExcel2 = plantSuite2 + 1;
             putNumber(wb.getSheet("深圳厂").getRow(plantSuite2), cols.monthCol(0, 6), 99);
@@ -98,7 +98,7 @@ class ModelProdSalesRollupSuiteAlignTest {
         assertEquals("Total-深圳厂", plant.getRow(1).getCell(1).getStringCellValue());
         List<Integer> years = ModelProdSalesProdSalesDataSupport.yearsCoveringRollingWindow(period);
         ModelProdSalesColumnMap cols = new ModelProdSalesColumnMap(years, period);
-        int plantData = ModelProdSalesLayout.ROW_DATA_START - 1;
+        int plantData = ModelProdSalesLayout.rowDataStart() - 1;
         int groupData = ModelProdSalesLayout.groupSummaryDataStartRow0();
         int monthCol = cols.monthCol(0, 6);
         for (int i = 0; i < suites; i++) {

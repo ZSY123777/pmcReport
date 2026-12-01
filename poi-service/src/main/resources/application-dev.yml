@@ -137,6 +137,16 @@ rd-demand:
     script-path: D:/report/.local-deploy/rd-demand-watch/watch.ps1
     timeout-minutes: 40
 
+# 产销试验模板不参与生成。正式表由代码画，这里保持关闭。
+model-prod-sales:
+  lab:
+    enabled: false
+
+# 端口保活看正式机，不看这台开发机。记录写在本地库，系统记录中心直接能看。
+port-keepalive:
+  host: 10.162.122.141
+  base-url: http://10.162.122.141
+
 # 本地开发：版本中控只管理本机 agent（不连生产 Ubuntu）
 deploy:
   version:

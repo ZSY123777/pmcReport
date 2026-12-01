@@ -47,10 +47,12 @@ class ModelProdSalesSuiteFormulaAlignTest {
 
             Sheet plant = wb.getSheet("深圳厂");
             assertEquals("Total-深圳厂", plant.getRow(1).getCell(1).getStringCellValue());
-            assertEquals("Total-深圳厂", plant.getRow(8).getCell(1).getStringCellValue());
+            assertEquals("集团", plant.getRow(1).getCell(0).getStringCellValue());
+            assertEquals("Total-深圳厂",
+                    plant.getRow(ModelProdSalesLayout.rowReconcile() - 2).getCell(1).getStringCellValue());
 
             ModelProdSalesColumnMap cols = ModelProdSalesLayout.columnMap(years);
-            int data0 = ModelProdSalesLayout.ROW_DATA_START - 1;
+            int data0 = ModelProdSalesLayout.rowDataStart() - 1;
             int rows = ModelProdSalesLayout.ROWS_PER_BLOCK;
             assertOwnRowSums(plant, cols, data0, rows, "第1套");
             assertOwnRowSums(plant, cols, data0 + rows, rows, "第2套");
@@ -118,8 +120,22 @@ class ModelProdSalesSuiteFormulaAlignTest {
             int excel = row0 + 1;
             Cell month = sheet.getRow(row0).getCell(cols.monthCol(0, 6));
             Cell total = sheet.getRow(row0).getCell(cols.bridgeTotalCol());
-            assertEquals(CellType.FORMULA, month.getCellType(), label + " 月");
             assertEquals(CellType.FORMULA, total.getCellType(), label + " Total");
+            assertTrue(hasRow(total.getCellFormula(), excel),
+                    label + " Total 公式应含本行 " + excel + " : " + total.getCellFormula());
+            // PMC 月格是手填空格，周格是 0。其它行月、周都是公式。
+            if (i == ModelProdSalesLayout.ITEM_PMC_REPLY) {
+                continue;
+            }
+            assertEquals(CellType.FORMULA, month.getCellType(), label + " 月");
+            if (ModelProdSalesLayout.isSuiteDiffItem(i)) {
+                int minuend = blockStart + ModelProdSalesLayout.suiteDiffMinuend(i) + 1;
+                int sub = blockStart + ModelProdSalesLayout.suiteDiffSubtrahend(i) + 1;
+                assertTrue(hasRow(month.getCellFormula(), minuend), month.getCellFormula());
+                assertTrue(hasRow(month.getCellFormula(), sub), month.getCellFormula());
+                assertFalse(month.getCellFormula().contains("$"), month.getCellFormula());
+                continue;
+            }
             assertTrue(hasRow(month.getCellFormula(), excel),
                     label + " 月公式应含本行 " + excel + " : " + month.getCellFormula());
             assertTrue(hasRow(total.getCellFormula(), excel),
@@ -135,6 +151,9 @@ class ModelProdSalesSuiteFormulaAlignTest {
     private static void assertWeekCellsAreFormulas(Sheet sheet, ModelProdSalesColumnMap cols,
                                                    int row0, int rowCount) {
         for (int r = 0; r < rowCount; r++) {
+            if (r % ModelProdSalesLayout.ROWS_PER_BLOCK == ModelProdSalesLayout.ITEM_PMC_REPLY) {
+                continue;
+            }
             Row row = sheet.getRow(row0 + r);
             for (int w = 0; w < 4; w++) {
                 Cell cell = row.getCell(cols.weekCol(0, 6, w));

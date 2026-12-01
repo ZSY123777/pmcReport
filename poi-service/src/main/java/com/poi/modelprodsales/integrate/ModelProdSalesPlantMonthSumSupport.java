@@ -9,6 +9,7 @@ import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.Workbook;
 
+import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -68,6 +69,11 @@ public final class ModelProdSalesPlantMonthSumSupport {
             int blockStart = block.row0;
             for (int itemIdx = 0; itemIdx < ModelProdSalesLayout.ROWS_PER_BLOCK; itemIdx++) {
                 int row0 = blockStart + itemIdx;
+                String cat = ModelProdSalesCellReader.read(sheet, row0, ModelProdSalesLayout.colItem());
+                if (ModelProdSalesLayout.isSuiteDiffItem(itemIdx)
+                        || ModelProdSalesLayout.isSuiteDiffLabel(cat)) {
+                    continue;
+                }
                 Row row = sheet.getRow(row0);
                 if (row == null) {
                     row = sheet.createRow(row0);
@@ -77,6 +83,9 @@ public final class ModelProdSalesPlantMonthSumSupport {
                 for (int yi = 0; yi < years.size(); yi++) {
                     for (int month = 1; month <= ModelProdSalesLayout.MONTHS_PER_YEAR; month++) {
                         int monthCol = cols.monthCol(yi, month);
+                        if (monthBeforeAnchor(years.get(yi), month)) {
+                            continue;
+                        }
                         int weekFirst = cols.weekCol(yi, month, 0);
                         int weekLast = cols.weekColEnd(yi, month);
                         Cell monthCell = row.getCell(monthCol);
@@ -84,11 +93,22 @@ public final class ModelProdSalesPlantMonthSumSupport {
                             monthCell = row.createCell(monthCol);
                         }
                         CellStyle keep = monthCell.getCellStyle();
-                        ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(
-                                monthCell,
-                                ModelProdSalesExcelFormula.sumMonthWeeks(weekFirst, weekLast, excelRow));
-                        if (keep != null) {
-                            monthCell.setCellStyle(keep);
+                        if (itemIdx == ModelProdSalesLayout.ITEM_PMC_REPLY) {
+                            ModelProdSalesPmcPlantCells.openMonth(monthCell, keep);
+                            for (int wc = weekFirst; wc <= weekLast; wc++) {
+                                Cell weekCell = row.getCell(wc);
+                                if (weekCell == null) {
+                                    weekCell = row.createCell(wc);
+                                }
+                                ModelProdSalesPmcPlantCells.lockWeek(weekCell, keep);
+                            }
+                        } else {
+                            ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(
+                                    monthCell,
+                                    ModelProdSalesExcelFormula.sumMonthWeeks(weekFirst, weekLast, excelRow));
+                            if (keep != null) {
+                                monthCell.setCellStyle(keep);
+                            }
                         }
                         rewritten++;
                     }
@@ -111,7 +131,7 @@ public final class ModelProdSalesPlantMonthSumSupport {
     }
 
     private static ModelProdSalesColumnMap columnMapFromHeader(Sheet sheet) {
-        int header0 = ModelProdSalesLayout.ROW_HEADER - 1;
+        int header0 = ModelProdSalesLayout.rowHeader() - 1;
         Row header = sheet.getRow(header0);
         if (header == null) {
             return null;
@@ -139,5 +159,14 @@ public final class ModelProdSalesPlantMonthSumSupport {
             return null;
         }
         return ModelProdSalesLayout.columnMap(years);
+    }
+
+    /** 当月之前的月格保持原公式，不再改成新的 SUM。 */
+    private static boolean monthBeforeAnchor(Integer year, int month) {
+        YearMonth anchor = ModelProdSalesLayout.periodAnchor();
+        if (anchor == null || year == null || month < 1 || month > 12) {
+            return false;
+        }
+        return YearMonth.of(year.intValue(), month).isBefore(anchor);
     }
 }

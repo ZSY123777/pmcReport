@@ -100,8 +100,8 @@ public final class ModelProdSalesPlantBottleneckDpValidateSupport {
         int projectCol = ModelProdSalesLayout.colProjectNo();
         int modelCol = ModelProdSalesLayout.colModel();
         int customerCol = ModelProdSalesLayout.colCustomer();
-        int headerRow0 = ModelProdSalesLayout.ROW_HEADER - 1;
-        int dataStart0 = ModelProdSalesLayout.ROW_DATA_START - 1;
+        int headerRow0 = ModelProdSalesLayout.rowHeader() - 1;
+        int dataStart0 = ModelProdSalesLayout.rowDataStart() - 1;
         int lastRow = sheet.getLastRowNum();
         int dynStart = catCol + 1;
         Row header = sheet.getRow(headerRow0);

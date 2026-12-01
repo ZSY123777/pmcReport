@@ -231,6 +231,30 @@ public class DeployNotifyConfigService {
         return StringUtils.hasText(v) ? v.trim() : fallback;
     }
 
+    /**
+     * 端口保活私信。发给「部署私信通知」里已启用的收件人。
+     * 探测可以跑在开发机上，告警对象是正式环境，所以不按操作系统跳过。
+     */
+    public Map<String, Object> notifyPortAlert(String text) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        NotifyConfig cfg = load();
+        if (!cfg.isEnabled()) {
+            out.put("skipped", true);
+            out.put("reason", "部署私信已关闭");
+            return out;
+        }
+        if (cfg.getRecipientUsernames().isEmpty()) {
+            out.put("skipped", true);
+            out.put("reason", "未配置部署私信收件人");
+            return out;
+        }
+        Map<String, Object> sent = sendToConfigured(text, cfg.getRecipientUsernames());
+        out.put("skipped", false);
+        out.putAll(sent);
+        log.info("端口保活私信 result={}", sent);
+        return out;
+    }
+
     /** 测试私信：发给当前配置的收件人（不限环境，便于本地联调）。 */
     public Map<String, Object> sendTest(String operator) {
         NotifyConfig cfg = load();

@@ -38,7 +38,7 @@ class ModelProdSalesIntegrateEngineFormulaTest {
             assertTrue(sheet != null, "应有1000");
 
             ModelProdSalesColumnMap cols = ModelProdSalesLayout.columnMap(years);
-            int blockStart = ModelProdSalesLayout.ROW_DATA_START - 1;
+            int blockStart = ModelProdSalesLayout.rowDataStart() - 1;
 
             int moduleInputRow = blockStart + ModelProdSalesLayout.ITEM_MODULE_INPUT;
             int mayWeekCol = cols.weekCol(0, 5, 0);

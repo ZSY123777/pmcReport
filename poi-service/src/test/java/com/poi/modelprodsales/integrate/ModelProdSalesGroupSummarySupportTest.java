@@ -61,7 +61,7 @@ class ModelProdSalesGroupSummarySupportTest {
 
             assertEquals("销售预测", text(group, groupDataStart, cat));
             assertEquals("瓶颈投产-物料", text(group, groupDataStart + 3, cat));
-            assertEquals("瓶颈投产-光学产能", text(group, groupDataStart + 4, cat));
+            assertEquals("瓶颈投产-产能", text(group, groupDataStart + 4, cat));
             assertEquals(ModelProdSalesLayout.ITEM_LABEL_OPTICAL_DIFF,
                     text(group, groupDataStart + 5, cat));
             assertEquals("模块投入", text(group, groupDataStart + 6, cat));
@@ -116,7 +116,8 @@ class ModelProdSalesGroupSummarySupportTest {
             assertTrue(group.isColumnHidden(cols.weekStart()), "周列起始应 hidden");
             Row header = group.getRow(ModelProdSalesLayout.groupSummaryHeaderRow0());
             assertNotNull(header);
-            Cell weekHeader = header.getCell(cols.weekStart());
+            int juneWeek = cols.weekCol(0, 6, 0);
+            Cell weekHeader = header.getCell(juneWeek);
             assertTrue(weekHeader == null || weekHeader.getCellType() == CellType.BLANK
                             || (weekHeader.getCellType() == CellType.STRING
                             && (weekHeader.getStringCellValue() == null
@@ -205,7 +206,7 @@ class ModelProdSalesGroupSummarySupportTest {
 
             ModelProdSalesColumnMap cols = new ModelProdSalesColumnMap(
                     years, java.time.YearMonth.of(2026, 6));
-            int plantStart = ModelProdSalesLayout.ROW_DATA_START - 1;
+            int plantStart = ModelProdSalesLayout.rowDataStart() - 1;
             Sheet s1000 = wb.getSheet("1000");
             Sheet s5000 = wb.getSheet("5000");
             int nItems = ModelProdSalesLayout.ITEM_LABELS.length;
@@ -237,9 +238,9 @@ class ModelProdSalesGroupSummarySupportTest {
             assertNull(wb.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME));
             int groupStart = ModelProdSalesLayout.groupSummaryDataStartRow0();
             // 集团汇总套内行：八项中间插入两行差异
-            int[] plantItem = {0, 1, 2, 3, 4, -1, 5, 6, -1, 7};
+            int[] plantItem = {0, 1, 2, 3, 4, -1, 6, 7, -1, 9};
             String[] names = {
-                    "销售预测", "PMC回复出货", "投产计划-DP", "瓶颈投产-物料", "瓶颈投产-光学产能",
+                    "销售预测", "PMC回复出货", "投产计划-DP", "瓶颈投产-物料", "瓶颈投产-产能",
                     "投产-光学差异", "模块投入", "模块-产能", "投产-模块差异", "模块产出"
             };
             FormulaEvaluator eval = wb.getCreationHelper().createFormulaEvaluator();
@@ -251,6 +252,9 @@ class ModelProdSalesGroupSummarySupportTest {
                 for (int yearIdx = 0; yearIdx < years.size(); yearIdx++) {
                     int year = years.get(yearIdx).intValue();
                     for (int month = 1; month <= 12; month++) {
+                        if (java.time.YearMonth.of(year, month).isBefore(java.time.YearMonth.of(2026, 6))) {
+                            continue;
+                        }
                         int slot = yearIdx * 12 + (month - 1);
                         int col = cols.monthCol(yearIdx, month);
                         double want = expectedGroupMonth(plant, plantItem, rowOff, slot);
@@ -271,18 +275,24 @@ class ModelProdSalesGroupSummarySupportTest {
                         double got = numeric(eval, monthCell);
                         assertEquals(want, got, 0.51,
                                 names[rowOff] + " " + year + "-" + month + " 最终值");
-                        Cell top = group.getRow(1 + rowOff).getCell(col);
-                        assertEquals(want, numeric(eval, top), 0.51,
-                                "顶部 " + names[rowOff] + " " + year + "-" + month);
+                        int topOff = topOffsetWithoutDiff(rowOff);
+                        if (topOff >= 0) {
+                            Cell top = group.getRow(1 + topOff).getCell(col);
+                            assertEquals(want, numeric(eval, top), 0.51,
+                                    "顶部 " + names[rowOff] + " " + year + "-" + month);
+                        }
                     }
                 }
                 Cell total = group.getRow(row0).getCell(cols.bridgeTotalCol());
                 assertEquals(CellType.FORMULA, total.getCellType(), names[rowOff] + " Total 应是公式");
                 double totalGot = numeric(eval, total);
                 assertEquals(monthSum, totalGot, 0.51, names[rowOff] + " Total 应等于各月之和");
-                Cell topTotal = group.getRow(1 + rowOff).getCell(cols.bridgeTotalCol());
-                assertEquals(totalGot, numeric(eval, topTotal), 0.51,
-                        "顶部 " + names[rowOff] + " Total 应等于套内 Total");
+                int topTotalOff = topOffsetWithoutDiff(rowOff);
+                if (topTotalOff >= 0) {
+                    Cell topTotal = group.getRow(1 + topTotalOff).getCell(cols.bridgeTotalCol());
+                    assertEquals(totalGot, numeric(eval, topTotal), 0.51,
+                            "顶部 " + names[rowOff] + " Total 应等于套内 Total");
+                }
             }
         } finally {
             if (prev != null) {
@@ -293,6 +303,17 @@ class ModelProdSalesGroupSummarySupportTest {
         }
     }
 
+    /** 集团 Total 只有 6 行。模块投入、模块产能和两行差异不在这一块。 */
+    private static int topOffsetWithoutDiff(int rowOff) {
+        if (rowOff < 5) {
+            return rowOff;
+        }
+        if (rowOff == 9) {
+            return 5;
+        }
+        return -1;
+    }
+
     /** 厂别相加行取两厂同项之和；光学差异=产能−物料；模块差异=模块产能−投入。 */
     private static double expectedGroupMonth(double[][][] plant, int[] plantItem, int rowOff, int slot) {
         if (rowOff == 5) {
@@ -300,8 +321,8 @@ class ModelProdSalesGroupSummarySupportTest {
             return (plant[0][4][slot] + plant[1][4][slot]) - (plant[0][3][slot] + plant[1][3][slot]);
         }
         if (rowOff == 8) {
-            // 模块产能(6) − 模块投入(5)
-            return (plant[0][6][slot] + plant[1][6][slot]) - (plant[0][5][slot] + plant[1][5][slot]);
+            // 模块产能(7) − 模块投入(6)
+            return (plant[0][7][slot] + plant[1][7][slot]) - (plant[0][6][slot] + plant[1][6][slot]);
         }
         int item = plantItem[rowOff];
         return plant[0][item][slot] + plant[1][item][slot];

@@ -1,7 +1,9 @@
 package com.poi.modelprodsales.integrate;
 
 import com.poi.modelprodsales.ModelProdSalesConstants;
+import com.poi.modelprodsales.ModelProdSalesExcelUtils;
 import com.poi.modelprodsales.ModelProdSalesHeaderCatalog;
+import com.poi.modelprodsales.ModelProdSalesProdSalesDataSupport;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellStyle;
 import org.apache.poi.ss.usermodel.Row;
@@ -13,12 +15,20 @@ import org.openxmlformats.schemas.spreadsheetml.x2006.main.CTCol;
 import org.openxmlformats.schemas.spreadsheetml.x2006.main.CTCols;
 import org.openxmlformats.schemas.spreadsheetml.x2006.main.CTWorksheet;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.time.YearMonth;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 构建「产销汇总」Sheet：双行表头 + 3 套样例数据 + 套边框。
  */
 public final class ModelProdSalesSheetBuilder {
+
+    private static final Logger LOG = LoggerFactory.getLogger(ModelProdSalesSheetBuilder.class);
 
     private ModelProdSalesSheetBuilder() {
     }
@@ -45,7 +55,7 @@ public final class ModelProdSalesSheetBuilder {
         }
         ModelProdSalesColumnMap cols = ModelProdSalesLayout.columnMap(years);
         writeHeaders(sheet, years, cols, styles);
-        int lastDataRow0 = Math.max(sheet.getLastRowNum(), ModelProdSalesLayout.ROW_DATA_START - 1);
+        int lastDataRow0 = Math.max(sheet.getLastRowNum(), ModelProdSalesLayout.rowDataStart() - 1);
         ModelProdSalesSheetTopTotalSupport.writeTopTotal(
                 sheet, cols, styles, lastDataRow0, sheet.getSheetName());
         applyColumnWidths(sheet, cols);
@@ -244,23 +254,33 @@ public final class ModelProdSalesSheetBuilder {
         // 最终厂别表：固定公共表头（月 → 桥接 → 周），含历史月/周折叠；公式仍可直链产销汇总。
         // 不再对齐个人「产销汇总」的近周→远月无桥接布局。
         ModelProdSalesColumnMap cols = ModelProdSalesLayout.columnMap(years);
+        long headerStart = System.currentTimeMillis();
         writeHeaders(sheet, years, cols, styles);
+        long headerMs = System.currentTimeMillis() - headerStart;
+        long blockStart = System.currentTimeMillis();
         int lastDataRow0 = writeDataBlocks(sheet, cols, styles, formulaMode, records,
                 includeSampleBlock, salesForecastLayout, salesForecastSheet, salesForecastIndex,
                 plantMasterLayout, plantMasterSheet, plantMasterIndex,
                 yieldCycleLayout, yieldCycleSheet, yieldCycleIndex, yieldProcessIndex,
                 bundleIndex, bundleSheet, summarySalesIndex);
+        long blockMs = System.currentTimeMillis() - blockStart;
+        long tailStart = System.currentTimeMillis();
         applyAutoFilter(sheet, lastDataRow0, cols.totalCols() - 1);
         ModelProdSalesSheetTopTotalSupport.writeTopTotal(
                 sheet, cols, styles, lastDataRow0, sheetName);
         applyColumnWidths(sheet, cols);
+        long tailMs = System.currentTimeMillis() - tailStart;
+        String split = "Sheet「" + sheetName + "」表头 " + headerMs + " ms，项目块 "
+                + blockMs + " ms，筛选/顶部/列宽 " + tailMs + " ms";
+        LOG.info("[机种产销][耗时] {}", split);
+        ModelProdSalesIntegrateFileLog.line("耗时", split);
     }
 
     /** 厂别表动态列与产销汇总一致：周列（近）→ 月列（远），无桥接 */
     private static void writeAlignedHeaders(Sheet sheet, ModelProdSalesBundleAlignedLayout aligned,
                                             ModelProdSalesStyles styles) {
-        int groupRowIdx = ModelProdSalesLayout.ROW_WEEK_GROUP - 1;
-        int headerRowIdx = ModelProdSalesLayout.ROW_HEADER - 1;
+        int groupRowIdx = ModelProdSalesLayout.rowWeekGroup() - 1;
+        int headerRowIdx = ModelProdSalesLayout.rowHeader() - 1;
         Row groupRow = sheet.getRow(groupRowIdx);
         if (groupRow == null) {
             groupRow = sheet.createRow(groupRowIdx);
@@ -456,9 +476,9 @@ public final class ModelProdSalesSheetBuilder {
         } else if (includeSampleBlock) {
             blockCount = ModelProdSalesLayout.SAMPLE_BLOCK_COUNT;
         } else {
-            return ModelProdSalesLayout.ROW_HEADER - 1;
+            return ModelProdSalesLayout.rowHeader() - 1;
         }
-        int startRow = ModelProdSalesLayout.ROW_DATA_START - 1;
+        int startRow = ModelProdSalesLayout.rowDataStart() - 1;
         int lastRow = startRow - 1;
         int lastCol = aligned.totalCols() - 1;
         for (int block = 0; block < blockCount; block++) {
@@ -468,16 +488,17 @@ public final class ModelProdSalesSheetBuilder {
                     ? records.get(block) : null;
             fillRecordKeys(sheet, blockStart, record);
             mergeBlockFixedColumnsByConfig(sheet, blockStart, blockEnd, styles);
-            for (int i = 0; i < ModelProdSalesLayout.ITEM_LABELS.length; i++) {
+            String[] labels = ModelProdSalesLayout.blockLabels(sheet.getSheetName());
+            for (int i = 0; i < labels.length; i++) {
                 int r = blockStart + i;
-                boolean accent = i >= ModelProdSalesLayout.ITEM_MODULE_INPUT;
+                boolean accent = ModelProdSalesLayout.suiteRowAccent(i);
                 Row row = sheet.getRow(r);
                 if (row == null) {
                     row = sheet.createRow(r);
                 }
                 row.setHeightInPoints(18f);
                 Cell itemCell = getOrCreateCell(row, ModelProdSalesHeaderCatalog.plantCategoryColIndex());
-                itemCell.setCellValue(ModelProdSalesLayout.ITEM_LABELS[i]);
+                itemCell.setCellValue(labels[i]);
                 itemCell.setCellStyle(styles.itemLabel(accent));
                 ModelProdSalesItemCommentSupport.applyIfApplicable(sheet, itemCell, i);
             }
@@ -495,8 +516,8 @@ public final class ModelProdSalesSheetBuilder {
 
     static void writeHeaders(Sheet sheet, List<Integer> years, ModelProdSalesColumnMap cols,
                                        ModelProdSalesStyles styles) {
-        int groupRowIdx = ModelProdSalesLayout.ROW_WEEK_GROUP - 1;
-        int headerRowIdx = ModelProdSalesLayout.ROW_HEADER - 1;
+        int groupRowIdx = ModelProdSalesLayout.rowWeekGroup() - 1;
+        int headerRowIdx = ModelProdSalesLayout.rowHeader() - 1;
 
         Row groupRow = sheet.getRow(groupRowIdx);
         if (groupRow == null) {
@@ -611,18 +632,18 @@ public final class ModelProdSalesSheetBuilder {
     /** 数据区下一空块起始行（0-based）；按 8 行一块扫描。 */
     public static int nextDataBlockStart0(Sheet sheet) {
         if (sheet == null) {
-            return ModelProdSalesLayout.ROW_DATA_START - 1;
+            return ModelProdSalesLayout.rowDataStart() - 1;
         }
         int catCol = ModelProdSalesHeaderCatalog.plantCategoryColIndex();
         String[] fixedHeaders = ModelProdSalesHeaderCatalog.plantFixedHeaders();
-        int block = ModelProdSalesLayout.ROW_DATA_START - 1;
+        int block = ModelProdSalesLayout.rowDataStart() - 1;
         int last = sheet.getLastRowNum();
         while (block <= last) {
             String cat = ModelProdSalesCellReader.read(sheet, block, catCol);
             boolean looksLikeBlock = false;
             if (cat != null && !cat.isEmpty()) {
                 String t = cat.trim();
-                for (String label : ModelProdSalesLayout.ITEM_LABELS) {
+                for (String label : ModelProdSalesLayout.blockLabels(sheet.getSheetName())) {
                     if (label != null && label.equals(t)) {
                         looksLikeBlock = true;
                         break;
@@ -714,23 +735,31 @@ public final class ModelProdSalesSheetBuilder {
         } else if (includeSampleBlock) {
             blockCount = ModelProdSalesLayout.SAMPLE_BLOCK_COUNT;
         } else {
-            return ModelProdSalesLayout.ROW_HEADER - 1;
+            return ModelProdSalesLayout.rowHeader() - 1;
         }
 
-        int startRow = ModelProdSalesLayout.ROW_DATA_START - 1;
+        int startRow = ModelProdSalesLayout.rowDataStart() - 1;
         int lastRow = startRow - 1;
         // 项目套很多时，周列边框重绘占大量时间（周列常折叠）；保留月列边框即可
         boolean paintWeekBorders = blockCount <= 48;
 
+        long slowestMs = -1L;
+        String slowestLabel = "";
+        long writeSum = 0L;
+        long borderSum = 0L;
         for (int block = 0; block < blockCount; block++) {
             int blockStart = startRow + block * ModelProdSalesLayout.ROWS_PER_BLOCK;
             int blockEnd = blockStart + ModelProdSalesLayout.ROWS_PER_BLOCK - 1;
             ModelProdSalesRecord record = (records != null && block < records.size()) ? records.get(block) : null;
+            String label = recordTimingLabel(record, block);
+            long writeStart = System.currentTimeMillis();
             writeOneBlock(sheet, cols, styles, formulaMode, blockStart, record,
                     salesForecastLayout, salesForecastSheet, salesForecastIndex,
                     plantMasterLayout, plantMasterSheet, plantMasterIndex,
                     yieldCycleLayout, yieldCycleSheet, yieldCycleIndex, yieldProcessIndex,
                     bundleIndex, bundleSheet, summarySalesIndex);
+            long writeMs = System.currentTimeMillis() - writeStart;
+            long borderStart = System.currentTimeMillis();
             if (cols.monthCount() > 0) {
                 ModelProdSalesPeriodBorderPainter.paint(sheet, styles, blockStart, blockEnd,
                         cols.monthStart(), cols.monthEnd());
@@ -739,9 +768,47 @@ public final class ModelProdSalesSheetBuilder {
                 ModelProdSalesPeriodBorderPainter.paint(sheet, styles, blockStart, blockEnd,
                         cols.weekStart(), cols.weekEnd());
             }
+            long borderMs = System.currentTimeMillis() - borderStart;
+            writeSum += writeMs;
+            borderSum += borderMs;
+            if (writeMs + borderMs > slowestMs) {
+                slowestMs = writeMs + borderMs;
+                slowestLabel = label;
+            }
+            String line = "Sheet「" + sheet.getSheetName() + "」" + label
+                    + " 写公式 " + writeMs + " ms，边框 " + borderMs + " ms";
+            LOG.info("[机种产销][耗时] {}", line);
+            ModelProdSalesIntegrateFileLog.line("耗时", line);
             lastRow = blockEnd;
         }
+        if (blockCount > 0) {
+            String summary = "Sheet「" + sheet.getSheetName() + "」" + blockCount
+                    + " 套按原顺序写入，写公式合计 " + writeSum + " ms，边框合计 " + borderSum
+                    + " ms，最慢 " + slowestLabel + " " + slowestMs + " ms";
+            LOG.info("[机种产销][耗时] {}", summary);
+            ModelProdSalesIntegrateFileLog.line("耗时", summary);
+        }
         return lastRow;
+    }
+
+    private static String recordTimingLabel(ModelProdSalesRecord record, int index) {
+        String no = "";
+        if (record != null && record.hasFixedFields()) {
+            String value = record.getFixedFields().get("项目号");
+            if (value != null) {
+                no = value.trim();
+            }
+        }
+        if (no.isEmpty() && record != null && record.getModelDpMrp() != null) {
+            no = record.getModelDpMrp();
+        }
+        if (no.isEmpty() && record != null && record.getMajorModel() != null) {
+            no = record.getMajorModel();
+        }
+        if (no.isEmpty()) {
+            no = record == null ? "样例" : "未命名";
+        }
+        return "第" + (index + 1) + "套 " + no;
     }
 
     private static void writeOneBlock(Sheet sheet, ModelProdSalesColumnMap cols,
@@ -787,9 +854,10 @@ public final class ModelProdSalesSheetBuilder {
         fillRecordKeys(sheet, blockStart, record);
         mergeBlockFixedColumnsByConfig(sheet, blockStart, blockEnd, styles);
 
-        for (int i = 0; i < ModelProdSalesLayout.ITEM_LABELS.length; i++) {
+        String[] labels = ModelProdSalesLayout.blockLabels(sheet.getSheetName());
+        for (int i = 0; i < labels.length; i++) {
             int r = blockStart + i;
-            boolean accent = i >= ModelProdSalesLayout.ITEM_MODULE_INPUT;
+            boolean accent = ModelProdSalesLayout.suiteRowAccent(i);
             Row row = sheet.getRow(r);
             if (row == null) {
                 row = sheet.createRow(r);
@@ -797,7 +865,7 @@ public final class ModelProdSalesSheetBuilder {
             row.setHeightInPoints(18f);
 
             Cell itemCell = getOrCreateCell(row, ModelProdSalesHeaderCatalog.plantCategoryColIndex());
-            itemCell.setCellValue(ModelProdSalesLayout.ITEM_LABELS[i]);
+            itemCell.setCellValue(labels[i]);
             itemCell.setCellStyle(styles.itemLabel(accent));
             ModelProdSalesItemCommentSupport.applyIfApplicable(sheet, itemCell, i);
         }
@@ -955,7 +1023,7 @@ public final class ModelProdSalesSheetBuilder {
 
     private static void applyAutoFilter(Sheet sheet, int lastRow0, int lastCol0) {
         sheet.setAutoFilter(new org.apache.poi.ss.util.CellRangeAddress(
-                ModelProdSalesLayout.ROW_HEADER - 1,
+                ModelProdSalesLayout.rowHeader() - 1,
                 lastRow0,
                 0,
                 lastCol0));
@@ -1028,6 +1096,122 @@ public final class ModelProdSalesSheetBuilder {
         for (int c = fromCol0; c <= toCol0; c++) {
             sheet.setColumnHidden(c, true);
         }
+    }
+
+    /**
+     * 试验模板「版式」：列结构、表头、周分组、顶部 Total、边框、列宽与正式厂别表同一套代码。
+     * 只放一套示例。项目信息取自现有厂别表第一套（部门 RD、速率 100G、量产、项目号 500、大机种 2777）。
+     * 周格公式为 0，月格 SUM(四周)，Total SUM(各月)，顶部按类别 SUMIF。
+     */
+    public static void writeStyleExampleSheet(XSSFWorkbook wb, String sheetName, YearMonth period) {
+        if (wb == null) {
+            throw new IllegalArgumentException("工作簿为空");
+        }
+        String layoutName = (sheetName == null || sheetName.trim().isEmpty()) ? "版式" : sheetName.trim();
+        YearMonth anchor = period != null ? period : YearMonth.now();
+        YearMonth saved = ModelProdSalesLayout.periodAnchor();
+        ModelProdSalesLayout.setPeriodAnchor(anchor);
+        try {
+            List<Integer> years = ModelProdSalesProdSalesDataSupport.yearsCoveringRollingWindow(anchor);
+            String plantName = "1000";
+            Sheet sheet = wb.createSheet(plantName);
+            ModelProdSalesStyles styles = new ModelProdSalesStyles(wb);
+            ModelProdSalesColumnMap cols = new ModelProdSalesColumnMap(years, anchor);
+            writeHeaders(sheet, years, cols, styles);
+            paintWeekGroupFixedBand(sheet, styles);
+            int blockStart = ModelProdSalesLayout.rowDataStart() - 1;
+            int blockEnd = writeExampleQuantityBlock(sheet, cols, styles, blockStart);
+            ModelProdSalesSheetTopTotalSupport.writeTopTotal(sheet, cols, styles, blockEnd, plantName);
+            ModelProdSalesColumnGrouping.applyCombo1AllExpanded(sheet, cols);
+            ModelProdSalesColumnGrouping.rebuildTopBlankRowOutline((XSSFSheet) sheet, false);
+            applyConfigFixedHidden(sheet);
+            applyAutoFilter(sheet, blockEnd, cols.totalCols() - 1);
+            ModelProdSalesColumnWidths.applyDefaultFreezePane(sheet);
+            wb.setSheetName(wb.getSheetIndex(sheet), layoutName);
+        } finally {
+            if (saved != null) {
+                ModelProdSalesLayout.setPeriodAnchor(saved);
+            } else {
+                ModelProdSalesLayout.clearPeriodAnchor();
+            }
+        }
+    }
+
+    /** 周分组行的固定列铺上表头底，避免左侧空一截。 */
+    private static void paintWeekGroupFixedBand(Sheet sheet, ModelProdSalesStyles styles) {
+        Row group = sheet.getRow(ModelProdSalesLayout.rowWeekGroup() - 1);
+        if (group == null) {
+            return;
+        }
+        String[] fixed = ModelProdSalesHeaderCatalog.plantFixedHeaders();
+        for (int c = 0; c < fixed.length; c++) {
+            getOrCreateCell(group, c).setCellStyle(styles.fixedHeader());
+        }
+    }
+
+    private static int writeExampleQuantityBlock(Sheet sheet, ModelProdSalesColumnMap cols,
+                                                 ModelProdSalesStyles styles, int blockStart) {
+        int blockEnd = blockStart + ModelProdSalesLayout.ROWS_PER_BLOCK - 1;
+        Map<String, String> fields = new LinkedHashMap<String, String>();
+        fields.put("部门", "RD");
+        fields.put("速率", "100G");
+        fields.put("量产PC", "量产");
+        fields.put("项目号", "500");
+        fields.put("大机种", "2777");
+        fields.put("Module 库存", "489899");
+        ModelProdSalesRecord record = new ModelProdSalesRecord(
+                "2777", "", "", "", null, null, null, null, false, fields, null);
+        fillRecordKeys(sheet, blockStart, record);
+        mergeBlockFixedColumnsByConfig(sheet, blockStart, blockEnd, styles);
+
+        int catCol = ModelProdSalesHeaderCatalog.plantCategoryColIndex();
+        List<Integer> years = cols.getYears();
+        String monthFirst = ModelProdSalesExcelUtils.colLetterFromIndex(cols.monthStart());
+        String monthLast = ModelProdSalesExcelUtils.colLetterFromIndex(cols.monthEnd());
+        String[] labels = ModelProdSalesLayout.blockLabels(sheet.getSheetName());
+        for (int i = 0; i < labels.length; i++) {
+            int row0 = blockStart + i;
+            boolean accent = ModelProdSalesLayout.suiteRowAccent(i);
+            Row row = sheet.getRow(row0);
+            if (row == null) {
+                row = sheet.createRow(row0);
+            }
+            row.setHeightInPoints(18f);
+            Cell itemCell = getOrCreateCell(row, catCol);
+            itemCell.setCellValue(labels[i]);
+            itemCell.setCellStyle(styles.itemLabel(accent));
+            ModelProdSalesItemCommentSupport.applyIfApplicable(sheet, itemCell, i);
+
+            int excelRow = row0 + 1;
+            for (int yi = 0; yi < years.size(); yi++) {
+                for (int month = 1; month <= ModelProdSalesLayout.MONTHS_PER_YEAR; month++) {
+                    int weekFirst = cols.weekCol(yi, month, 0);
+                    int weekLast = cols.weekColEnd(yi, month);
+                    for (int w = 0; w < ModelProdSalesLayout.WEEKS_PER_MONTH; w++) {
+                        Cell weekCell = getOrCreateCell(row, weekFirst + w);
+                        ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(
+                                weekCell, ModelProdSalesExcelFormula.unlinkedDashFormula());
+                    }
+                    Cell monthCell = getOrCreateCell(row, cols.monthCol(yi, month));
+                    ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(
+                            monthCell, ModelProdSalesExcelFormula.sumMonthWeeks(weekFirst, weekLast, excelRow));
+                }
+            }
+            Cell total = getOrCreateCell(row, cols.bridgeTotalCol());
+            total.setCellStyle(styles.blockNumeric(accent));
+            ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(
+                    total, ModelProdSalesExcelFormula.sumMonthRangeCoerced(monthFirst, monthLast, excelRow));
+        }
+        if (cols.monthCount() > 0) {
+            ModelProdSalesPeriodBorderPainter.paint(sheet, styles, blockStart, blockEnd,
+                    cols.monthStart(), cols.monthEnd());
+        }
+        if (cols.weekCount() > 0) {
+            ModelProdSalesPeriodBorderPainter.paint(sheet, styles, blockStart, blockEnd,
+                    cols.weekStart(), cols.weekEnd());
+        }
+        mergeBlockRemarkColumn(sheet, cols, blockStart, blockEnd, styles);
+        return blockEnd;
     }
 
     private static Cell getOrCreateCell(Sheet sheet, int rowIdx, int col) {

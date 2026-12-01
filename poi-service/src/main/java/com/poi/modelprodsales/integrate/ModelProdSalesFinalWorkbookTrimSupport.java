@@ -19,7 +19,7 @@ import java.util.Set;
  *   <li>月集成 →「项目」（写公式前已重命名；此处兜底；兼容旧名「项目汇总」）</li>
  *   <li>「集团汇总」→ 保留（独立生成，非克隆汇总）</li>
  *   <li>最终「1000」「2000」… → 保留；公式直链「项目」</li>
- *   <li>「汇总」「PCS_DP_DETAIL」、适配器临时三表、误用的合并 Sheet → 删除</li>
+   *   <li>已有的「汇总」留下，不隐藏、不置灰；代码不再新建。「PCS_DP_DETAIL」、适配器临时三表、误用的合并 Sheet → 删除</li>
  * </ul>
  */
 public final class ModelProdSalesFinalWorkbookTrimSupport {
@@ -48,31 +48,109 @@ public final class ModelProdSalesFinalWorkbookTrimSupport {
                 wb.removeSheetAt(i);
             }
         }
+        dropEmpty5001(wb);
         renameMonthlyBundleToProjectSummary(wb, log);
         // 项目源自个人产销数据：表头/组合同填写模板（含当月前历史周 + 大纲）
         alignProjectSheetToFillTemplate(wb, log);
         orderFinalSheets(wb);
+        hideSummarySheet(wb);
         for (int i = 0; i < wb.getNumberOfSheets(); i++) {
             finalNames.add(wb.getSheetName(i));
         }
         if (log != null) {
-            log.info("最终 Sheet（项目 + 集团汇总 + 产销xxxx；无汇总/PCS_DP_DETAIL）" + finalNames
+            log.info("最终 Sheet（项目 + 集团汇总 + 产销xxxx；汇总由宏生成；无 PCS_DP_DETAIL）" + finalNames
                     + (formulaMode ? " [公式版·直链项目]" : " [数据版]"));
         }
         return finalNames;
     }
 
-    /** 终表不再保留「汇总」与 PCS_DP_DETAIL。 */
+    /** 5001 没有内容就不留在结果里。只有表头「说明」也算没有。 */
+    public static void dropEmpty5001(Workbook wb) {
+        if (wb == null) {
+            return;
+        }
+        for (int i = wb.getNumberOfSheets() - 1; i >= 0; i--) {
+            if (!ModelProdSalesConstants.isPublicTailSheet(wb.getSheetName(i))) {
+                continue;
+            }
+            if (!sheetHasPayload(wb.getSheetAt(i))) {
+                wb.removeSheetAt(i);
+            }
+        }
+    }
+
+    private static boolean sheetHasPayload(org.apache.poi.ss.usermodel.Sheet sheet) {
+        if (sheet == null) {
+            return false;
+        }
+        int last = sheet.getLastRowNum();
+        for (int r = 0; r <= last; r++) {
+            org.apache.poi.ss.usermodel.Row row = sheet.getRow(r);
+            if (row == null) {
+                continue;
+            }
+            short n = row.getLastCellNum();
+            for (int c = 0; c < n; c++) {
+                org.apache.poi.ss.usermodel.Cell cell = row.getCell(c);
+                if (cell == null) {
+                    continue;
+                }
+                org.apache.poi.ss.usermodel.CellType type = cell.getCellType();
+                if (type == org.apache.poi.ss.usermodel.CellType.FORMULA
+                        || type == org.apache.poi.ss.usermodel.CellType.NUMERIC
+                        || type == org.apache.poi.ss.usermodel.CellType.BOOLEAN) {
+                    return true;
+                }
+                if (type == org.apache.poi.ss.usermodel.CellType.STRING) {
+                    String text = cell.getStringCellValue();
+                    if (text != null) {
+                        String trimmed = text.trim();
+                        if (!trimmed.isEmpty() && !"说明".equals(trimmed)) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    /** 终表不留 PCS_DP_DETAIL。「汇总」留下，由 {@link #hideSummarySheet} 隐藏。 */
     private static boolean shouldDropFromFinal(String name) {
         if (name == null) {
             return false;
         }
-        String t = name.trim();
-        if (ModelProdSalesConstants.isSummarySheetName(t)) {
-            return true;
-        }
         return ModelProdSalesConstants.sheetNameMatchesSlot(
-                t, ModelProdSalesConstants.SHEET_PCS_DP_DETAIL);
+                name.trim(), ModelProdSalesConstants.SHEET_PCS_DP_DETAIL);
+    }
+
+    /**
+     * 「汇总」由宏「生成汇总」写出，代码不生成、不置灰、不保护，也不再隐藏。
+     * 方法留下，避免旧调用点还去藏页签。
+     */
+    public static void hideSummarySheet(Workbook wb) {
+        if (wb == null) {
+            return;
+        }
+        String name = ModelProdSalesConstants.findSummarySheetName(wb);
+        if (name == null) {
+            return;
+        }
+        int idx = wb.getSheetIndex(name);
+        if (idx < 0) {
+            return;
+        }
+        int active = wb.getActiveSheetIndex();
+        if (active < 0 || active >= wb.getNumberOfSheets()
+                || wb.isSheetHidden(active) || wb.isSheetVeryHidden(active)) {
+            for (int i = 0; i < wb.getNumberOfSheets(); i++) {
+                if (!wb.isSheetHidden(i) && !wb.isSheetVeryHidden(i)) {
+                    wb.setActiveSheet(i);
+                    wb.setSelectedTab(i);
+                    break;
+                }
+            }
+        }
     }
 
     private static void alignProjectSheetToFillTemplate(Workbook wb, ModelProdSalesIntegrateLog log) {
@@ -233,10 +311,13 @@ public final class ModelProdSalesFinalWorkbookTrimSupport {
         List<String> plantNames = new ArrayList<>();
         boolean hasProject = false;
         boolean hasGroupSummary = false;
+        boolean hasSummary = false;
         for (int i = 0; i < wb.getNumberOfSheets(); i++) {
             String name = wb.getSheetName(i);
             if (ModelProdSalesConstants.isProjectSummarySheetName(name)) {
                 hasProject = true;
+            } else if (ModelProdSalesConstants.isSummarySheetName(name)) {
+                hasSummary = true;
             } else if (ModelProdSalesConstants.isGroupSummarySheetName(name)) {
                 hasGroupSummary = true;
             } else if (ModelProdSalesSummaryModuleRollupSupport.countsAsPlantResultSheet(
@@ -244,6 +325,8 @@ public final class ModelProdSalesFinalWorkbookTrimSupport {
                 plantNames.add(name);
             } else if (ModelProdSalesConstants.isPublicTailSheet(name)) {
                 publicTail.add(name);
+            } else if (ModelProdSalesConstants.isSortMapSheet(name)) {
+                // 末尾单独放，不进公共区前面
             } else if (!ModelProdSalesConstants.isSummarySheetName(name)
                     && !ModelProdSalesConstants.sheetNameMatchesSlot(
                     name, ModelProdSalesConstants.SHEET_PCS_DP_DETAIL)) {
@@ -264,6 +347,12 @@ public final class ModelProdSalesFinalWorkbookTrimSupport {
                 && wb.getSheetIndex(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME) >= 0) {
             wb.setSheetOrder(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME, order++);
         }
+        if (hasSummary) {
+            String summaryName = ModelProdSalesConstants.findSummarySheetName(wb);
+            if (summaryName != null && wb.getSheetIndex(summaryName) >= 0) {
+                wb.setSheetOrder(summaryName, order++);
+            }
+        }
         plantNames.sort(Comparator.comparingInt(ModelProdSalesFinalWorkbookTrimSupport::plantConfigOrder)
                 .thenComparing(n -> n == null ? "" : n));
         for (String name : plantNames) {
@@ -276,6 +365,9 @@ public final class ModelProdSalesFinalWorkbookTrimSupport {
             if (wb.getSheetIndex(name) >= 0) {
                 wb.setSheetOrder(name, order++);
             }
+        }
+        if (wb.getSheetIndex(ModelProdSalesConstants.SHEET_SORT_MAP) >= 0) {
+            wb.setSheetOrder(ModelProdSalesConstants.SHEET_SORT_MAP, wb.getNumberOfSheets() - 1);
         }
     }
 }

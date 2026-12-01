@@ -187,7 +187,7 @@ class ModelProdSalesPlantMasterDatasetTest {
 
         XSSFSheet out = wb.getSheet("1000");
         ModelProdSalesColumnMap cols = ModelProdSalesLayout.columnMap(years);
-        int materialRow = ModelProdSalesLayout.ROW_DATA_START - 1
+        int materialRow = ModelProdSalesLayout.rowDataStart() - 1
                 + ModelProdSalesLayout.ITEM_BOTTLENECK_MATERIAL;
 
         String junWeekFormula = out.getRow(materialRow).getCell(cols.weekCol(0, 6, 0)).getCellFormula();

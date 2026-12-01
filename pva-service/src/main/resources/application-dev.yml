@@ -140,6 +140,7 @@ feishu:
       field-source: ${FEISHU_PROJECT_CHANGE_BITABLE_FIELD_SOURCE:}
 
 security:
+  internal-token: ${PVA_INTERNAL_TOKEN:rd-consume-sync}
   auth:
     enabled: true
     poi-base-url: ${POI_AUTH_BASE_URL:http://127.0.0.1:8081/poi-api}

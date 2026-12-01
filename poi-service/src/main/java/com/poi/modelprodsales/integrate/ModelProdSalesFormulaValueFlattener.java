@@ -156,7 +156,9 @@ public final class ModelProdSalesFormulaValueFlattener {
                 if (cell == null || cell.getCellType() != CellType.FORMULA) {
                     continue;
                 }
-                if (keepMonthOrTotalFormula(sheet, cell.getColumnIndex())) {
+                // 两行差异的周、月都保持减法公式。数值版也不收成数字。
+                if (isDiffRow(sheet, cell.getRowIndex())
+                        || keepMonthOrTotalFormula(sheet, cell.getColumnIndex())) {
                     continue;
                 }
                 try {
@@ -180,9 +182,16 @@ public final class ModelProdSalesFormulaValueFlattener {
         return flattened;
     }
 
+    /** 这一行是「投产-光学差异」或「投产-模块差异」。整行公式都不固化。 */
+    private static boolean isDiffRow(Sheet sheet, int row0) {
+        int col = ModelProdSalesLayout.colItem();
+        String cat = ModelProdSalesCellReader.read(sheet, row0, col);
+        return ModelProdSalesLayout.isSuiteDiffLabel(cat);
+    }
+
     /** 月格、Total 保留 SUM，含锚点之前的月和顶部合计行。 */
     private static boolean keepMonthOrTotalFormula(Sheet sheet, int col0) {
-        int header0 = ModelProdSalesLayout.ROW_HEADER - 1;
+        int header0 = ModelProdSalesLayout.rowHeader() - 1;
         Row header = sheet.getRow(header0);
         if (header == null) {
             return false;

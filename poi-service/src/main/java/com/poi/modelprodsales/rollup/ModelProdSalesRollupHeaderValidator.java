@@ -86,7 +86,7 @@ public final class ModelProdSalesRollupHeaderValidator {
                 // 有才验；没有不报错、叠表时跳过
                 expected = expectedPlantHeaders(period);
                 allowedExtras = new LinkedHashSet<String>();
-                headerRow = ModelProdSalesLayout.ROW_HEADER - 1;
+                headerRow = ModelProdSalesLayout.rowHeader() - 1;
             } else {
                 continue;
             }

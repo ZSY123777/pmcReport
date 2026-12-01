@@ -303,7 +303,7 @@ export default {
           key: 'rdConsume',
           label: '研发物料消耗',
           tableName: 'PVA_RdConsume',
-          hint: '研发物料消耗.xlsx，按表头识别 sheet（不限 sheet 名，可多 sheet）；版本号按上传日期 YYYYMM，只替换当月',
+          hint: '研发物料消耗.xlsx，按表头识别 sheet（不限 sheet 名，可多 sheet）；版本号按上传月份的上月 YYYYMM，只替换当月。上传成功后，同一份 Excel 会同步导入月度物耗',
           file: null,
           loading: false,
           result: '',
@@ -802,6 +802,9 @@ export default {
         parts.push(`${data.sheetCount} 个 sheet`)
       }
       parts.push(`${data.elapsedMs} ms`)
+      if (data.materialCostSync) {
+        parts.push(data.materialCostSync)
+      }
       return parts.join(' · ')
     },
     async uploadOne(slot) {
@@ -817,7 +820,12 @@ export default {
           throw new Error(res.data?.message || '导入失败')
         }
         slot.result = this.formatResult(res.data.data)
-        ElMessage.success(`${slot.label} 导入完成`)
+        const syncMsg = res.data.data?.materialCostSync
+        if (syncMsg && String(syncMsg).includes('失败')) {
+          ElMessage.warning(`${slot.label} 已写入价值分析，但${syncMsg}`)
+        } else {
+          ElMessage.success(`${slot.label} 导入完成`)
+        }
         await this.loadStats()
       } catch (e) {
         const msg = e.response?.data?.message || e.message || '导入失败'

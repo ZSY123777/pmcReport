@@ -112,6 +112,48 @@ public final class ScheduledTaskDefinitions {
                 true,
                 true));
 
+        list.add(ScheduledTaskDefinition.fixedDelay(
+                "SysPortKeepaliveJob#scanOnce",
+                "端口保活巡检",
+                "每 5 分钟探测本机端口是否在听，写入系统记录中心；未监听则私信版本中控的部署私信收件人",
+                "poi-service",
+                "com.poi.schedule.SysPortKeepaliveJob",
+                "scanOnce",
+                "运维",
+                300000L,
+                15000L,
+                "port-keepalive.enabled",
+                true,
+                true));
+
+        list.add(ScheduledTaskDefinition.fixedDelay(
+                "MaterialCostAnalysisSyncJob#scanOnce",
+                "物耗分析汇总预解析",
+                "扫描尚未写入物耗的分析汇总-PDM月份并解析入库；已解析的跳过，打开页面不再现算",
+                "poi-service",
+                "com.poi.schedule.MaterialCostAnalysisSyncJob",
+                "scanOnce",
+                "物耗",
+                600000L,
+                20000L,
+                "material-cost.analysis-sync.enabled",
+                true,
+                true));
+
+        list.add(ScheduledTaskDefinition.cron(
+                "MtrViewMirrorJob#run",
+                "料号视图全量复制",
+                "每天凌晨把料号查询库四个视图全量复制到主库，供产销项目号和大机种改写",
+                "poi-service",
+                "com.poi.schedule.MtrViewMirrorJob",
+                "run",
+                "料号",
+                "mtr.mirror.cron",
+                "0 0 2 * * ?",
+                "mtr.mirror.enabled",
+                true,
+                true));
+
         list.add(ScheduledTaskDefinition.cron(
                 "PpWeeklySnapshotScheduler#scheduledSnapshot",
                 "投产需求周快照",

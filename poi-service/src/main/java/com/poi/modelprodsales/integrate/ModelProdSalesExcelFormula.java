@@ -46,23 +46,17 @@ public final class ModelProdSalesExcelFormula {
             return;
         }
         String raw = formula.charAt(0) == '=' ? formula.substring(1) : formula;
-        boolean needPretty = raw.toUpperCase().contains("LET(") || raw.indexOf('\n') >= 0;
-        if (cell instanceof XSSFCell && needPretty) {
-            String stored = BottleneckExcelUtils.prepareFormulaForXlsxStorage(raw);
+        boolean needPretty = raw.indexOf('\n') >= 0
+                || raw.indexOf("LET(") >= 0
+                || raw.indexOf("let(") >= 0;
+        if (cell instanceof XSSFCell) {
+            String stored = needPretty
+                    ? BottleneckExcelUtils.prepareFormulaForXlsxStorage(raw)
+                    : compactFormula(stripExcelAt(raw));
             writeXssfFormulaDirect((XSSFCell) cell, stored);
             return;
         }
-        String compact = compactFormula(stripExcelAt(raw));
-        try {
-            cell.setCellFormula(compact);
-        } catch (RuntimeException ex) {
-            if (cell instanceof XSSFCell) {
-                writeXssfFormulaDirect((XSSFCell) cell,
-                        BottleneckExcelUtils.prepareFormulaForXlsxStorage(raw));
-                return;
-            }
-            throw ex;
-        }
+        cell.setCellFormula(compactFormula(stripExcelAt(raw)));
     }
 
     /**

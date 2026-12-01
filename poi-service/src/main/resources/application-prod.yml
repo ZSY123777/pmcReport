@@ -105,6 +105,11 @@ feishu:
     redirect-uri: ${FEISHU_OAUTH_REDIRECT_URI:https://rdpmc.apps.innolight.com:18888/poi-api/file-vault/auth/feishu/callback}
     frontend-success-url: ${FEISHU_OAUTH_FRONTEND_SUCCESS_URL:https://rdpmc.apps.innolight.com:18888/main/}
 
+# 产销试验区不进正式环境。说「启动」之前保持 false。
+model-prod-sales:
+  lab:
+    enabled: false
+
 # 生产进程只读本库。共享目录入库由本地 Windows 写入后再复制过来，这里不要反向复制/盯盘。
 rd-demand:
   prod-copy:
