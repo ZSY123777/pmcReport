@@ -126,7 +126,7 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
                     Row row = sheet.createRow(r++);
                     for (int c = 0; c < cols.length; c++) {
                         Cell cell = row.createCell(c);
-                        String value = rec == null ? "" : rec.get(cols[c]);
+                        String value = rec == null ? "" : ModelProdSalesConstants.fixedFieldValue(rec, cols[c]);
                         cell.setCellValue(value == null ? "" : value);
                     }
                 }
@@ -138,18 +138,24 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
 
     /** 项目信息模板列宽：整体加宽，机种/项目号等更宽 */
     private static int masterColWidthChars(String header) {
-        if ("机种-DP/MRP".equals(header) || "WIP(换算成模块产出)".equals(header) || "大机种".equals(header)) {
+        if (ModelProdSalesHeaderNames.same("机种-DP/MRP", header)
+                || ModelProdSalesHeaderNames.same("WIP(换算成模块产出)", header)
+                || ModelProdSalesHeaderNames.same("大机种", header)) {
             return 40;
         }
-        if ("项目号".equals(header) || "上月未开工单".equals(header) || "RD/智禾 PC".equals(header)) {
+        if (ModelProdSalesHeaderNames.same("项目号", header)
+                || ModelProdSalesHeaderNames.same("上月未开工单", header)
+                || ModelProdSalesHeaderNames.same("RD/智禾 PC", header)) {
             return 22;
         }
-        if ("配置".equals(header) || "客户".equals(header) || "量产PC".equals(header)
-                || "平台".equals(header) || "SM/MM".equals(header)) {
+        if (ModelProdSalesHeaderNames.same("配置", header) || ModelProdSalesHeaderNames.same("客户", header)
+                || ModelProdSalesHeaderNames.same("量产PC", header)
+                || ModelProdSalesHeaderNames.same("平台", header) || ModelProdSalesHeaderNames.same("SM/MM", header)) {
             return 20;
         }
-        if ("PIC版本".equals(header) || "Module 库存".equals(header)
-                || "未清销售PO".equals(header) || "未清销售PC".equals(header)) {
+        if (ModelProdSalesHeaderNames.same("总生产周期", header) || ModelProdSalesHeaderNames.same("PIC版本", header)
+                || ModelProdSalesHeaderNames.same("Module 库存", header)
+                || ModelProdSalesHeaderNames.same("未清销售PO", header) || "未清销售PC".equals(header)) {
             return 18;
         }
         return 16;
@@ -1033,40 +1039,40 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
         if (pcs != null) {
             String projectNo = blankToEmpty(pcs.get("项目号"));
             if (!projectNo.isEmpty() || !projectCode.isEmpty()) {
-                out.put("项目号", projectNo.isEmpty() ? projectCode : projectNo);
+                putCurrent(out, "项目号", projectNo.isEmpty() ? projectCode : projectNo);
             }
-            if (isBlank(out.get("大机种"))) {
+            if (blankCurrent(out, "大机种")) {
                 String major = blankToEmpty(pcs.get("机种"));
                 if (!major.isEmpty()) {
-                    out.put("大机种", major);
+                    putCurrent(out, "大机种", major);
                 }
             }
-            if (isBlank(out.get("SM/MM"))) {
+            if (blankCurrent(out, "SM/MM")) {
                 String sm = blankToEmpty(pcs.get("模块类型"));
                 if (!sm.isEmpty()) {
-                    out.put("SM/MM", sm);
+                    putCurrent(out, "SM/MM", sm);
                 }
             }
-            if (isBlank(out.get("平台"))) {
+            if (blankCurrent(out, "平台")) {
                 String platform = blankToEmpty(pcs.get("系列"));
                 if (platform.isEmpty()) {
                     platform = blankToEmpty(pcs.get("光源类型"));
                 }
                 if (!platform.isEmpty()) {
-                    out.put("平台", platform);
+                    putCurrent(out, "平台", platform);
                 }
             }
-            if (isBlank(out.get("机种-DP/MRP"))) {
+            if (blankCurrent(out, "机种-DP/MRP")) {
                 String desc = blankToEmpty(pcs.get("项目描述"));
                 if (!desc.isEmpty()) {
-                    out.put("机种-DP/MRP", desc);
+                    putCurrent(out, "机种-DP/MRP", desc);
                 }
             }
-            if (isBlank(out.get("客户"))) {
-                out.put("客户", blankToEmpty(pcs.get("客户")));
+            if (blankCurrent(out, "客户")) {
+                putCurrent(out, "客户", blankToEmpty(pcs.get("客户")));
             }
-        } else if (!projectCode.isEmpty() && isBlank(out.get("项目号"))) {
-            out.put("项目号", projectCode);
+        } else if (!projectCode.isEmpty() && blankCurrent(out, "项目号")) {
+            putCurrent(out, "项目号", projectCode);
         }
         return out;
     }
@@ -1075,7 +1081,19 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
         if (master == null) {
             return "";
         }
-        return blankToEmpty(master.get("项目号"));
+        return blankToEmpty(ModelProdSalesConstants.fixedFieldValue(master, "项目号"));
+    }
+
+    private static void putCurrent(Map<String, String> out, String logical, String value) {
+        String key = ModelProdSalesHeaderNames.canonical("master", logical);
+        if (key == null || key.isEmpty()) {
+            key = logical;
+        }
+        out.put(key, value == null ? "" : value);
+    }
+
+    private static boolean blankCurrent(Map<String, String> out, String logical) {
+        return isBlank(ModelProdSalesConstants.fixedFieldValue(out, logical));
     }
 
     private static Map<String, String> lookupPcs(Map<String, Map<String, String>> index, String projectCode) {

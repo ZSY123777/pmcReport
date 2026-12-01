@@ -14,11 +14,11 @@ import org.openxmlformats.schemas.spreadsheetml.x2006.main.CTWorksheet;
 public final class ModelProdSalesColumnWidths {
 
     /**
-     * 固定列 A–S 字符宽。F（SM/MM）未单列，按相邻短列取 6。
-     * R = PIC版本，S = 类别。倍数不在这张表上。
+     * 固定列 A–T 字符宽。F（SM/MM）未单列，按相邻短列取 6。
+     * R = 总生产周期（与 PIC版本同宽），S = PIC版本，T = 类别。倍数不在这张表上。
      */
     public static final int[] FIXED_COL_CHARS = {
-            5, 6, 7, 10, 7, 6, 6, 18, 18, 6, 12, 7, 10, 7, 7, 7, 7, 7, 25
+            5, 6, 7, 10, 7, 6, 6, 18, 18, 6, 12, 7, 10, 7, 7, 7, 7, 7, 7, 25
     };
 
     /** 约 11 个字符 — 月 2026-01、周 26/1/1 */
@@ -160,7 +160,7 @@ public final class ModelProdSalesColumnWidths {
         return W_SHORT;
     }
 
-    /** A–S 按字符表；类别列即使不在第 19 列也用 S 的宽度。 */
+    /** A–T 按字符表；类别列即使不在第 20 列也用末列宽度。 */
     static int fixedColWidth(int col0) {
         if (col0 >= 0 && col0 < FIXED_COL_CHARS.length) {
             return FIXED_COL_CHARS[col0] * 256;

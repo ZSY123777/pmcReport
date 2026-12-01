@@ -12,8 +12,8 @@ class ModelProdSalesLayoutTest {
     @Test
     void totalColCount_twoYears() {
         List<Integer> years = Arrays.asList(2026, 2027);
-        // 固定19 + 月24 + Total/备注2 + 周96
-        assertEquals(19 + 24 + 2 + 96, ModelProdSalesLayout.totalColCount(years));
+        // 固定20 + 月24 + Total/备注2 + 周96
+        assertEquals(20 + 24 + 2 + 96, ModelProdSalesLayout.totalColCount(years));
     }
 
     @Test
@@ -32,15 +32,15 @@ class ModelProdSalesLayoutTest {
     void columnMap_sections() {
         List<Integer> years = Arrays.asList(2026, 2027);
         ModelProdSalesColumnMap map = ModelProdSalesLayout.columnMap(years);
-        assertEquals(19, map.monthStart());
-        assertEquals(42, map.monthEnd());
+        assertEquals(20, map.monthStart());
+        assertEquals(43, map.monthEnd());
         assertEquals(-1, map.spacerLeft());
-        assertEquals(43, map.bridgeStart());
-        assertEquals(44, map.bridgeEnd());
+        assertEquals(44, map.bridgeStart());
+        assertEquals(45, map.bridgeEnd());
         assertEquals(-1, map.spacerRight());
-        assertEquals(45, map.weekStart());
-        assertEquals(140, map.weekEnd());
-        assertEquals(141, map.totalCols());
+        assertEquals(46, map.weekStart());
+        assertEquals(141, map.weekEnd());
+        assertEquals(142, map.totalCols());
     }
 
     @Test
@@ -51,11 +51,12 @@ class ModelProdSalesLayoutTest {
     }
 
     @Test
-    void categoryAtColumnS() {
-        assertEquals(18, ModelProdSalesLayout.COL_ITEM);
-        assertEquals("类别", ModelProdSalesLayout.FIXED_HEADERS[18]);
+    void categoryAtColumnT() {
+        assertEquals(19, ModelProdSalesLayout.COL_ITEM);
+        assertEquals("类别", ModelProdSalesLayout.FIXED_HEADERS[19]);
         assertEquals("部门", ModelProdSalesLayout.FIXED_HEADERS[0]);
-        assertEquals("PIC版本", ModelProdSalesLayout.FIXED_HEADERS[17]);
+        assertEquals("总生产周期", ModelProdSalesLayout.FIXED_HEADERS[17]);
+        assertEquals("PIC版本", ModelProdSalesLayout.FIXED_HEADERS[18]);
         assertEquals("SM/MM", ModelProdSalesLayout.FIXED_HEADERS[5]);
         assertEquals("平台", ModelProdSalesLayout.FIXED_HEADERS[6]);
         assertEquals("大机种", ModelProdSalesLayout.FIXED_HEADERS[7]);

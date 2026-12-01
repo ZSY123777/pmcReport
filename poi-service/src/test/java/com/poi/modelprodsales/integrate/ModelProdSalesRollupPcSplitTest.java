@@ -1,6 +1,7 @@
 package com.poi.modelprodsales.integrate;
 
 import com.poi.modelprodsales.ModelProdSalesConstants;
+import com.poi.modelprodsales.ModelProdSalesHeaderNames;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
@@ -8,7 +9,9 @@ import org.junit.jupiter.api.Test;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -54,6 +57,44 @@ class ModelProdSalesRollupPcSplitTest {
             Sheet plant = out.getSheet("1000");
             assertFalse(plant.getRow(first).getZeroHeight());
             assertTrue(plant.getRow(second).getZeroHeight());
+        }
+    }
+
+    @Test
+    void splitFindsRenamedPcColumnAfterItMoves() throws Exception {
+        Map<String, String> former = new LinkedHashMap<String, String>();
+        former.put("RD/智禾 PC", "负责PC");
+        former.put("部门", "单位");
+        ModelProdSalesHeaderNames.install(former);
+        try {
+            byte[] source;
+            int header = 5;
+            int first = header + 1;
+            try (XSSFWorkbook wb = new XSSFWorkbook(); ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+                Sheet project = wb.createSheet(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME);
+                project.createRow(14).createCell(7).setCellValue("张三");
+
+                Sheet sheet = wb.createSheet("1000");
+                Row head = sheet.createRow(header);
+                head.createCell(0).setCellValue("单位");
+                head.createCell(2).setCellValue("类别");
+                head.createCell(7).setCellValue("负责PC");
+                int end = first + ModelProdSalesLayout.ROWS_PER_BLOCK - 1;
+                for (int r = first; r <= end; r++) {
+                    Row row = sheet.createRow(r);
+                    if (r == first) {
+                        row.createCell(2).setCellValue("销售预测");
+                        row.createCell(7).setCellFormula("'项目'!H15");
+                    }
+                }
+                wb.write(bos);
+                source = bos.toByteArray();
+            }
+            List<ModelProdSalesRollupPcSplit.Piece> pieces = ModelProdSalesRollupPcSplit.split(source);
+            assertEquals(1, pieces.size());
+            assertEquals("张三", pieces.get(0).pc);
+        } finally {
+            ModelProdSalesHeaderNames.install(null);
         }
     }
 

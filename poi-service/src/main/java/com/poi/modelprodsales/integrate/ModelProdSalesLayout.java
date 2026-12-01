@@ -2,6 +2,7 @@ package com.poi.modelprodsales.integrate;
 
 import com.poi.modelprodsales.ModelProdSalesConstants;
 import com.poi.modelprodsales.ModelProdSalesHeaderCatalog;
+import com.poi.modelprodsales.ModelProdSalesHeaderNames;
 
 import java.time.Year;
 import java.util.ArrayList;
@@ -14,7 +15,7 @@ import java.util.Locale;
  * 机种产销汇总 Sheet 列/行布局。
  * <p>
  * 动态列：全部月 → Total → 备注 → 全部周（无左右空列）。
- * 固定列：项目信息（A–R，含 SM/MM、平台、大机种）+ 类别（S 列）。
+ * 固定列：项目信息（A–S，含总生产周期、PIC版本）+ 类别（T 列）。
  */
 public final class ModelProdSalesLayout {
 
@@ -67,23 +68,23 @@ public final class ModelProdSalesLayout {
     }
 
     /**
-     * 固定列数：A–R 项目信息 18 列 + S 类别 = 19。倍数只在「项目」表，不在厂别、汇总、集团汇总。
+     * 固定列数：A–S 项目信息 19 列（含总生产周期、PIC版本）+ T 类别 = 20。倍数只在「项目」表，不在厂别、汇总、集团汇总。
      * 运行时以库表头为准，见 {@link #fixedColCount()}。
      */
-    public static final int FIXED_COL_COUNT = 19;
+    public static final int FIXED_COL_COUNT = 20;
 
-    /** 默认视图固定列：至 PIC版本（R）；不含类别 */
-    public static final int COL_CORE_END = 17;
+    /** 默认视图固定列：至 PIC版本（S）；不含类别 */
+    public static final int COL_CORE_END = 18;
 
-    /** 「类别」列（0-based，Excel S 列）默认下标 */
-    public static final int COL_ITEM = 18;
+    /** 「类别」列（0-based，Excel T 列）默认下标 */
+    public static final int COL_ITEM = 19;
 
     /** 产销汇总 / 厂别表的类别列表头 */
     public static final String HEADER_CATEGORY = "类别";
 
-    /** 是否为类别列 */
+    /** 是否为类别列。改名后仍按表头对照认。 */
     public static boolean isCategoryHeader(String header) {
-        return HEADER_CATEGORY.equals(header);
+        return ModelProdSalesHeaderNames.same(HEADER_CATEGORY, header);
     }
 
     public static final int COL_DEPT = 0;
@@ -103,7 +104,9 @@ public final class ModelProdSalesLayout {
     public static final int COL_VIM_STOCK = 14;
     public static final int COL_OPEN_SALES_PC = 15;
     public static final int COL_TOTAL_YIELD = 16;
-    public static final int COL_PIC_VERSION = 17;
+    /** 总生产周期，紧挨 PIC版本左侧。只占列，不写计算公式。 */
+    public static final int COL_TOTAL_CYCLE = 17;
+    public static final int COL_PIC_VERSION = 18;
 
     /** @deprecated 旧列名别名，指向新下标 */
     public static final int COL_PROJECT_CODE = COL_PROJECT_NO;
@@ -204,8 +207,8 @@ public final class ModelProdSalesLayout {
 
     /** 默认视图不再隐藏固定列 */
     public static final int DEFAULT_HIDDEN_COL_END_ABCD = -1;
-    public static final int DEFAULT_HIDDEN_COL_START_I = 19;
-    public static final int DEFAULT_HIDDEN_COL_END_O = 18;
+    public static final int DEFAULT_HIDDEN_COL_START_I = 20;
+    public static final int DEFAULT_HIDDEN_COL_END_O = 19;
 
     /** 冻结：左侧至「类别」列（不含月区），上方至表头行（含） */
     public static final int DEFAULT_FREEZE_COL_SPLIT = FIXED_COL_COUNT;
@@ -276,13 +279,13 @@ public final class ModelProdSalesLayout {
     };
 
     /**
-     * 固定表头：A–R 项目信息（不含倍数），S=类别。倍数只写在「项目」表。
+     * 固定表头：A–S 项目信息（含总生产周期，不含倍数），T=类别。倍数只写在「项目」表。
      */
     public static final String[] FIXED_HEADERS = {
             "部门", "速率", "量产PC", "项目号", "RD/智禾 PC",
             "SM/MM", "平台", "大机种", "机种-DP/MRP", "客户", "配置",
             "上月未开工单", "WIP(换算成模块产出)",
-            "Module 库存", "VIM库存", "未清销售PO", "Total良率", "PIC版本",
+            "Module 库存", "VIM库存", "未清销售PO", "Total良率", "总生产周期", "PIC版本",
             HEADER_CATEGORY
     };
 

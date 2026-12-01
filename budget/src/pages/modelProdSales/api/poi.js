@@ -190,9 +190,12 @@ export function getModelProdSalesHeaderMeta(step, period) {
   return poiRequest.get(`/model-prod-sales/header-meta?${params.toString()}`)
 }
 
-/** 保存表头配置编辑：分行|合并、隐藏等 */
-export function saveModelProdSalesHeaderMeta(edits) {
-  return poiRequest.post('/model-prod-sales/header-meta/save', { edits: edits || [] })
+/** 保存表头配置：表头名，以及固定列从左到右的 id 顺序 */
+export function saveModelProdSalesHeaderMeta(edits, order) {
+  return poiRequest.post('/model-prod-sales/header-meta/save', {
+    edits: edits || [],
+    order: order || []
+  })
 }
 
 /** 产销厂别配置（只读查询） */
@@ -276,6 +279,19 @@ export function restoreCapacityVersion(versionId) {
 
 export function deleteCapacityVersion(versionId) {
   return poiRequest.post('/model-prod-sales/capacity/delete', { versionId })
+}
+
+export function saveCapacityVersion(versionId, rows) {
+  return poiRequest.post('/model-prod-sales/capacity/save', {
+    versionId,
+    rows: rows || []
+  })
+}
+
+export function compareCapacityVersion(fileId, versionId) {
+  return poiRequest.post('/model-prod-sales/capacity/compare', { fileId, versionId }, {
+    timeout: POI_INTEGRATE_TIMEOUT_MS
+  })
 }
 
 export function applyCapacityVersion(fileId, versionId) {

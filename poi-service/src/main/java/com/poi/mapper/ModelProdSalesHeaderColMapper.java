@@ -14,4 +14,7 @@ public interface ModelProdSalesHeaderColMapper extends BaseMapper<ModelProdSales
             + "WHERE enabled = 1 AND scope_key = #{scopeKey} "
             + "ORDER BY sort_order, id")
     List<ModelProdSalesHeaderCol> selectByScope(String scopeKey);
+
+    @Select("SELECT * FROM model_prod_sales_header_col WHERE enabled = 1 ORDER BY scope_key, sort_order, id")
+    List<ModelProdSalesHeaderCol> selectEnabled();
 }

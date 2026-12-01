@@ -139,7 +139,82 @@ public class ModelProdSalesCapacityService {
     }
 
     @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> save(String username, Long versionId, List<Map<String, Object>> rows) throws Exception {
+        requireManager(username);
+        ModelProdSalesCapacityVersion version = requireVersion(versionId);
+        List<ModelProdSalesCapacityRow> stored = capacityMapper.selectByVersionId(version.getId());
+        Map<Long, ModelProdSalesCapacityRow> byId = new LinkedHashMap<Long, ModelProdSalesCapacityRow>();
+        if (stored != null) {
+            for (ModelProdSalesCapacityRow row : stored) {
+                if (row != null && row.getId() != null) {
+                    byId.put(row.getId(), row);
+                }
+            }
+        }
+        Set<Long> kept = new LinkedHashSet<Long>();
+        int sort = 1;
+        if (rows != null) {
+            for (Map<String, Object> incoming : rows) {
+                if (incoming == null || blankRow(incoming)) {
+                    continue;
+                }
+                Long id = longOrNull(incoming.get("id"));
+                ModelProdSalesCapacityRow target = id == null ? null : byId.get(id);
+                if (target == null) {
+                    target = new ModelProdSalesCapacityRow();
+                    target.setVersionId(version.getId());
+                    target.setMonthsJson("{}");
+                    copyEditable(target, incoming);
+                    target.setSortNo(Integer.valueOf(sort++));
+                    capacityMapper.insertRow(target);
+                } else {
+                    copyEditable(target, incoming);
+                    target.setSortNo(Integer.valueOf(sort++));
+                    capacityMapper.updateRow(target);
+                    kept.add(target.getId());
+                }
+            }
+        }
+        for (Long id : byId.keySet()) {
+            if (!kept.contains(id)) {
+                capacityMapper.deleteRow(id, version.getId());
+            }
+        }
+        Map<String, Object> meta = load(version.getId(), username);
+        meta.put("message", "已保存 " + (sort - 1) + " 行");
+        return meta;
+    }
+
+    public Map<String, Object> compare(String username, Integer fileId, Long versionId) throws Exception {
+        FillContext ctx = openFill(username, fileId, versionId);
+        ApplyResult applied;
+        try (Workbook workbook = ModelProdSalesPoiBootstrap.openWorkbook(ctx.file.getFileData(), "比对产能")) {
+            applied = ModelProdSalesCapacityCaptureSupport.compare(workbook, ctx.rows);
+        }
+        return fillMeta(ctx.file, ctx.version, applied, false);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> apply(String username, Integer fileId, Long versionId) throws Exception {
+        FillContext ctx = openFill(username, fileId, versionId);
+        ExcelFile file = ctx.file;
+        ApplyResult applied;
+        try (Workbook workbook = ModelProdSalesPoiBootstrap.openWorkbook(file.getFileData(), "填充产能");
+             ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+            applied = ModelProdSalesCapacityCaptureSupport.apply(workbook, ctx.rows);
+            ModelProdSalesWorkbookFinish.writeValues(workbook, bos);
+            file.setFileData(bos.toByteArray());
+            String macroName = ModelProdSalesWorkbookFinish.macroFileName(file.getFileName());
+            file.setFileName(macroName);
+            if (macroName != null && macroName.toLowerCase(java.util.Locale.ROOT).endsWith(".xlsm")) {
+                file.setContentType("application/vnd.ms-excel.sheet.macroEnabled.12");
+            }
+            excelFileMapper.updateById(file);
+        }
+        return fillMeta(file, ctx.version, applied, true);
+    }
+
+    private FillContext openFill(String username, Integer fileId, Long versionId) {
         String actor = requireUser(username);
         ExcelFile file = loadFillable(fileId, actor);
         ModelProdSalesCapacityVersion version = versionId == null
@@ -152,30 +227,52 @@ public class ModelProdSalesCapacityService {
         if (rows.isEmpty()) {
             throw new IllegalArgumentException("这个版本没有可填充的产能");
         }
-        ApplyResult applied;
-        try (Workbook workbook = ModelProdSalesPoiBootstrap.openWorkbook(file.getFileData(), "填充产能");
-             ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
-            applied = ModelProdSalesCapacityCaptureSupport.apply(workbook, rows);
-            ModelProdSalesWorkbookFinish.write(workbook, bos);
-            file.setFileData(bos.toByteArray());
-            String macroName = ModelProdSalesWorkbookFinish.macroFileName(file.getFileName());
-            file.setFileName(macroName);
-            if (macroName != null && macroName.toLowerCase(java.util.Locale.ROOT).endsWith(".xlsm")) {
-                file.setContentType("application/vnd.ms-excel.sheet.macroEnabled.12");
-            }
-            excelFileMapper.updateById(file);
-        }
+        FillContext ctx = new FillContext();
+        ctx.file = file;
+        ctx.version = version;
+        ctx.rows = rows;
+        return ctx;
+    }
+
+    private Map<String, Object> fillMeta(ExcelFile file, ModelProdSalesCapacityVersion version,
+                                         ApplyResult applied, boolean wroteFile) {
         Map<String, Object> meta = new LinkedHashMap<String, Object>();
         meta.put("file_id", file.getId());
         meta.put("file_name", file.getFileName());
         meta.put("version_id", version.getId());
         meta.put("version_no", version.getVersionNo());
+        List<Long> matchedIds = new ArrayList<Long>();
+        List<Long> missedIds = new ArrayList<Long>();
+        for (Map.Entry<String, List<Long>> entry : applied.idsByKey.entrySet()) {
+            if (applied.hitKeys.contains(entry.getKey())) {
+                matchedIds.addAll(entry.getValue());
+            } else {
+                missedIds.addAll(entry.getValue());
+            }
+        }
+        int missedProjects = 0;
+        for (String key : applied.missKeys) {
+            if (!applied.hitKeys.contains(key)) {
+                missedProjects++;
+            }
+        }
+        String message = "匹配到 " + applied.hitKeys.size() + " 个项目，未匹配 " + missedProjects + " 个项目。";
         meta.put("written", Integer.valueOf(applied.written));
         meta.put("matched_rows", Integer.valueOf(applied.matchedRows));
-        meta.put("missed", applied.missed.size() > 12 ? applied.missed.subList(0, 12) : applied.missed);
-        meta.put("missed_count", Integer.valueOf(applied.missed.size()));
-        meta.put("message", "已填入 " + applied.written + " 个格子，对上 " + applied.matchedRows + " 行");
+        meta.put("matched_projects", Integer.valueOf(applied.hitKeys.size()));
+        meta.put("missed_projects", Integer.valueOf(missedProjects));
+        meta.put("matched_ids", matchedIds);
+        meta.put("missed_ids", missedIds);
+        meta.put("missed", applied.missedRows);
+        meta.put("missed_count", Integer.valueOf(applied.missedRows.size()));
+        meta.put("message", wroteFile ? "已填入。" + message : message);
         return meta;
+    }
+
+    private static final class FillContext {
+        private ExcelFile file;
+        private ModelProdSalesCapacityVersion version;
+        private List<Captured> rows;
     }
 
     private Map<String, Object> envelope(List<ModelProdSalesCapacityVersion> versions,
@@ -183,6 +280,9 @@ public class ModelProdSalesCapacityService {
         Map<Long, Integer> counts = counts();
         Map<String, Object> out = new LinkedHashMap<String, Object>();
         out.put("versions", versionMaps(versions, counts));
+        out.put("header_labels", ModelProdSalesHeaderNames.currentLabels("plant"));
+        out.put("header_label_scope", "plant");
+        out.put("key_headers", capacityKeyHeaders());
         if (shown == null) {
             out.put("version_id", null);
             out.put("month_headers", new ArrayList<String>());
@@ -191,16 +291,14 @@ public class ModelProdSalesCapacityService {
             return out;
         }
         List<ModelProdSalesCapacityRow> stored = capacityMapper.selectByVersionId(shown.getId());
-        Set<String> months = new LinkedHashSet<String>();
         Set<String> weeks = new LinkedHashSet<String>();
         List<Map<String, Object>> rows = new ArrayList<Map<String, Object>>();
         if (stored != null) {
             for (ModelProdSalesCapacityRow row : stored) {
-                Map<String, String> monthMap = readMap(row.getMonthsJson());
                 Map<String, String> weekMap = readMap(row.getWeeksJson());
-                months.addAll(monthMap.keySet());
                 weeks.addAll(weekMap.keySet());
                 Map<String, Object> one = new LinkedHashMap<String, Object>();
+                one.put("id", row.getId());
                 one.put("plant", row.getPlantName());
                 one.put("project_no", row.getProjectNo());
                 one.put("major_model", row.getMajorModel());
@@ -208,16 +306,28 @@ public class ModelProdSalesCapacityService {
                 one.put("customer", row.getCustomerName());
                 one.put("config", row.getConfigText());
                 one.put("category", row.getCategory());
-                one.put("months", monthMap);
                 one.put("weeks", weekMap);
                 rows.add(one);
             }
         }
         out.put("version_id", shown.getId());
-        out.put("month_headers", new ArrayList<String>(months));
+        out.put("month_headers", new ArrayList<String>());
         out.put("week_headers", new ArrayList<String>(weeks));
         out.put("rows", rows);
         return out;
+    }
+
+    private static List<String> capacityKeyHeaders() {
+        Map<String, String> labels = ModelProdSalesHeaderNames.currentLabels("plant");
+        List<String> keys = new ArrayList<String>();
+        keys.add("厂别名称");
+        keys.add(labels.get("项目号"));
+        keys.add(labels.get("大机种"));
+        keys.add(labels.get("机种-DP/MRP"));
+        keys.add(labels.get("客户"));
+        keys.add(labels.get("配置"));
+        keys.add(labels.get("类别"));
+        return keys;
     }
 
     private List<Captured> toCaptured(List<ModelProdSalesCapacityRow> stored) {
@@ -233,7 +343,10 @@ public class ModelProdSalesCapacityService {
             item.model = text(row.getModelName());
             item.customer = text(row.getCustomerName());
             item.config = text(row.getConfigText());
-            item.category = text(row.getCategory());
+            String rawCategory = text(row.getCategory());
+            String canonCategory = ModelProdSalesCapacityCaptureSupport.canonicalCategory(rawCategory);
+            item.category = canonCategory.isEmpty() ? rawCategory : canonCategory;
+            item.id = row.getId();
             item.months.putAll(readMap(row.getMonthsJson()));
             item.weeks.putAll(readMap(row.getWeeksJson()));
             out.add(item);
@@ -374,6 +487,70 @@ public class ModelProdSalesCapacityService {
             throw new IllegalArgumentException("只有管理用户可以维护产能版本");
         }
         return actor;
+    }
+
+    private void copyEditable(ModelProdSalesCapacityRow target, Map<String, Object> incoming) throws Exception {
+        target.setPlantName(text(incoming.get("plant")));
+        target.setProjectNo(text(incoming.get("project_no")));
+        target.setMajorModel(text(incoming.get("major_model")));
+        target.setModelName(text(incoming.get("model")));
+        target.setCustomerName(text(incoming.get("customer")));
+        target.setConfigText(text(incoming.get("config")));
+        target.setCategory(categoryText(text(incoming.get("category"))));
+        target.setWeeksJson(JSON.writeValueAsString(weekMap(incoming.get("weeks"))));
+    }
+
+    private static String categoryText(String value) {
+        String canon = ModelProdSalesCapacityCaptureSupport.canonicalCategory(value);
+        return StringUtils.hasText(canon) ? canon : value;
+    }
+
+    private static boolean blankRow(Map<String, Object> incoming) {
+        if (StringUtils.hasText(text(incoming.get("plant")))) return false;
+        if (StringUtils.hasText(text(incoming.get("project_no")))) return false;
+        if (StringUtils.hasText(text(incoming.get("major_model")))) return false;
+        if (StringUtils.hasText(text(incoming.get("model")))) return false;
+        if (StringUtils.hasText(text(incoming.get("customer")))) return false;
+        if (StringUtils.hasText(text(incoming.get("config")))) return false;
+        if (StringUtils.hasText(text(incoming.get("category")))) return false;
+        return weekMap(incoming.get("weeks")).isEmpty();
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, String> weekMap(Object raw) {
+        Map<String, String> out = new LinkedHashMap<String, String>();
+        if (!(raw instanceof Map)) {
+            return out;
+        }
+        for (Map.Entry<?, ?> entry : ((Map<?, ?>) raw).entrySet()) {
+            if (entry.getKey() == null) {
+                continue;
+            }
+            String key = String.valueOf(entry.getKey()).trim();
+            String value = text(entry.getValue());
+            if (!key.isEmpty() && !value.isEmpty()) {
+                out.put(key, value);
+            }
+        }
+        return out;
+    }
+
+    private static Long longOrNull(Object raw) {
+        if (raw == null) {
+            return null;
+        }
+        if (raw instanceof Number) {
+            return Long.valueOf(((Number) raw).longValue());
+        }
+        String text = String.valueOf(raw).trim();
+        if (!text.matches("-?\\d+")) {
+            return null;
+        }
+        return Long.valueOf(text);
+    }
+
+    private static String text(Object value) {
+        return value == null ? "" : String.valueOf(value).trim();
     }
 
     private static String text(String value) {

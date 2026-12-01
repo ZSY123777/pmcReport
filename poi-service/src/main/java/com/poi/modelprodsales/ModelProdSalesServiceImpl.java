@@ -90,8 +90,8 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
     }
 
     @Override
-    public Map<String, Object> saveHeaderColEdits(List<Map<String, Object>> edits) {
-        return headerMetaSupport.saveColEdits(edits);
+    public Map<String, Object> saveHeaderColEdits(List<Map<String, Object>> edits, List<Long> order) {
+        return headerMetaSupport.saveColEdits(edits, order);
     }
 
     @Override
@@ -259,11 +259,12 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
 
     @Override
     public Map<String, Object> loadMasterGrid(String username) {
-        requireUsername(username);
+        String actor = requireUsername(username);
         String[] headers = ModelProdSalesHeaderCatalog.masterFixedHeaders();
         List<Map<String, String>> rows = new ArrayList<Map<String, String>>();
         Integer fileId = null;
-        ExcelFile latest = excelFileMapper.selectLatestWithDataByCategory(FILE_CATEGORY_MASTER);
+        ExcelFile latest = excelFileMapper.selectLatestWithDataByCategoryAndUploader(
+                FILE_CATEGORY_MASTER, actor);
         if (latest != null && latest.getFileData() != null && latest.getFileData().length > 0) {
             fileId = latest.getId();
             try {
@@ -289,7 +290,7 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
                 Map<String, String> rec = new LinkedHashMap<String, String>();
                 boolean any = false;
                 for (String h : headers) {
-                    String v = raw == null || raw.get(h) == null ? "" : String.valueOf(raw.get(h)).trim();
+                    String v = raw == null ? "" : ModelProdSalesConstants.fixedFieldValue(raw, h).trim();
                     rec.put(h, v);
                     if (!v.isEmpty()) {
                         any = true;
@@ -298,8 +299,11 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
                 if (!any) {
                     continue;
                 }
-                if (!StringUtils.hasText(rec.get("项目号")) && !StringUtils.hasText(rec.get("机种-DP/MRP"))) {
-                    throw new IllegalArgumentException("每一行至少填写「项目号」或「机种-DP/MRP」");
+                if (!StringUtils.hasText(ModelProdSalesConstants.fixedFieldValue(rec, "项目号"))
+                        && !StringUtils.hasText(ModelProdSalesConstants.fixedFieldValue(rec, "机种-DP/MRP"))) {
+                    throw new IllegalArgumentException("每一行至少填写「"
+                            + ModelProdSalesHeaderNames.canonical("项目号") + "」或「"
+                            + ModelProdSalesHeaderNames.canonical("机种-DP/MRP") + "」");
                 }
                 clean.add(rec);
             }
@@ -1190,42 +1194,7 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
         out.put("confirm", confirmed);
         out.put("rollup", edited + "#" + confirmed + "#" + rollup);
         out.put("period", period == null ? "" : period.trim());
-        out.put("working_period", latestWorkingPeriod(username));
         return out;
-    }
-
-    /** 本人最近一份填写表或公式/数据版的月。页面目标月跟这个走，不跟别人的旧记录。 */
-    private String latestWorkingPeriod(String username) {
-        String actor = normalizeUsername(username);
-        if (!StringUtils.hasText(actor)) {
-            return "";
-        }
-        ExcelFile best = null;
-        best = newerFile(best, excelFileMapper.selectLatestMetaByCategoryAndUploader(
-                FILE_CATEGORY_PERSONAL, actor));
-        best = newerFile(best, excelFileMapper.selectLatestMetaByCategoryAndUploader(
-                FILE_CATEGORY_FORMULA, actor));
-        best = newerFile(best, excelFileMapper.selectLatestMetaByCategoryAndUploader(
-                FILE_CATEGORY_DATA, actor));
-        if (best == null || !StringUtils.hasText(best.getSheetName())) {
-            return "";
-        }
-        String sheet = best.getSheetName().trim();
-        if (!sheet.matches("\\d{4}-\\d{2}")) {
-            return "";
-        }
-        return sheet;
-    }
-
-    private static ExcelFile newerFile(ExcelFile left, ExcelFile right) {
-        if (right == null || right.getUploadTime() == null) {
-            return left;
-        }
-        if (left == null || left.getUploadTime() == null
-                || right.getUploadTime().isAfter(left.getUploadTime())) {
-            return right;
-        }
-        return left;
     }
 
     private static String revisionToken(Map<String, Object> row) {
@@ -1958,8 +1927,10 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
                     throw new IllegalArgumentException("文件「" + file.getFileName() + "」不属于月版本 " + periodLabel);
                 }
                 String label = (file.getFileName() == null ? ("#" + fileId) : file.getFileName());
+                byte[] aligned = com.poi.modelprodsales.integrate.ModelProdSalesHeaderLayoutMigrator
+                        .applyBytes(file.getFileData());
                 sources.add(new com.poi.modelprodsales.rollup.ModelProdSalesRollupEngine.NamedBytes(
-                        label, file.getFileData()));
+                        label, aligned));
                 sourceNames.add(label);
             }
             if (sources.isEmpty()) {
@@ -2295,7 +2266,9 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
         }
         java.util.List<com.poi.modelprodsales.integrate.ModelProdSalesRollupPcSplit.Piece> pieces;
         try {
-            pieces = com.poi.modelprodsales.integrate.ModelProdSalesRollupPcSplit.split(rollup.getFileData());
+            byte[] aligned = com.poi.modelprodsales.integrate.ModelProdSalesHeaderLayoutMigrator
+                    .applyBytes(rollup.getFileData());
+            pieces = com.poi.modelprodsales.integrate.ModelProdSalesRollupPcSplit.split(aligned);
         } catch (RuntimeException ex) {
             throw ex;
         } catch (Exception ex) {

@@ -581,7 +581,8 @@ final class ModelProdSalesPersonalCollectSupport {
             for (String a : actual) {
                 String t = nullToEmpty(a).trim();
                 if (!t.isEmpty()) {
-                    actualSet.add(t.toLowerCase(java.util.Locale.ROOT));
+                    actualSet.add(ModelProdSalesConstants.canonicalFixedHeader(t)
+                            .toLowerCase(java.util.Locale.ROOT));
                 }
             }
         }
@@ -590,7 +591,8 @@ final class ModelProdSalesPersonalCollectSupport {
             if (e.isEmpty()) {
                 continue;
             }
-            if (!actualSet.contains(e.toLowerCase(java.util.Locale.ROOT))) {
+            String want = ModelProdSalesConstants.canonicalFixedHeader(e).toLowerCase(java.util.Locale.ROOT);
+            if (!actualSet.contains(want)) {
                 issues.add("缺列「" + e + "」");
             }
         }

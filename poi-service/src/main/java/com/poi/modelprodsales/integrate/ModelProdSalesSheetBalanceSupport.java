@@ -728,7 +728,7 @@ public final class ModelProdSalesSheetBalanceSupport {
         short last = row.getLastCellNum();
         for (int c = 0; c < last; c++) {
             String text = ModelProdSalesCellReader.read(sheet, row0, c);
-            if (header.equals(text)) {
+            if (com.poi.modelprodsales.ModelProdSalesHeaderNames.same(header, text)) {
                 return c;
             }
         }

@@ -26,10 +26,11 @@ class ModelProdSalesProjectInfoLinkSupportTest {
             Row head = project.createRow(header);
             head.createCell(0).setCellValue("部门");
             head.createCell(ModelProdSalesLayout.COL_TOTAL_YIELD).setCellValue("Total良率");
+            head.createCell(ModelProdSalesLayout.COL_TOTAL_CYCLE).setCellValue("总生产周期");
             head.createCell(ModelProdSalesLayout.COL_PIC_VERSION).setCellValue("PIC版本");
-            head.createCell(18).setCellValue("倍数");
-            head.createCell(19).setCellValue("业务分类");
-            int week = 20;
+            head.createCell(19).setCellValue("倍数");
+            head.createCell(20).setCellValue("业务分类");
+            int week = 21;
             head.createCell(week).setCellValue("26/11/1");
             head.createCell(week + 1).setCellValue("26/11/8");
             head.createCell(week + 2).setCellValue("26/11/15");
@@ -38,12 +39,12 @@ class ModelProdSalesProjectInfoLinkSupportTest {
             int start = header + 1;
             Row sales = project.createRow(start);
             sales.createCell(0).setCellValue("RD");
-            sales.createCell(19).setCellValue("销售预测（1000）");
+            sales.createCell(20).setCellValue("销售预测（1000）");
             Row optics = project.createRow(start + 1);
-            optics.createCell(19).setCellValue("Optics良率");
+            optics.createCell(20).setCellValue("Optics良率");
             optics.createCell(week).setCellValue(0.9d);
             Row module = project.createRow(start + 2);
-            module.createCell(19).setCellValue("Module 良率");
+            module.createCell(20).setCellValue("Module 良率");
             module.createCell(week).setCellValue(0.8d);
 
             Sheet plant = wb.createSheet("1000");

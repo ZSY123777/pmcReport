@@ -107,7 +107,6 @@ const NARROW_WIDTH = {
   'SM/MM': 72,
   '平台': 72
 }
-const AUTO_HEADERS = ['大机种', '机种-DP/MRP', '客户', '配置']
 const undoStack = ref([])
 const HISTORY_MAX = 40
 let editStart = null
@@ -137,7 +136,7 @@ function isNarrowHeader(header) {
 }
 
 function isAutoHeader(header) {
-  return AUTO_HEADERS.includes(header)
+  return !isNarrowHeader(header)
 }
 
 function textPx(text, font) {
@@ -149,8 +148,8 @@ function textPx(text, font) {
 function refreshAutoWidths() {
   const family = wrapRef.value ? getComputedStyle(wrapRef.value).fontFamily : 'sans-serif'
   const next = {}
-  for (const header of AUTO_HEADERS) {
-    if (!props.headers.includes(header)) continue
+  for (const header of props.headers) {
+    if (isNarrowHeader(header)) continue
     let max = textPx(header, `500 12px ${family}`) + 22
     for (const row of props.rows) {
       max = Math.max(max, textPx(row?.[header], `400 13px ${family}`) + 18)

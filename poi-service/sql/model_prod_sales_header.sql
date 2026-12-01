@@ -46,8 +46,8 @@ GO
 MERGE dbo.model_prod_sales_header_step AS t
 USING (VALUES
     (N'public',  N'一、公共数据 · 表头',   N'PCS_DP_DETAIL 上传模板，列从 A 起；均为分行。', 0, 1),
-    (N'master',  N'二、项目信息 · 表头',   N'项目信息上传模板 A–R；均为分行（一行一个项目）。', 0, 2),
-    (N'export',  N'三、生成产销表 · 表头', N'产销表：A–R 项目信息为合并，S 类别及月/Total/备注/周为分行；动态列仅今年+明年。', 1, 3),
+    (N'master',  N'二、项目信息 · 表头',   N'项目信息上传模板 A–S（含总生产周期、PIC版本）；均为分行（一行一个项目）。', 0, 2),
+    (N'export',  N'三、生成产销表 · 表头', N'产销表：A–S 项目信息为合并，T 类别及月/Total/备注/周为分行；动态列仅今年+明年。', 1, 3),
     (N'output',  N'四、产销表存储 · 表头', N'与第三步产销表同结构。', 1, 4),
     (N'confirm', N'五、确认产销表 · 表头', N'与第三步产销表同结构。', 1, 5),
     (N'rollup',  N'六、产销汇总 · 表头',   N'厂别表/汇总同产销表；项目汇总为填写模板（项目信息列合并，业务分类与动态列分行）。', 1, 6)
@@ -103,8 +103,9 @@ BEGIN
     (N'master', NULL, 15, N'O', 14, N'VIM库存', N'分行', NULL),
     (N'master', NULL, 16, N'P', 15, N'未清销售PO', N'分行', NULL),
     (N'master', NULL, 17, N'Q', 16, N'Total良率', N'分行', NULL),
-    (N'master', NULL, 18, N'R', 17, N'PIC版本', N'分行', NULL),
-    (N'master', NULL, 19, N'S', 18, N'倍数', N'分行', NULL);
+    (N'master', NULL, 18, N'R', 17, N'总生产周期', N'分行', NULL),
+    (N'master', NULL, 19, N'S', 18, N'PIC版本', N'分行', NULL),
+    (N'master', NULL, 20, N'T', 19, N'倍数', N'分行', NULL);
 
     -- ===== plant：产销表 / 厂别表 / 汇总（A–R 合并，其余分行） =====
     INSERT INTO dbo.model_prod_sales_header_col
@@ -127,13 +128,14 @@ BEGIN
     (N'plant', N'厂别表 / 汇总', 15, N'O', 14, N'VIM库存', N'合并', NULL),
     (N'plant', N'厂别表 / 汇总', 16, N'P', 15, N'未清销售PO', N'合并', NULL),
     (N'plant', N'厂别表 / 汇总', 17, N'Q', 16, N'Total良率', N'合并', NULL),
-    (N'plant', N'厂别表 / 汇总', 18, N'R', 17, N'PIC版本', N'合并', NULL),
-    (N'plant', N'厂别表 / 汇总', 19, N'S', 18, N'倍数', N'合并', NULL),
-    (N'plant', N'厂别表 / 汇总', 20, N'T', 19, N'类别', N'分行', NULL),
-    (N'plant', N'厂别表 / 汇总', 21, N'U', 20, N'月份', N'分行', N'plant_months'),
-    (N'plant', N'厂别表 / 汇总', 22, NULL, NULL, N'Total', N'分行', N'plant_total'),
-    (N'plant', N'厂别表 / 汇总', 23, NULL, NULL, N'备注', N'分行', N'plant_remark'),
-    (N'plant', N'厂别表 / 汇总', 24, NULL, NULL, N'周日期', N'分行', N'plant_weeks');
+    (N'plant', N'厂别表 / 汇总', 18, N'R', 17, N'总生产周期', N'合并', NULL),
+    (N'plant', N'厂别表 / 汇总', 19, N'S', 18, N'PIC版本', N'合并', NULL),
+    (N'plant', N'厂别表 / 汇总', 20, N'T', 19, N'倍数', N'合并', NULL),
+    (N'plant', N'厂别表 / 汇总', 21, N'U', 20, N'类别', N'分行', NULL),
+    (N'plant', N'厂别表 / 汇总', 22, N'V', 21, N'月份', N'分行', N'plant_months'),
+    (N'plant', N'厂别表 / 汇总', 23, NULL, NULL, N'Total', N'分行', N'plant_total'),
+    (N'plant', N'厂别表 / 汇总', 24, NULL, NULL, N'备注', N'分行', N'plant_remark'),
+    (N'plant', N'厂别表 / 汇总', 25, NULL, NULL, N'周日期', N'分行', N'plant_weeks');
 
     -- ===== fill：填写模板 / 项目汇总（项目信息合并，业务分类与动态列分行） =====
     INSERT INTO dbo.model_prod_sales_header_col
@@ -156,12 +158,13 @@ BEGIN
     (N'fill', N'项目汇总', 15, N'O', 14, N'VIM库存', N'合并', NULL),
     (N'fill', N'项目汇总', 16, N'P', 15, N'未清销售PO', N'合并', NULL),
     (N'fill', N'项目汇总', 17, N'Q', 16, N'Total良率', N'合并', NULL),
-    (N'fill', N'项目汇总', 18, N'R', 17, N'PIC版本', N'合并', NULL),
-    (N'fill', N'项目汇总', 19, N'S', 18, N'倍数', N'合并', NULL),
-    (N'fill', N'项目汇总', 20, N'T', 19, N'业务分类', N'分行', NULL),
-    (N'fill', N'项目汇总', 21, N'U', 20, N'历史周', N'分行', N'fill_history_weeks'),
-    (N'fill', N'项目汇总', 22, NULL, NULL, N'近窗周', N'分行', N'fill_near_weeks'),
-    (N'fill', N'项目汇总', 23, NULL, NULL, N'远月', N'分行', N'fill_far_months');
+    (N'fill', N'项目汇总', 18, N'R', 17, N'总生产周期', N'合并', NULL),
+    (N'fill', N'项目汇总', 19, N'S', 18, N'PIC版本', N'合并', NULL),
+    (N'fill', N'项目汇总', 20, N'T', 19, N'倍数', N'合并', NULL),
+    (N'fill', N'项目汇总', 21, N'U', 20, N'业务分类', N'分行', NULL),
+    (N'fill', N'项目汇总', 22, N'V', 21, N'历史周', N'分行', N'fill_history_weeks'),
+    (N'fill', N'项目汇总', 23, NULL, NULL, N'近窗周', N'分行', N'fill_near_weeks'),
+    (N'fill', N'项目汇总', 24, NULL, NULL, N'远月', N'分行', N'fill_far_months');
 END
 GO
 

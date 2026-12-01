@@ -7,6 +7,9 @@ import org.apache.poi.ss.usermodel.Name;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.Workbook;
+import org.apache.poi.xssf.usermodel.XSSFCell;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import org.openxmlformats.schemas.spreadsheetml.x2006.main.CTCellFormula;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -53,7 +56,7 @@ public final class ModelProdSalesPlantSheetRenameSupport {
         });
         for (String[] pair : pairs) {
             if (wb.getSheet(pair[0]) != null && wb.getSheet(pair[1]) == null) {
-                wb.setSheetName(wb.getSheetIndex(pair[0]), pair[1]);
+                renameSheet(wb, pair[0], pair[1]);
             }
         }
         for (int i = 0; i < wb.getNumberOfSheets(); i++) {
@@ -101,7 +104,7 @@ public final class ModelProdSalesPlantSheetRenameSupport {
                 }
                 String formula;
                 try {
-                    formula = cell.getCellFormula();
+                    formula = formulaText(cell);
                 } catch (Exception ex) {
                     continue;
                 }
@@ -112,9 +115,46 @@ public final class ModelProdSalesPlantSheetRenameSupport {
                 try {
                     cell.setCellFormula(next);
                 } catch (Exception ex) {
-                    // 单格写失败不打断整本
+                    writeFormulaText(cell, next);
                 }
             }
+        }
+    }
+
+    /**
+     * 不用 {@link Workbook#setSheetName}。那一步会用 POI 重写全部公式，
+     * 中文 LET 的 {@code _xlpm.销} 会被当成命名区域，填充产能时直接失败。
+     */
+    private static void renameSheet(Workbook wb, String oldName, String newName) {
+        if (wb instanceof XSSFWorkbook) {
+            XSSFWorkbook xssf = (XSSFWorkbook) wb;
+            int idx = xssf.getSheetIndex(oldName);
+            if (idx < 0) {
+                return;
+            }
+            xssf.getCTWorkbook().getSheets().getSheetArray(idx).setName(newName);
+            return;
+        }
+        wb.setSheetName(wb.getSheetIndex(oldName), newName);
+    }
+
+    private static String formulaText(Cell cell) {
+        if (cell instanceof XSSFCell) {
+            CTCellFormula stored = ((XSSFCell) cell).getCTCell().getF();
+            if (stored != null && stored.getStringValue() != null) {
+                return stored.getStringValue();
+            }
+        }
+        return cell.getCellFormula();
+    }
+
+    private static void writeFormulaText(Cell cell, String formula) {
+        if (!(cell instanceof XSSFCell) || formula == null) {
+            return;
+        }
+        CTCellFormula stored = ((XSSFCell) cell).getCTCell().getF();
+        if (stored != null) {
+            stored.setStringValue(formula);
         }
     }
 

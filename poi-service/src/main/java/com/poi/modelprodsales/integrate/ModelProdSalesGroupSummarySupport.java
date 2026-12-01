@@ -3,6 +3,7 @@ package com.poi.modelprodsales.integrate;
 import com.poi.modelprodsales.ModelProdSalesConstants;
 import com.poi.modelprodsales.ModelProdSalesExcelUtils;
 import com.poi.modelprodsales.ModelProdSalesHeaderCatalog;
+import com.poi.modelprodsales.ModelProdSalesHeaderNames;
 import com.poi.modelprodsales.ModelProdSalesProdSalesDataSupport;
 import com.poi.modelprodsales.ModelProdSalesBorderSupport;
 import org.apache.poi.ss.usermodel.Cell;
@@ -61,6 +62,11 @@ public final class ModelProdSalesGroupSummarySupport {
             yearList = ModelProdSalesProdSalesDataSupport.yearsCoveringRollingWindow(anchor);
         }
         ModelProdSalesStyles shared = styles != null ? styles : new ModelProdSalesStyles(wb);
+        String[] groupHeaders = ModelProdSalesHeaderCatalog.groupFixedHeaders();
+        String[] plantHeaders = ModelProdSalesHeaderCatalog.plantFixedHeaders();
+        ModelProdSalesHeaderCatalog.useOutputScope("group");
+        ModelProdSalesLayout.bindPlantColumns(groupHeaders);
+        try {
         ModelProdSalesSheetBuilder.buildOutputSheet(
                 wb, ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME, yearList, false, true,
                 projectRecords,
@@ -74,6 +80,10 @@ public final class ModelProdSalesGroupSummarySupport {
             return;
         }
         expandAndFinalizeGroup((XSSFSheet) dest, yearList, projectRecords, plantIds, log);
+        } finally {
+            ModelProdSalesHeaderCatalog.useOutputScope(null);
+            ModelProdSalesLayout.bindPlantColumns(plantHeaders);
+        }
     }
 
     /** @deprecated 请用 {@link #buildFromPlants}；保留仅兼容旧调用。 */
@@ -225,10 +235,10 @@ public final class ModelProdSalesGroupSummarySupport {
                     fixed.put(h, v);
                 }
             }
-            String major = fixed.get("大机种");
-            String model = fixed.get("机种-DP/MRP");
-            String customer = fixed.get("客户");
-            String config = fixed.get("配置");
+            String major = ModelProdSalesConstants.fixedFieldValue(fixed, "大机种");
+            String model = ModelProdSalesConstants.fixedFieldValue(fixed, "机种-DP/MRP");
+            String customer = ModelProdSalesConstants.fixedFieldValue(fixed, "客户");
+            String config = ModelProdSalesConstants.fixedFieldValue(fixed, "配置");
             out.add(new ModelProdSalesRecord(
                     major == null ? "" : major,
                     model == null ? "" : model,
@@ -925,7 +935,7 @@ public final class ModelProdSalesGroupSummarySupport {
         short last = row.getLastCellNum();
         for (int c = 0; c < last; c++) {
             Cell cell = row.getCell(c);
-            if (cell != null && name.equals(cell.getStringCellValue())) {
+            if (cell != null && ModelProdSalesHeaderNames.same(name, cell.getStringCellValue())) {
                 return c;
             }
         }

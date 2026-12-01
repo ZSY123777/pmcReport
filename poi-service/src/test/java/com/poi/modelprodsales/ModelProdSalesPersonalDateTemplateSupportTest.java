@@ -227,7 +227,7 @@ class ModelProdSalesPersonalDateTemplateSupportTest {
             r.createCell(8).setCellValue("机种X");
             r.createCell(9).setCellValue("客户A");
             r.createCell(10).setCellValue("CFG");
-            r.createCell(17).setCellValue("PIC");
+            r.createCell(18).setCellValue("PIC");
             wb.write(bos);
             return bos.toByteArray();
         }

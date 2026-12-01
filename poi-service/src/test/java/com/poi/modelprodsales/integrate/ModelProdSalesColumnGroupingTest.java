@@ -83,7 +83,7 @@ class ModelProdSalesColumnGroupingTest {
                     "列大纲三层 → 左上角列按钮 1～4");
             assertEquals(1, sheet.getCTWorksheet().getSheetFormatPr().getOutlineLevelRow(),
                     "行大纲一层 → 左上角行按钮 1～2");
-            // 项目信息 A–R 一组；S 类别不进组
+            // 项目信息一组，类别列不进组
             for (int[] g : ModelProdSalesColumnGrouping.fixedOutlineGroups()) {
                 for (int c = g[0]; c <= g[1]; c++) {
                     org.openxmlformats.schemas.spreadsheetml.x2006.main.CTCol col = colDef(sheet, c);
@@ -96,9 +96,9 @@ class ModelProdSalesColumnGroupingTest {
                     colDef(sheet, ModelProdSalesLayout.COL_ITEM);
             assertNotNull(category);
             assertFalse(category.isSetOutlineLevel() && category.getOutlineLevel() > 0,
-                    "S 类别不参与项目信息组合");
+                    "类别列不参与项目信息组合");
             assertEquals(5 * 256, sheet.getColumnWidth(0), "A 列宽");
-            assertEquals(22 * 256, sheet.getColumnWidth(ModelProdSalesLayout.COL_ITEM), "S 列宽");
+            assertEquals(25 * 256, sheet.getColumnWidth(ModelProdSalesLayout.COL_ITEM), "类别列宽");
         }
     }
 
@@ -439,7 +439,7 @@ class ModelProdSalesColumnGroupingTest {
 
 
     private static void assertExtendedHidden(XSSFSheet sheet) {
-        // 新表头固定区全部可见；「类别」在 S 列，无业务分类列
+        // 新表头固定区全部可见；「类别」在 T 列，无业务分类列
         for (int c = 0; c <= ModelProdSalesLayout.COL_ITEM; c++) {
             assertFalse(sheet.isColumnHidden(c), "固定列应可见: " + c);
         }

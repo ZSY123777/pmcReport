@@ -31,8 +31,8 @@ import org.openxmlformats.schemas.spreadsheetml.x2006.main.CTWorksheet;
 public final class ModelProdSalesColumnGrouping {
 
     /**
-     * 项目信息列合成一组（类别 / 业务分类左侧，不含 S）。
-     * 摘要在右侧，折叠后 +/- 落在 S 列，S 本身不隐藏。
+     * 项目信息列合成一组（类别 / 业务分类左侧，不含类别列）。
+     * 摘要在右侧，折叠后 +/- 落在类别列，类别列本身不隐藏。
      */
     static int[][] fixedOutlineGroups() {
         int categoryCol = ModelProdSalesHeaderCatalog.plantCategoryColIndex();
@@ -46,7 +46,7 @@ public final class ModelProdSalesColumnGrouping {
             "部门", "速率", "量产PC", "项目号", "RD/智禾 PC",
             "SM/MM", "平台", "大机种", "机种-DP/MRP", "客户", "配置",
             "上月未开工单", "WIP(换算成模块产出)",
-            "Module 库存", "VIM库存", "未清销售PO", "Total良率", "PIC版本",
+            "Module 库存", "VIM库存", "未清销售PO", "Total良率", "总生产周期", "PIC版本",
             ModelProdSalesLayout.HEADER_CATEGORY
     };
 

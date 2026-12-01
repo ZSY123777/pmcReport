@@ -78,13 +78,14 @@ public final class ModelProdSalesConstants {
 
     /**
      * 项目信息列（主数据 / 产品唯一键，含倍数）。
+     * 「总生产周期」在 PIC版本前，先占列，不写计算公式。
      * 厂别、汇总、集团汇总不写「倍数」，类别紧跟 PIC版本。见 {@link com.poi.modelprodsales.integrate.ModelProdSalesLayout#FIXED_HEADERS}。
      */
     public static final String[] PROJECT_INFO_HEADERS = {
             "部门", "速率", "量产PC", "项目号", "RD/智禾 PC",
             "SM/MM", "平台", "大机种", "机种-DP/MRP", "客户", "配置",
             "上月未开工单", "WIP(换算成模块产出)",
-            "Module 库存", "VIM库存", "未清销售PO", "Total良率", "PIC版本", "倍数"
+            "Module 库存", "VIM库存", "未清销售PO", "Total良率", "总生产周期", "PIC版本", "倍数"
     };
 
     /**
@@ -98,47 +99,61 @@ public final class ModelProdSalesConstants {
      * <p>项目信息改版后 A 列已是「部门」，勿再把厂区语义绑死在 A。</p>
      */
     public static String canonicalFixedHeader(String header) {
-        if (header == null) {
-            return null;
-        }
-        String t = header.trim();
-        if ("厂区-DP".equals(t) || "厂区DP".equals(t)) {
-            return "量产PC";
-        }
-        return t;
+        return ModelProdSalesHeaderNames.canonical(header);
     }
 
-    /** 取固定列值：规范名优先，量产PC 兼容旧键「厂区-DP」 */
+    /** 取固定列值：当前名优先，旧表头名按对照表归到当前名。 */
     public static String fixedFieldValue(java.util.Map<String, String> fields, String canonicalHeader) {
         if (fields == null || canonicalHeader == null) {
             return "";
         }
-        String v = fields.get(canonicalHeader);
-        if ((v == null || v.isEmpty()) && "量产PC".equals(canonicalHeader)) {
-            v = fields.get("厂区-DP");
-            if (v == null || v.isEmpty()) {
-                v = fields.get("厂区DP");
+        String want = canonicalFixedHeader(canonicalHeader);
+        if (want == null) {
+            return "";
+        }
+        String direct = fields.get(want);
+        if (direct != null && !direct.isEmpty()) {
+            return direct;
+        }
+        String raw = fields.get(canonicalHeader);
+        if (raw != null && !raw.isEmpty()) {
+            return raw;
+        }
+        for (java.util.Map.Entry<String, String> entry : fields.entrySet()) {
+            if (entry.getKey() == null || !ModelProdSalesHeaderNames.same(want, entry.getKey())) {
+                continue;
+            }
+            String value = entry.getValue();
+            if (value != null && !value.isEmpty()) {
+                return value;
             }
         }
-        return v == null ? "" : v;
+        return direct != null ? direct : "";
     }
 
-    /** 在表头列映射中查找列下标：精确名 + 量产PC 旧别名 */
+    /** 在表头列映射中查找列下标：当前名，以及对照到这个当前名的旧表头。 */
     public static Integer findHeaderCol(java.util.Map<String, Integer> colByHeader, String canonicalHeader) {
         if (colByHeader == null || canonicalHeader == null) {
             return null;
         }
-        Integer c = colByHeader.get(canonicalHeader);
-        if (c != null) {
-            return c;
+        String want = canonicalFixedHeader(canonicalHeader);
+        if (want == null) {
+            return null;
         }
-        if ("量产PC".equals(canonicalHeader)) {
-            c = colByHeader.get("厂区-DP");
-            if (c == null) {
-                c = colByHeader.get("厂区DP");
+        Integer direct = colByHeader.get(want);
+        if (direct != null) {
+            return direct;
+        }
+        Integer raw = colByHeader.get(canonicalHeader);
+        if (raw != null) {
+            return raw;
+        }
+        for (java.util.Map.Entry<String, Integer> entry : colByHeader.entrySet()) {
+            if (entry.getKey() != null && want.equals(canonicalFixedHeader(entry.getKey()))) {
+                return entry.getValue();
             }
         }
-        return c;
+        return null;
     }
 
     /**
@@ -202,7 +217,7 @@ public final class ModelProdSalesConstants {
             "部门", "速率", "量产PC", "项目号", "RD/智禾 PC",
             "SM/MM", "平台", "大机种", "机种-DP/MRP", "客户", "配置",
             "上月未开工单", "WIP(换算成模块产出)",
-            "Module 库存", "VIM库存", "未清销售PO", "Total良率", "PIC版本",
+            "Module 库存", "VIM库存", "未清销售PO", "Total良率", "总生产周期", "PIC版本",
             "倍数",
             "业务分类"
     };

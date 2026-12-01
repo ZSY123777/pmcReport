@@ -46,6 +46,7 @@ public final class ModelProdSalesOutputReconcileSupport {
                 return freshBytes;
             }
             unprotectAll(previous);
+            ModelProdSalesHeaderLayoutMigrator.apply(previous);
             List<Suite> oldSuites = ModelProdSalesUserSuiteSheetSupport.extract(previous);
             List<Suite> newSuites = ModelProdSalesUserSuiteSheetSupport.extract(fresh);
             if (oldSuites.isEmpty()) {

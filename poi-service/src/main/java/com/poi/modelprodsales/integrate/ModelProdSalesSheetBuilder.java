@@ -3,6 +3,7 @@ package com.poi.modelprodsales.integrate;
 import com.poi.modelprodsales.ModelProdSalesConstants;
 import com.poi.modelprodsales.ModelProdSalesExcelUtils;
 import com.poi.modelprodsales.ModelProdSalesHeaderCatalog;
+import com.poi.modelprodsales.ModelProdSalesHeaderNames;
 import com.poi.modelprodsales.ModelProdSalesProdSalesDataSupport;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellStyle;
@@ -370,10 +371,11 @@ public final class ModelProdSalesSheetBuilder {
         for (int c = 0; c < fixed.length; c++) {
             String h = c < fixed.length ? fixed[c] : "";
             int chars = 14;
-            if ("机种-DP/MRP".equals(h) || "大机种".equals(h) || "项目号".equals(h)
-                    || "WIP(换算成模块产出)".equals(h)) {
+            if (ModelProdSalesHeaderNames.same("机种-DP/MRP", h) || ModelProdSalesHeaderNames.same("大机种", h)
+                    || ModelProdSalesHeaderNames.same("项目号", h)
+                    || ModelProdSalesHeaderNames.same("WIP(换算成模块产出)", h)) {
                 chars = 28;
-            } else if ("配置".equals(h) || "上月未开工单".equals(h)
+            } else if (ModelProdSalesHeaderNames.same("配置", h) || ModelProdSalesHeaderNames.same("上月未开工单", h)
                     || ModelProdSalesLayout.isCategoryHeader(h)) {
                 chars = 16;
             }

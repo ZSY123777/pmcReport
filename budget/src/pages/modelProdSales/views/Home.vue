@@ -170,14 +170,14 @@
                       :key="header"
                       :label="header"
                       :min-width="header.length > 8 ? 140 : 108"
-                      :class-name="header === 'Total良率' ? 'mps-yield-locked' : ''"
-                      :label-class-name="header === 'Total良率' ? 'mps-yield-head' : ''"
-                      :show-overflow-tooltip="header !== 'Total良率'"
+                      :class-name="header === headerLabel('Total良率') ? 'mps-yield-locked' : ''"
+                      :label-class-name="header === headerLabel('Total良率') ? 'mps-yield-head' : ''"
+                      :show-overflow-tooltip="header !== headerLabel('Total良率')"
                     >
                       <template #header>
-                        <span class="mps-suite-head" :class="{ 'is-yield': header === 'Total良率' }">
+                        <span class="mps-suite-head" :class="{ 'is-yield': header === headerLabel('Total良率') }">
                           <span>{{ header }}</span>
-                          <span v-if="header === 'Total良率'" class="mps-suite-tip">当月取良率</span>
+                          <span v-if="header === headerLabel('Total良率')" class="mps-suite-tip">当月取良率</span>
                         </span>
                       </template>
                       <template #default="{ row }">
@@ -722,7 +722,7 @@
                                 type="button"
                                 class="paper-btn mps-row-btn mps-row-btn--edit"
                                 :disabled="isRunningHistoryRow(row) || !row.file_id || splittingRollupId === row.file_id"
-                                title="按 RD/智禾 PC 拆开。不删行，只隐藏别人的套。拆出的表放入手改产销表，并标成拆分"
+                                :title="`按 ${headerLabel('RD/智禾 PC', 'plant')} 拆开。不删行，只隐藏别人的套。拆出的表放入手改产销表，并标成拆分`"
                                 @click="splitRollupRow(row)"
                               >{{ splittingRollupId === row.file_id ? '拆分中...' : '拆分' }}</button>
                               <SyncProjectButton
@@ -1242,155 +1242,6 @@
       </el-drawer>
 
       <el-dialog
-        v-model="stepHeadersVisible"
-        :title="stepHeadersDialogTitle"
-        width="92%"
-        top="8vh"
-        append-to-body
-        destroy-on-close
-        class="mps-headers-dialog"
-        :z-index="MPS_DIALOG_Z"
-      >
-        <div class="mps-headers-toolbar">
-          <p v-if="stepHeadersDialogNote" class="mps-drawer-lead" style="margin: 0">
-            {{ stepHeadersDialogNote }}
-          </p>
-          <div class="mps-headers-toolbar-right">
-            <el-date-picker
-              v-if="stepHeadersNeedsPeriod"
-              v-model="stepHeadersPeriod"
-              type="month"
-              value-format="YYYY-MM"
-              format="YYYY年M月"
-              placeholder="月版本"
-              :clearable="false"
-              class="mps-period-picker"
-              @change="reloadStepHeaders"
-            />
-            <span class="mps-headers-count">共 {{ stepHeadersColCount }} 列</span>
-            <button
-              type="button"
-              class="paper-btn paper-btn--primary"
-              :disabled="stepHeadersLoading || stepHeadersSaving || !stepHeadersDirtyCount"
-              @click="saveStepHeaders"
-            >
-              {{ stepHeadersSaving ? '保存中…' : (stepHeadersDirtyCount ? `保存(${stepHeadersDirtyCount})` : '保存') }}
-            </button>
-          </div>
-        </div>
-        <div v-if="stepHeadersLoading" class="mps-drawer-lead">加载表头配置中…</div>
-        <div v-else-if="stepHeadersError" class="mps-drawer-lead" style="color:#c45656">
-          {{ stepHeadersError }}
-        </div>
-        <template v-else>
-          <div
-            v-for="(table, idx) in stepHeadersTables"
-            :key="idx"
-            class="mps-headers-section"
-          >
-            <div v-if="table.name" class="mps-headers-section-title">{{ table.name }}</div>
-            <div class="mps-headers-table-wrap">
-              <table class="mps-headers-table">
-                <thead>
-                  <tr>
-                    <th class="mps-headers-row-label">列</th>
-                    <th v-for="(cell, i) in table.cells" :key="'c' + i">{{ cell.col }}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr>
-                    <td class="mps-headers-row-label">第几列</td>
-                    <td v-for="(cell, i) in table.cells" :key="'no' + i" class="mps-headers-colno">
-                      {{ cell.col_no }}
-                    </td>
-                  </tr>
-                  <tr>
-                    <td class="mps-headers-row-label">表头</td>
-                    <td v-for="(cell, i) in table.cells" :key="'n' + i" class="mps-headers-name-cell">
-                      <input
-                        v-if="cell._edit && cell.name_editable !== false"
-                        class="mps-headers-name-input"
-                        type="text"
-                        :value="cell.name"
-                        @change="onStepHeaderName(cell, $event.target.value)"
-                      />
-                      <span v-else>{{ cell.name }}</span>
-                    </td>
-                  </tr>
-                  <tr>
-                    <td class="mps-headers-row-label">分行/合并</td>
-                    <td
-                      v-for="(cell, i) in table.cells"
-                      :key="'m' + i"
-                      :class="cell.row_mode === '合并' ? 'is-merge' : 'is-split'"
-                    >
-                      <select
-                        v-if="cell._edit"
-                        class="mps-headers-select"
-                        :value="cell.row_mode"
-                        @change="onStepHeaderRowMode(cell, $event.target.value)"
-                      >
-                        <option value="分行">分行</option>
-                        <option value="合并">合并</option>
-                      </select>
-                      <span v-else>{{ cell.row_mode }}</span>
-                    </td>
-                  </tr>
-                  <tr>
-                    <td class="mps-headers-row-label">显示/隐藏</td>
-                    <td
-                      v-for="(cell, i) in table.cells"
-                      :key="'v' + i"
-                      :class="cell.is_hidden ? 'is-hidden-col' : 'is-visible-col'"
-                    >
-                      <select
-                        v-if="cell._edit"
-                        class="mps-headers-select"
-                        :value="cell.is_hidden ? '隐藏' : '显示'"
-                        @change="onStepHeaderVisibility(cell, $event.target.value)"
-                      >
-                        <option value="显示">显示</option>
-                        <option value="隐藏">隐藏</option>
-                      </select>
-                      <span v-else>{{ cell.is_hidden ? '隐藏' : '显示' }}</span>
-                    </td>
-                  </tr>
-                  <tr>
-                    <td class="mps-headers-row-label">组合</td>
-                    <td
-                      v-for="(cell, i) in table.cells"
-                      :key="'g' + i"
-                      class="mps-headers-group"
-                    >{{ cell.group_label }}</td>
-                  </tr>
-                  <tr
-                    v-for="(srow, sri) in (table._sampleRows || [])"
-                    :key="'sr' + sri"
-                    class="mps-headers-sample-row"
-                  >
-                    <td class="mps-headers-row-label">
-                      <template v-if="sri === 0">
-                        示例数据<span v-if="(table._sampleRows || []).length > 1">（1套{{ table._sampleRows.length }}行）</span>
-                        <div v-if="table.sample_set && table.sample_set.note" class="mps-headers-sample-note">{{ table.sample_set.note }}</div>
-                      </template>
-                    </td>
-                    <template v-for="(cell, sci) in table.cells" :key="'s' + sri + '-' + sci">
-                      <td
-                        v-if="!table._sampleRowSpan || table._sampleRowSpan[sci] <= 1 || sri === 0"
-                        :rowspan="(table._sampleRowSpan && table._sampleRowSpan[sci]) || 1"
-                        class="mps-headers-sample"
-                        :class="(cell.row_mode === '合并' && (table._sampleRows || []).length > 1) ? 'is-sample-merge' : 'is-sample-split'"
-                      >{{ srow[sci] || '—' }}</td>
-                    </template>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </template>
-      </el-dialog>
-
-      <el-dialog
         v-model="genTemplateVisible"
         :title="genTemplateDialogTitle"
         width="440px"
@@ -1744,7 +1595,9 @@
         append-to-body
         :z-index="MPS_DIALOG_Z"
         class="mps-gen-dialog mps-master-grid-dialog"
+        modal-class="mps-gen-dialog-modal"
       >
+        <p v-if="!masterGridFileId" class="mps-dialog-lead">只显示你自己的项目。别人的套留在版本里，这里不列出，保存也不会删掉。</p>
         <p v-if="masterGridFileId" class="mps-dialog-lead">
           改的是「{{ masterGridFileName || '这份 Excel' }}」里的项目表。可以改选项目区的某个版本填进下面的表格，点保存才写回。保存会按表格重写项目表。分厂表保留，只删掉已经减少的项目；集团汇总里同一批项目一并去掉。
         </p>
@@ -1802,8 +1655,8 @@
             v-if="masterGridHeaders.length"
             v-model:rows="masterGridRows"
             :headers="masterGridHeaders"
-            :locked-headers="['Total良率']"
-            :header-tips="{ 'Total良率': '当月取良率' }"
+            :locked-headers="masterGridLockedHeaders"
+            :header-tips="masterGridHeaderTips"
             :disabled="masterGridSaving"
           />
         </div>
@@ -1829,8 +1682,8 @@
           <el-table-column label="套" width="72" align="center">
             <template #default="{ row }">第{{ row.index }}套</template>
           </el-table-column>
-          <el-table-column prop="code" label="项目号" width="120" show-overflow-tooltip />
-          <el-table-column prop="current" label="当前大机种" min-width="180" show-overflow-tooltip>
+          <el-table-column prop="code" :label="headerLabel('项目号')" width="120" show-overflow-tooltip />
+          <el-table-column prop="current" :label="`当前${headerLabel('大机种')}`" min-width="180" show-overflow-tooltip>
             <template #default="{ row }">{{ row.current || '—' }}</template>
           </el-table-column>
           <el-table-column prop="latest" label="项目库名称" min-width="180" show-overflow-tooltip>
@@ -1869,15 +1722,16 @@
       <el-dialog
         v-model="plantConfigVisible"
         title="产销配置"
-        :width="plantConfigPane === 'capacity' ? 'min(1680px, calc(100vw - 16px))' : plantConfigPane === 'top' ? 'min(1180px, calc(100vw - 24px))' : plantConfigPane ? 'min(960px, calc(100vw - 32px))' : 'min(640px, calc(100vw - 32px))'"
+        :width="plantConfigPane === 'capacity' || plantConfigPane === 'header' ? 'min(1680px, calc(100vw - 16px))' : plantConfigPane === 'top' ? 'min(1180px, calc(100vw - 24px))' : plantConfigPane ? 'min(960px, calc(100vw - 32px))' : 'min(640px, calc(100vw - 32px))'"
         append-to-body
         destroy-on-close
         :z-index="MPS_DIALOG_Z"
         class="mps-gen-dialog mps-plant-config-dialog"
+        :class="{ 'is-capacity': plantConfigPane === 'capacity' }"
         @closed="onPlantConfigClosed"
       >
         <p v-if="!plantConfigPane" class="mps-dialog-lead">
-          一次只进一块。厂别名称、排序映射、上部 Total、公共数据、产能分开看。
+          一次只进一块。厂别名称、排序映射、上部 Total、表头、公共数据、产能分开看。
         </p>
         <el-alert
           v-if="!mpsIsPageManager"
@@ -1909,6 +1763,13 @@
             </span>
             <span class="mps-config-entry-go">进入</span>
           </button>
+          <button type="button" class="mps-config-entry" @click="openStepHeaders('export')">
+            <span class="mps-config-entry-main">
+              <span class="mps-config-entry-title">表头</span>
+              <span class="mps-config-entry-note">项目、分厂、集团汇总各一套。改名和换位只改这一套，旧名字留在「旧表头」。</span>
+            </span>
+            <span class="mps-config-entry-go">进入</span>
+          </button>
           <button type="button" class="mps-config-entry" @click="plantConfigPane = 'public'">
             <span class="mps-config-entry-main">
               <span class="mps-config-entry-title">公共数据</span>
@@ -1925,9 +1786,20 @@
           </button>
         </div>
         <div v-else v-loading="plantConfigLoading" class="mps-config-detail">
-          <button type="button" class="paper-btn paper-btn--ghost mps-config-back" @click="plantConfigPane = ''">
-            返回
-          </button>
+          <div class="mps-config-toolbar">
+            <button type="button" class="paper-btn paper-btn--ghost mps-config-back" @click="plantConfigPane = ''">
+              返回
+            </button>
+            <button
+              v-if="plantConfigPane === 'capacity' && capacityCanMaintain"
+              type="button"
+              class="paper-btn paper-btn--primary"
+              :disabled="capacityUploading || backendOnline === false"
+              @click="capacityFileRef && capacityFileRef.click()"
+            >
+              {{ capacityUploading ? '读取中...' : '上传分厂表' }}
+            </button>
+          </div>
         <div v-if="plantConfigPane === 'plant'" class="mps-config-grid mps-config-grid--single">
           <section class="mps-config-module">
             <div class="mps-config-module-head">
@@ -2143,7 +2015,7 @@
             <section class="mps-top-map" aria-label="行位对应">
               <header class="mps-top-card-head">
                 <h3>行位对应</h3>
-                <span>A 部门，S 类别</span>
+                <span>A 部门，T 类别</span>
               </header>
               <div class="mps-xl">
                 <table>
@@ -2151,7 +2023,7 @@
                     <tr>
                       <th class="mps-xl-gutter"></th>
                       <th>A</th>
-                      <th>S</th>
+                      <th>T</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -2177,17 +2049,34 @@
           <aside class="mps-cap-rail">
             <div class="mps-cap-rail-head">
               <h3>产能版本</h3>
-              <p>上传分厂表，记下瓶颈投产-产能和模块-产能。每次上传是一个新版本。</p>
+              <p>记下瓶颈投产-产能和模块-产能。每次上传是一个新版本。</p>
+              <p v-if="!capacityCanMaintain" class="mps-cap-lock">查看可以。上传、设为当前、删除只给产销管理用户。</p>
+            </div>
+            <div v-if="capacityCanMaintain && capacitySelected" class="mps-cap-actions">
               <button
-                v-if="capacityCanMaintain"
                 type="button"
-                class="paper-btn paper-btn--primary mps-cap-upload"
-                :disabled="capacityUploading || backendOnline === false"
-                @click="capacityFileRef && capacityFileRef.click()"
+                class="paper-btn paper-btn--primary"
+                :disabled="capacitySaving || capacityLoading || !capacityRows.length"
+                @click="saveCapacityEdits"
               >
-                {{ capacityUploading ? '读取中...' : '上传分厂表' }}
+                {{ capacitySaving ? '保存中...' : '保存' }}
               </button>
-              <p v-else class="mps-cap-lock">查看可以。上传、设为当前、删除只给产销管理用户。</p>
+              <button
+                type="button"
+                class="paper-btn paper-btn--ghost"
+                :disabled="capacitySelected.current || capacityLoading"
+                @click="restoreCapacity"
+              >
+                {{ capacitySelected.current ? '已是当前' : '设为当前' }}
+              </button>
+              <button
+                type="button"
+                class="paper-btn paper-btn--ghost mps-row-btn--danger"
+                :disabled="capacityLoading"
+                @click="deleteCapacity"
+              >
+                删除
+              </button>
             </div>
             <div v-if="capacityVersions.length" class="mps-cap-list" role="listbox" aria-label="产能版本">
               <button
@@ -2209,42 +2098,16 @@
           </aside>
           <div v-loading="capacityLoading" class="mps-cap-main">
             <template v-if="capacitySelected">
-              <header class="mps-cap-main-head">
-                <div>
-                  <h3>{{ capacitySelected.source_label || '未命名' }}</h3>
-                  <p>
-                    版本 v{{ capacitySelected.version_no }}
-                    <template v-if="capacitySelected.current">，正在使用</template>
-                    。{{ capacityRows.length }} 行，{{ capacityWeekHeaders.length }} 周。
-                  </p>
-                </div>
-                <div v-if="capacityCanMaintain" class="mps-cap-actions">
-                  <button
-                    type="button"
-                    class="paper-btn paper-btn--ghost"
-                    :disabled="capacitySelected.current || capacityLoading"
-                    @click="restoreCapacity"
-                  >
-                    {{ capacitySelected.current ? '已是当前' : '设为当前' }}
-                  </button>
-                  <button
-                    type="button"
-                    class="paper-btn paper-btn--ghost mps-row-btn--danger"
-                    :disabled="capacityLoading"
-                    @click="deleteCapacity"
-                  >
-                    删除
-                  </button>
-                </div>
-              </header>
               <CapacityGrid
+                ref="capacityGridRef"
                 :rows="capacityRows"
                 :week-headers="capacityWeekHeaders"
+                :key-headers="capacityKeyHeaders"
               />
             </template>
             <div v-else class="mps-cap-blank">
               <h3>还没有产能版本</h3>
-              <p v-if="capacityCanMaintain">上传一份分厂表。系统按项目号、大机种、机种、客户、配置认套，只留下两行产能。</p>
+              <p v-if="capacityCanMaintain">上传一份分厂表。系统按{{ headerLabel('项目号', 'plant') }}、{{ headerLabel('大机种', 'plant') }}、{{ headerLabel('机种-DP/MRP', 'plant') }}、{{ headerLabel('客户', 'plant') }}、{{ headerLabel('配置', 'plant') }}认套，只留下两行产能。</p>
               <p v-else>管理用户上传之后，这里会列出每个版本。填充产能时选用当前版本。</p>
             </div>
           </div>
@@ -2331,8 +2194,158 @@
             </el-table-column>
           </el-table>
         </section>
+        <section v-else-if="plantConfigPane === 'header'" class="mps-config-module mps-config-headers">
+          <div v-if="stepHeadersLoading" class="mps-drawer-lead">加载表头配置中…</div>
+          <div v-else-if="stepHeadersError" class="mps-drawer-lead" style="color:#c45656">
+            {{ stepHeadersError }}
+          </div>
+          <template v-else>
+            <div
+              v-for="(table, idx) in stepHeadersTables"
+              :key="'hdr' + idx"
+              class="mps-headers-section"
+            >
+              <div v-if="table.name" class="mps-headers-section-title">{{ table.name }}</div>
+              <div class="mps-headers-table-wrap">
+                <table class="mps-headers-table">
+                  <thead>
+                    <tr>
+                      <th class="mps-headers-row-label">列</th>
+                      <th v-for="(cell, i) in table.cells" :key="'hc' + i">
+                        <div class="mps-headers-colhead">
+                          <span>{{ cell.col }}</span>
+                          <button
+                            v-if="cell._edit && !cell.dynamic"
+                            type="button"
+                            class="mps-headers-move-open"
+                            @click="openHeaderMove(table, i)"
+                          >挪动</button>
+                        </div>
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td class="mps-headers-row-label">第几列</td>
+                      <td v-for="(cell, i) in table.cells" :key="'hno' + i" class="mps-headers-colno">
+                        {{ cell.col_no }}
+                      </td>
+                    </tr>
+                    <tr>
+                      <td class="mps-headers-row-label">表头</td>
+                      <td v-for="(cell, i) in table.cells" :key="'hn' + i" class="mps-headers-name-cell">
+                        <input
+                          v-if="cell._edit && cell.name_editable !== false"
+                          class="mps-headers-name-input"
+                          type="text"
+                          :value="cell.name"
+                          @change="onStepHeaderName(cell, $event.target.value)"
+                        />
+                        <span v-else>{{ cell.name }}</span>
+                      </td>
+                    </tr>
+                    <tr v-if="table.scope_key === 'master'">
+                      <td class="mps-headers-row-label">关联</td>
+                      <td v-for="(cell, i) in table.cells" :key="'hlk' + i" class="mps-headers-link-cell">
+                        <div v-if="cell._edit" class="mps-header-link-edit">
+                          <div class="mps-header-link-line">
+                            <span>分厂:</span>
+                            <el-select
+                              :model-value="linkedConfigId(cell, 'plant')"
+                              size="small"
+                              popper-class="mps-header-link-popper"
+                              @change="value => setHeaderLink(cell, 'plant', value)"
+                            >
+                              <el-option label="不关联" :value="HEADER_LINK_NONE" />
+                              <el-option
+                                v-for="opt in linkChoices('plant')"
+                                :key="'pl' + opt.id"
+                                :label="opt.name"
+                                :value="opt.id"
+                              />
+                            </el-select>
+                          </div>
+                          <div class="mps-header-link-line">
+                            <span>汇总:</span>
+                            <el-select
+                              :model-value="linkedConfigId(cell, 'group')"
+                              size="small"
+                              popper-class="mps-header-link-popper"
+                              @change="value => setHeaderLink(cell, 'group', value)"
+                            >
+                              <el-option label="不关联" :value="HEADER_LINK_NONE" />
+                              <el-option
+                                v-for="opt in linkChoices('group')"
+                                :key="'gl' + opt.id"
+                                :label="opt.name"
+                                :value="opt.id"
+                              />
+                            </el-select>
+                          </div>
+                        </div>
+                      </td>
+                    </tr>
+                    <tr>
+                      <td class="mps-headers-row-label">旧表头</td>
+                      <td v-for="(cell, i) in table.cells" :key="'hold' + i" class="mps-headers-former" :title="formerHeaderTitle(cell)">
+                        {{ formerHeaderText(cell) }}
+                      </td>
+                    </tr>
+                    <tr
+                      v-for="(srow, sri) in (table._sampleRows || [])"
+                      :key="'hsr' + sri"
+                      class="mps-headers-sample-row"
+                    >
+                      <td class="mps-headers-row-label">
+                        <template v-if="sri === 0">
+                          示例数据<span v-if="(table._sampleRows || []).length > 1">（1套{{ table._sampleRows.length }}行）</span>
+                          <div v-if="table.sample_set && table.sample_set.note" class="mps-headers-sample-note">{{ table.sample_set.note }}</div>
+                        </template>
+                      </td>
+                      <template v-for="(cell, sci) in table.cells" :key="'hs' + sri + '-' + sci">
+                        <td
+                          v-if="!table._sampleRowSpan || table._sampleRowSpan[sci] <= 1 || sri === 0"
+                          :rowspan="(table._sampleRowSpan && table._sampleRowSpan[sci]) || 1"
+                          class="mps-headers-sample"
+                          :class="(cell.row_mode === '合并' && (table._sampleRows || []).length > 1) ? 'is-sample-merge' : 'is-sample-split'"
+                        >{{ srow[sci] || '—' }}</td>
+                      </template>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </template>
+          <el-dialog
+            v-model="headerMoveVisible"
+            :title="headerMoveTitle"
+            width="320px"
+            append-to-body
+            :z-index="MPS_DIALOG_Z + 40"
+            class="mps-gen-dialog"
+          >
+            <p class="mps-header-move-lead">插到所选列的前面</p>
+            <el-radio-group v-model="headerMoveSlot" class="mps-header-move-slots">
+              <el-radio
+                v-for="slot in headerMoveSlots"
+                :key="'mv' + slot.at"
+                :label="slot.at"
+                :disabled="slot.current"
+              >
+                <span>{{ slot.name }}</span>
+                <span v-if="slot.current" class="mps-header-move-now">当前</span>
+              </el-radio>
+            </el-radio-group>
+            <template #footer>
+              <div class="mps-dialog-footer">
+                <button type="button" class="paper-btn paper-btn--ghost" @click="headerMoveVisible = false">取消</button>
+                <button type="button" class="paper-btn paper-btn--primary" @click="applyHeaderMove">放到这里</button>
+              </div>
+            </template>
+          </el-dialog>
+        </section>
         </div>
-        <template #footer>
+        <template v-if="plantConfigPane !== 'capacity'" #footer>
           <div class="mps-dialog-footer">
             <button type="button" class="paper-btn paper-btn--ghost" @click="plantConfigVisible = false">
               关闭
@@ -2341,10 +2354,12 @@
               v-if="mpsIsPageManager && plantConfigPane !== 'capacity'"
               type="button"
               class="paper-btn paper-btn--primary"
-              :disabled="plantConfigSaving || plantConfigLoading"
-              @click="savePlantConfig"
+              :disabled="plantConfigPane === 'header'
+                ? (stepHeadersSaving || stepHeadersLoading || !stepHeadersDirtyCount)
+                : (plantConfigSaving || plantConfigLoading)"
+              @click="plantConfigPane === 'header' ? saveStepHeaders() : savePlantConfig()"
             >
-              {{ plantConfigSaving ? '保存中...' : '保存' }}
+              {{ (plantConfigPane === 'header' ? stepHeadersSaving : plantConfigSaving) ? '保存中...' : '保存' }}
             </button>
           </div>
         </template>
@@ -2356,31 +2371,16 @@
         width="min(1680px, calc(100vw - 16px))"
         append-to-body
         :z-index="MPS_DIALOG_Z"
-        class="mps-gen-dialog"
+        class="mps-gen-dialog mps-cap-fill-dialog"
       >
-        <p class="mps-dialog-lead">
-          只填「瓶颈投产-产能」和「模块-产能」。其它格子不动。
-        </p>
-        <div class="mps-row-ops mps-capacity-tools">
-          <el-select
-            v-model="capacityVersionId"
-            placeholder="选择版本"
-            class="mps-capacity-version"
-            :disabled="capacityLoading || !capacityVersions.length"
-            @change="loadCapacity"
-          >
-            <el-option
-              v-for="ver in capacityVersions"
-              :key="'fill-' + ver.id"
-              :label="capacityVersionLabel(ver)"
-              :value="ver.id"
-            />
-          </el-select>
-        </div>
+        <p v-if="capacityFillResult" class="mps-cap-fill-result">{{ capacityFillResult }}</p>
         <CapacityGrid
-          v-loading="capacityLoading"
+          ref="capacityFillGridRef"
+          v-loading="capacityLoading || capacityFillComparing || capacityFillApplying"
           :rows="capacityRows"
           :week-headers="capacityWeekHeaders"
+          :key-headers="capacityKeyHeaders"
+          :marks="capacityFillMarks"
         />
         <template #footer>
           <div class="mps-dialog-footer">
@@ -2390,10 +2390,10 @@
             <button
               type="button"
               class="paper-btn paper-btn--primary"
-              :disabled="!capacityVersionId || capacityFillApplying || !capacityRows.length"
+              :disabled="capacityFillApplying || capacityFillComparing"
               @click="applyCapacityFill"
             >
-              {{ capacityFillApplying ? '填充中...' : '填充到这份表' }}
+              {{ capacityFillApplying ? '填充中...' : '填充' }}
             </button>
           </div>
         </template>
@@ -2403,10 +2403,11 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   FileVaultAuthShell,
+  fetchCurrentUser,
   isEmbedInParentFrame,
   OUT_TH_PARENT_SHELL_MSG,
   FV_REQUEST_PARENT_AUTH_MSG,
@@ -2476,7 +2477,9 @@ import {
   uploadCapacityWorkbook,
   restoreCapacityVersion,
   deleteCapacityVersion,
-  applyCapacityVersion
+  saveCapacityVersion,
+  applyCapacityVersion,
+  compareCapacityVersion
 } from '../api/poi'
 
 /** 抽屉默认层；弹窗/确认框必须更高，否则会被抽屉遮住 */
@@ -2530,30 +2533,6 @@ function formatUploadTime(value) {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
 }
 
-const MASTER_HEADER_LABELS = [
-  '部门', '速率', '量产PC', '项目号', 'RD/智禾 PC',
-  'SM/MM', '平台', '大机种', '机种-DP/MRP', '客户', '配置',
-  '上月未开工单', 'WIP(换算成模块产出)',
-  'Module 库存', 'VIM库存', '未清销售PO', 'Total良率', 'PIC版本'
-]
-
-const PUBLIC_SLOT_HEADERS = {
-  PCS_DP_DETAIL: [
-    '业务分类', '厂区', '客户', '国别', '系列', '机种',
-    '光源类型', '模块类型', '项目号', '项目描述', '版本', '状态',
-    '应用场景', '备注'
-  ]
-}
-
-const masterHeaderText = MASTER_HEADER_LABELS.join('、')
-
-function publicSlotHeaderText(sheetName) {
-  const key = String(sheetName || '').trim()
-  const headers = PUBLIC_SLOT_HEADERS[key]
-  return headers ? headers.join('、') : '—'
-}
-
-const stepHeadersVisible = ref(false)
 const stepHeadersKey = ref('')
 const stepHeadersPeriod = ref(currentPeriodValue())
 const stepHeadersLoading = ref(false)
@@ -2566,7 +2545,12 @@ const stepHeadersDialogNote = computed(() => stepHeadersMeta.value?.note || '')
 const stepHeadersNeedsPeriod = computed(() => !!stepHeadersMeta.value?.needs_period)
 const stepHeadersTables = computed(() => stepHeadersMeta.value?.tables || [])
 const stepHeadersColCount = computed(() => Number(stepHeadersMeta.value?.col_count || 0))
-const stepHeadersDirtyCount = computed(() => Object.keys(stepHeadersEdits.value || {}).length)
+const stepHeadersOrderBaseline = ref('')
+const stepHeadersOrderNow = ref('')
+const stepHeadersOrderDirty = computed(() => stepHeadersOrderNow.value !== stepHeadersOrderBaseline.value)
+const stepHeadersDirtyCount = computed(() =>
+  Object.keys(stepHeadersEdits.value || {}).length + (stepHeadersOrderDirty.value ? 1 : 0)
+)
 
 /** 同一 config_id 展开出的多列只保留首格可编辑，避免上百个重复 select */
 function markHeaderEditCells(table) {
@@ -2580,9 +2564,205 @@ function markHeaderEditCells(table) {
       cell._edit = false
     } else {
       seen.add(key)
-      cell._edit = true
+      cell._edit = mpsIsPageManager.value
     }
   }
+}
+
+function fixedHeaderIds(tables) {
+  const ids = []
+  for (const table of tables || []) {
+    for (const cell of table?.cells || []) {
+      if (!cell?.dynamic && cell.config_id != null) ids.push(cell.config_id)
+    }
+  }
+  return ids
+}
+
+function rememberHeaderOrder() {
+  const key = fixedHeaderIds(stepHeadersTables.value).join(',')
+  stepHeadersOrderBaseline.value = key
+  stepHeadersOrderNow.value = key
+}
+
+function excelColLetter(index) {
+  let n = index
+  let text = ''
+  do {
+    text = String.fromCharCode(65 + (n % 26)) + text
+    n = Math.floor(n / 26) - 1
+  } while (n >= 0)
+  return text
+}
+
+const HEADER_LINK_NONE = '__none__'
+
+function headerTable(scope) {
+  return (stepHeadersTables.value || []).find(table => table?.scope_key === scope) || null
+}
+
+const HEADER_LINK_SKIP = new Set(['类别', '月份', 'Total', '备注', '周日期'])
+
+function linkChoiceSkipped(cell) {
+  if (!cell || cell.dynamic) return true
+  const names = [cell.name, ...(Array.isArray(cell.former_names) ? cell.former_names : [])]
+  return names.some(name => HEADER_LINK_SKIP.has(String(name || '').trim()))
+}
+
+function linkChoices(scope) {
+  const seen = new Set()
+  const out = []
+  for (const cell of headerTable(scope)?.cells || []) {
+    const id = cell?.config_id
+    if (id == null || seen.has(id) || linkChoiceSkipped(cell)) continue
+    seen.add(id)
+    out.push({ id, name: cell.name || '未命名' })
+  }
+  return out
+}
+
+function findLinkedCell(scope, linkKey) {
+  if (!linkKey) return null
+  for (const cell of headerTable(scope)?.cells || []) {
+    if (cell?.link_key === linkKey) return cell
+  }
+  return null
+}
+
+function linkedConfigId(cell, scope) {
+  const hit = findLinkedCell(scope, cell?.link_key)
+  if (!hit || linkChoiceSkipped(hit)) return HEADER_LINK_NONE
+  return hit.config_id
+}
+
+function ownLinkKey(configId) {
+  return `col-${configId}`
+}
+
+function setHeaderLink(cell, scope, targetId) {
+  if (!cell) return
+  let key = cell.link_key
+  if (!key) {
+    key = ownLinkKey(cell.config_id)
+    patchStepHeaderCells(cell.config_id, { link_key: key })
+    markStepHeaderEdit(cell.config_id, { link_key: key })
+  }
+  const wanted = targetId == null || targetId === '' || targetId === HEADER_LINK_NONE ? null : targetId
+  const seen = new Set()
+  for (const other of headerTable(scope)?.cells || []) {
+    const id = other?.config_id
+    if (id == null || seen.has(id)) continue
+    seen.add(id)
+    if (id === wanted) {
+      if (other.link_key !== key) {
+        patchStepHeaderCells(id, { link_key: key })
+        markStepHeaderEdit(id, { link_key: key })
+      }
+    } else if (other.link_key === key) {
+      const solo = ownLinkKey(id)
+      patchStepHeaderCells(id, { link_key: solo })
+      markStepHeaderEdit(id, { link_key: solo })
+    }
+  }
+}
+
+const headerMoveVisible = ref(false)
+const headerMoveTable = ref(null)
+const headerMoveIndex = ref(-1)
+const headerMoveSlot = ref(0)
+
+const headerMoveTitle = computed(() => {
+  const cell = headerMoveTable.value?.cells?.[headerMoveIndex.value]
+  return cell?.name ? `挪动 ${cell.name}` : '挪动列'
+})
+
+const headerMoveSlots = computed(() => {
+  const table = headerMoveTable.value
+  const index = headerMoveIndex.value
+  const cells = table?.cells || []
+  const moving = cells[index]
+  const others = cells.filter(cell => cell && !cell.dynamic && cell !== moving)
+  const fixed = cells.filter(cell => cell && !cell.dynamic)
+  const from = fixed.indexOf(moving)
+  const slots = others.map((cell, i) => ({
+    at: i,
+    current: from === i,
+    name: cell.name || '未命名'
+  }))
+  slots.push({
+    at: others.length,
+    current: from === others.length,
+    name: '最后'
+  })
+  return slots
+})
+
+function openHeaderMove(table, index) {
+  const cell = table?.cells?.[index]
+  if (!cell || cell.dynamic || !cell._edit) return
+  headerMoveTable.value = table
+  headerMoveIndex.value = index
+  const current = headerMoveSlots.value.find(slot => slot.current)
+  headerMoveSlot.value = current ? current.at : 0
+  headerMoveVisible.value = true
+}
+
+function applyHeaderMove() {
+  const table = headerMoveTable.value
+  const cells = table?.cells || []
+  const moving = cells[headerMoveIndex.value]
+  if (!table || !moving) {
+    headerMoveVisible.value = false
+    return
+  }
+  const chosen = headerMoveSlots.value.find(slot => slot.at === headerMoveSlot.value)
+  if (!chosen || chosen.current) {
+    headerMoveVisible.value = false
+    return
+  }
+  const dynamic = cells.filter(cell => cell?.dynamic)
+  const fixed = cells.filter(cell => cell && !cell.dynamic && cell !== moving)
+  fixed.splice(chosen.at, 0, moving)
+  table.cells = [...fixed, ...dynamic]
+  let n = 0
+  for (const cell of table.cells) {
+    if (cell.dynamic) continue
+    cell.index = n
+    cell.col_no = n + 1
+    cell.col = excelColLetter(n)
+    n += 1
+  }
+  stepHeadersOrderNow.value = fixedHeaderIds(stepHeadersTables.value).join(',')
+  recomputeStepHeaderGroups()
+  headerMoveVisible.value = false
+}
+
+function canMoveHeader(table, index, dir) {
+  const cells = table?.cells || []
+  const cell = cells[index]
+  if (!cell || cell.dynamic || !cell._edit) return false
+  let j = index + dir
+  while (j >= 0 && j < cells.length && cells[j]?.dynamic) j += dir
+  return j >= 0 && j < cells.length && !cells[j]?.dynamic
+}
+
+function moveHeaderColumn(table, index, dir) {
+  if (!canMoveHeader(table, index, dir)) return
+  const cells = table.cells
+  let j = index + dir
+  while (cells[j]?.dynamic) j += dir
+  const moved = cells[index]
+  cells.splice(index, 1)
+  cells.splice(j, 0, moved)
+  let n = 0
+  for (const cell of cells) {
+    if (cell.dynamic) continue
+    cell.index = n
+    cell.col_no = n + 1
+    cell.col = excelColLetter(n)
+    n += 1
+  }
+  stepHeadersOrderNow.value = fixedHeaderIds(stepHeadersTables.value).join(',')
 }
 
 function buildSampleRowsCached(table) {
@@ -2645,7 +2825,7 @@ function recomputeStepHeaderGroups() {
       cell.group_label = `组合${groupNo}(${vis})`
     }
     markHeaderEditCells(table)
-    const sampleRows = buildSampleRowsCached(table)
+    const sampleRows = table.sample_set ? buildSampleRowsCached(table) : []
     table._sampleRows = sampleRows
     table._sampleRowSpan = buildSampleRowSpanCached(table, sampleRows)
   }
@@ -2672,6 +2852,17 @@ function markStepHeaderEdit(configId, fields) {
   const key = String(configId)
   const cur = { ...(stepHeadersEdits.value[key] || {}), id: configId, ...fields }
   stepHeadersEdits.value = { ...stepHeadersEdits.value, [key]: cur }
+}
+
+function formerHeaderText(cell) {
+  const names = Array.isArray(cell?.former_names) ? cell.former_names.filter(Boolean) : []
+  return names.length ? names.join('、') : '—'
+}
+
+function formerHeaderTitle(cell) {
+  const names = Array.isArray(cell?.former_names) ? cell.former_names.filter(Boolean) : []
+  if (!names.length) return ''
+  return `旧表头「${names.join('、')}」对应现在的「${cell?.name || ''}」`
 }
 
 function onStepHeaderName(cell, raw) {
@@ -2704,6 +2895,38 @@ function onStepHeaderVisibility(cell, value) {
   markStepHeaderEdit(cell.config_id, { is_hidden: hidden })
 }
 
+function headerDefinitions(data) {
+  const rows = Array.isArray(data?.editable_rows) ? data.editable_rows : []
+  if (!rows.length) return data
+  const tables = []
+  const bySection = new Map()
+  for (const row of rows) {
+    const section = row.section_name || ''
+    let table = bySection.get(section)
+    if (!table) {
+      table = { name: section, scope_key: row.scope_key, cells: [] }
+      bySection.set(section, table)
+      tables.push(table)
+    }
+    const rule = String(row.expand_rule || '')
+    table.cells.push({
+      config_id: row.id,
+      col: row.col_letter || '',
+      index: row.col_index,
+      col_no: row.col_no,
+      name: row.header_name,
+      former_names: Array.isArray(row.former_names) ? row.former_names : [],
+      link_key: row.link_key || '',
+      row_mode: row.row_mode,
+      is_hidden: !!row.is_hidden,
+      dynamic: !!row.dynamic,
+      name_editable: !rule || rule === 'plant_total' || rule === 'plant_remark'
+    })
+  }
+  const colCount = tables.reduce((max, table) => Math.max(max, table.cells.length), 0)
+  return { ...data, tables, col_count: colCount, needs_period: false }
+}
+
 async function reloadStepHeaders() {
   const key = stepHeadersKey.value
   if (!key) return
@@ -2720,29 +2943,44 @@ async function reloadStepHeaders() {
       throw new Error(res?.message || '表头配置为空，请先执行 sql/model_prod_sales_header.sql')
     }
     stepHeadersEdits.value = {}
-    stepHeadersMeta.value = data
+    stepHeadersMeta.value = headerDefinitions(data)
     recomputeStepHeaderGroups()
+    rememberHeaderOrder()
   } catch (e) {
     stepHeadersMeta.value = null
     stepHeadersEdits.value = {}
+    stepHeadersOrderBaseline.value = ''
+    stepHeadersOrderNow.value = ''
     stepHeadersError.value = e?.message || String(e)
   } finally {
     stepHeadersLoading.value = false
   }
 }
 
+async function reloadProjectInfoHeaders() {
+  if (!authenticated.value || mySuiteDraft.value) return
+  try {
+    const res = await getMyProjectSuites(mySuiteVersionId.value || null)
+    if (res?.data) takeMySuitePayload(res.data)
+  } catch {
+    // 表头已保存。下次进入页面或切换版本时再取项目信息。
+  }
+}
+
 async function saveStepHeaders() {
   const edits = Object.values(stepHeadersEdits.value || {})
-  if (!edits.length) return
+  const order = stepHeadersOrderDirty.value ? fixedHeaderIds(stepHeadersTables.value) : []
+  if (!edits.length && !order.length) return
   stepHeadersSaving.value = true
   try {
-    const res = await saveModelProdSalesHeaderMeta(edits)
+    const res = await saveModelProdSalesHeaderMeta(edits, order)
     if (res?.code !== undefined && res.code !== 0 && res.code !== 200) {
       throw new Error(res?.message || '保存失败')
     }
     ElMessage.success(res?.message || '表头配置已保存')
     stepHeadersEdits.value = {}
     await reloadStepHeaders()
+    await reloadProjectInfoHeaders()
   } catch (e) {
     ElMessage.error(e?.message || String(e))
   } finally {
@@ -2752,15 +2990,18 @@ async function saveStepHeaders() {
 
 async function openStepHeaders(key) {
   if (!key) return
+  plantConfigPane.value = 'header'
   stepHeadersKey.value = key
   stepHeadersPeriod.value = collectPeriod.value || genTemplatePeriod.value || currentPeriodValue()
   stepHeadersMeta.value = null
   stepHeadersEdits.value = {}
-  stepHeadersVisible.value = true
   await reloadStepHeaders()
 }
 
 const plantConfigVisible = ref(false)
+watch(plantConfigVisible, (open) => {
+  if (!open) reloadProjectInfoHeaders()
+})
 const plantConfigLoading = ref(false)
 const plantConfigSaving = ref(false)
 const plantConfigRows = ref([])
@@ -2943,16 +3184,50 @@ function onPlantConfigClosed() {
 }
 
 const capacityLoading = ref(false)
+const capacitySaving = ref(false)
+const capacityGridRef = ref(null)
+const capacityFillGridRef = ref(null)
 const capacityUploading = ref(false)
 const capacityFillApplying = ref(false)
+const capacityFillComparing = ref(false)
 const capacityFillVisible = ref(false)
 const capacityFillFile = ref(null)
+const capacityFillResult = ref('')
+const capacityFillMarks = ref(null)
 const capacityFileRef = ref(null)
 const capacityVersions = ref([])
 const capacityVersionId = ref(null)
-const capacityRows = ref([])
+const capacityRows = shallowRef([])
 const capacityMonthHeaders = ref([])
 const capacityWeekHeaders = ref([])
+const capacityKeyHeaders = ref([])
+const headerLabelScopes = ref({ master: {}, plant: {}, group: {} })
+
+function headerLabel(name, scope = 'master') {
+  const scoped = headerLabelScopes.value?.[scope]?.[name]
+  if (scoped) return scoped
+  return name
+}
+
+function rememberHeaderLabels(data) {
+  const scopes = data?.header_label_scopes
+  const next = {
+    master: { ...(headerLabelScopes.value.master || {}) },
+    plant: { ...(headerLabelScopes.value.plant || {}) },
+    group: { ...(headerLabelScopes.value.group || {}) }
+  }
+  if (scopes && typeof scopes === 'object') {
+    if (scopes.master) next.master = { ...next.master, ...scopes.master }
+    if (scopes.plant) next.plant = { ...next.plant, ...scopes.plant }
+    if (scopes.group) next.group = { ...next.group, ...scopes.group }
+  }
+  const labels = data?.header_labels
+  const scope = data?.header_label_scope
+  if (labels && typeof labels === 'object' && (scope === 'master' || scope === 'plant' || scope === 'group')) {
+    next[scope] = { ...next[scope], ...labels }
+  }
+  headerLabelScopes.value = next
+}
 const capacityMaintainFlag = ref(null)
 
 const capacityCanMaintain = computed(() => {
@@ -2964,12 +3239,6 @@ const capacitySelected = computed(() =>
   capacityVersions.value.find((ver) => ver.id === capacityVersionId.value) || null
 )
 
-function capacityVersionLabel(ver) {
-  const name = ver?.source_label || '未命名'
-  const time = ver?.created_at || ''
-  return time ? `${name} ${time}` : name
-}
-
 function applyCapacityPayload(data) {
   const body = data || {}
   capacityVersions.value = Array.isArray(body.versions) ? body.versions : []
@@ -2977,6 +3246,8 @@ function applyCapacityPayload(data) {
   capacityRows.value = Array.isArray(body.rows) ? body.rows : []
   capacityMonthHeaders.value = Array.isArray(body.month_headers) ? body.month_headers : []
   capacityWeekHeaders.value = Array.isArray(body.week_headers) ? body.week_headers : []
+  capacityKeyHeaders.value = Array.isArray(body.key_headers) ? body.key_headers : []
+  rememberHeaderLabels(body)
   if (typeof body.can_maintain === 'boolean') {
     capacityMaintainFlag.value = body.can_maintain
   }
@@ -3014,6 +3285,21 @@ async function onCapacityFile(event) {
     mpsTip('error', error.message || '上传产能失败')
   } finally {
     capacityUploading.value = false
+  }
+}
+
+async function saveCapacityEdits() {
+  if (!capacityVersionId.value || !capacityGridRef.value?.readRows) return
+  capacitySaving.value = true
+  try {
+    const rows = await capacityGridRef.value.readRows()
+    const res = await saveCapacityVersion(capacityVersionId.value, rows)
+    applyCapacityPayload(res?.data)
+    mpsTip('success', res?.message || res?.data?.message || '已保存')
+  } catch (error) {
+    mpsTip('error', error.message || '保存失败')
+  } finally {
+    capacitySaving.value = false
   }
 }
 
@@ -3057,33 +3343,85 @@ async function deleteCapacity() {
 
 async function openCapacityFill(row) {
   capacityFillFile.value = row || null
+  capacityFillResult.value = ''
+  capacityFillMarks.value = null
   capacityFillVisible.value = true
-  await loadCapacity(capacityVersionId.value)
+  capacityFillComparing.value = true
+  try {
+    await loadCapacity(capacityVersionId.value)
+    await runCapacityCompare()
+  } finally {
+    capacityFillComparing.value = false
+  }
+}
+
+async function runCapacityCompare() {
+  const fileId = capacityFillFile.value?.file_id
+  if (!fileId) return
+  if (!capacityVersionId.value) {
+    capacityFillResult.value = '还没有产能版本。'
+    return
+  }
+  capacityFillResult.value = '正在比对这份表…'
+  try {
+    const res = await compareCapacityVersion(fileId, capacityVersionId.value)
+    const meta = res?.data || {}
+    capacityFillResult.value = res?.message || meta.message || '比对完成'
+    capacityFillMarks.value = marksFromFill(meta)
+  } catch (error) {
+    capacityFillMarks.value = null
+    capacityFillResult.value = error.message || '比对失败'
+  }
 }
 
 async function applyCapacityFill() {
   const fileId = capacityFillFile.value?.file_id
-  if (!fileId || !capacityVersionId.value) return
+  if (!fileId || capacityFillComparing.value) return
+  if (!capacityVersionId.value) {
+    await loadCapacity(null)
+  }
+  if (!capacityVersionId.value) {
+    capacityFillResult.value = '还没有产能版本。'
+    return
+  }
   capacityFillApplying.value = true
   try {
+    if (!capacityFillGridRef.value?.readRows) {
+      capacityFillResult.value = '表格还没打开。'
+      return
+    }
+    const rows = await capacityFillGridRef.value.readRows()
+    const saved = await saveCapacityVersion(capacityVersionId.value, rows)
+    applyCapacityPayload(saved?.data)
     const res = await applyCapacityVersion(fileId, capacityVersionId.value)
     const meta = res?.data || {}
-    const missed = Array.isArray(meta.missed) ? meta.missed : []
-    mpsTip('success', res?.message || meta.message || '已填充')
-    if (missed.length) {
-      const more = meta.missed_count > missed.length ? `\n另有 ${meta.missed_count - missed.length} 条未列出` : ''
-      await ElMessageBox.alert(`${missed.join('\n')}${more}`, '有些套没有填上', {
-        type: 'warning',
-        confirmButtonText: '知道了',
-        zIndex: MPS_MSGBOX_Z
-      })
+    const text = res?.message || meta.message || '已填入'
+    if (meta.file_name && capacityFillFile.value) {
+      capacityFillFile.value.file_name = meta.file_name
     }
     capacityFillVisible.value = false
+    mpsTip('success', text)
+    await refreshPanelOutput().catch(() => {})
   } catch (error) {
-    mpsTip('error', error.message || '填充产能失败')
+    capacityFillResult.value = error.message || '填充产能失败'
   } finally {
     capacityFillApplying.value = false
   }
+}
+
+function marksFromFill(meta) {
+  const marks = {}
+  const ok = Array.isArray(meta?.matched_ids) ? meta.matched_ids : []
+  const miss = Array.isArray(meta?.missed_ids) ? meta.missed_ids : []
+  ok.forEach((id) => {
+    const key = Number(id)
+    if (Number.isFinite(key)) marks[key] = 'ok'
+  })
+  miss.forEach((id) => {
+    const key = Number(id)
+    if (Number.isFinite(key)) marks[key] = 'miss'
+  })
+  return marks
 }
 
 function addPlantConfigRow() {
@@ -3241,6 +3579,7 @@ async function savePlantConfig() {
 
 const authenticated = ref(false)
 const authUsername = ref('')
+const authDisplayName = ref('')
 const authIsManager = ref(false)
 /** 机种产销页管理用户（权限管理配置；含全局超管） */
 const mpsIsPageManager = ref(false)
@@ -3283,8 +3622,6 @@ const unconfirmingFileId = ref(null)
 const panelConfirmRefreshing = ref(false)
 const lastUploadIssues = ref([])
 const collectPeriod = ref(currentPeriodValue())
-/** 进页时若当前月没有生成记录，改跟最近一次成功生成的月，只做一次。 */
-let periodFollowedGeneration = false
 const genTemplateVisible = ref(false)
 const genTemplatePeriod = ref(currentPeriodValue())
 const genTemplateLoading = ref(false)
@@ -3562,16 +3899,6 @@ function filterRowsByCollectPeriod(rows) {
   return list.filter(row => metaPeriodOf(row) === period)
 }
 
-/** 目标月跟本人最近一次填写或生成的月，不跟别人剩下的旧记录。 */
-function adoptLatestGeneratedPeriod(revision) {
-  if (periodFollowedGeneration) return false
-  periodFollowedGeneration = true
-  const period = revision && revision.working_period ? String(revision.working_period) : ''
-  if (!period || period === collectPeriod.value) return false
-  collectPeriod.value = period
-  return true
-}
-
 const mineRows = computed(() => filterRowsByCollectPeriod(personalFiles.value))
 const periodOverviewRows = computed(() => filterRowsByCollectPeriod(periodOverview.value))
 const outputHistoryRows = computed(() =>
@@ -3753,7 +4080,7 @@ const canRollup = computed(() =>
 const FLOW_DETAIL_META = {
   public: {
     drawerTitle: '公共数据',
-    drawerLead: '已放在「产销配置」里。上传公共 PCS（坑位1）供填报按「项目号」匹配；坑位2「5001」可选上传。生成和匹配仍引用这些坑位。',
+    drawerLead: '',
     guideSection: 'g-fill'
   },
   master: {
@@ -4038,10 +4365,12 @@ function onEmbedParentShellMessage(ev) {
 
 const activeFlowStep = computed(() => {
   const detail = FLOW_DETAIL_META[activeFlowKey.value]
-  if (detail) {
-    return { key: activeFlowKey.value, ...detail }
+  if (!detail) return null
+  const step = { key: activeFlowKey.value, ...detail }
+  if (step.key === 'public') {
+    step.drawerLead = `已放在「产销配置」里。上传公共 PCS（坑位1）供填报按「${headerLabel('项目号')}」匹配；坑位2「5001」可选上传。生成和匹配仍引用这些坑位。`
   }
-  return null
+  return step
 })
 
 /** 逻辑说明：页内弹窗（项目填写 / 分厂表 / 集团汇总） */
@@ -4187,8 +4516,7 @@ async function fetchPageRevisionTokens() {
     master: String(data.master || ''),
     collect: String(data.collect || ''),
     export: String(data.export || ''),
-    rollup: String(data.rollup || ''),
-    working_period: String(data.working_period || '')
+    rollup: String(data.rollup || '')
   }
 }
 
@@ -4416,7 +4744,7 @@ async function refreshMetas() {
   const suiteQuiet = mySuiteRows.value.length > 0
   if (!suiteQuiet) mySuiteLoading.value = true
   try {
-    const [publicRes, masterRes, mineRes, historyRes, bundleRes, rollupRes, sourcesRes, suiteRes, revision] = await Promise.all([
+    const [publicRes, masterRes, mineRes, historyRes, bundleRes, rollupRes, sourcesRes, suiteRes] = await Promise.all([
       getModelProdSalesPublicSheets(),
       getModelProdSalesMasterList(),
       getModelProdSalesMineList(collectPeriod.value),
@@ -4426,8 +4754,7 @@ async function refreshMetas() {
       collectPeriod.value
         ? getModelProdSalesRollupSources(collectPeriod.value).catch(() => null)
         : Promise.resolve(null),
-      getMyProjectSuites(mySuiteVersionId.value || null).catch(() => null),
-      fetchPageRevisionTokens().catch(() => null)
+      getMyProjectSuites(mySuiteVersionId.value || null).catch(() => null)
     ])
     publicSheets.value = Array.isArray(publicRes?.data) ? publicRes.data : []
     masterFiles.value = Array.isArray(masterRes?.data) ? masterRes.data : []
@@ -4436,19 +4763,15 @@ async function refreshMetas() {
     if (suiteRes?.data && !mySuiteDraft.value) {
       takeMySuitePayload(suiteRes.data)
     }
-    if (adoptLatestGeneratedPeriod(revision)) {
-      onCollectPeriodChange()
-    } else {
-      personalFiles.value = Array.isArray(mineRes?.data) ? mineRes.data : []
-      rollupHistoryRows.value = Array.isArray(rollupRes?.data) ? rollupRes.data : []
-      if (sourcesRes) {
-        rollupSourceChoices.value = Array.isArray(sourcesRes?.data) ? sourcesRes.data : []
-      } else if (!collectPeriod.value) {
-        rollupSourceChoices.value = []
-      }
-      await refreshPeriodOverview()
-      await refreshStepConfirm().catch(() => {})
+    personalFiles.value = Array.isArray(mineRes?.data) ? mineRes.data : []
+    rollupHistoryRows.value = Array.isArray(rollupRes?.data) ? rollupRes.data : []
+    if (sourcesRes) {
+      rollupSourceChoices.value = Array.isArray(sourcesRes?.data) ? sourcesRes.data : []
+    } else if (!collectPeriod.value) {
+      rollupSourceChoices.value = []
     }
+    await refreshPeriodOverview()
+    await refreshStepConfirm().catch(() => {})
     await syncPageRevisionBaseline()
   } finally {
     historyLoading.value = false
@@ -4527,7 +4850,8 @@ async function refreshMpsPageRole() {
   }
 }
 
-function onAuthReady() {
+async function onAuthReady() {
+  await ensureOwnName().catch(() => {})
   startPageRevisionPoll()
   refreshMpsPageRole().catch(() => {})
   refreshMetas()
@@ -4540,6 +4864,7 @@ function onAuthReady() {
 }
 
 function onAuthLogout() {
+  authDisplayName.value = ''
   stopPageRevisionPoll()
   pageRevisionBaseline.value = null
   mpsIsPageManager.value = false
@@ -4604,7 +4929,7 @@ async function splitRollupRow(row) {
   if (!row?.file_id) return
   try {
     await ElMessageBox.confirm(
-      '按「RD/智禾 PC」拆开。不删行，只隐藏别人的套，公式行号不变。拆出的表放入手改产销表，并标成「拆分」。',
+      `按「${headerLabel('RD/智禾 PC', 'plant')}」拆开。不删行，只隐藏别人的套，公式行号不变。拆出的表放入手改产销表，并标成「拆分」。`,
       '拆分终表',
       {
         type: 'warning',
@@ -4975,8 +5300,29 @@ const mySuiteVersionGuard = ref(false)
 
 const SUITE_MIN_ROWS = 10
 
+function ownNames() {
+  const user = String(authUsername.value || '').trim()
+  return user ? [user] : []
+}
+
+function suitePcName(fields) {
+  const bag = fields || {}
+  const key = headerLabel('RD/智禾 PC')
+  const current = bag[key]
+  if (current != null && String(current).trim()) return String(current).trim()
+  const raw = bag['RD/智禾 PC']
+  return raw == null ? '' : String(raw).trim()
+}
+
+function isOwnSuite(item) {
+  const pc = suitePcName(item?.fields || item)
+  if (!pc) return false
+  const value = pc.toLowerCase()
+  return ownNames().some(name => name.toLowerCase() === value)
+}
+
 const suiteDisplayRows = computed(() =>
-  (mySuiteRows.value || []).filter(row => !row.deleted)
+  (mySuiteRows.value || []).filter(row => !row.deleted && isOwnSuite(row))
 )
 
 const mySuiteFileOptions = computed(() => {
@@ -5013,6 +5359,7 @@ function mySuiteRowClass({ row }) {
 
 function takeMySuitePayload(data) {
   const mapped = mapSuiteRows(data)
+  rememberHeaderLabels(data)
   mySuiteHeaders.value = mapped.headers
   mySuiteRows.value = mapped.rows
   mySuiteVersions.value = Array.isArray(data?.versions) ? data.versions : []
@@ -5027,8 +5374,9 @@ function takeMySuitePayload(data) {
 
 function versionOptionLabel(ver) {
   const time = formatUploadTime(ver?.created_at || ver?.updated_at)
-  const count = Number(ver?.suite_count)
-  const n = Number.isFinite(count) ? count : 0
+  let n = Number(ver?.suite_count)
+  if (!Number.isFinite(n)) n = 0
+  if (ver?.id != null && ver.id === mySuiteVersionId.value) n = suiteDisplayRows.value.length
   return time ? `${time} · ${n}条` : `${n}条`
 }
 
@@ -5149,7 +5497,7 @@ function showNameCheck(data, savedText, mode) {
 
 function nameCheckKindLabel(kind) {
   if (kind === 'missing') return '库中没有'
-  if (kind === 'empty') return '大机种为空'
+  if (kind === 'empty') return `${headerLabel('大机种')}为空`
   return '名称不同'
 }
 
@@ -5158,8 +5506,10 @@ function nameCheckRowClass({ row }) {
 }
 
 function applyLatestName(fields, latest) {
+  const key = headerLabel('大机种')
   const next = { ...(fields || {}) }
-  next['大机种'] = latest
+  next[key] = latest
+  if (key !== '大机种') delete next['大机种']
   return next
 }
 
@@ -5190,7 +5540,10 @@ function applyLatestToGridRows(hits) {
     n += 1
     const latest = byIndex.get(n)
     if (!latest) return row
-    return { ...row, '大机种': latest }
+    const key = headerLabel('大机种')
+    const next = { ...row, [key]: latest }
+    if (key !== '大机种') delete next['大机种']
+    return next
   })
   masterGridRows.value = rows
 }
@@ -5263,6 +5616,12 @@ const masterGridVisible = ref(false)
 const masterGridLoading = ref(false)
 const masterGridSaving = ref(false)
 const masterGridHeaders = ref([])
+const masterGridLockedHeaders = computed(() => [headerLabel('Total良率')])
+const masterGridHeaderTips = computed(() => {
+  const tips = {}
+  tips[headerLabel('Total良率')] = '当月取良率'
+  return tips
+})
 const masterGridRows = ref([])
 const masterGridFileId = ref(null)
 const masterGridFileName = ref('')
@@ -5283,19 +5642,37 @@ function padMasterGridRows() {
 
 function suitesFromMasterGrid(rows) {
   const prev = (mySuiteRows.value || []).filter(item => !item.deleted)
-  return (rows || []).map((row, index) => {
+  const kept = prev.filter(item => !isOwnSuite(item)).map(item => ({
+    uid: item.uid || '',
+    deleted: false,
+    fields: { ...(item.fields || {}) },
+    origin: item.origin && Object.keys(item.origin).length ? { ...item.origin } : { ...(item.fields || {}) }
+  }))
+  const edited = (rows || []).map(row => {
     const fields = {}
     Object.keys(row || {}).forEach(key => {
+      if (key === '_uid' || key === '_sheetRow') return
       fields[key] = row[key] == null ? '' : String(row[key])
     })
-    const old = prev[index]
+    const old = prev.find(item => item.uid && item.uid === row?._uid)
     return {
-      uid: old?.uid || '',
+      uid: row?._uid || '',
       deleted: false,
       fields,
       origin: old?.origin && Object.keys(old.origin).length ? { ...old.origin } : { ...fields }
     }
   }).filter(item => Object.keys(item.fields).some(key => String(item.fields[key] || '').trim()))
+  return [...kept, ...edited]
+}
+
+async function ensureOwnName() {
+  if (authDisplayName.value) return
+  try {
+    const me = await fetchCurrentUser()
+    authDisplayName.value = String(me?.displayName || me?.name || '').trim()
+  } catch {
+    authDisplayName.value = ''
+  }
 }
 
 async function openMasterGrid() {
@@ -5305,16 +5682,19 @@ async function openMasterGrid() {
   masterGridVisible.value = true
   masterGridLoading.value = true
   try {
+    await ensureOwnName()
     const suiteHeaders = mySuiteHeaders.value || []
-    const suiteRows = (mySuiteRows.value || []).filter(item => !item.deleted)
-    if (suiteHeaders.length && suiteRows.length) {
+    const ownRows = (mySuiteRows.value || []).filter(item => !item.deleted && isOwnSuite(item))
+    if (suiteHeaders.length) {
       masterGridHeaders.value = suiteHeaders.slice()
-      masterGridRows.value = suiteRows.map(item => ({ ...blankMasterGridRow(), ...(item.fields || {}) }))
+      masterGridRows.value = ownRows.length
+        ? ownRows.map(item => ({ ...blankMasterGridRow(), ...(item.fields || {}), _uid: item.uid || '' }))
+        : [blankMasterGridRow()]
     } else {
       const res = await getModelProdSalesMasterGrid()
       const data = res?.data || {}
       masterGridHeaders.value = Array.isArray(data.headers) ? data.headers : []
-      const rows = Array.isArray(data.rows) ? data.rows : []
+      const rows = (Array.isArray(data.rows) ? data.rows : []).filter(item => isOwnSuite(item))
       masterGridRows.value = rows.length
         ? rows.map(item => ({ ...blankMasterGridRow(), ...item }))
         : [blankMasterGridRow()]
@@ -6047,7 +6427,7 @@ async function showPcsMatchWarningsIfAny(warnings) {
       `<div class="mps-bn-dp-banner">` +
         `<div class="mps-bn-dp-banner-title">机种对照 · ${list.length} 条</div>` +
       `</div>` +
-      `<p class="mps-bn-dp-lead">文件已经生成。用项目表「项目号」定位，看同行「机种-DP/MRP」是否出现在公共坑位 PCS_DP_DETAIL 的「项目号」或「机种」。对上任一列就算通过，对不上只作参考。</p>` +
+      `<p class="mps-bn-dp-lead">文件已经生成。用项目表「${headerLabel('项目号')}」定位，看同行「${headerLabel('机种-DP/MRP')}」是否出现在公共坑位 PCS_DP_DETAIL 的「项目号」或「机种」。对上任一列就算通过，对不上只作参考。</p>` +
       `<ol class="mps-bn-dp-list">${items}</ol>` +
       more +
     `</div>`
@@ -6637,6 +7017,76 @@ async function confirmGenerateTemplate() {
   margin-bottom: 8px;
 }
 
+.mps-headers-colhead {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.mps-headers-move-open {
+  border: 1px solid #409eff;
+  background: #ecf5ff;
+  color: #409eff;
+  border-radius: 4px;
+  padding: 0 8px;
+  height: 22px;
+  line-height: 20px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.mps-headers-table td.mps-headers-link-cell {
+  vertical-align: middle;
+  white-space: normal;
+}
+
+.mps-header-link-edit {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+}
+
+.mps-header-link-line {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.mps-header-link-line > span {
+  flex: 0 0 auto;
+  color: #909399;
+  font-size: 12px;
+}
+
+.mps-header-link-line .el-select {
+  flex: 1;
+  min-width: 88px;
+}
+
+.mps-header-move-lead {
+  margin: 0 0 8px;
+  color: #909399;
+  font-size: 12px;
+}
+
+.mps-header-move-slots {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  max-height: 360px;
+  overflow: auto;
+}
+
+.mps-header-move-now {
+  margin-left: 8px;
+  color: #909399;
+  font-size: 12px;
+}
+
 .mps-headers-table-wrap {
   overflow-x: auto;
   border: 1px solid #d9d9d9;
@@ -6667,6 +7117,27 @@ async function confirmGenerateTemplate() {
   font-variant-numeric: tabular-nums;
 }
 
+.mps-headers-move {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.mps-headers-move-btn {
+  border: 0;
+  background: transparent;
+  color: #606266;
+  padding: 0 2px;
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+}
+
+.mps-headers-move-btn:disabled {
+  color: #c0c4cc;
+  cursor: default;
+}
+
 .mps-headers-table td {
   color: #1f2329;
   background: #fff;
@@ -6687,6 +7158,14 @@ async function confirmGenerateTemplate() {
   font-variant-numeric: tabular-nums;
   color: #606266 !important;
   background: #fafafa !important;
+}
+
+.mps-headers-former {
+  color: #8a7560 !important;
+  background: #fbf8f3 !important;
+  font-size: 12px;
+  line-height: 1.4;
+  max-width: 8em;
 }
 
 .mps-headers-group {
@@ -7552,6 +8031,7 @@ label.paper-btn.is-disabled {
   max-width: calc(100vw - 24px);
 }
 
+
 .mps-config-index {
   display: flex;
   flex-direction: column;
@@ -7594,7 +8074,6 @@ label.paper-btn.is-disabled {
 }
 
 .mps-cap-rail-head h3,
-.mps-cap-main-head h3,
 .mps-cap-blank h3 {
   margin: 0;
   color: var(--paper-text, #2c2820);
@@ -7604,7 +8083,6 @@ label.paper-btn.is-disabled {
 }
 
 .mps-cap-rail-head p,
-.mps-cap-main-head p,
 .mps-cap-blank p,
 .mps-cap-lock,
 .mps-cap-empty-rail {
@@ -7614,16 +8092,12 @@ label.paper-btn.is-disabled {
   line-height: 1.5;
 }
 
-.mps-cap-upload {
-  width: 100%;
-  margin-top: 12px;
-  height: 34px;
-}
-
 .mps-cap-list {
   display: flex;
+  flex: 1;
   flex-direction: column;
   gap: 6px;
+  min-height: 0;
   padding: 0 10px 12px;
   overflow: auto;
 }
@@ -7678,23 +8152,25 @@ label.paper-btn.is-disabled {
 
 .mps-cap-main {
   min-width: 0;
-  padding: 16px;
+  padding: 8px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
-}
-
-.mps-cap-main-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 16px;
+  gap: 8px;
 }
 
 .mps-cap-actions {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
   flex-shrink: 0;
+  padding: 4px 12px 10px;
+}
+
+.mps-cap-actions .paper-btn {
+  width: auto;
+  height: 32px;
+  padding: 0 14px !important;
 }
 
 .mps-cap-blank {
@@ -7766,8 +8242,14 @@ label.paper-btn.is-disabled {
   gap: 10px;
 }
 
+.mps-config-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .mps-config-back {
-  align-self: flex-start;
+  align-self: center;
 }
 
 .mps-config-grid {
@@ -8220,6 +8702,24 @@ label.paper-btn.is-disabled {
 </style>
 
 <style>
+.mps-header-link-popper {
+  z-index: 3800 !important;
+}
+
+.mps-gen-dialog .mps-header-move-slots {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  max-height: 360px;
+  overflow: auto;
+}
+
+.mps-gen-dialog .mps-header-move-slots .el-radio {
+  height: 28px;
+  margin-right: 0;
+}
+
 /* 机种产销：表头/单元格收紧，行内不换行 */
 .mps-page .el-table.paper-table .el-table__header th.el-table__cell,
 .mps-page .el-table.mps-history-table .el-table__header th.el-table__cell,
@@ -8578,6 +9078,10 @@ label.paper-btn.is-disabled {
 }
 
 /* teleport 弹窗：补齐纸金变量，避免按钮变成纯文字 */
+.mps-plant-config-dialog.is-capacity .el-dialog__footer {
+  display: none;
+}
+
 .mps-gen-dialog.el-dialog {
   --paper-primary: #b8956a;
   --paper-primary-strong: #a67c52;
@@ -8604,6 +9108,17 @@ label.paper-btn.is-disabled {
   align-items: center;
   gap: 10px;
   width: 100%;
+}
+
+.mps-cap-fill-dialog .mps-dialog-footer {
+  justify-content: flex-end;
+}
+
+.mps-cap-fill-result {
+  margin: 0 0 8px;
+  color: #3d3832;
+  font-size: 14px;
+  line-height: 1.5;
 }
 
 .mps-gen-dialog .mps-dialog-lead {

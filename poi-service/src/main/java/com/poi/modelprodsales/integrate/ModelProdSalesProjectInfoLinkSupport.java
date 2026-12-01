@@ -3,6 +3,7 @@ package com.poi.modelprodsales.integrate;
 import com.poi.modelprodsales.ModelProdSalesBorderSupport;
 import com.poi.modelprodsales.ModelProdSalesConstants;
 import com.poi.modelprodsales.ModelProdSalesHeaderCatalog;
+import com.poi.modelprodsales.ModelProdSalesHeaderNames;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellStyle;
 import org.apache.poi.ss.usermodel.FillPatternType;
@@ -441,8 +442,16 @@ public final class ModelProdSalesProjectInfoLinkSupport {
         if (h.isEmpty() || ModelProdSalesLayout.isCategoryHeader(h) || "业务分类".equals(h)) {
             return false;
         }
-        for (String name : ModelProdSalesConstants.PROJECT_INFO_HEADERS) {
-            if (name.equals(h)) {
+        String canon = ModelProdSalesHeaderNames.canonical(h);
+        if (ModelProdSalesLayout.isCategoryHeader(canon) || "业务分类".equals(canon)) {
+            return false;
+        }
+        for (String name : ModelProdSalesHeaderCatalog.masterFixedHeaders()) {
+            if (name == null) {
+                continue;
+            }
+            if (name.equals(h) || name.equals(canon)
+                    || ModelProdSalesHeaderNames.canonical(name).equals(canon)) {
                 return true;
             }
         }
@@ -566,7 +575,7 @@ public final class ModelProdSalesProjectInfoLinkSupport {
         short last = row.getLastCellNum();
         for (int c = 0; c < last; c++) {
             String v = ModelProdSalesCellReader.read(sheet, row0, c);
-            if (v != null && header.equals(v.trim())) {
+            if (v != null && ModelProdSalesHeaderNames.same(header, v)) {
                 return c;
             }
         }

@@ -48,16 +48,80 @@ class ModelProdSalesCapacityCaptureSupportTest {
 
             ModelProdSalesCapacityCaptureSupport.ApplyResult applied =
                     ModelProdSalesCapacityCaptureSupport.apply(target, rows);
-            assertEquals(4, applied.written);
+            assertEquals(2, applied.written);
             assertEquals(2, applied.matchedRows);
             assertEquals(1, applied.missed.size());
-            assertEquals("12", ModelProdSalesCellReader.read(dest, 2, 6));
+            assertEquals("SUM(H3:H3)", dest.getRow(2).getCell(6).getCellFormula());
             assertEquals("3", ModelProdSalesCellReader.read(dest, 2, 7));
-            assertEquals("8", ModelProdSalesCellReader.read(dest, 3, 6));
+            assertEquals("SUM(H4:H4)", dest.getRow(3).getCell(6).getCellFormula());
+            assertEquals("2", ModelProdSalesCellReader.read(dest, 3, 7));
             assertEquals("9", ModelProdSalesCellReader.read(dest, 5, 6));
         } catch (Exception ex) {
             throw new RuntimeException(ex);
         }
+    }
+
+    @Test
+    void matchesOldOpticalNameAndModuleHyphen() {
+        try (XSSFWorkbook target = new XSSFWorkbook()) {
+            Sheet dest = target.createSheet("1000");
+            write(dest, 0, new String[] {
+                    "项目号", "大机种", "机种-DP/MRP", "客户", "配置", "类别", "2026-11", "26/11/1"
+            });
+            write(dest, 1, new String[] {"P100", "大甲", "机种甲", "客户甲", "配置甲", "销售预测", "", ""});
+            write(dest, 2, new String[] {"", "", "", "", "", "瓶颈投产－光学产能", "", ""});
+            write(dest, 3, new String[] {"", "", "", "", "", "模块－产能", "", ""});
+
+            ModelProdSalesCapacityCaptureSupport.Captured optical = captured("瓶颈投产-光学产能", "6", "4");
+            ModelProdSalesCapacityCaptureSupport.Captured module = captured("模块产能", "7", "5");
+            ModelProdSalesCapacityCaptureSupport.ApplyResult applied =
+                    ModelProdSalesCapacityCaptureSupport.apply(target, java.util.Arrays.asList(optical, module));
+            assertEquals(2, applied.written);
+            assertEquals(2, applied.matchedRows);
+            assertEquals(0, applied.missed.size());
+            assertEquals("SUM(H3:H3)", dest.getRow(2).getCell(6).getCellFormula());
+            assertEquals("4", ModelProdSalesCellReader.read(dest, 2, 7));
+            assertEquals("SUM(H4:H4)", dest.getRow(3).getCell(6).getCellFormula());
+            assertEquals("5", ModelProdSalesCellReader.read(dest, 3, 7));
+        } catch (Exception ex) {
+            throw new RuntimeException(ex);
+        }
+    }
+
+    @Test
+    void replacesZeroFormulaSoExcelKeepsTheValue() throws Exception {
+        try (XSSFWorkbook target = new XSSFWorkbook()) {
+            Sheet dest = target.createSheet("1000");
+            write(dest, 0, new String[] {
+                    "项目号", "大机种", "机种-DP/MRP", "客户", "配置", "类别", "2026-11", "26/11/1"
+            });
+            write(dest, 1, new String[] {"P100", "大甲", "机种甲", "客户甲", "配置甲", "销售预测", "", ""});
+            write(dest, 2, new String[] {"", "", "", "", "", "瓶颈投产-产能", "", ""});
+            dest.getRow(2).getCell(6).setCellFormula("SUM(H3)");
+            dest.getRow(2).getCell(7).setCellFormula("0");
+
+            ModelProdSalesCapacityCaptureSupport.apply(
+                    target, java.util.Collections.singletonList(captured("瓶颈投产-产能", "18", "18")));
+
+            assertEquals(org.apache.poi.ss.usermodel.CellType.FORMULA, dest.getRow(2).getCell(6).getCellType());
+            assertEquals("SUM(H3)", dest.getRow(2).getCell(6).getCellFormula());
+            assertEquals(org.apache.poi.ss.usermodel.CellType.NUMERIC, dest.getRow(2).getCell(7).getCellType());
+            assertEquals(18d, dest.getRow(2).getCell(7).getNumericCellValue(), 0.001);
+        }
+    }
+
+    private static ModelProdSalesCapacityCaptureSupport.Captured captured(String category, String month, String week) {
+        ModelProdSalesCapacityCaptureSupport.Captured row = new ModelProdSalesCapacityCaptureSupport.Captured();
+        row.plant = "1000";
+        row.projectNo = "P100";
+        row.majorModel = "大甲";
+        row.model = "机种甲";
+        row.customer = "客户甲";
+        row.config = "配置甲";
+        row.category = category;
+        row.months.put("2026-11", month);
+        row.weeks.put("26/11/1", week);
+        return row;
     }
 
     private static void write(Sheet sheet, int row0, String[] values) {

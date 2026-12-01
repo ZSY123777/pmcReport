@@ -190,7 +190,10 @@ public class ModelProdSalesUserSuiteService {
         Map<String, Object> out = new LinkedHashMap<String, Object>();
         out.put("file_id", file.getId());
         out.put("file_name", file.getFileName());
-        out.put("headers", Arrays.asList(ModelProdSalesConstants.PROJECT_INFO_HEADERS));
+        out.put("headers", Arrays.asList(ModelProdSalesHeaderCatalog.masterFixedHeaders()));
+        out.put("header_labels", ModelProdSalesHeaderNames.currentLabels("master"));
+        out.put("header_label_scope", "master");
+        out.put("header_label_scopes", ModelProdSalesHeaderNames.labelScopes());
         out.put("suites", toMaps(suites));
         out.put("suite_count", Integer.valueOf(suites.size()));
         return out;
@@ -375,12 +378,48 @@ public class ModelProdSalesUserSuiteService {
                                          ModelProdSalesUserSuiteVersion current) {
         List<ModelProdSalesUserSuiteVersion> versions = suiteMapper.selectVersions(username);
         Map<String, Object> out = new LinkedHashMap<String, Object>();
-        out.put("headers", Arrays.asList(ModelProdSalesConstants.PROJECT_INFO_HEADERS));
+        out.put("headers", Arrays.asList(ModelProdSalesHeaderCatalog.masterFixedHeaders()));
+        out.put("header_labels", ModelProdSalesHeaderNames.currentLabels("master"));
+        out.put("header_label_scope", "master");
+        out.put("header_label_scopes", ModelProdSalesHeaderNames.labelScopes());
         out.put("suites", toMaps(shown == null ? new ArrayList<Suite>() : suitesOf(shown.getId())));
         out.put("version_id", shown == null ? null : shown.getId());
         out.put("current_version_id", current == null ? null : current.getId());
-        out.put("versions", versionMaps(versions, suiteCounts(username)));
+        out.put("versions", versionMaps(versions, ownSuiteCounts(username)));
         return out;
+    }
+
+    /** 版本条数只计「RD/智禾 PC」等于本人登录名的套。整份同步进来的别人的套不计入。 */
+    private Map<Long, Integer> ownSuiteCounts(String username) {
+        Map<Long, Integer> out = new HashMap<Long, Integer>();
+        List<ModelProdSalesUserSuiteRow> rows = suiteMapper.selectActiveFieldsByUsername(username);
+        if (rows == null) {
+            return out;
+        }
+        String me = username == null ? "" : username.trim();
+        for (ModelProdSalesUserSuiteRow row : rows) {
+            if (row == null || row.getVersionId() == null || !ownsSuite(me, row.getFieldsJson())) {
+                continue;
+            }
+            Integer count = out.get(row.getVersionId());
+            out.put(row.getVersionId(), Integer.valueOf(count == null ? 1 : count.intValue() + 1));
+        }
+        return out;
+    }
+
+    private static boolean ownsSuite(String username, String fieldsJson) {
+        if (!StringUtils.hasText(username)) {
+            return false;
+        }
+        String pc = "";
+        for (Map.Entry<String, String> entry : readJson(fieldsJson).entrySet()) {
+            if (!ModelProdSalesHeaderNames.same(entry.getKey(), "RD/智禾 PC")) {
+                continue;
+            }
+            pc = entry.getValue() == null ? "" : entry.getValue().trim();
+            break;
+        }
+        return username.equalsIgnoreCase(pc);
     }
 
     private Map<Long, Integer> suiteCounts(String username) {
@@ -462,6 +501,9 @@ public class ModelProdSalesUserSuiteService {
                 continue;
             }
             Integer count = counts == null ? null : counts.get(version.getId());
+            if (count == null || count.intValue() <= 0) {
+                continue;
+            }
             Map<String, Object> one = new LinkedHashMap<String, Object>();
             one.put("id", version.getId());
             one.put("version_no", version.getVersionNo());
@@ -513,12 +555,14 @@ public class ModelProdSalesUserSuiteService {
             suite.fields = fieldMap(raw.get("fields"));
             suite.origin = fieldMap(raw.get("origin"));
             if (!suite.deleted) {
-                String no = suite.fields.get("项目号");
-                String model = suite.fields.get("机种-DP/MRP");
+                String no = ModelProdSalesConstants.fixedFieldValue(suite.fields, "项目号");
+                String model = ModelProdSalesConstants.fixedFieldValue(suite.fields, "机种-DP/MRP");
                 boolean noBlank = no == null || no.trim().isEmpty();
                 boolean modelBlank = model == null || model.trim().isEmpty();
                 if (noBlank && modelBlank) {
-                    throw new IllegalArgumentException("每一套至少填写项目号或机种-DP/MRP");
+                    throw new IllegalArgumentException("每一套至少填写"
+                            + ModelProdSalesHeaderNames.canonical("项目号") + "或"
+                            + ModelProdSalesHeaderNames.canonical("机种-DP/MRP"));
                 }
             }
             out.add(suite);
@@ -644,17 +688,67 @@ public class ModelProdSalesUserSuiteService {
     }
 
     private static List<Map<String, Object>> toMaps(List<Suite> suites) {
+        String[] headers = ModelProdSalesHeaderCatalog.masterFixedHeaders();
         List<Map<String, Object>> out = new ArrayList<Map<String, Object>>();
         for (Suite suite : suites) {
             Map<String, Object> one = new LinkedHashMap<String, Object>();
             one.put("uid", suite.uid);
             one.put("sort_no", Integer.valueOf(suite.sortNo));
             one.put("deleted", Boolean.valueOf(suite.deleted));
-            one.put("fields", suite.fields);
-            one.put("origin", suite.origin);
+            one.put("fields", alignFields(suite.fields, headers));
+            Map<String, String> origin = suite.origin == null ? suite.fields : suite.origin;
+            one.put("origin", alignFields(origin, headers));
             one.put("sheet_row", Integer.valueOf(suite.sheetRow0));
             out.add(one);
         }
         return out;
+    }
+
+    /** 按当前项目表头的名字和顺序排格子。旧名字里的值挪到改名后的列，不改数字和文字。 */
+    static LinkedHashMap<String, String> alignFields(Map<String, String> fields, String[] headers) {
+        LinkedHashMap<String, String> out = new LinkedHashMap<String, String>();
+        if (headers == null) {
+            return out;
+        }
+        for (int i = 0; i < headers.length; i++) {
+            String header = headers[i];
+            if (header == null) {
+                continue;
+            }
+            String name = header.trim();
+            if (name.isEmpty() || out.containsKey(name)) {
+                continue;
+            }
+            out.put(name, valueForHeader(fields, name));
+        }
+        return out;
+    }
+
+    private static String valueForHeader(Map<String, String> fields, String header) {
+        if (fields == null || fields.isEmpty()) {
+            return "";
+        }
+        String exact = fields.get(header);
+        if (exact != null && !exact.trim().isEmpty()) {
+            return exact;
+        }
+        String fallback = exact == null ? "" : exact;
+        for (Map.Entry<String, String> entry : fields.entrySet()) {
+            String key = entry.getKey();
+            if (key == null || header.equals(key.trim())) {
+                continue;
+            }
+            if (!ModelProdSalesHeaderNames.same(header, key)) {
+                continue;
+            }
+            String value = entry.getValue() == null ? "" : entry.getValue();
+            if (!value.trim().isEmpty()) {
+                return value;
+            }
+            if (fallback.isEmpty()) {
+                fallback = value;
+            }
+        }
+        return fallback;
     }
 }

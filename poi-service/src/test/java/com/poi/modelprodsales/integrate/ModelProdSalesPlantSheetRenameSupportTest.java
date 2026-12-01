@@ -4,7 +4,9 @@ import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.Name;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
+import org.apache.poi.xssf.usermodel.XSSFCell;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import org.openxmlformats.schemas.spreadsheetml.x2006.main.CTCellFormula;
 import org.junit.jupiter.api.Test;
 
 import java.util.Arrays;
@@ -41,7 +43,7 @@ class ModelProdSalesPlantSheetRenameSupportTest {
             assertEquals("1000", old.getRow(0).getCell(0).getStringCellValue());
             assertEquals("苏州!B3+'10000'!B3", keepLonger.getCellFormula());
             assertEquals("SUM(苏州!A2,'2000'!A2)", sum.getCellFormula());
-            assertEquals("苏州!A1", named.getRefersToFormula());
+            assertEquals("'苏州'!A1", named.getRefersToFormula());
         }
     }
 
@@ -59,6 +61,22 @@ class ModelProdSalesPlantSheetRenameSupportTest {
             assertNotNull(wb.getSheet("1000"));
             assertNotNull(wb.getSheet("苏州"));
             assertEquals("SUM('1000'!A1)", cell.getCellFormula());
+        }
+    }
+
+    @Test
+    void renameKeepsLetParameterNames() throws Exception {
+        try (XSSFWorkbook wb = new XSSFWorkbook()) {
+            XSSFCell cell = (XSSFCell) wb.createSheet("1000").createRow(0).createCell(0);
+            CTCellFormula formula = cell.getCTCell().addNewF();
+            formula.setStringValue("_xlfn.LET(_xlpm.销,'1000'!A1,_xlpm.销)");
+            Map<String, String> map = new LinkedHashMap<String, String>();
+            map.put("1000", "苏州");
+            ModelProdSalesPlantSheetRenameSupport.apply(wb, map);
+            assertNotNull(wb.getSheet("苏州"));
+            assertNull(wb.getSheet("1000"));
+            String stored = cell.getCTCell().getF().getStringValue();
+            assertEquals("_xlfn.LET(_xlpm.销,'苏州'!A1,_xlpm.销)", stored);
         }
     }
 

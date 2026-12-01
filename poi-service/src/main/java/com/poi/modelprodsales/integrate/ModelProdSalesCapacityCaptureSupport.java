@@ -1,21 +1,27 @@
 package com.poi.modelprodsales.integrate;
 
 import com.poi.modelprodsales.ModelProdSalesConstants;
+import com.poi.modelprodsales.ModelProdSalesHeaderNames;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellStyle;
+import org.apache.poi.ss.usermodel.CellType;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.Workbook;
+import org.apache.poi.xssf.usermodel.XSSFCell;
+import org.openxmlformats.schemas.spreadsheetml.x2006.main.CTCell;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 从分厂表读取「瓶颈投产-产能」「模块-产能」的月格和周格。
  * 一套的键是项目号、大机种、机种-DP/MRP、客户、配置。
- * 写出和存库的类别是「瓶颈投产-产能」。读旧表时「瓶颈投产-光学产能」仍视为同一行。
+ * 填进目标表时只写周格。「瓶颈投产-产能」和「模块-产能」的月格保持 SUM(四周)，不改。
  */
 public final class ModelProdSalesCapacityCaptureSupport {
 
@@ -34,6 +40,7 @@ public final class ModelProdSalesCapacityCaptureSupport {
         public String customer = "";
         public String config = "";
         public String category = "";
+        public Long id;
         public final Map<String, String> months = new LinkedHashMap<String, String>();
         public final Map<String, String> weeks = new LinkedHashMap<String, String>();
     }
@@ -42,20 +49,43 @@ public final class ModelProdSalesCapacityCaptureSupport {
         public int written;
         public int matchedRows;
         public final List<String> missed = new ArrayList<String>();
+        public final List<Map<String, String>> missedRows = new ArrayList<Map<String, String>>();
+        public final Set<String> hitKeys = new LinkedHashSet<String>();
+        public final Set<String> missKeys = new LinkedHashSet<String>();
+        public final Map<String, List<Long>> idsByKey = new LinkedHashMap<String, List<Long>>();
     }
 
     public static String canonicalCategory(String text) {
-        if (text == null) {
+        String value = foldCategory(text);
+        if (value.isEmpty()) {
             return "";
         }
-        String value = text.trim();
-        if (CAT_BOTTLENECK.equals(value) || CAT_OPTICAL.equals(value)) {
+        if ("瓶颈投产产能".equals(value) || "瓶颈投产光学产能".equals(value)) {
             return CAT_BOTTLENECK;
         }
-        if (CAT_MODULE.equals(value)) {
+        if ("模块产能".equals(value)) {
             return CAT_MODULE;
         }
         return "";
+    }
+
+    /** 去掉空白和各种横线，旧名「瓶颈投产-光学产能」与「瓶颈投产-产能」折成可比较的字。 */
+    private static String foldCategory(String text) {
+        if (text == null) {
+            return "";
+        }
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < text.length(); i++) {
+            char ch = text.charAt(i);
+            if (ch == ' ' || ch == '\u00A0' || ch == '\u3000' || ch == '\t' || ch == '\r' || ch == '\n') {
+                continue;
+            }
+            if (ch == '-' || ch == '－' || ch == '—' || ch == '–' || ch == '−' || ch == '‐' || ch == '‒') {
+                continue;
+            }
+            out.append(ch);
+        }
+        return out.toString();
     }
 
     public static List<Captured> read(Workbook workbook) {
@@ -124,7 +154,15 @@ public final class ModelProdSalesCapacityCaptureSupport {
         return out;
     }
 
+    public static ApplyResult compare(Workbook workbook, List<Captured> rows) {
+        return match(workbook, rows, false);
+    }
+
     public static ApplyResult apply(Workbook workbook, List<Captured> rows) {
+        return match(workbook, rows, true);
+    }
+
+    private static ApplyResult match(Workbook workbook, List<Captured> rows, boolean write) {
         ApplyResult result = new ApplyResult();
         if (workbook == null || rows == null) {
             return result;
@@ -134,30 +172,36 @@ public final class ModelProdSalesCapacityCaptureSupport {
             if (row == null) {
                 continue;
             }
+            rememberRow(result, row);
             Sheet sheet = workbook.getSheet(row.plant);
             if (sheet == null) {
-                result.missed.add(missText(row, "没有分厂表「" + row.plant + "」"));
+                addMiss(result, row, "没有分厂表「" + row.plant + "」");
                 continue;
             }
             int header = findHeader(sheet);
             int catCol = header < 0 ? -1 : categoryColumn(sheet, header);
             int projectCol = header < 0 ? -1 : columnOf(sheet, header, "项目号");
             if (header < 0 || catCol < 0 || projectCol < 0) {
-                result.missed.add(missText(row, "表「" + row.plant + "」没有项目号和类别表头"));
+                addMiss(result, row, "表「" + row.plant + "」没有项目号和类别表头");
                 continue;
             }
             int target = findTargetRow(sheet, header, projectCol, catCol, row);
             if (target < 0) {
-                result.missed.add(missText(row, "没有对上的套"));
+                addMiss(result, row, "没有对上的项目");
                 continue;
             }
-            int wrote = writeMap(sheet, target, header, row.months, true)
-                    + writeMap(sheet, target, header, row.weeks, false);
+            if (write) {
+                keepMonthSums(sheet, target, header);
+            }
+            int wrote = write
+                    ? writeMap(sheet, target, header, row.weeks, false)
+                    : countMap(sheet, header, row.weeks, false);
             if (wrote > 0) {
                 result.matchedRows++;
                 result.written += wrote;
+                result.hitKeys.add(projectKey(row));
             } else {
-                result.missed.add(missText(row, "表头里没有对应的月或周"));
+                addMiss(result, row, "表头里没有对应的周");
             }
         }
         return result;
@@ -188,7 +232,8 @@ public final class ModelProdSalesCapacityCaptureSupport {
             if (suiteStart < 0 || !sameKey(key, row)) {
                 continue;
             }
-            if (row.category.equals(canonicalCategory(category))) {
+            String want = canonicalCategory(row.category);
+            if (!want.isEmpty() && want.equals(canonicalCategory(category))) {
                 found = r;
             }
         }
@@ -201,6 +246,90 @@ public final class ModelProdSalesCapacityCaptureSupport {
                 && key[2].equals(row.model)
                 && key[3].equals(row.customer)
                 && key[4].equals(row.config);
+    }
+
+    /** 这两行的月格始终是当月四周合计。已是公式的不动，被写成数字的改回 SUM。 */
+    private static void keepMonthSums(Sheet sheet, int row, int header) {
+        Row headerRow = sheet.getRow(header);
+        if (headerRow == null) {
+            return;
+        }
+        Map<String, List<Integer>> weeksByMonth = new LinkedHashMap<String, List<Integer>>();
+        short last = headerRow.getLastCellNum();
+        for (int c = 0; c < last; c++) {
+            String title = ModelProdSalesCellReader.read(sheet, header, c);
+            if (!isWeekHeader(title)) {
+                continue;
+            }
+            String[] parts = title.trim().split("/");
+            if (parts.length < 2) {
+                continue;
+            }
+            String key = monthKey(parts[0], parts[1]);
+            List<Integer> cols = weeksByMonth.get(key);
+            if (cols == null) {
+                cols = new ArrayList<Integer>();
+                weeksByMonth.put(key, cols);
+            }
+            cols.add(Integer.valueOf(c));
+        }
+        int excelRow = row + 1;
+        for (int c = 0; c < last; c++) {
+            String title = ModelProdSalesCellReader.read(sheet, header, c);
+            if (!isMonthHeader(title)) {
+                continue;
+            }
+            String[] parts = title.trim().split("-");
+            if (parts.length < 2) {
+                continue;
+            }
+            int year = Integer.parseInt(parts[0]);
+            List<Integer> cols = weeksByMonth.get(monthKey(String.valueOf(year % 100), parts[1]));
+            if (cols == null || cols.isEmpty()) {
+                continue;
+            }
+            Cell cell = cell(sheet, row, c);
+            if (cell.getCellType() == CellType.FORMULA) {
+                continue;
+            }
+            int first = cols.get(0).intValue();
+            int end = cols.get(cols.size() - 1).intValue();
+            if (end - first + 1 != cols.size()) {
+                continue;
+            }
+            ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(
+                    cell, ModelProdSalesExcelFormula.sumMonthWeeks(first, end, excelRow));
+        }
+    }
+
+    private static String monthKey(String yearText, String monthText) {
+        int year = Integer.parseInt(yearText.trim());
+        int month = Integer.parseInt(monthText.trim());
+        return (year % 100) + "/" + month;
+    }
+
+    private static int countMap(Sheet sheet, int header, Map<String, String> values, boolean month) {
+        if (values == null || values.isEmpty()) {
+            return 0;
+        }
+        Row headerRow = sheet.getRow(header);
+        if (headerRow == null) {
+            return 0;
+        }
+        int found = 0;
+        short last = headerRow.getLastCellNum();
+        for (int c = 0; c < last; c++) {
+            String title = ModelProdSalesCellReader.read(sheet, header, c);
+            if (month ? !isMonthHeader(title) : !isWeekHeader(title)) {
+                continue;
+            }
+            String value = values.get(title);
+            if (value == null || value.trim().isEmpty()) {
+                continue;
+            }
+            found++;
+        }
+        return found;
     }
 
     private static int writeMap(Sheet sheet, int row, int header, Map<String, String> values, boolean month) {
@@ -230,11 +359,26 @@ public final class ModelProdSalesCapacityCaptureSupport {
     }
 
     private static void writeValue(Cell cell, String value) {
+        clearFormula(cell);
         if (value.matches("-?\\d+(\\.\\d+)?")) {
             cell.setCellValue(Double.parseDouble(value));
             return;
         }
         cell.setCellValue(value);
+    }
+
+    /** 公式版周格是公式 0。只改缓存的话，Excel 打开会按公式算回 0。月格不写，合计公式留着。 */
+    private static void clearFormula(Cell cell) {
+        if (cell instanceof XSSFCell) {
+            CTCell ct = ((XSSFCell) cell).getCTCell();
+            if (ct.isSetF()) {
+                ct.unsetF();
+            }
+            return;
+        }
+        if (cell.getCellType() == CellType.FORMULA) {
+            cell.setBlank();
+        }
     }
 
     private static void putValues(Sheet sheet, int row, int header, List<Integer> cols, Map<String, String> into) {
@@ -310,7 +454,8 @@ public final class ModelProdSalesCapacityCaptureSupport {
         }
         short n = line.getLastCellNum();
         for (int c = 0; c < n; c++) {
-            if (header.equals(ModelProdSalesCellReader.read(sheet, row, c))) {
+            if (header.equals(ModelProdSalesCellReader.read(sheet, row, c))
+                    || ModelProdSalesHeaderNames.same(header, ModelProdSalesCellReader.read(sheet, row, c))) {
                 return c;
             }
         }
@@ -338,6 +483,36 @@ public final class ModelProdSalesCapacityCaptureSupport {
             cell.setCellStyle(style);
         }
         return cell;
+    }
+
+    private static void rememberRow(ApplyResult result, Captured row) {
+        if (row.id == null) {
+            return;
+        }
+        String key = projectKey(row);
+        List<Long> ids = result.idsByKey.get(key);
+        if (ids == null) {
+            ids = new ArrayList<Long>();
+            result.idsByKey.put(key, ids);
+        }
+        ids.add(row.id);
+    }
+
+    private static String projectKey(Captured row) {
+        return row.plant + "\u0001" + row.projectNo + "\u0001" + row.majorModel + "\u0001"
+                + row.model + "\u0001" + row.customer + "\u0001" + row.config;
+    }
+
+    private static void addMiss(ApplyResult result, Captured row, String reason) {
+        result.missKeys.add(projectKey(row));
+        result.missed.add(missText(row, reason));
+        Map<String, String> one = new LinkedHashMap<String, String>();
+        one.put("plant", row.plant);
+        one.put("project_no", row.projectNo);
+        one.put("model", row.model);
+        one.put("category", row.category);
+        one.put("reason", reason);
+        result.missedRows.add(one);
     }
 
     private static String missText(Captured row, String reason) {

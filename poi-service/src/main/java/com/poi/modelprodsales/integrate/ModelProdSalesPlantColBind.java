@@ -1,5 +1,7 @@
 package com.poi.modelprodsales.integrate;
 
+import com.poi.modelprodsales.ModelProdSalesHeaderNames;
+
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
@@ -95,7 +97,7 @@ public final class ModelProdSalesPlantColBind {
             }
             this.colOpenSalesPc = openSales != null ? openSales.intValue() : 15;
             this.colTotalYield = idx(byName, "Total良率", 16);
-            this.colPicVersion = idx(byName, "PIC版本", 17);
+            this.colPicVersion = idx(byName, "PIC版本", 18);
             this.colItem = idx(byName, "类别", Math.max(0, this.fixedCount - 1));
             this.colPlantDp = this.colMassPc;
             this.colCoreEnd = this.colItem > 0 ? this.colItem - 1 : Math.max(0, this.fixedCount - 1);
@@ -103,19 +105,21 @@ public final class ModelProdSalesPlantColBind {
 
         private static int idx(Map<String, Integer> byName, String name, int fallback) {
             Integer v = byName.get(name);
-            return v != null ? v.intValue() : fallback;
+            if (v != null) {
+                return v.intValue();
+            }
+            String want = ModelProdSalesHeaderNames.canonical(name);
+            for (Map.Entry<String, Integer> entry : byName.entrySet()) {
+                if (entry.getKey() != null && want.equals(ModelProdSalesHeaderNames.canonical(entry.getKey()))) {
+                    return entry.getValue().intValue();
+                }
+            }
+            return fallback;
         }
 
-        /** 「量产PC」优先；兼容旧表头「厂区-DP」 */
+        /** 「量产PC」优先；改名和旧表头「厂区-DP」都按当前名对上。 */
         private static int idxMassPc(Map<String, Integer> byName, int fallback) {
-            Integer v = byName.get("量产PC");
-            if (v == null) {
-                v = byName.get("厂区-DP");
-            }
-            if (v == null) {
-                v = byName.get("厂区DP");
-            }
-            return v != null ? v.intValue() : fallback;
+            return idx(byName, "量产PC", fallback);
         }
 
         public String describe() {

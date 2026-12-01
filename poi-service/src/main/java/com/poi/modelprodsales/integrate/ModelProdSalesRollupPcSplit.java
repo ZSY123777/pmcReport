@@ -1,6 +1,7 @@
 package com.poi.modelprodsales.integrate;
 
 import com.poi.modelprodsales.ModelProdSalesConstants;
+import com.poi.modelprodsales.ModelProdSalesHeaderNames;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellType;
 import org.apache.poi.ss.usermodel.Row;
@@ -244,7 +245,7 @@ public final class ModelProdSalesRollupPcSplit {
         }
         short last = row.getLastCellNum();
         for (int c = 0; c < last; c++) {
-            if (header.equals(ModelProdSalesCellReader.read(sheet, row0, c))) {
+            if (ModelProdSalesHeaderNames.same(header, ModelProdSalesCellReader.read(sheet, row0, c))) {
                 return c;
             }
         }

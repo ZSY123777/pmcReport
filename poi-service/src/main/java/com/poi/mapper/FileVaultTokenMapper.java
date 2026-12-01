@@ -22,8 +22,11 @@ public interface FileVaultTokenMapper extends BaseMapper<FileVaultToken> {
     @Insert("INSERT INTO file_vault_token "
             + "(token, user_id, username, status, client_ip, user_agent, login_ip, login_at, last_used_at, "
             + "use_count, created_at, align_digest, aligned_at) "
-            + "VALUES (#{token}, #{userId}, #{username}, #{status}, #{clientIp}, #{userAgent}, #{loginIp}, "
-            + "#{loginAt}, #{lastUsedAt}, #{useCount}, #{createdAt}, #{alignDigest}, #{alignedAt})")
+            + "VALUES (#{token}, #{userId,jdbcType=BIGINT}, #{username}, #{status}, "
+            + "#{clientIp,jdbcType=NVARCHAR}, #{userAgent,jdbcType=NVARCHAR}, #{loginIp,jdbcType=NVARCHAR}, "
+            + "#{loginAt,jdbcType=TIMESTAMP}, #{lastUsedAt,jdbcType=TIMESTAMP}, #{useCount}, "
+            + "#{createdAt,jdbcType=TIMESTAMP}, #{alignDigest,jdbcType=NVARCHAR}, "
+            + "#{alignedAt,jdbcType=TIMESTAMP})")
     @Options(useGeneratedKeys = false)
     @SelectKey(statement = "SELECT CAST(SCOPE_IDENTITY() AS BIGINT)", keyProperty = "id",
             keyColumn = "id", before = false, resultType = Long.class)

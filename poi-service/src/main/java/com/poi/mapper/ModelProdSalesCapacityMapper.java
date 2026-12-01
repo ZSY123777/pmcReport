@@ -63,4 +63,13 @@ public interface ModelProdSalesCapacityMapper {
             + "VALUES (#{versionId}, #{sortNo}, #{plantName}, #{projectNo}, #{majorModel}, #{modelName}, "
             + "#{customerName}, #{configText}, #{category}, #{monthsJson}, #{weeksJson})")
     int insertRow(ModelProdSalesCapacityRow row);
+
+    @Update("UPDATE dbo.model_prod_sales_capacity_row SET sort_no = #{sortNo}, plant_name = #{plantName}, "
+            + "project_no = #{projectNo}, major_model = #{majorModel}, model_name = #{modelName}, "
+            + "customer_name = #{customerName}, config_text = #{configText}, category = #{category}, "
+            + "weeks_json = #{weeksJson} WHERE id = #{id} AND version_id = #{versionId}")
+    int updateRow(ModelProdSalesCapacityRow row);
+
+    @Delete("DELETE FROM dbo.model_prod_sales_capacity_row WHERE id = #{id} AND version_id = #{versionId}")
+    int deleteRow(@Param("id") Long id, @Param("versionId") Long versionId);
 }

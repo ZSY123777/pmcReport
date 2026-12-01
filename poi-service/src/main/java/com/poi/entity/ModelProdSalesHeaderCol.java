@@ -36,6 +36,14 @@ public class ModelProdSalesHeaderCol {
     @TableField("header_name")
     private String headerName;
 
+    /** 改名之前的表头，一行一个。读旧表时对照到当前 header_name。 */
+    @TableField("former_names")
+    private String formerNames;
+
+    /** 三套表头之间的关联。同一 link_key 表示同一列，名字可以不同。 */
+    @TableField("link_key")
+    private String linkKey;
+
     /** 分行 / 合并 */
     @TableField("row_mode")
     private String rowMode;

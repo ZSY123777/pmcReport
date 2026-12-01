@@ -782,7 +782,7 @@ class ModelProdSalesDpPlantRatioExtraLeadTest {
             row.createCell(7).setCellValue("机种A");
             row.createCell(3).setCellValue("P001");
             row.createCell(10).setCellValue("配置A");
-            row.createCell(17).setCellValue("PIC");
+            row.createCell(18).setCellValue("PIC");
             if (i == 0) {
                 row.createCell(bizCol).setCellValue("销售预测（1000）");
             } else {

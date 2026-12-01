@@ -15,6 +15,9 @@ public class ModelProdSalesHeaderCatalog {
 
     private static ModelProdSalesHeaderMetaSupport META;
 
+    /** 生成集团汇总时临时改成 group，写完还原。平时是分厂。 */
+    private static final ThreadLocal<String> OUTPUT_SCOPE = new ThreadLocal<String>();
+
     @Autowired
     private ModelProdSalesHeaderMetaSupport metaSupport;
 
@@ -23,8 +26,40 @@ public class ModelProdSalesHeaderCatalog {
         META = metaSupport;
     }
 
+    public static void useOutputScope(String scope) {
+        if (scope == null || scope.isEmpty() || "plant".equals(scope)) {
+            OUTPUT_SCOPE.remove();
+            return;
+        }
+        OUTPUT_SCOPE.set(scope);
+    }
+
     public static String[] plantFixedHeaders() {
-        return dropHeader(fixedOrFallback("plant", ModelProdSalesLayout.FIXED_HEADERS), "倍数");
+        return headersOf(outputScope());
+    }
+
+    /** 集团汇总自己的固定列。还没配置时与分厂相同。 */
+    public static String[] groupFixedHeaders() {
+        return headersOf("group");
+    }
+
+    private static String outputScope() {
+        String scope = OUTPUT_SCOPE.get();
+        return scope == null || scope.isEmpty() ? "plant" : scope;
+    }
+
+    private static String[] headersOf(String scope) {
+        String[] stored = storedFixed(scope);
+        if (stored != null) {
+            return dropHeader(stored, "倍数");
+        }
+        if ("group".equals(scope)) {
+            String[] plant = storedFixed("plant");
+            if (plant != null) {
+                return dropHeader(plant, "倍数");
+            }
+        }
+        return dropHeader(ModelProdSalesLayout.FIXED_HEADERS, "倍数");
     }
 
     /**
@@ -44,26 +79,35 @@ public class ModelProdSalesHeaderCatalog {
         return plantFixedHeaders().length;
     }
 
-    /** 厂别表「类别」列下标；找不到则回退末列 */
+    /** 厂别表「类别」列下标；改名后仍按对照找到，找不到则回退末列 */
     public static int plantCategoryColIndex() {
-        return indexOfHeader(plantFixedHeaders(), "类别", plantFixedCount() - 1);
+        return indexOfCanonical(plantFixedHeaders(), "类别", Math.max(0, plantFixedCount() - 1));
     }
 
     public static boolean[] plantMergeFlags() {
-        String[] raw = fixedOrFallback("plant", ModelProdSalesLayout.FIXED_HEADERS);
+        String[] stored = storedFixed(outputScope());
+        if (stored != null) {
+            return dropFlag(stored, mergeOrFallback(outputScope(), stored.length, true), "倍数");
+        }
+        String[] raw = ModelProdSalesLayout.FIXED_HEADERS;
         return dropFlag(raw, mergeOrFallback("plant", raw.length, true), "倍数");
     }
 
     public static boolean[] plantHiddenFlags() {
-        String[] raw = fixedOrFallback("plant", ModelProdSalesLayout.FIXED_HEADERS);
+        String[] stored = storedFixed(outputScope());
+        if (stored != null) {
+            return dropFlag(stored, hiddenOrFallback(outputScope(), stored.length), "倍数");
+        }
+        String[] raw = ModelProdSalesLayout.FIXED_HEADERS;
         return dropFlag(raw, hiddenOrFallback("plant", raw.length), "倍数");
     }
 
     /** 厂别表桥接列：Total、备注（可按库配置改名） */
     public static String[] plantBridgeHeaders() {
+        String scope = outputScope();
         return new String[] {
-                ruleHeaderName("plant", "plant_total", "Total"),
-                ruleHeaderName("plant", "plant_remark", "备注")
+                ruleHeaderName(scope, "plant_total", "Total"),
+                ruleHeaderName(scope, "plant_remark", "备注")
         };
     }
 
@@ -80,9 +124,12 @@ public class ModelProdSalesHeaderCatalog {
     }
 
     public static String[] fillFixedHeaders() {
+        String[] stored = storedFixed("fill");
+        if (stored != null) {
+            return stored;
+        }
         return ensureBefore(
-                fixedOrFallback("fill", ModelProdSalesConstants.DATE_TEMPLATE_FIXED_HEADERS),
-                "倍数", "业务分类");
+                ModelProdSalesConstants.DATE_TEMPLATE_FIXED_HEADERS, "倍数", "业务分类");
     }
 
     public static int fillFixedCount() {
@@ -91,32 +138,19 @@ public class ModelProdSalesHeaderCatalog {
 
     /** 填写模板「业务分类」列下标 */
     public static int fillBizCategoryColIndex() {
-        return indexOfHeader(fillFixedHeaders(), "业务分类", fillFixedCount() - 1);
+        return indexOfCanonical(fillFixedHeaders(), "业务分类", Math.max(0, fillFixedCount() - 1));
     }
 
     public static boolean[] fillMergeFlags() {
-        String[] raw = fixedOrFallback("fill", ModelProdSalesConstants.DATE_TEMPLATE_FIXED_HEADERS);
-        boolean[] flags;
-        if (META != null) {
-            try {
-                boolean[] stored = META.fixedMergeFlags("fill");
-                if (stored.length == raw.length) {
-                    flags = stored;
-                } else {
-                    flags = defaultFillMergeFlags(raw);
-                    System.arraycopy(stored, 0, flags, 0, Math.min(stored.length, flags.length));
-                }
-            } catch (RuntimeException e) {
-                flags = defaultFillMergeFlags(raw);
-            }
-        } else {
-            flags = defaultFillMergeFlags(raw);
+        String[] stored = storedFixed("fill");
+        if (stored != null) {
+            return mergeOrFallback("fill", stored.length, true);
         }
-        return ensureFlagBefore(raw, flags, "倍数", "业务分类", true);
+        return defaultFillMergeFlags(ModelProdSalesConstants.DATE_TEMPLATE_FIXED_HEADERS);
     }
 
     /**
-     * 填写模板回退：项目信息列（含 PIC版本）合并；仅「业务分类」分行。
+     * 填写模板回退：项目信息列（含总生产周期、PIC版本）合并；仅「业务分类」分行。
      */
     private static boolean[] defaultFillMergeFlags(String[] headers) {
         if (headers == null) {
@@ -131,12 +165,19 @@ public class ModelProdSalesHeaderCatalog {
     }
 
     public static boolean[] fillHiddenFlags() {
-        String[] raw = fixedOrFallback("fill", ModelProdSalesConstants.DATE_TEMPLATE_FIXED_HEADERS);
-        return ensureFlagBefore(raw, hiddenOrFallback("fill", raw.length), "倍数", "业务分类", false);
+        String[] stored = storedFixed("fill");
+        if (stored != null) {
+            return hiddenOrFallback("fill", stored.length);
+        }
+        return hiddenOrFallback("fill", ModelProdSalesConstants.DATE_TEMPLATE_FIXED_HEADERS.length);
     }
 
     public static String[] masterFixedHeaders() {
-        return fixedOrFallback("master", ModelProdSalesConstants.MASTER_DATA_HEADERS);
+        String[] stored = storedFixed("master");
+        if (stored != null) {
+            return stored;
+        }
+        return ModelProdSalesConstants.MASTER_DATA_HEADERS;
     }
 
     public static int masterFixedCount() {
@@ -165,7 +206,7 @@ public class ModelProdSalesHeaderCatalog {
         }
         int count = 0;
         for (int i = 0; i < headers.length; i++) {
-            if (!name.equals(headers[i] == null ? "" : headers[i].trim())) {
+            if (!ModelProdSalesHeaderNames.same(name, headers[i])) {
                 count++;
             }
         }
@@ -175,7 +216,7 @@ public class ModelProdSalesHeaderCatalog {
         String[] out = new String[count];
         int j = 0;
         for (int i = 0; i < headers.length; i++) {
-            if (!name.equals(headers[i] == null ? "" : headers[i].trim())) {
+            if (!ModelProdSalesHeaderNames.same(name, headers[i])) {
                 out[j++] = headers[i];
             }
         }
@@ -188,14 +229,14 @@ public class ModelProdSalesHeaderCatalog {
         }
         int count = 0;
         for (int i = 0; i < headers.length; i++) {
-            if (!name.equals(headers[i] == null ? "" : headers[i].trim())) {
+            if (!ModelProdSalesHeaderNames.same(name, headers[i])) {
                 count++;
             }
         }
         boolean[] out = new boolean[count];
         int j = 0;
         for (int i = 0; i < headers.length; i++) {
-            if (name.equals(headers[i] == null ? "" : headers[i].trim())) {
+            if (ModelProdSalesHeaderNames.same(name, headers[i])) {
                 continue;
             }
             out[j++] = flags != null && i < flags.length && flags[i];
@@ -261,6 +302,31 @@ public class ModelProdSalesHeaderCatalog {
         }
         for (int i = 0; i < headers.length; i++) {
             if (name.equals(headers[i])) {
+                return i;
+            }
+        }
+        return fallback;
+    }
+
+    private static String[] storedFixed(String scope) {
+        if (META == null) {
+            return null;
+        }
+        try {
+            String[] headers = META.fixedHeaderNames(scope);
+            return headers != null && headers.length > 0 ? headers : null;
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    private static int indexOfCanonical(String[] headers, String name, int fallback) {
+        if (headers == null || name == null) {
+            return fallback;
+        }
+        String want = ModelProdSalesHeaderNames.canonical(name);
+        for (int i = 0; i < headers.length; i++) {
+            if (headers[i] != null && want.equals(ModelProdSalesHeaderNames.canonical(headers[i]))) {
                 return i;
             }
         }

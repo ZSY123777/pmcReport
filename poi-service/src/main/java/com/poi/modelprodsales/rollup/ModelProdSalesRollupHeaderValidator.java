@@ -378,13 +378,7 @@ public final class ModelProdSalesRollupHeaderValidator {
      * 旧表「未清销售PC」与现行「未清销售PO」等价，确认/汇总校验不因更名误杀。
      */
     static String canonicalHeader(String header) {
-        if (header == null) {
-            return "";
-        }
-        String t = header.trim();
-        if ("未清销售PC".equals(t)) {
-            return "未清销售PO";
-        }
-        return t;
+        String canon = ModelProdSalesConstants.canonicalFixedHeader(header);
+        return canon == null ? "" : canon;
     }
 }

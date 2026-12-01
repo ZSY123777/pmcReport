@@ -20,6 +20,7 @@ import javax.servlet.http.HttpServletResponse;
 import java.io.OutputStream;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -319,7 +320,7 @@ public class ModelProdSalesController {
             Object raw = body == null ? null : body.get("edits");
             @SuppressWarnings("unchecked")
             List<Map<String, Object>> edits = raw instanceof List ? (List<Map<String, Object>>) raw : null;
-            return Result.success("已保存", modelProdSalesService.saveHeaderColEdits(edits));
+            return Result.success("已保存", modelProdSalesService.saveHeaderColEdits(edits, longList(body == null ? null : body.get("order"))));
         } catch (IllegalArgumentException | IllegalStateException e) {
             return Result.error(e.getMessage());
         } catch (Exception e) {
@@ -619,6 +620,49 @@ public class ModelProdSalesController {
         }
     }
 
+    @PostMapping("/capacity/save")
+    public Result<Map<String, Object>> saveCapacity(@RequestBody Map<String, Object> body,
+                                                    HttpServletRequest request) {
+        try {
+            Long versionId = longValue(body == null ? null : body.get("versionId"));
+            List<Map<String, Object>> rows = new java.util.ArrayList<Map<String, Object>>();
+            Object raw = body == null ? null : body.get("rows");
+            if (raw instanceof List) {
+                for (Object item : (List<?>) raw) {
+                    if (item instanceof Map) {
+                        @SuppressWarnings("unchecked")
+                        Map<String, Object> one = (Map<String, Object>) item;
+                        rows.add(one);
+                    }
+                }
+            }
+            Map<String, Object> meta = capacityService.save(username(request), versionId, rows);
+            auditOk(request, "save_capacity", "file", String.valueOf(versionId), "保存产能", meta);
+            return Result.success(String.valueOf(meta.get("message")), meta);
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            log.error("保存产能失败", e);
+            return Result.error(e.getMessage());
+        }
+    }
+
+    @PostMapping("/capacity/compare")
+    public Result<Map<String, Object>> compareCapacity(@RequestBody Map<String, Object> body,
+                                                       HttpServletRequest request) {
+        try {
+            Integer fileId = intValue(body == null ? null : body.get("fileId"));
+            Long versionId = longValue(body == null ? null : body.get("versionId"));
+            Map<String, Object> meta = capacityService.compare(username(request), fileId, versionId);
+            return Result.success(String.valueOf(meta.get("message")), meta);
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            log.error("比对产能失败", e);
+            return Result.error(e.getMessage());
+        }
+    }
+
     @PostMapping("/capacity/apply")
     public Result<Map<String, Object>> applyCapacity(@RequestBody Map<String, Object> body,
                                                      HttpServletRequest request) {
@@ -854,6 +898,20 @@ public class ModelProdSalesController {
         } catch (NumberFormatException ex) {
             return null;
         }
+    }
+
+    private static List<Long> longList(Object raw) {
+        if (!(raw instanceof List)) {
+            return null;
+        }
+        List<Long> out = new ArrayList<Long>();
+        for (Object item : (List<?>) raw) {
+            Long value = longValue(item);
+            if (value != null) {
+                out.add(value);
+            }
+        }
+        return out.isEmpty() ? null : out;
     }
 
     @GetMapping("/master/list")

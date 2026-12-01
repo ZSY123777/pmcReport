@@ -1,6 +1,8 @@
 package com.poi.modelprodsales.integrate;
 
 import com.poi.modelprodsales.ModelProdSalesConstants;
+import com.poi.modelprodsales.ModelProdSalesHeaderCatalog;
+import com.poi.modelprodsales.ModelProdSalesHeaderNames;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellStyle;
 import org.apache.poi.ss.usermodel.CellType;
@@ -540,7 +542,7 @@ public final class ModelProdSalesUserSuiteSheetSupport {
         if (suite == null || suite.fields == null || header == null) {
             return "";
         }
-        String value = suite.fields.get(header);
+        String value = ModelProdSalesConstants.fixedFieldValue(suite.fields, header);
         return value == null ? "" : value.trim();
     }
 
@@ -674,12 +676,10 @@ public final class ModelProdSalesUserSuiteSheetSupport {
             return false;
         }
         String header = name.trim();
-        for (String one : ModelProdSalesConstants.PROJECT_INFO_HEADERS) {
-            if (one.equals(header)) {
-                return true;
-            }
+        if (ModelProdSalesProjectInfoLinkSupport.isProjectInfoHeader(header)) {
+            return true;
         }
-        return "业务分类".equals(header);
+        return ModelProdSalesHeaderNames.same(header, "业务分类");
     }
 
     private static void widenProjectColumns(Sheet sheet) {
@@ -990,7 +990,7 @@ public final class ModelProdSalesUserSuiteSheetSupport {
 
     private static LinkedHashMap<String, String> readFields(Sheet sheet, int header0, int row0) {
         LinkedHashMap<String, String> fields = new LinkedHashMap<String, String>();
-        for (String header : ModelProdSalesConstants.PROJECT_INFO_HEADERS) {
+        for (String header : ModelProdSalesHeaderCatalog.masterFixedHeaders()) {
             int col = columnOf(sheet, header0, header);
             String value = col < 0 ? "" : ModelProdSalesCellReader.read(sheet, row0, col);
             fields.put(header, value == null ? "" : value.trim());
@@ -1006,11 +1006,18 @@ public final class ModelProdSalesUserSuiteSheetSupport {
         if (row == null) {
             row = sheet.createRow(row0);
         }
-        for (String header : ModelProdSalesConstants.PROJECT_INFO_HEADERS) {
+        for (String header : ModelProdSalesHeaderCatalog.masterFixedHeaders()) {
             if (ModelProdSalesProjectInfoLinkSupport.HEADER_TOTAL_YIELD.equals(header)) {
                 continue;
             }
-            if (!fields.containsKey(header)) {
+            boolean present = false;
+            for (String key : fields.keySet()) {
+                if (key != null && ModelProdSalesHeaderNames.same(key, header)) {
+                    present = true;
+                    break;
+                }
+            }
+            if (!present) {
                 continue;
             }
             int col = columnOf(sheet, header0, header);
@@ -1021,7 +1028,7 @@ public final class ModelProdSalesUserSuiteSheetSupport {
             if (cell == null) {
                 cell = row.createCell(col);
             }
-            String value = fields.get(header);
+            String value = ModelProdSalesConstants.fixedFieldValue(fields, header);
             cell.setCellValue(value == null ? "" : value);
         }
     }
@@ -1103,7 +1110,8 @@ public final class ModelProdSalesUserSuiteSheetSupport {
             if (cell != null && cell.getCellType() == CellType.FORMULA) {
                 continue;
             }
-            if (name.equals(ModelProdSalesCellReader.read(sheet, header0, c).trim())) {
+            String text = ModelProdSalesCellReader.read(sheet, header0, c);
+            if (text != null && ModelProdSalesHeaderNames.same(name, text)) {
                 return c;
             }
         }

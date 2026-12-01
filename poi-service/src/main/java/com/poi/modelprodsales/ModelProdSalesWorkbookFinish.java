@@ -32,6 +32,18 @@ public final class ModelProdSalesWorkbookFinish {
             ModelProdSalesSortSheetSupport.write(xssf);
             ModelProdSalesMacroSupport.attach(xssf);
         }
+        writeBytes(wb, out);
+    }
+
+    /** 产能填充只改格子。不改页签名，也不重写公式。 */
+    public static void writeValues(Workbook wb, OutputStream out) throws IOException {
+        if (wb instanceof XSSFWorkbook) {
+            ModelProdSalesMacroSupport.attach((XSSFWorkbook) wb);
+        }
+        writeBytes(wb, out);
+    }
+
+    private static void writeBytes(Workbook wb, OutputStream out) throws IOException {
         ByteArrayOutputStream bos = new ByteArrayOutputStream();
         wb.write(bos);
         byte[] bytes = bos.toByteArray();

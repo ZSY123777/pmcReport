@@ -57,8 +57,9 @@ public interface ModelProdSalesService {
      */
     Map<String, Object> headerMeta(String stepKey, String period);
 
-    /** 保存表头配置编辑（分行/合并、隐藏、表头名） */
-    Map<String, Object> saveHeaderColEdits(java.util.List<java.util.Map<String, Object>> edits);
+    /** 保存表头配置编辑（表头名、列顺序）。order 为产销表固定列 id，从左到右。 */
+    Map<String, Object> saveHeaderColEdits(java.util.List<java.util.Map<String, Object>> edits,
+                                            java.util.List<Long> order);
 
     /** 产销厂别配置（只读，进页即可） */
     Map<String, Object> getPlantConfig();

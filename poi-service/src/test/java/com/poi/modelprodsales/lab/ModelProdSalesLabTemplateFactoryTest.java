@@ -28,7 +28,8 @@ class ModelProdSalesLabTemplateFactoryTest {
             assertEquals(ModelProdSalesLayout.rowHeader() - 1, header);
 
             Row headerRow = layout.getRow(header);
-            assertEquals("PIC版本", text(headerRow, 17));
+            assertEquals("总生产周期", text(headerRow, 17));
+            assertEquals("PIC版本", text(headerRow, ModelProdSalesLayout.COL_PIC_VERSION));
             assertEquals("类别", text(headerRow, ModelProdSalesLayout.COL_ITEM));
             assertEquals("部门", text(headerRow, 0));
             assertTrue(hasText(headerRow, "2026-01"));
