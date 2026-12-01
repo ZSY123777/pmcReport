@@ -56,6 +56,10 @@ pva:
     server-url: ${ONLYOFFICE_SERVER_URL:http://10.162.122.141:19000}
     callback-base-url: ${ONLYOFFICE_CALLBACK_BASE:http://10.162.122.141}
     secret: ${ONLYOFFICE_SECRET:pva-onlyoffice-2026-11-prod-secret}
+    # DS 自己的 JWT（容器环境变量 JWT_ENABLED / JWT_SECRET）。
+    # 10.0.0.1 离线包默认 JWT_ENABLED=false；在容器上开了 JWT 就同步改这里。
+    jwt-enabled: ${ONLYOFFICE_JWT_ENABLED:false}
+    jwt-secret: ${ONLYOFFICE_JWT_SECRET:}
     token-ttl-seconds: ${ONLYOFFICE_TOKEN_TTL:43200}
     editing-enabled: ${ONLYOFFICE_EDITING:true}
   # 组织人才盘点 PPT：上传后落盘，前端用 @vue-office/pptx 直接渲染预览

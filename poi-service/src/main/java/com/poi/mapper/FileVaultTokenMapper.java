@@ -2,12 +2,9 @@ package com.poi.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.poi.entity.FileVaultToken;
-import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
-import org.apache.ibatis.annotations.Options;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
-import org.apache.ibatis.annotations.SelectKey;
 import org.apache.ibatis.annotations.Update;
 
 import java.time.LocalDateTime;
@@ -17,20 +14,22 @@ import java.util.List;
 public interface FileVaultTokenMapper extends BaseMapper<FileVaultToken> {
 
     /**
-     * SQL Server 上 MyBatis getGeneratedKeys 可能报「必须执行该语句才能获得结果」，改用 SCOPE_IDENTITY。
+     * 插入登录令牌，并在同一条语句里取回新编号。
+     * 可空列都标明 jdbcType。不标明时 MyBatis 把 null 按 varbinary 送出，
+     * SQL Server 不能把它隐式转成 datetime2 或 bigint。配置超管的 user_id、aligned_at 就是空的。
+     * 编号用 OUTPUT INSERTED.id 取回，不走 getGeneratedKeys（SQL Server 会报
+     * 「必须执行该语句才能获得结果」），也不再另查 SCOPE_IDENTITY。
      */
-    @Insert("INSERT INTO file_vault_token "
+    @Select("INSERT INTO file_vault_token "
             + "(token, user_id, username, status, client_ip, user_agent, login_ip, login_at, last_used_at, "
             + "use_count, created_at, align_digest, aligned_at) "
+            + "OUTPUT INSERTED.id "
             + "VALUES (#{token}, #{userId,jdbcType=BIGINT}, #{username}, #{status}, "
             + "#{clientIp,jdbcType=NVARCHAR}, #{userAgent,jdbcType=NVARCHAR}, #{loginIp,jdbcType=NVARCHAR}, "
             + "#{loginAt,jdbcType=TIMESTAMP}, #{lastUsedAt,jdbcType=TIMESTAMP}, #{useCount}, "
             + "#{createdAt,jdbcType=TIMESTAMP}, #{alignDigest,jdbcType=NVARCHAR}, "
             + "#{alignedAt,jdbcType=TIMESTAMP})")
-    @Options(useGeneratedKeys = false)
-    @SelectKey(statement = "SELECT CAST(SCOPE_IDENTITY() AS BIGINT)", keyProperty = "id",
-            keyColumn = "id", before = false, resultType = Long.class)
-    int insertToken(FileVaultToken row);
+    Long insertToken(FileVaultToken row);
 
     @Select("SELECT TOP 1 * FROM file_vault_token WHERE token = #{token} AND status = N'active'")
     FileVaultToken selectActiveByToken(@Param("token") String token);

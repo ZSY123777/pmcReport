@@ -1695,7 +1695,11 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
   }
 
   private void insertTokenRow(FileVaultToken row) {
-    tokenMapper.insertToken(row);
+    Long id = tokenMapper.insertToken(row);
+    if (id == null) {
+      throw new IllegalStateException("登录令牌已写入，但没有取回编号");
+    }
+    row.setId(id);
   }
 
   private static String rootMessage(Throwable e) {

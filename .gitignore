@@ -88,3 +88,14 @@ desktop-agent/scripts/win/tmp_*
 */scripts/tmp_*
 *.saveas-tmp.xlsx
 budget/.tmp_*
+
+# 根目录字母编号调试片段（勿提交）
+.[a-e][0-9].txt
+.[a-e][0-9]r.txt
+/_api.js
+
+budget/dev*.log
+budget/dist-apa-v4/
+
+# 到料 ONLYOFFICE 本地存档样本（勿入库）
+/pva-service/data/arrival-plan-archive/

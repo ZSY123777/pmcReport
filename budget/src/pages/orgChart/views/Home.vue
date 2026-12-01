@@ -146,7 +146,7 @@
                                 type="button"
                                 class="oc-cell-add"
                                 :title="`在「${group.group} · ${cell.role}」新增人员`"
-                                @click="openCreate({ dept: dept.dept, group: group.group, role: cell.role })"
+                                @click="openCreate({ dept: dept.dept, group: group.group, role: cell.role, groupNo: cell.groupNo, rowIds: cell.rowIds })"
                               >＋</button>
                             </td>
                           </tr>
@@ -245,6 +245,10 @@
         <el-form-item label="排序">
           <el-input-number v-model="form.sort" :min="0" :max="9999" controls-position="right" />
           <span class="oc-form-tip">同角色内越小越靠上</span>
+        </el-form-item>
+        <el-form-item label="行号">
+          <span class="oc-path-chip">{{ form.groupNo > 0 ? form.groupNo : '自动' }}</span>
+          <span class="oc-form-tip">点哪个「＋」就排哪一排；最下面那行的「＋」自动开新行号</span>
         </el-form-item>
         <el-form-item label="状态">
           <el-checkbox v-model="form.dl">DL人员（蓝底）</el-checkbox>
@@ -360,6 +364,8 @@ function emptyForm() {
     pending: false,
     remark: '',
     sort: 0,
+    /** 组号：点某个「＋」时就定好——已有行沿用该行号，末尾新行才取最大号 + 1 */
+    groupNo: 0,
     /** 通讯录选中的 open_id：写入表格「人员」字段，头像随之而来 */
     openId: '',
     /** 通讯录返回的头像，用于预览时立即显示 */
@@ -396,6 +402,8 @@ export default {
       editingRecordId: '',
       /** 通讯录远端搜索结果 */
       contactOptions: [],
+      /** 新增时点击的那一行已有的人员 id：该行还没编号时，提交时整行补同一个号 */
+      createRowIds: [],
       contactLoading: false,
       /** 通讯录是否可用；不可用时弹窗顶部给出开通指引 */
       contactReady: true,
@@ -627,51 +635,62 @@ export default {
             roles.flatMap((r) => (r.people || []).map((p) => Number(p.groupNo) || 0)).filter((n) => n > 0)
           )
         ].sort((a, b) => a - b)
+        const shown = new Set()
         rowNos.forEach((no) => {
-          rows.push(
-            roles.map((role) => ({
-              role: role.role,
-              person: (role.people || []).find((p) => Number(p.groupNo) === no) || null
-            }))
-          )
+          rows.push({
+            groupNo: no,
+            cells: roles.map((role) => {
+              // 同一列同一行号只画第一个人；多出来的接在下面单独成行，不能凭空消失
+              const hit = (role.people || []).find(
+                (p) => Number(p.groupNo) === no && !shown.has(p.recordId)
+              )
+              if (hit) shown.add(hit.recordId)
+              return { role: role.role, person: hit || null }
+            })
+          })
         })
-        // 没填组号的人接在最后，各自单独一行
+        // 没编号的人（以及同号挤在同一列的富余人员）接在最后，各自单独一行
         roles.forEach((role) => {
           ;(role.people || [])
-            .filter((p) => !(Number(p.groupNo) > 0))
+            .filter((p) => !shown.has(p.recordId))
             .forEach((p) => {
-              rows.push(roles.map((r) => ({ role: r.role, person: r.role === role.role ? p : null })))
+              shown.add(p.recordId)
+              rows.push({
+                groupNo: Number(p.groupNo) > 0 ? Number(p.groupNo) : 0,
+                cells: roles.map((r) => ({ role: r.role, person: r.role === role.role ? p : null }))
+              })
             })
         })
       } else {
         const maxRows = Math.max(...roles.map((r) => (r.people || []).length), 0)
         for (let i = 0; i < maxRows; i += 1) {
-          rows.push(
-            roles.map((role) => ({
+          rows.push({
+            groupNo: 0,
+            cells: roles.map((role) => ({
               role: role.role,
               person: (role.people || [])[i] || null
             }))
-          )
+          })
         }
       }
 
-      // 每个空格子都能直接点「＋」加人（列中间被删出空位时也要能补），
-      // 末尾再补一整行空行当统一入口。
-      const lastIdx = rows.length - 1
-      const needNewRow = roles.some((role) => {
-        if (lastIdx < 0) return true
-        const cell = rows[lastIdx][roles.indexOf(role)]
-        return !!cell.person
-      })
+      // 末尾补一整行空行当统一入口：点这里的「＋」才会生成新的行号（组号）
+      const last = rows[rows.length - 1]
+      const needNewRow = !last || last.cells.some((c) => !!c.person)
       if (needNewRow) {
-        rows.push(roles.map((role) => ({ role: role.role, person: null })))
+        rows.push({ groupNo: null, cells: roles.map((role) => ({ role: role.role, person: null })) })
       }
-      return rows.map((row) =>
-        row.map((cell) => ({
+      return rows.map((row) => {
+        // 这一行已有的人：点本行任意「＋」时据此判断「沿用本行号」还是「先给整行补号」
+        const rowIds = row.cells.filter((c) => c.person).map((c) => c.person.recordId)
+        return row.cells.map((cell) => ({
           ...cell,
+          // null 表示这是末尾新行：提交时才生成「最大号 + 1」
+          groupNo: row.groupNo,
+          rowIds,
           canAdd: !cell.person
         }))
-      )
+      })
     },
     /* ── 层级维护：部门 → 小组 → 角色，一级一级加，不在部门/小组上直接加人 ── */
     openGroupDialog(dept) {
@@ -769,14 +788,77 @@ export default {
       }
       this.formMode = 'create'
       this.editingRecordId = ''
+      // 记下这一行已有的人：本行还没编号时，提交那一刻才整行补号（取消不留痕迹）
+      this.createRowIds = Number(prefill.groupNo) > 0 ? [] : (prefill.rowIds || [])
       this.form = {
         ...emptyForm(),
         dept: prefill.dept,
         group: prefill.group,
-        role: prefill.role
+        role: prefill.role,
+        // 点哪一行就加到哪一行：已有行沿用它的行号；最末尾的新行才生成「最大号 + 1」
+        groupNo: prefill.groupNo === null
+          ? this.nextGroupNo(prefill.dept, prefill.group)
+          : Number(prefill.groupNo) || 0
       }
       this.formVisible = true
       this.checkContactReady()
+    },
+    /**
+     * 给「本行还没编号」的老数据补号：取本组已有最大号 + 1，
+     * 整行的人一起补成同一个号，保证这一排仍然是一个整体。
+     * 本组从没用过组号时不动（返回 0，走按序对齐的老样式）。
+     */
+    adoptRowNo(rowIds, deptName, groupName) {
+      const ids = (rowIds || []).filter(Boolean)
+      if (!ids.length) return 0
+      const dept = this.localTree.find((d) => d.dept === deptName)
+      const group = (dept?.groups || []).find((g) => g.group === groupName)
+      let max = 0
+      const targets = []
+      ;(group?.roles || []).forEach((role) => {
+        ;(role.people || []).forEach((p) => {
+          const no = Number(p.groupNo) || 0
+          if (no > max) max = no
+          if (ids.includes(p.recordId)) targets.push({ person: p, role: role.role })
+        })
+      })
+      // 本组已有编号才补；本组完全没编号说明这张表不用行号，保持原样
+      if (!max || !targets.length) return 0
+      const no = max + 1
+      targets.forEach(({ person, role }) => {
+        person.groupNo = no
+        // 已有人员改成待更新，保存时把组号一并写回飞书
+        this.pending.update = this.pending.update.filter((u) => u.recordId !== person.recordId)
+        this.pending.update.push({
+          recordId: person.recordId,
+          payload: {
+            dept: deptName,
+            group: groupName,
+            role,
+            name: person.name,
+            dl: !!person.dl,
+            pending: !!person.pending,
+            remark: person.remark || '',
+            sort: Number(person.sort) || 0,
+            groupNo: no
+          }
+        })
+      })
+      return no
+    },
+    /** 该小组里当前最大组号 + 1；本组根本没用组号时返回 0（保持按顺序对齐的老样式） */
+    nextGroupNo(deptName, groupName) {
+      const dept = this.localTree.find((d) => d.dept === deptName)
+      const group = (dept?.groups || []).find((g) => g.group === groupName)
+      let max = 0
+      ;(group?.roles || []).forEach((role) => {
+        ;(role.people || []).forEach((p) => {
+          const no = Number(p.groupNo) || 0
+          if (no > max) max = no
+        })
+      })
+      // max === 0：这一组还没有任何编号，就不要贸然起号，避免其余人被拆成一行一个
+      return max > 0 ? max + 1 : 0
     },
     openEdit(dept, group, role, person) {
       if (!this.writable) {
@@ -785,6 +867,7 @@ export default {
       }
       this.formMode = 'edit'
       this.editingRecordId = person.recordId
+      this.createRowIds = []
       this.form = {
         dept,
         group,
@@ -794,6 +877,8 @@ export default {
         pending: !!person.pending,
         remark: person.remark || '',
         sort: person.sort || 0,
+        // 组号保持不变：编辑不会把人挪到别的行
+        groupNo: Number(person.groupNo) || 0,
         // 已有人保留原 openId（后端只在给了 openId 时才覆盖人员字段）
         openId: person.openId || ''
       }
@@ -873,6 +958,11 @@ export default {
         remark: String(f.remark || '').trim(),
         sort: Number(f.sort) || 0
       }
+      // 行号（组号）随点击的「＋」带下来：同号的 PM/PC/MC 排同一排。
+      // 只有确实有行号时才提交，避免往没有「组号」列的表里写 0。
+      if (Number(f.groupNo) > 0) {
+        payload.groupNo = Number(f.groupNo)
+      }
       // 通讯录选了人就把 open_id 一起写进「人员」字段（头像由飞书带出）
       if (String(f.openId || '').trim()) {
         payload.openId = String(f.openId).trim()
@@ -880,6 +970,16 @@ export default {
       if (this.formMode === 'edit') {
         this.applyUpdate(this.editingRecordId, payload)
       } else {
+        // 行号：弹窗里填了就用；没填（点了已有行但该行还没编号）→ 先给整行补号，
+        // 还是没号（本组根本没编号）→ 才在最末尾开一个新号。
+        if (!(Number(payload.groupNo) > 0)) {
+          payload.groupNo = this.adoptRowNo(this.createRowIds, payload.dept, payload.group)
+        }
+        if (!(Number(payload.groupNo) > 0)) {
+          payload.groupNo = this.nextGroupNo(payload.dept, payload.group)
+        }
+        if (!(Number(payload.groupNo) > 0)) delete payload.groupNo
+        this.createRowIds = []
         this.applyCreate(payload)
       }
       this.formVisible = false

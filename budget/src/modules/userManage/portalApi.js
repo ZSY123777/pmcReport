@@ -1,4 +1,4 @@
-﻿import { createAuthAxios } from '@fileVaultAuth'
+import { createAuthAxios } from '@fileVaultAuth'
 import { attachAuthRequest, fetchCurrentUser, watchAuthAlign } from '@fileVaultAuth'
 import { getUsername } from '@fileVaultAuth/session'
 
@@ -69,7 +69,14 @@ export async function listPortalPages() {
     call(authAxios.get(`${POI_BASE_URL}/portal/pages`), '加载页面目录失败'),
     listPvaPortalPages().catch(() => [])
   ])
-  return [...(poiPages || []), ...(pvaPages || [])]
+  const byKey = new Map()
+  for (const p of [...(poiPages || []), ...(pvaPages || [])]) {
+    const key = p?.pageKey != null ? String(p.pageKey).trim() : ''
+    if (!key) continue
+    // PVA 目录在后写入，覆盖 POI 侧同名桩项的 title/path
+    byKey.set(key, { ...p, pageKey: key })
+  }
+  return [...byKey.values()]
 }
 
 export async function fetchMyVisiblePages(username) {

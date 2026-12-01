@@ -69,6 +69,11 @@ pva:
     server-url: ${ONLYOFFICE_SERVER_URL:http://10.162.122.141:19000}
     callback-base-url: ${ONLYOFFICE_CALLBACK_BASE:http://10.162.122.141/pva-dev}
     secret: ${ONLYOFFICE_SECRET:pva-onlyoffice-2026-11-dev-secret}
+    # DS 自己的 JWT（容器环境变量 JWT_ENABLED / JWT_SECRET）。
+    # 10.0.0.1 离线包默认 JWT_ENABLED=false，故这里也是 false；
+    # 哪天在容器上开了 JWT，这两个值改成与容器一致即可，代码不用动。
+    jwt-enabled: ${ONLYOFFICE_JWT_ENABLED:false}
+    jwt-secret: ${ONLYOFFICE_JWT_SECRET:}
     token-ttl-seconds: ${ONLYOFFICE_TOKEN_TTL:43200}
     editing-enabled: ${ONLYOFFICE_EDITING:true}
   # 到料计划：飞书在线表格作为唯一真源（只读+按登录人过滤，管理员可编辑回写）

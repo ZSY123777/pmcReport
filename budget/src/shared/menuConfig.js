@@ -96,6 +96,9 @@ export const MENU_DEFAULT = [
         title: '缺料管理',
         items: [
           { id: 'pvaBottleneckDetail', pageKey: 'pvaBottleneckDetail', label: '瓶颈明细：上传 Excel 原始表 / 按人替换 / 导出', desc: '瓶颈明细', path: '/pvaBottleneckDetail/', type: 'warning', hint: '大替代组、投产计划、BOM、库存等 9 张原始表' },
+          { id: 'pvaArrivalPlanSheet', pageKey: 'pvaArrivalPlanSheet', label: 'TOP7到料计划（飞书版）：飞书在线表按采购锁定筛选', desc: 'TOP7到料计划（飞书版）', path: '/pvaArrivalPlanSheet/', type: 'success', hint: 'RD瓶颈（汇总）在线编辑；每人只看自己 C 列=本人 的行' },
+          { id: 'pvaArrivalPlanArchive', pageKey: 'pvaArrivalPlanArchive', label: 'TOP7瓶颈明细汇总：上传 Excel 留档 / 按采购释放可见行', desc: 'TOP7瓶颈明细汇总', path: '/pvaArrivalPlanArchive/', type: 'primary', hint: '每次上传原样存档（样式公式全保留）；表链接不变，无需重新授权；采购只看到自己 C 列的行' },
+          { id: 'pvaArrivalPlanMine', pageKey: 'pvaArrivalPlanMine', label: 'TOP7瓶颈到料计划：打开即见本人的 Excel 内容', desc: 'TOP7瓶颈到料计划', path: '/pvaArrivalPlanMine/', type: 'primary', hint: '采购专用入口；按飞书登录名自动匹配采购列，各看各自的，无需专属链接；支持在线改与导出/导入回流' },
           { id: 'bottleneck', pageKey: 'bottleneck', label: '6.24 集成数据（公式版）', desc: '瓶颈集成', path: '/bottleneck', type: 'danger' }
         ]
       },
@@ -812,6 +815,17 @@ export function buildMatrixPageColumns(config, pageList) {
   for (const p of pageList || []) {
     if (!p?.pageKey) continue
     catalog.set(String(p.pageKey), p)
+  }
+  // 菜单已登记、但 POI/PVA jar 未升级未返回的页，矩阵仍出列（避免合并误删目录后整列消失）
+  for (const item of CATALOG_ITEMS) {
+    const pk = item?.pageKey ? String(item.pageKey) : ''
+    if (!pk || catalog.has(pk)) continue
+    catalog.set(pk, {
+      pageKey: pk,
+      title: String(item.desc || item.label || pk).trim(),
+      groupName: '菜单目录',
+      path: item.path
+    })
   }
   const menu = buildMenu(config)
   const columns = []
