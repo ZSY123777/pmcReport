@@ -1,6 +1,13 @@
-# 本地/指定库执行 file_vault_config_admin.sql（配置超管 token.user_id 可空）
+# 执行 file_vault_config_admin.sql（配置超管 token.user_id 可空）
+# 默认：测试 141 / BudgetDB（local-app-secrets.env）
+# -Prod：正式库 104 / ProjMTR（prod-app-secrets.env，与 Ubuntu 上 poi 一致）
+param([switch]$Prod)
 $ErrorActionPreference = "Stop"
-$secrets = Join-Path $PSScriptRoot "local-app-secrets.env"
+$secrets = if ($Prod) {
+    Join-Path $PSScriptRoot "prod-app-secrets.env"
+} else {
+    Join-Path $PSScriptRoot "local-app-secrets.env"
+}
 if (Test-Path $secrets) {
     Get-Content $secrets -Encoding UTF8 | ForEach-Object {
         if ($_ -match '^\s*([^#=]+)=(.*)$') {

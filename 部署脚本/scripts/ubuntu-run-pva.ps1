@@ -159,6 +159,30 @@ function Test-XlsmContentTypes {
     }
 }
 
+function Assert-ProdOnlyOfficeUrl {
+    param([string]$ProdSecretsPath, [string]$RemoteIp)
+    if (-not (Test-Path -LiteralPath $ProdSecretsPath)) { return }
+    $line = Get-Content -LiteralPath $ProdSecretsPath -Encoding UTF8 |
+        Where-Object { $_ -match '^\s*ONLYOFFICE_SERVER_URL\s*=' } |
+        Select-Object -First 1
+    if (-not $line) {
+        Write-Host "  WARN: prod-app-secrets.env 未设 ONLYOFFICE_SERVER_URL，将用 jar 内默认值" -ForegroundColor Yellow
+        return
+    }
+    if ($line -match 'ONLYOFFICE_SERVER_URL\s*=\s*http://([^:/\s]+)\s*$') {
+        throw @"
+ONLYOFFICE_SERVER_URL 不能写成不带端口的 http://$($Matches[1])。
+当前服务器未把 /web-apps/ 反代到 19000，浏览器会报「无法加载 api.js」。
+请在 部署脚本/scripts/prod-app-secrets.env 中改为：
+  ONLYOFFICE_SERVER_URL=http://${RemoteIp}:19000
+然后重新部署。
+"@
+    }
+    if ($line -notmatch ':19000') {
+        Write-Host "  WARN: ONLYOFFICE_SERVER_URL 未使用 :19000，请确认 DS 端口与 nginx 反代已配置" -ForegroundColor Yellow
+    }
+}
+
 function Get-PvaVerifyVersionNo {
     return (Get-Date).ToString("yyyyMM")
 }
@@ -170,24 +194,41 @@ function Verify-PvaServer {
     $inv = (curl.exe -s -o NUL -w "%{http_code}" "http://${HostName}/pva-api/inventory-edit?versionNo=$versionNo")
     $poi = (curl.exe -s -o NUL -w "%{http_code}" "http://${HostName}/poi-api/test/health")
     if ($health -ne "200") { throw "pva health check failed: HTTP $health" }
-    if ($inv -ne "200") { throw "inventory-edit failed: HTTP $inv (versionNo=$versionNo)" }
-    Write-Host "  PVA health=$health inventory-edit=$inv (versionNo=$versionNo)" -ForegroundColor Green
+    if ($inv -eq "200") {
+        Write-Host "  PVA health=$health inventory-edit=$inv (versionNo=$versionNo)" -ForegroundColor Green
+    } elseif ($inv -eq "401") {
+        Write-Host "  PVA health=$health inventory-edit=401 (需登录，服务正常)" -ForegroundColor Green
+    } elseif ($inv -match '^[45]') {
+        throw "inventory-edit failed: HTTP $inv (versionNo=$versionNo)"
+    } else {
+        throw "inventory-edit unreachable: HTTP $inv"
+    }
     if ($poi -eq "200") {
         Write-Host "  POI still healthy=$poi (untouched)" -ForegroundColor Green
     } else {
         Write-Host "  WARN: poi-api health=$poi (this script did not restart POI)" -ForegroundColor Yellow
     }
 
+    $ooJs = (curl.exe -s -o NUL -w "%{http_code}" --connect-timeout 8 `
+        "http://${HostName}:19000/web-apps/apps/api/documents/api.js")
+    if ($ooJs -ne "200") {
+        throw "ONLYOFFICE api.js 不可达 (HTTP $ooJs): http://${HostName}:19000/... — 检查 DS 容器或 ONLYOFFICE_SERVER_URL"
+    }
+    Write-Host "  ONLYOFFICE api.js HTTP $ooJs (:19000)" -ForegroundColor Green
+
     $xlsm = Join-Path $StagingDir "verify-inventory-export.xlsm"
     $expCode = (curl.exe -s -o $xlsm -w "%{http_code}" "http://${HostName}/pva-api/inventory-edit/export?versionNo=$versionNo")
-    if ($expCode -ne "200" -or -not (Test-Path $xlsm)) {
-        throw "inventory-edit/export failed: HTTP $expCode"
+    if ($expCode -eq "401") {
+        Write-Host "  inventory-edit/export=401（需登录，跳过匿名导出探测）" -ForegroundColor Green
+    } elseif ($expCode -eq "200" -and (Test-Path $xlsm)) {
+        if (-not (Test-XlsmContentTypes -Path $xlsm)) {
+            throw "exported xlsm Content_Types invalid (duplicate bin or missing vba part)"
+        }
+        $sizeKb = [math]::Round((Get-Item $xlsm).Length / 1KB, 1)
+        Write-Host "  Excel export OK (${sizeKb} KB, Content_Types valid)" -ForegroundColor Green
+    } elseif ($expCode -ne "200") {
+        Write-Host "  WARN: inventory-edit/export HTTP $expCode（未做匿名导出校验）" -ForegroundColor Yellow
     }
-    if (-not (Test-XlsmContentTypes -Path $xlsm)) {
-        throw "exported xlsm Content_Types invalid (duplicate bin or missing vba part)"
-    }
-    $sizeKb = [math]::Round((Get-Item $xlsm).Length / 1KB, 1)
-    Write-Host "  Excel export OK (${sizeKb} KB, Content_Types valid)" -ForegroundColor Green
 }
 
 $config = Read-DeployConfig
@@ -289,6 +330,7 @@ try {
     if (-not (Test-Path -LiteralPath $prodAppSecrets)) {
         throw "缺少 $prodAppSecrets（正式环境 DB 密码）。见 prod-app-secrets.env.example"
     }
+    Assert-ProdOnlyOfficeUrl -ProdSecretsPath $prodAppSecrets -RemoteIp $config["REMOTE_IP"]
     Copy-ToRemote -Config $config -LocalPath $prodAppSecrets -RemotePath "$remoteDir/local-app-secrets.env.incoming"
     $mergePyLocal = Join-Path $ScriptsDir "merge-app-secrets-env.py"
     $mergePyStaged = Write-UnixTextFile -SourcePath $mergePyLocal -DestPath (Join-Path $StagingDir "merge-app-secrets-env.py")

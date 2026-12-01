@@ -280,20 +280,13 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
       row.setUseCount(1);
       row.setCreatedAt(now);
       try {
-        tokenMapper.insert(row);
+        insertTokenRow(row);
       } catch (Exception e) {
-        String detail = e.getMessage();
-        Throwable root = e;
-        while (root.getCause() != null) {
-          root = root.getCause();
-        }
-        if (root.getMessage() != null && !root.getMessage().isBlank()) {
-          detail = root.getMessage();
-        }
+        String detail = rootMessage(e);
         log.warn("配置超管写入 token 失败: {}", detail, e);
         throw new IllegalArgumentException(
-            "配置超管登录失败：请先执行 poi-service/sql/file_vault_config_admin.sql"
-                + "（file_vault_token.user_id 须可空）。详情: " + detail);
+            "配置超管登录失败：请确认已在 ProjMTR 执行 file_vault_config_admin.sql，"
+                + "且 poi-service 为最新版本。详情: " + detail);
       }
       tokenRuntimeCache.putFromEntity(row);
       writeLoginLog(null, bootstrapUsername(), ACTION_LOGIN_SUCCESS, true, token, ip, ua, uri, "配置超管登录成功");
@@ -329,7 +322,7 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
     row.setLastUsedAt(now);
     row.setUseCount(1);
     row.setCreatedAt(now);
-    tokenMapper.insert(row);
+    insertTokenRow(row);
 
     user.setLoginCount((user.getLoginCount() == null ? 0 : user.getLoginCount()) + 1);
     user.setLastLoginAt(now);
@@ -392,7 +385,7 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
     row.setLastUsedAt(now);
     row.setUseCount(1);
     row.setCreatedAt(now);
-    tokenMapper.insert(row);
+    insertTokenRow(row);
 
     int nextCount = (user.getLoginCount() == null ? 0 : user.getLoginCount()) + 1;
     userMapper.update(null, new LambdaUpdateWrapper<FileVaultUser>()
@@ -434,7 +427,7 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
     row.setUseCount(1);
     row.setCreatedAt(now);
     try {
-      tokenMapper.insert(row);
+      insertTokenRow(row);
     } catch (Exception e) {
       throw new IllegalArgumentException("未匹配用户登录失败：登录记录需允许 user_id 为空");
     }
@@ -514,7 +507,7 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
     row.setLastUsedAt(now);
     row.setUseCount(1);
     row.setCreatedAt(now);
-    tokenMapper.insert(row);
+    insertTokenRow(row);
 
     user.setLoginCount(1);
     user.setLastLoginAt(now);
@@ -1014,7 +1007,7 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
     row.setCreatedAt(now);
     row.setAlignDigest(snapshot.digest);
     row.setAlignedAt(now);
-    tokenMapper.insert(row);
+    insertTokenRow(row);
     tokenRuntimeCache.putFromEntity(row);
     return row;
   }
@@ -1352,7 +1345,7 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
       row.setLastUsedAt(now);
       row.setUseCount(1);
       row.setCreatedAt(now);
-      tokenMapper.insert(row);
+      insertTokenRow(row);
       tokenRuntimeCache.putFromEntity(row);
       out.put("token", newToken);
       out.put("loginAt", now.toString());
@@ -1699,6 +1692,22 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
       tokenMapper.updateById(t);
       tokenRuntimeCache.remove(t.getToken());
     }
+  }
+
+  private void insertTokenRow(FileVaultToken row) {
+    tokenMapper.insertToken(row);
+  }
+
+  private static String rootMessage(Throwable e) {
+    String detail = e.getMessage();
+    Throwable root = e;
+    while (root.getCause() != null) {
+      root = root.getCause();
+    }
+    if (root.getMessage() != null && !root.getMessage().isBlank()) {
+      detail = root.getMessage();
+    }
+    return detail == null ? "" : detail;
   }
 
   private FileVaultToken requireToken(String token) {

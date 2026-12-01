@@ -43,21 +43,17 @@ pva:
   #                → nginx(80) → DS 容器(宿主机 19000) → 回调 nginx(80) → pva(8082)
   #
   # DS 与 pva 在**同一台服务器**上，因此：
-  #   server-url       用 http://10.162.122.141       （浏览器经 nginx 80 访问 DS；
-  #                                                     nginx 把 /web-apps/ /sdkjs/
-  #                                                     /doc/ /coauthoring/ 等反代到
-  #                                                     127.0.0.1:19000 —— 用户电脑
-  #                                                     无需单独放行 19000）
+  #   server-url       用 http://10.162.122.141:19000  （浏览器直连 DS 加载 api.js）
   #   callback-base-url 用 http://10.162.122.141       （走 nginx 80 反代，最稳）
   #                     不写 :8082 是因为容器访问宿主机端口在部分网络下会失败，
   #                     而 nginx 已经配好 /pva-api/ → localhost:8082
   #
-  # ⚠️ 不要用 http://host/onlyoffice 这种**子路径**：DS 的静态资源全是根路径
-  #    绝对地址，子路径反代要 sub_filter 全量改写，升级即白屏。
+  # 可选：ONLYOFFICE_SERVER_URL=http://host（不带端口）须 nginx 已反代
+  # /web-apps/、/sdkjs/、/doc/、/coauthoring/ 等到 127.0.0.1:19000。
   # ─────────────────────────────────────────────────────────────
   onlyoffice:
     enabled: ${ONLYOFFICE_ENABLED:true}
-    server-url: ${ONLYOFFICE_SERVER_URL:http://10.162.122.141}
+    server-url: ${ONLYOFFICE_SERVER_URL:http://10.162.122.141:19000}
     callback-base-url: ${ONLYOFFICE_CALLBACK_BASE:http://10.162.122.141}
     secret: ${ONLYOFFICE_SECRET:pva-onlyoffice-2026-11-prod-secret}
     token-ttl-seconds: ${ONLYOFFICE_TOKEN_TTL:43200}

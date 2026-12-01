@@ -2,9 +2,12 @@ package com.poi.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.poi.entity.FileVaultToken;
+import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Options;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.SelectKey;
 import org.apache.ibatis.annotations.Update;
 
 import java.time.LocalDateTime;
@@ -12,6 +15,19 @@ import java.util.List;
 
 @Mapper
 public interface FileVaultTokenMapper extends BaseMapper<FileVaultToken> {
+
+    /**
+     * SQL Server 上 MyBatis getGeneratedKeys 可能报「必须执行该语句才能获得结果」，改用 SCOPE_IDENTITY。
+     */
+    @Insert("INSERT INTO file_vault_token "
+            + "(token, user_id, username, status, client_ip, user_agent, login_ip, login_at, last_used_at, "
+            + "use_count, created_at, align_digest, aligned_at) "
+            + "VALUES (#{token}, #{userId}, #{username}, #{status}, #{clientIp}, #{userAgent}, #{loginIp}, "
+            + "#{loginAt}, #{lastUsedAt}, #{useCount}, #{createdAt}, #{alignDigest}, #{alignedAt})")
+    @Options(useGeneratedKeys = false)
+    @SelectKey(statement = "SELECT CAST(SCOPE_IDENTITY() AS BIGINT)", keyProperty = "id",
+            keyColumn = "id", before = false, resultType = Long.class)
+    int insertToken(FileVaultToken row);
 
     @Select("SELECT TOP 1 * FROM file_vault_token WHERE token = #{token} AND status = N'active'")
     FileVaultToken selectActiveByToken(@Param("token") String token);
