@@ -36,6 +36,10 @@ public final class PortalPageCatalog {
                 "https://rdcs.innolight.com:20080/vue/old-vue2/#/Model/ModelProjQuery");
         add(list, "materialStockExport", "材料库存", "MRP · MRP数据源", "/materialStockExport/");
         add(list, "rdDemandShare", "RD需求共享", "MRP · MRP数据源", "/rdDemandShare/");
+        // TOP7 到料（实现于 pva-service；此处同步登记，矩阵/报表在 PVA 未升级时仍能列页）
+        add(list, "pvaArrivalPlanArchive", "TOP7瓶颈明细汇总", "瓶颈", "/pvaArrivalPlanArchive/");
+        add(list, "pvaArrivalPlanMine", "TOP7瓶颈到料计划", "瓶颈", "/pvaArrivalPlanMine/");
+        add(list, "pvaArrivalPlanSheet", "TOP7到料计划（飞书版）", "瓶颈", "/pvaArrivalPlanSheet/");
         add(list, "bottleneck", "瓶颈集成", "脚本与工具", "/bottleneck");
         add(list, PAGE_MODEL_PROD_SALES, "产销汇总（普通）", "脚本与工具", "/modelProdSales");
         add(list, PAGE_MODEL_PROD_SALES_MANAGER, "产销汇总（管理）", "脚本与工具", "/modelProdSales");
@@ -94,6 +98,9 @@ public final class PortalPageCatalog {
                 "pvaProjectList",
                 "pvaInventoryEdit",
                 "pvaBottleneckDetail",
+                "pvaArrivalPlanSheet",
+                "pvaArrivalPlanArchive",
+                "pvaArrivalPlanMine",
                 "pvaDemandSummary",
                 "pvaProdDemandPlan",
                 "pvaProdDemandPlanPersonal",

@@ -22,11 +22,11 @@ public interface FileVaultTokenMapper extends BaseMapper<FileVaultToken> {
     @Insert("INSERT INTO file_vault_token "
             + "(token, user_id, username, status, client_ip, user_agent, login_ip, login_at, last_used_at, "
             + "use_count, created_at, align_digest, aligned_at) "
+            + "OUTPUT INSERTED.id "
             + "VALUES (#{token}, #{userId}, #{username}, #{status}, #{clientIp}, #{userAgent}, #{loginIp}, "
-            + "#{loginAt}, #{lastUsedAt}, #{useCount}, #{createdAt}, #{alignDigest}, #{alignedAt})")
-    @Options(useGeneratedKeys = false)
-    @SelectKey(statement = "SELECT CAST(SCOPE_IDENTITY() AS BIGINT)", keyProperty = "id",
-            keyColumn = "id", before = false, resultType = Long.class)
+            + "#{loginAt,jdbcType=TIMESTAMP}, #{lastUsedAt,jdbcType=TIMESTAMP}, #{useCount}, "
+            + "#{createdAt,jdbcType=TIMESTAMP}, #{alignDigest}, #{alignedAt,jdbcType=TIMESTAMP})")
+    @Options(useGeneratedKeys = true, keyProperty = "id", keyColumn = "id")
     int insertToken(FileVaultToken row);
 
     @Select("SELECT TOP 1 * FROM file_vault_token WHERE token = #{token} AND status = N'active'")
