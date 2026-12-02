@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>到料计划 · 在线编辑</title>
+  <link rel="stylesheet" href="/vendor/luckysheet/aps-oo.css"/>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; overflow: hidden; font-family: -apple-system, "Microsoft YaHei", Arial, sans-serif; }
+
+    /* 编辑器铺满整个 iframe 视口，起点固定在 (0,0)。
+       绝不能在编辑区上方放占高度的标题栏 —— 那会让编辑器起点带小数
+       （48px × 110% 缩放 = 52.8 设备像素），ONLYOFFICE 按设备像素算坐标，
+       起点带小数就整体偏移，表现为「点一个格子选中上面那个」。
+
+       用 100% 而不是 100vw/100vh：vw/vh 含滚动条区域，
+       在 iframe 里可能比实际可视区大几像素，同样引起偏移。 */
+    html, body { width: 100%; height: 100%; margin: 0; padding: 0; overflow: hidden; }
+    #main { position: absolute; top: 0; left: 0; right: 0; bottom: 0; overflow: hidden; }
+    #editor { position: absolute; top: 0; left: 0; right: 0; bottom: 0; overflow: hidden; }
+
+    /* 隐藏 ONLYOFFICE 底部状态栏。
+       那行「所有更改已保存」只是说明改动同步到了文档服务器（DS），
+       并不代表已写回 TOP7 汇总表 —— 留着会误导用户直接关页面。
+       真实保存结果由顶栏按钮 + 结果弹窗告知。
+       配置里已设 customization.hideStatusBar=true，这里再兜一层
+       （不同 DS 版本类名略有差异，两个都覆盖）。 */
+    .statusbar, #statusbar, .bottom-panel, .app-statusbar { display: none !important; }
+
+    /* 控制条：默认隐藏。
+       页面这些功能（重新加载/全屏/范围提示）在父页面 Mine.vue 的悬浮条里都有，
+       这里再显示一份会盖住 ONLYOFFICE 自己的工具栏，纯属干扰。
+
+       注意：只 hide，**不能删 DOM** —— aps-oo.js 里直接
+       btnReload.addEventListener(...) 没有 null 保护，元素不存在会抛错。
+       需要临时显示时把 display 改成 flex 即可。 */
+    #bar {
+      position: fixed; left: 8px; right: 8px; bottom: 6px; top: auto; z-index: 20;
+      display: none;
+      align-items: center; gap: 8px;
+      padding: 6px 10px; border-radius: 8px;
+      background: rgba(31, 41, 55, 0.92); color: #e5e7eb; font-size: 12px;
+      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.25);
+      pointer-events: auto;
+      flex-wrap: wrap;
+    }
+    #bar .tag {
+      padding: 2px 8px; border-radius: 10px; background: #374151; color: #d1fae5;
+      font-size: 12px; max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    #bar .tag.warn { background: #7c2d12; color: #fed7aa; }
+    #bar button, #bar .ol-btn {
+      pointer-events: auto;
+      background: #2563eb; color: #fff; border: 0; border-radius: 6px;
+      padding: 4px 9px; font-size: 12px; cursor: pointer;
+    }
+    #bar button.ghost, #bar .ol-btn.ghost {
+      background: #374151; color: #e5e7eb;
+    }
+    #bar .ol-label { color: #9ca3af; font-size: 11px; margin-left: 4px; }
+    #bar button:hover { background: #1d4ed8; }
+    #bar button.ghost { background: transparent; border: 1px solid #4b5563; }
+    #bar button:disabled { background: #4b5563; cursor: not-allowed; }
+
+    #mask {
+      position: fixed; inset: 0; background: #f9fafb;
+      display: flex; align-items: center; justify-content: center; flex-direction: column;
+      gap: 14px; color: #374151; font-size: 14px; z-index: 30;
+    }
+    #mask .spin {
+      width: 34px; height: 34px; border: 3px solid #d1d5db; border-top-color: #2563eb;
+      border-radius: 50%; animation: sp 0.9s linear infinite;
+    }
+    @keyframes sp { to { transform: rotate(360deg); } }
+    #mask .err { color: #b91c1c; max-width: 620px; text-align: center; line-height: 1.7; }
+    #mask.hidden { display: none; }
+  </style>
+</head>
+<body>
+  <div id="main">
+    <div id="editor"></div>
+  </div>
+  <div id="bar">
+    <span class="tag" id="scopeTag"></span>
+    <span id="outlineTools"></span>
+    <span style="flex:1"></span>
+    <button id="btnReload" class="ghost">重新加载</button>
+    <button id="btnFull" class="ghost">全屏</button>
+  </div>
+  <div id="mask">
+    <div class="spin"></div>
+    <div id="maskText">正在准备编辑器…</div>
+  </div>
+  <script src="/vendor/luckysheet/aps-oo.js?v=20261201v26"></script>
+</body>
+</html>
