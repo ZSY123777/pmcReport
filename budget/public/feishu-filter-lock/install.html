@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <title>飞书表格筛选锁定 · 安装说明</title>
+  <style>
+    body { font-family: -apple-system, 'Microsoft YaHei', sans-serif; max-width: 860px; margin: 40px auto; padding: 0 20px; color: #1f2329; line-height: 1.7; }
+    h1 { font-size: 22px; }
+    ol { padding-left: 22px; }
+    code { background: #f2f3f5; padding: 2px 6px; border-radius: 4px; font-size: 13px; }
+    .path { background: #f7f8fa; border: 1px solid #e5e6eb; border-radius: 6px; padding: 10px 14px; font-family: Consolas, monospace; font-size: 13px; word-break: break-all; }
+    .note { background: #fff7e6; border-left: 3px solid #fa8c16; padding: 10px 14px; border-radius: 4px; }
+  </style>
+</head>
+<body>
+  <h1>飞书表格筛选锁定 · 浏览器扩展</h1>
+  <p>这个扩展运行在飞书页面内部，动态找到「筛选」按钮并锁住，其它工具栏按钮不受影响。窗口缩放、展开侧栏、切换视图后会自动重新定位。</p>
+
+  <h2>安装（Chrome / Edge，只需一次）</h2>
+  <ol>
+    <li>把本目录 <code>feishu-filter-lock</code> 整个复制到本地固定位置，例如 <code>D:\tools\feishu-filter-lock</code>。</li>
+    <li>地址栏打开 <code>chrome://extensions</code>（Edge 是 <code>edge://extensions</code>）。</li>
+    <li>右上角打开「开发者模式」。</li>
+    <li>点「加载已解压的扩展程序」，选择刚才那个目录。</li>
+    <li>装好后打开飞书表格，工具栏「筛选」会变灰且点不动，悬停提示「筛选已锁定」。</li>
+  </ol>
+
+  <div class="path">D:\new\pmcReport\budget\public\feishu-filter-lock</div>
+
+  <p class="note">为什么必须用扩展：飞书表在 <code>feishu.cn</code>，我们的系统页在另一个域名，浏览器禁止父页面读取 iframe 内部的按钮。只有注入到飞书页面里的脚本才能动态定位，写在系统页里的坐标一旦缩放就会偏。</p>
+
+  <h2>锁定范围</h2>
+  <ul>
+    <li>顶部工具栏「筛选」（就在「冻结」「排序」旁边）：锁</li>
+    <li>表头「采购」单元格（C8）里的筛选漏斗：锁</li>
+    <li>字体、冻结、排序、条件格式、下拉列表等其它按钮：不锁</li>
+    <li>数据区编辑：不受影响</li>
+  </ul>
+
+  <h2>发到服务器后，其他人怎么用</h2>
+  <p>扩展必须装到<b>每个人自己的浏览器</b>里，网页端没法代替安装。分发有两种方式：</p>
+  <ol>
+    <li><b>手动加载（最快）</b>：把本目录发给同事，各自按上面 5 步在 <code>chrome://extensions</code> 里「加载已解压的扩展程序」。适合十几人的小范围。</li>
+    <li><b>企业统一推送（推荐给全组）</b>：把目录打成 zip，交给 IT 通过 Chrome 企业策略 <code>ExtensionInstallForcelist</code> 或飞书管理后台的应用分发统一安装，用户无需操作。</li>
+  </ol>
+  <p>系统页面会自动检测：装了显示「筛选锁定已生效」，没装显示「未安装筛选锁定扩展」，方便你确认谁还没装。</p>
+
+  <h2>临时关闭</h2>
+  <p>在扩展管理页把本扩展关掉，或右键扩展图标 →「此扩展程序」→ 关闭。刷新飞书页面后筛选恢复可点。</p>
+</body>
+</html>

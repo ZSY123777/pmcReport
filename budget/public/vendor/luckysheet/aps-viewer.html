@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>到料计划 · 在线查看</title>
+  <!-- 全部资源本地化，内网可直开，不依赖任何 CDN -->
+  <link rel="stylesheet" href="/vendor/luckysheet/plugins/css/pluginsCss.css" />
+  <link rel="stylesheet" href="/vendor/luckysheet/plugins/plugins.css" />
+  <link rel="stylesheet" href="/vendor/luckysheet/css/luckysheet.css" />
+  <link rel="stylesheet" href="/vendor/luckysheet/assets/iconfont/iconfont.css" />
+  <script src="/vendor/luckysheet/plugins/js/plugin.js"></script>
+  <script src="/vendor/luckysheet/luckysheet.umd.js"></script>
+  <script src="/vendor/luckysheet/luckyexcel.umd.js"></script>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body { height: 100%; overflow: hidden; }
+    body {
+      font-family: 'Microsoft YaHei', 'PingFang SC', sans-serif;
+      background: #f5f6f7;
+      display: flex;
+      flex-direction: column;
+    }
+    /* 顶部条必须固定高度 + 不换行。
+       分屏后窗口变窄时若让它换行，高度会变，Luckysheet 的容器偏移就与
+       实际布局不同步，点击命中会整体漂移（点一个格子选中上面那个）。 */
+    #bar {
+      flex: 0 0 auto;
+      height: 40px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 0 14px;
+      background: #fff;
+      border-bottom: 1px solid #e5e6eb;
+      font-size: 12px;
+      color: #4e5969;
+      flex-wrap: nowrap;
+      white-space: nowrap;
+      overflow: hidden;
+    }
+    #bar > * { flex: 0 0 auto; }
+    #bar #hintText { overflow: hidden; text-overflow: ellipsis; }
+    #bar .title { font-weight: 600; color: #1f2329; font-size: 13px; }
+    #bar .chip {
+      padding: 2px 8px; border-radius: 10px;
+      background: #e8f1fd; color: #1a5fb4;
+    }
+    #stage { flex: 1; min-height: 0; position: relative; overflow: hidden; }
+    #luckysheet { width: 100%; height: 100%; }
+    #loading {
+      position: absolute; inset: 0; z-index: 100;
+      display: flex; flex-direction: column;
+      align-items: center; justify-content: center;
+      gap: 12px; background: #fff;
+    }
+    #loading .spinner {
+      width: 34px; height: 34px; border-radius: 50%;
+      border: 3px solid #e5e6eb; border-top-color: #3370ff;
+      animation: spin 0.9s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    #loading .text { font-size: 13px; color: #4e5969; }
+    #loading .pct { font-size: 12px; color: #8a919f; }
+    #error {
+      position: absolute; inset: 0; z-index: 101;
+      display: none; flex-direction: column;
+      align-items: center; justify-content: center;
+      gap: 10px; background: #fff; padding: 24px; text-align: center;
+    }
+    #error .msg { font-size: 13px; color: #c0392b; max-width: 640px; line-height: 1.7; }
+    #error .hint { font-size: 12px; color: #8a919f; }
+    .save-btn {
+      padding: 5px 14px; border-radius: 4px; border: 1px solid #3370ff;
+      background: #3370ff; color: #fff; font-size: 12px; cursor: pointer;
+    }
+    .save-btn:hover:not(:disabled) { background: #245bdb; }
+    .save-btn:disabled { background: #c9cdd4; border-color: #c9cdd4; cursor: not-allowed; }
+    .save-btn.dirty { background: #f56c6c; border-color: #f56c6c; }
+    .save-btn.dirty:hover { background: #e04b4b; }
+    /* 页签条同样固定高度、单行横向滚动：换行会让 #stage 高度变化，
+       进而让 Luckysheet 的点击命中偏移。 */
+    .tabs {
+      flex: 0 0 auto; display: flex; gap: 6px;
+      flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden;
+      height: 34px; box-sizing: border-box;
+      padding: 4px 14px; background: #fafbfc; border-bottom: 1px solid #f0f1f3;
+    }
+    .tabs::-webkit-scrollbar { height: 4px; }
+    .sheet-tab { flex: 0 0 auto; white-space: nowrap; }
+    .sheet-tab {
+      padding: 4px 10px; border: 1px solid #dcdfe6; border-radius: 3px;
+      background: #fff; font-size: 12px; cursor: pointer; color: #4e5969;
+      font-family: inherit;
+    }
+    .sheet-tab:hover { border-color: #3370ff; color: #3370ff; }
+    .sheet-tab.active { background: #3370ff; border-color: #3370ff; color: #fff; }
+  </style>
+</head>
+<body>
+  <div id="bar">
+    <span class="title" id="fileTitle">到料计划</span>
+    <span class="chip" id="scopeChip">加载中…</span>
+    <span id="hintText"></span>
+    <span style="flex:1"></span>
+    <button id="btnSave" class="save-btn" type="button" disabled>保存到 Excel</button>
+  </div>
+  <div id="sheetTabs" class="tabs"></div>
+
+  <div id="stage">
+    <div id="luckysheet"></div>
+    <div id="loading">
+      <div class="spinner"></div>
+      <div class="text" id="loadingText">正在加载…</div>
+      <div class="pct" id="loadingPct"></div>
+    </div>
+    <div id="error">
+      <div class="msg" id="errorMsg"></div>
+      <div class="hint">可点左上「下载」用 Excel/WPS 打开原文件；或联系上传人确认权限。</div>
+    </div>
+  </div>
+
+  <script src="/vendor/luckysheet/aps-viewer.js"></script>
+</body>
+</html>

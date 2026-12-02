@@ -1,0 +1,140 @@
+<template>
+  <div ref="shell" class="aps-embed">
+    <div v-if="blockedHint" class="aps-embed-fallback">
+      <p>嵌入页未加载（需在本浏览器已登录飞书，且对在线表有访问权限）。</p>
+      <a v-if="sheetUrl" class="aps-embed-link" :href="sheetUrl" target="_blank" rel="noopener">新标签打开（推荐）</a>
+    </div>
+    <iframe
+      ref="frame"
+      class="aps-embed-iframe"
+      :title="title"
+      :src="iframeSrc"
+      allow="clipboard-read; clipboard-write; fullscreen"
+      referrerpolicy="strict-origin-when-cross-origin"
+      @load="onLoad"
+    />
+    <template v-if="lockFilterView">
+      <div
+        v-for="pad in filterPads"
+        :key="pad.key"
+        class="aps-embed-filter-lock"
+        :style="pad.style"
+        :title="pad.title"
+        @mousedown="blockChrome"
+        @mouseup="blockChrome"
+        @click="blockChrome"
+        @dblclick="blockChrome"
+        @contextmenu="blockChrome"
+      />
+    </template>
+  </div>
+</template>
+
+<script>
+export default {
+  name: 'FeishuSheetEmbed',
+  props: {
+    sheetUrl: { type: String, required: true },
+    reloadKey: { type: Number, default: 0 },
+    title: { type: String, default: '到料计划 · 飞书在线表' },
+    lockFilterView: { type: Boolean, default: false },
+    headerRow: { type: Number, default: 8 }
+  },
+  emits: ['load'],
+  data () {
+    return { blockedHint: false }
+  },
+  computed: {
+    iframeSrc () {
+      const base = String(this.sheetUrl || '')
+        .replace(/([?&])t=\d+/g, '$1')
+        .replace(/[?&]$/, '')
+      if (!base) return ''
+      const sep = base.includes('?') ? '&' : '?'
+      return `${base}${sep}from=pmc_report&t=${this.reloadKey}`
+    },
+    /** 只盖两处：工具栏「冻结」左侧的「筛选」，以及 C8 表头漏斗 */
+    filterPads () {
+      return [
+        {
+          key: 'toolbar-filter',
+          title: '筛选已锁定',
+          style: { left: '504px', top: '36px', width: '64px', height: '32px' }
+        },
+        {
+          key: 'c8-filter',
+          title: 'C8 筛选已锁定',
+          style: { left: '378px', top: '222px', width: '28px', height: '28px' }
+        }
+      ]
+    }
+  },
+  watch: {
+    sheetUrl () {
+      this.blockedHint = false
+    }
+  },
+  methods: {
+    blockChrome (e) {
+      e.preventDefault()
+      e.stopPropagation()
+    },
+    onLoad () {
+      this.blockedHint = false
+      this.$emit('load')
+      try {
+        const doc = this.$refs.frame?.contentDocument
+        if (doc?.body && doc.body.innerText.trim().length < 20) {
+          this.blockedHint = true
+        }
+      } catch {
+        /* 跨域 */
+      }
+    }
+  }
+}
+</script>
+
+<style scoped>
+.aps-embed {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  background: #f3f3f3;
+}
+.aps-embed-iframe {
+  width: 100%;
+  height: 100%;
+  border: none;
+  display: block;
+}
+.aps-embed-filter-lock {
+  position: absolute;
+  z-index: 4;
+  cursor: not-allowed;
+  background: transparent;
+}
+.aps-embed-fallback {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 16px;
+  text-align: center;
+  font-size: 13px;
+  color: #616161;
+  background: rgba(255, 255, 255, 0.92);
+}
+.aps-embed-link {
+  color: #1456f0;
+  text-decoration: none;
+}
+.aps-embed-link:hover {
+  text-decoration: underline;
+}
+</style>

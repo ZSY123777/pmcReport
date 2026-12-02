@@ -1,0 +1,41 @@
+{
+  "manifest_version": 3,
+  "name": "飞书表格筛选锁定",
+  "version": "1.2.0",
+  "description": "在飞书在线表格中动态锁定工具栏「筛选」与表头采购列(C8)的筛选，其它功能保持可用",
+  "permissions": [
+    "storage"
+  ],
+  "host_permissions": [
+    "https://*.feishu.cn/*",
+    "https://*.larksuite.com/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "https://*.feishu.cn/sheets/*",
+        "https://*.larksuite.com/sheets/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle",
+      "all_frames": true
+    },
+    {
+      "matches": [
+        "http://localhost:8091/*",
+        "http://127.0.0.1:8091/*",
+        "http://10.162.122.141/*"
+      ],
+      "js": [
+        "page-marker.js"
+      ],
+      "run_at": "document_start",
+      "all_frames": false
+    }
+  ],
+  "action": {
+    "default_title": "飞书筛选锁定"
+  }
+}
