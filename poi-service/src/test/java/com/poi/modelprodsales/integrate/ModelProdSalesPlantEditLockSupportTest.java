@@ -72,7 +72,45 @@ class ModelProdSalesPlantEditLockSupportTest {
             assertTrue(grayLocked(pmc.getCell(total)));
             assertTrue(grayLocked(pmc.getCell(novWeek)));
             assertTrue(grayLocked(pmc.getCell(decWeek)));
-            assertTrue(((XSSFSheet) sheet).getCTWorksheet().isSetSheetProtection());
+            XSSFSheet xs = (XSSFSheet) sheet;
+            assertTrue(xs.isSheetLocked());
+            assertFalse(xs.isSelectLockedCellsLocked());
+            assertFalse(xs.isSelectUnlockedCellsLocked());
+            assertFalse(xs.isFormatCellsLocked());
+            assertFalse(xs.isFormatColumnsLocked());
+            assertFalse(xs.isInsertRowsLocked());
+            assertFalse(xs.isDeleteRowsLocked());
+            assertFalse(xs.isSortLocked());
+        }
+    }
+
+    @Test
+    void sealKeepsGrayLockedAndLeavesOpenCellsEditable() throws Exception {
+        try (XSSFWorkbook wb = new XSSFWorkbook()) {
+            XSSFSheet sheet = wb.createSheet("1000");
+            XSSFCellStyle gray = (XSSFCellStyle) wb.createCellStyle();
+            gray.setFillForegroundColor(new org.apache.poi.xssf.usermodel.XSSFColor(
+                    new byte[]{(byte) 0xD9, (byte) 0xD9, (byte) 0xD9}, null));
+            gray.setFillPattern(FillPatternType.SOLID_FOREGROUND);
+            gray.setLocked(false);
+            Row row = sheet.createRow(0);
+            Cell locked = row.createCell(0);
+            locked.setCellValue(1);
+            locked.setCellStyle(gray);
+            XSSFCellStyle open = (XSSFCellStyle) wb.createCellStyle();
+            open.setLocked(false);
+            Cell openCell = row.createCell(1);
+            openCell.setCellValue(2);
+            openCell.setCellStyle(open);
+
+            ModelProdSalesHistoryLockSupport.sealContentProtection(wb);
+
+            assertTrue(locked.getCellStyle().getLocked());
+            assertTrue(gray(locked));
+            assertFalse(openCell.getCellStyle().getLocked());
+            assertTrue(sheet.isSheetLocked());
+            assertFalse(sheet.isFormatCellsLocked());
+            assertFalse(sheet.isSelectLockedCellsLocked());
         }
     }
 

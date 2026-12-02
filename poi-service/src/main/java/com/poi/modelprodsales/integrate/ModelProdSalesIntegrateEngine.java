@@ -429,12 +429,6 @@ public class ModelProdSalesIntegrateEngine {
             ModelProdSalesSheetTabColors.applyProjectAndSummary(wb);
             ModelProdSalesProjectSheetViewSupport.applyHideAndFreeze(wb);
             integrateLog.endStep("项目/集团汇总标签色 + 项目隐藏1-12行并冻结表头");
-            integrateLog.beginStep("项目瓶颈物料整行置灰锁定");
-            int lockedBottleneck = ModelProdSalesProjectBottleneckRollupSupport.grayLockCurrentAndLaterWeeks(
-                    ModelProdSalesConstants.findProjectSummarySheet(wb),
-                    ModelProdSalesLayout.periodAnchor());
-            integrateLog.info("「项目」瓶颈物料置灰 " + lockedBottleneck + " 格（整行周、月，公式仍计算）");
-            integrateLog.endStep("项目瓶颈物料整行置灰锁定");
             integrateLog.beginStep("项目信息套内对齐");
             ModelProdSalesProjectInfoLinkSupport.applyWorkbook(wb, ModelProdSalesLayout.periodAnchor());
             integrateLog.endStep("项目信息套内对齐");
@@ -464,13 +458,6 @@ public class ModelProdSalesIntegrateEngine {
             ModelProdSalesPlantMonthSumSupport.rewriteAllPlantSheets(wb, integrateLog);
             integrateLog.endStep("厂别月/Total 强制 SUM（跳过 5001）");
 
-            integrateLog.beginStep("当月之前的周月置灰锁定");
-            int historyLocked = ModelProdSalesHistoryLockSupport.lockBeforeAnchor(
-                    wb, ModelProdSalesLayout.periodAnchor());
-            integrateLog.info("当月之前周、月置灰锁定 " + historyLocked + " 格（公式未改，只有灰格不能编辑）");
-            integrateLog.endStep("当月之前的周月置灰锁定");
-
-            // 标红放在置灰锁定之后。锁定会按原样式复制格子，放在前面红底会被盖掉。
             integrateLog.beginStep("检查厂别/汇总：瓶颈投产-物料 ≤ 投产计划-DP（超限标红）");
             List<String> bnDpWarnings =
                     ModelProdSalesPlantBottleneckDpValidateSupport.validateAfterEvaluate(wb, integrateLog);

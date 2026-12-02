@@ -17,15 +17,17 @@ BEGIN
 END
 GO
 
+-- 同一人的同一套可以出现在不同版本里。
+-- 唯一约束由 model_prod_sales_user_suite_version.sql 建成 (version_id, suite_uid)。
+-- 这里若再按 (username, suite_uid) 建唯一索引，第二次保存会插不进去。
 IF OBJECT_ID(N'dbo.model_prod_sales_user_suite', N'U') IS NOT NULL
-AND NOT EXISTS (
+AND EXISTS (
     SELECT 1 FROM sys.indexes
     WHERE name = N'UX_mps_user_suite_user_uid'
       AND object_id = OBJECT_ID(N'dbo.model_prod_sales_user_suite')
 )
 BEGIN
-    CREATE UNIQUE INDEX UX_mps_user_suite_user_uid
-        ON dbo.model_prod_sales_user_suite(username, suite_uid);
+    DROP INDEX UX_mps_user_suite_user_uid ON dbo.model_prod_sales_user_suite;
 END
 GO
 

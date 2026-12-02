@@ -6,7 +6,7 @@ import java.util.Map;
 
 /**
  * 产品唯一键：全部项目信息列（图3）。
- * 同键不合并，只用于标识；叠表时各套并存。
+ * 同键不合并，只用于标识；填写项目信息与叠表时各套并存。
  */
 public final class ModelProdSalesProductKey {
 
@@ -44,6 +44,36 @@ public final class ModelProdSalesProductKey {
         m.put("PIC版本", picCategory);
         // 旧国别/系列/版本不再计入唯一键
         return of(m);
+    }
+
+    /**
+     * 认套只用到「配置」列（当前表头 A～K）。
+     * Total良率以及配置后面的库存、未开工单、总生产周期、PIC版本不参与。
+     */
+    public static boolean countsInSuiteMatch(String[] headersInOrder, String header) {
+        if (header == null || headersInOrder == null) {
+            return false;
+        }
+        String h = ModelProdSalesConstants.canonicalFixedHeader(header.trim());
+        if (h == null || h.isEmpty() || "类别".equals(h) || "业务分类".equals(h)
+                || "Total良率".equals(h) || "倍数".equals(h)) {
+            return false;
+        }
+        int configAt = -1;
+        int at = -1;
+        for (int i = 0; i < headersInOrder.length; i++) {
+            if (headersInOrder[i] == null) {
+                continue;
+            }
+            String name = ModelProdSalesConstants.canonicalFixedHeader(headersInOrder[i].trim());
+            if ("配置".equals(name)) {
+                configAt = i;
+            }
+            if (h.equals(name)) {
+                at = i;
+            }
+        }
+        return configAt >= 0 && at >= 0 && at <= configAt;
     }
 
     public static boolean isBlank(String productKey) {

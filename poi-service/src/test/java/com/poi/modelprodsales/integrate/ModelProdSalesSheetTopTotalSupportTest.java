@@ -1,5 +1,6 @@
 package com.poi.modelprodsales.integrate;
 
+import com.poi.modelprodsales.ModelProdSalesExcelUtils;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellType;
 import org.apache.poi.ss.util.CellRangeAddress;
@@ -86,7 +87,7 @@ class ModelProdSalesSheetTopTotalSupportTest {
                     foundTotalMerge = true;
                 }
             }
-            assertTrue(foundDeptMerge, "集团块部门应列内纵向合并");
+            assertFalse(foundDeptMerge, "部门列不真实合并，每一行都写部门名");
             assertFalse(deptCrossColMerge, "部门列不应与其它列横合");
             assertTrue(foundTotalMerge, "集团块 Total 应合并到类别前");
 
@@ -94,7 +95,18 @@ class ModelProdSalesSheetTopTotalSupportTest {
             assertEquals("模块产出", sheet.getRow(groupLast).getCell(cat).getStringCellValue());
 
             String formula = sheet.getRow(1).getCell(cols.monthStart()).getCellFormula();
-            assertTrue(formula.startsWith("SUM("), formula);
+            assertTrue(formula.startsWith("SUMIF("), formula);
+            int deptRow = 1 + ModelProdSalesLayout.GROUP_TOTAL_LABELS.length;
+            String deptFormula = sheet.getRow(deptRow).getCell(cols.monthStart()).getCellFormula();
+            assertTrue(deptFormula.startsWith("IF(COUNTIF("), deptFormula);
+            assertTrue(deptFormula.contains(",0,SUMPRODUCT("), deptFormula);
+            String deptLetter = ModelProdSalesExcelUtils.colLetterFromIndex(ModelProdSalesLayout.colDept());
+            int next = deptRow + 1;
+            String nextFormula = sheet.getRow(next).getCell(cols.monthStart()).getCellFormula();
+            assertTrue(nextFormula.contains(")=" + deptLetter + (deptRow + 1) + ")"), nextFormula);
+            assertFalse(nextFormula.contains(")=" + deptLetter + (next + 1) + ")"), nextFormula);
+            assertEquals(org.openxmlformats.schemas.spreadsheetml.x2006.main.STCellFormulaType.ARRAY,
+                    sheet.getRow(next).getCell(cols.monthStart()).getCTCell().getF().getT());
             assertFalse(formula.contains("$"), formula);
             assertEquals(CellType.FORMULA,
                     sheet.getRow(1).getCell(cols.monthStart()).getCellType());

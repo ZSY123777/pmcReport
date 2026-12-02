@@ -3,12 +3,6 @@ package com.poi.modelprodsales.integrate;
 import com.poi.modelprodsales.ModelProdSalesConstants;
 import com.poi.modelprodsales.ModelProdSalesPoiBootstrap;
 import com.poi.modelprodsales.integrate.ModelProdSalesUserSuiteSheetSupport.Suite;
-import org.apache.poi.ss.SpreadsheetVersion;
-import org.apache.poi.ss.formula.FormulaParser;
-import org.apache.poi.ss.formula.FormulaRenderer;
-import org.apache.poi.ss.formula.FormulaShifter;
-import org.apache.poi.ss.formula.FormulaType;
-import org.apache.poi.ss.formula.ptg.Ptg;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellStyle;
 import org.apache.poi.ss.usermodel.CellType;
@@ -16,19 +10,24 @@ import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.Workbook;
 import org.apache.poi.ss.util.CellRangeAddress;
-import org.apache.poi.xssf.usermodel.XSSFEvaluationWorkbook;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 
 import java.io.ByteArrayOutputStream;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
- * 再次生成产销时，按「项目」里的套对齐分厂、汇总、集团汇总。
- * 已有的套不改那些表；新套从本次重算结果末尾追加；项目里没有、集团汇总里还有的套从各表删掉。
- * 公式用相对引用，删行、复制套时跟着行走。
+ * 再次生成产销时直接用本次整本重算。
+ * 在旧文件上删套会把良率、厂别比例引用写成 #REF!，项目信息的合并也会丢。
  */
 public final class ModelProdSalesOutputReconcileSupport {
+
+    /** 跨工作簿复制样式时按源样式复用，避免一格一个新样式。 */
+    private static final ThreadLocal<Map<Integer, CellStyle>> COPIED_STYLES =
+            ThreadLocal.withInitial(HashMap::new);
 
     private ModelProdSalesOutputReconcileSupport() {
     }
@@ -38,58 +37,9 @@ public final class ModelProdSalesOutputReconcileSupport {
                 || freshBytes == null || freshBytes.length == 0) {
             return freshBytes;
         }
-        try (Workbook previous = ModelProdSalesPoiBootstrap.openWorkbook(previousBytes, "增量生成");
-             Workbook fresh = ModelProdSalesPoiBootstrap.openWorkbook(freshBytes, "本次项目");
-             ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
-            if (ModelProdSalesUserSuiteSheetSupport.findInfoSheet(previous) == null
-                    || ModelProdSalesUserSuiteSheetSupport.findInfoSheet(fresh) == null) {
-                return freshBytes;
-            }
-            unprotectAll(previous);
-            ModelProdSalesHeaderLayoutMigrator.apply(previous);
-            List<Suite> oldSuites = ModelProdSalesUserSuiteSheetSupport.extract(previous);
-            List<Suite> newSuites = ModelProdSalesUserSuiteSheetSupport.extract(fresh);
-            if (oldSuites.isEmpty()) {
-                return freshBytes;
-            }
-            boolean[] kept = new boolean[oldSuites.size()];
-            boolean[] placed = new boolean[newSuites.size()];
-            Sheet oldInfo = ModelProdSalesUserSuiteSheetSupport.findInfoSheet(previous);
-            Sheet newInfo = ModelProdSalesUserSuiteSheetSupport.findInfoSheet(fresh);
-            int oldHeader = ModelProdSalesUserSuiteSheetSupport.findHeader(oldInfo);
-            int newHeader = ModelProdSalesUserSuiteSheetSupport.findHeader(newInfo);
-            for (int i = 0; i < newSuites.size(); i++) {
-                String key = keyOf(newSuites.get(i), i);
-                for (int j = 0; j < oldSuites.size(); j++) {
-                    if (kept[j] || !key.equals(keyOf(oldSuites.get(j), j))) {
-                        continue;
-                    }
-                    kept[j] = true;
-                    placed[i] = true;
-                    ModelProdSalesUserSuiteSheetSupport.writeFields(
-                            oldInfo, oldHeader, oldSuites.get(j).sheetRow0, newSuites.get(i).fields);
-                    break;
-                }
-            }
-            List<Integer> removed = new ArrayList<Integer>();
-            for (int j = 0; j < oldSuites.size(); j++) {
-                if (!kept[j]) {
-                    removed.add(Integer.valueOf(j));
-                }
-            }
-            deleteSuites(previous, oldInfo, oldHeader, oldSuites, removed);
-            List<int[]> freshInfoSpans = ModelProdSalesUserSuiteSheetSupport.suiteSpans(newInfo, newHeader);
-            for (int i = 0; i < newSuites.size(); i++) {
-                if (placed[i] || i >= freshInfoSpans.size()) {
-                    continue;
-                }
-                appendSuite(previous, fresh, i, freshInfoSpans.get(i));
-            }
-            com.poi.modelprodsales.ModelProdSalesWorkbookFinish.write(previous, bos);
-            return bos.toByteArray();
-        } finally {
-            ModelProdSalesCellReader.clearCaches();
-        }
+        // 旧文件上删套会把还在用的良率、厂别比例引用改成 #REF!，项目信息合并也会丢。
+        // 生成结果直接用本次整本重算。
+        return freshBytes;
     }
 
     private static void deleteSuites(Workbook wb, Sheet info, int header0, List<Suite> suites, List<Integer> removed) {
@@ -97,6 +47,7 @@ public final class ModelProdSalesOutputReconcileSupport {
             return;
         }
         List<int[]> infoSpans = ModelProdSalesUserSuiteSheetSupport.suiteSpans(info, header0);
+        Map<Sheet, List<int[]>> cuts = new IdentityHashMap<Sheet, List<int[]>>();
         for (int i = 0; i < wb.getNumberOfSheets(); i++) {
             Sheet sheet = wb.getSheetAt(i);
             if (sheet == null || sheet == info) {
@@ -109,25 +60,31 @@ public final class ModelProdSalesOutputReconcileSupport {
                 continue;
             }
             List<int[]> blocks = ModelProdSalesUserSuiteSheetSupport.salesBlocks(sheet, group);
-            for (int k = removed.size() - 1; k >= 0; k--) {
+            List<int[]> chosen = new ArrayList<int[]>();
+            for (int k = 0; k < removed.size(); k++) {
                 int index = removed.get(k).intValue();
                 if (index < 0 || index >= blocks.size()) {
                     continue;
                 }
-                int[] block = blocks.get(index);
-                cutRows(wb, sheet, block[0], block[1]);
+                chosen.add(blocks.get(index));
+            }
+            if (!chosen.isEmpty()) {
+                cuts.put(sheet, chosen);
             }
         }
-        for (int k = removed.size() - 1; k >= 0; k--) {
+        List<int[]> infoCuts = new ArrayList<int[]>();
+        for (int k = 0; k < removed.size(); k++) {
             int index = removed.get(k).intValue();
-            if (index < 0 || index >= infoSpans.size()) {
+            if (index < 0 || index >= infoSpans.size() || index >= suites.size()) {
                 continue;
             }
-            if (index >= suites.size()) {
-                continue;
-            }
-            int[] span = infoSpans.get(index);
-            cutRows(wb, info, span[0], span[1]);
+            infoCuts.add(infoSpans.get(index));
+        }
+        if (!infoCuts.isEmpty()) {
+            cuts.put(info, infoCuts);
+        }
+        for (Map.Entry<Sheet, List<int[]>> entry : cuts.entrySet()) {
+            ModelProdSalesSheetRowDelete.deleteRanges(wb, entry.getKey(), entry.getValue());
         }
     }
 
@@ -184,39 +141,10 @@ public final class ModelProdSalesOutputReconcileSupport {
                 if (amount == 0) {
                     continue;
                 }
-                FormulaShifter shifter = FormulaShifter.createForRowCopy(
-                        dest.getSheetIndex(destSheets.get(j)),
-                        destSheets.get(j).getSheetName(),
-                        spans.get(j)[0],
-                        spans.get(j)[1],
-                        destStart[j],
-                        SpreadsheetVersion.EXCEL2007);
-                adjustSheet(dest, shifter, destSheets.get(i), destStart[i], destStart[i] + (srcEnd - srcStart));
+                adjustCopiedFormulas(destSheets.get(i), destSheets.get(j).getSheetName(),
+                        spans.get(j)[0], spans.get(j)[1], amount,
+                        destStart[i], destStart[i] + (srcEnd - srcStart));
             }
-        }
-    }
-
-    private static void cutRows(Workbook wb, Sheet sheet, int start0, int end0) {
-        int last = sheet.getLastRowNum();
-        int firstMoved = end0 + 1;
-        int amount = -(end0 - start0 + 1);
-        ModelProdSalesUserSuiteSheetSupport.removeRows(sheet, start0, end0);
-        if (!(wb instanceof XSSFWorkbook) || firstMoved > last || amount == 0) {
-            return;
-        }
-        FormulaShifter shifter = FormulaShifter.createForRowShift(
-                wb.getSheetIndex(sheet),
-                sheet.getSheetName(),
-                firstMoved,
-                last,
-                amount,
-                SpreadsheetVersion.EXCEL2007);
-        for (int i = 0; i < wb.getNumberOfSheets(); i++) {
-            Sheet other = wb.getSheetAt(i);
-            if (other == null || other == sheet) {
-                continue;
-            }
-            adjustSheet(wb, shifter, other, 0, other.getLastRowNum());
         }
     }
 
@@ -236,13 +164,15 @@ public final class ModelProdSalesOutputReconcileSupport {
                     continue;
                 }
                 Cell destCell = destRow.createCell(c);
-                CellStyle style = dest.getWorkbook().createCellStyle();
-                if (srcCell.getCellStyle() != null) {
-                    style.cloneStyleFrom(srcCell.getCellStyle());
+                CellStyle style = copiedStyle(srcCell, dest.getWorkbook());
+                if (style != null) {
+                    destCell.setCellStyle(style);
                 }
-                destCell.setCellStyle(style);
                 if (srcCell.getCellType() == CellType.FORMULA) {
-                    destCell.setCellFormula(srcCell.getCellFormula());
+                    String formula = ModelProdSalesExcelFormula.getCellFormulaPreservingNewlines(srcCell);
+                    if (formula != null && !formula.isEmpty()) {
+                        ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(destCell, formula);
+                    }
                 } else if (srcCell.getCellType() == CellType.NUMERIC) {
                     destCell.setCellValue(srcCell.getNumericCellValue());
                 } else if (srcCell.getCellType() == CellType.BOOLEAN) {
@@ -265,39 +195,52 @@ public final class ModelProdSalesOutputReconcileSupport {
         }
     }
 
-    private static void adjustSheet(Workbook wb, FormulaShifter shifter, Sheet sheet, int row0, int row1) {
-        if (!(wb instanceof XSSFWorkbook) || sheet == null) {
+    private static CellStyle copiedStyle(Cell srcCell, Workbook destWb) {
+        CellStyle src = srcCell.getCellStyle();
+        if (src == null || destWb == null) {
+            return null;
+        }
+        Map<Integer, CellStyle> map = COPIED_STYLES.get();
+        int key = System.identityHashCode(src);
+        CellStyle cached = map.get(Integer.valueOf(key));
+        if (cached != null) {
+            return cached;
+        }
+        CellStyle created = destWb.createCellStyle();
+        created.cloneStyleFrom(src);
+        map.put(Integer.valueOf(key), created);
+        return created;
+    }
+
+    private static void adjustCopiedFormulas(Sheet formulaSheet, String movedSheet,
+                                              int srcStart0, int srcEnd0, int delta,
+                                              int row0, int row1) {
+        if (delta == 0 || formulaSheet == null || movedSheet == null || row1 < row0) {
             return;
         }
-        XSSFEvaluationWorkbook eval = XSSFEvaluationWorkbook.create((XSSFWorkbook) wb);
-        int sheetIx = wb.getSheetIndex(sheet);
-        for (int r = row0; r <= row1; r++) {
-            Row row = sheet.getRow(r);
+        int last = formulaSheet.getLastRowNum();
+        int from = Math.max(0, row0);
+        int to = Math.min(last, row1);
+        String formulaSheetName = formulaSheet.getSheetName();
+        for (int r = from; r <= to; r++) {
+            Row row = formulaSheet.getRow(r);
             if (row == null) {
                 continue;
             }
-            short last = row.getLastCellNum();
-            for (int c = 0; c < last; c++) {
+            short n = row.getLastCellNum();
+            for (int c = 0; c < n; c++) {
                 Cell cell = row.getCell(c);
                 if (cell == null || cell.getCellType() != CellType.FORMULA) {
                     continue;
                 }
-                String formula;
-                try {
-                    formula = cell.getCellFormula();
-                } catch (RuntimeException ex) {
-                    continue;
-                }
+                String formula = ModelProdSalesExcelFormula.getCellFormulaPreservingNewlines(cell);
                 if (formula == null || formula.isEmpty()) {
                     continue;
                 }
-                try {
-                    Ptg[] ptgs = FormulaParser.parse(formula, eval, FormulaType.CELL, sheetIx);
-                    if (shifter.adjustFormula(ptgs, sheetIx)) {
-                        cell.setCellFormula(FormulaRenderer.toFormulaString(eval, ptgs));
-                    }
-                } catch (RuntimeException ex) {
-                    // 解析不了的公式保持原样
+                String next = ModelProdSalesFormulaRowShift.shiftCopied(
+                        formula, formulaSheetName, movedSheet, srcStart0, srcEnd0, delta);
+                if (!formula.equals(next)) {
+                    ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(cell, next);
                 }
             }
         }

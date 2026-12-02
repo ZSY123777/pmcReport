@@ -35,6 +35,11 @@ public final class ModelProdSalesWorkbookFinish {
         writeBytes(wb, out);
     }
 
+    /** 产销填写、空的主数据：不写排序映射，也不嵌排序宏。 */
+    public static void writePlain(Workbook wb, OutputStream out) throws IOException {
+        wb.write(out);
+    }
+
     /** 产能填充只改格子。不改页签名，也不重写公式。 */
     public static void writeValues(Workbook wb, OutputStream out) throws IOException {
         if (wb instanceof XSSFWorkbook) {
@@ -44,6 +49,9 @@ public final class ModelProdSalesWorkbookFinish {
     }
 
     private static void writeBytes(Workbook wb, OutputStream out) throws IOException {
+        hideInternalSheets(wb);
+        // 删行/改公式后旧 calcChain 会与格子不一致，Excel 直接打不开；交给 Excel 重算重建。
+        com.poi.bottleneck.BottleneckExcelUtils.removeXssfCalculationChainSafely(wb);
         ByteArrayOutputStream bos = new ByteArrayOutputStream();
         wb.write(bos);
         byte[] bytes = bos.toByteArray();
@@ -51,5 +59,26 @@ public final class ModelProdSalesWorkbookFinish {
             bytes = ModelProdSalesMacroSupport.ensureProject(bytes);
         }
         out.write(bytes);
+    }
+
+    /** 排序映射给宏读，_套键给项目修改对套。都不出现在页签上。 */
+    private static void hideInternalSheets(Workbook wb) {
+        if (!(wb instanceof XSSFWorkbook)) {
+            return;
+        }
+        XSSFWorkbook xssf = (XSSFWorkbook) wb;
+        hideVery(xssf, ModelProdSalesConstants.SHEET_SORT_MAP);
+        hideVery(xssf, com.poi.modelprodsales.integrate.ModelProdSalesUserSuiteSheetSupport.KEY_SHEET);
+    }
+
+    private static void hideVery(XSSFWorkbook wb, String name) {
+        int index = wb.getSheetIndex(name);
+        if (index < 0) {
+            return;
+        }
+        if (wb.getActiveSheetIndex() == index && wb.getNumberOfSheets() > 1) {
+            wb.setActiveSheet(index == 0 ? 1 : 0);
+        }
+        wb.setSheetVisibility(index, org.apache.poi.ss.usermodel.SheetVisibility.VERY_HIDDEN);
     }
 }

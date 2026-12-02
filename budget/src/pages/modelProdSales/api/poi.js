@@ -13,6 +13,8 @@ import {
 const POI_BASE_URL = process.env.VUE_APP_API_BASE_URL || '/poi-api'
 const POI_DEFAULT_TIMEOUT_MS = 60000
 const POI_INTEGRATE_TIMEOUT_MS = 600000
+// 生成要写完约 18 万个公式格，10 分钟不够，页面会先断开
+const POI_EXPORT_FINAL_TIMEOUT_MS = 20 * 60 * 1000
 const POI_HEALTH_TIMEOUT_MS = 15000
 
 export const MPS_CATEGORY_PUBLIC = 'model_prod_sales_public'
@@ -376,7 +378,7 @@ export function exportModelProdSalesFinal(options = {}) {
     params.set('bundleFileId', String(options.bundleFileId))
   }
   return poiRequest.post(`/model-prod-sales/export-final?${params.toString()}`, null, {
-    timeout: POI_INTEGRATE_TIMEOUT_MS
+    timeout: POI_EXPORT_FINAL_TIMEOUT_MS
   })
 }
 
@@ -452,6 +454,29 @@ export function uploadFinalRollup(file, period) {
     headers: { 'Content-Type': 'multipart/form-data' },
     timeout: POI_INTEGRATE_TIMEOUT_MS
   })
+}
+
+/** 把独立的排序、汇总宏写进上传的 xlsx/xlsm，下载回去。不入库。 */
+export async function injectModelProdSalesStandaloneMacros(file) {
+  const form = new FormData()
+  form.append('file', file)
+  const response = await axios.post(`${POI_BASE_URL.replace(/\/$/, '')}/model-prod-sales/macro/inject`, form, {
+    responseType: 'blob',
+    timeout: POI_INTEGRATE_TIMEOUT_MS,
+    withCredentials: true,
+    headers: { ...authHeaders(), 'Content-Type': 'multipart/form-data' },
+    validateStatus: () => true
+  })
+  rejectUnauthorized(response)
+  if (response.status < 200 || response.status >= 300) {
+    throw new Error(await readBlobError(response.data, `注入宏失败(${response.status})`))
+  }
+  const ct = String(response.headers?.['content-type'] || '')
+  if (ct.includes('application/json')) {
+    throw new Error(await readBlobError(response.data, '注入宏失败'))
+  }
+  const raw = (file?.name || '产销').replace(/\.(xlsx|xlsm)$/i, '')
+  return triggerBlobDownload(response.data, `${raw}.xlsm`, response.headers)
 }
 
 export function splitFinalRollup(fileId) {

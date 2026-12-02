@@ -203,7 +203,6 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
             int rowIdx = ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW;
             String[] fixed = ModelProdSalesHeaderCatalog.fillFixedHeaders();
             String[] bizCats = ModelProdSalesConstants.activeDateTemplateBizCategories();
-            boolean[] mergeFlags = ModelProdSalesHeaderCatalog.fillMergeFlags();
             int bizCol = -1;
             for (int i = 0; i < fixed.length; i++) {
                 if ("业务分类".equals(fixed[i])) {
@@ -242,13 +241,6 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
                     rowIdx++;
                 }
                 int blockEnd = rowIdx - 1;
-                if (blockEnd > blockStart) {
-                    for (int c = 0; c < mergeFlags.length; c++) {
-                        if (mergeFlags[c]) {
-                            sheet.addMergedRegion(new CellRangeAddress(blockStart, blockEnd, c, c));
-                        }
-                    }
-                }
                 paintDynPeriodBorders(sheet, styles, blockStart, blockEnd, cols, bizCol);
             }
 
@@ -261,7 +253,7 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
             com.poi.modelprodsales.integrate.ModelProdSalesProjectSheetViewSupport.applyHideAndFreeze(sheet);
             com.poi.modelprodsales.integrate.ModelProdSalesProjectInfoLinkSupport.applyFillTemplate(sheet, cols.anchor);
 
-            ModelProdSalesWorkbookFinish.write(wb, bos);
+            ModelProdSalesWorkbookFinish.writePlain(wb, bos);
             return new DateTemplateBuildResult(bos.toByteArray(), List.of());
         }
     }
@@ -418,7 +410,6 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
 
         Styles styles = Styles.create(sheet.getWorkbook());
         writeHeaderRows(sheet, styles, cols);
-        boolean[] mergeFlags = ModelProdSalesHeaderCatalog.fillMergeFlags();
         int bizCol = ModelProdSalesHeaderCatalog.fillBizCategoryColIndex();
         int bizPerSet = ModelProdSalesConstants.activeDateTemplateBizCategories().length;
         int rowIdx = ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW;
@@ -447,13 +438,6 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
                 writeStyledDataRow(row, dataRows.get(i + k), cols, styles, bizCol);
             }
             int blockEnd = rowIdx - 1;
-            if (blockEnd > blockStart) {
-                for (int c = 0; c < mergeFlags.length; c++) {
-                    if (mergeFlags[c]) {
-                        sheet.addMergedRegion(new CellRangeAddress(blockStart, blockEnd, c, c));
-                    }
-                }
-            }
             paintDynPeriodBorders(sheet, styles, blockStart, blockEnd, cols, bizCol);
             i += take;
         }
@@ -487,13 +471,12 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
 
     /**
      * 按与「生成产销数据模板」相同的样式写表头 + 数据行（月集成用）。
-     * 数据行按业务分类「销售预测」识别套起点，每套纵向合并项目信息列（业务分类不合并）。
+     * 数据行按业务分类「销售预测」识别套起点。项目信息列不真实合并，公式由后续格式刷写上。
      */
     static byte[] buildStyledFromDataRows(java.time.YearMonth periodYm, List<String[]> dataRows)
             throws IOException {
         DateCols cols = DateCols.of(periodYm != null ? periodYm : java.time.YearMonth.now());
         String[] fixed = ModelProdSalesHeaderCatalog.fillFixedHeaders();
-        boolean[] mergeFlags = ModelProdSalesHeaderCatalog.fillMergeFlags();
         int bizCol = -1;
         for (int i = 0; i < fixed.length; i++) {
             if ("业务分类".equals(fixed[i])) {
@@ -538,13 +521,6 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
                         writeStyledDataRow(row, vals, cols, styles, bizCol);
                     }
                     int blockEnd = rowIdx - 1;
-                    if (blockEnd > blockStart) {
-                        for (int c = 0; c < mergeFlags.length; c++) {
-                            if (mergeFlags[c]) {
-                                sheet.addMergedRegion(new CellRangeAddress(blockStart, blockEnd, c, c));
-                            }
-                        }
-                    }
                     paintDynPeriodBorders(sheet, styles, blockStart, blockEnd, cols, bizCol);
                     i += take;
                 }
@@ -554,7 +530,7 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
             ModelProdSalesTemplateFormats.applyTextColumnDefaults(sheet, 0, cols.fixedCount);
             com.poi.modelprodsales.integrate.ModelProdSalesProjectSheetViewSupport.applyHideAndFreeze(sheet);
             com.poi.modelprodsales.integrate.ModelProdSalesProjectInfoLinkSupport.applyFillTemplate(sheet, cols.anchor);
-            ModelProdSalesWorkbookFinish.write(wb, bos);
+            ModelProdSalesWorkbookFinish.writePlain(wb, bos);
             return bos.toByteArray();
         }
     }
@@ -939,8 +915,19 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
         return end;
     }
 
-    /** 与厂别表同一套 A–S 字符宽。业务分类在 S，不参与左侧组合。 */
+    /** 与厂别表同一套 A–S 字符宽。倍数与 PIC版本同宽。业务分类不参与左侧组合。 */
     private static int fixedColWidthChars(int col0, boolean isBizCol) {
+        String[] headers = ModelProdSalesHeaderCatalog.fillFixedHeaders();
+        if (headers != null && col0 >= 0 && col0 < headers.length
+                && ModelProdSalesHeaderNames.same(headers[col0], "倍数")) {
+            for (int i = 0; i < headers.length; i++) {
+                if (ModelProdSalesHeaderNames.same(headers[i], "PIC版本")
+                        && i < ModelProdSalesColumnWidths.FIXED_COL_CHARS.length) {
+                    return ModelProdSalesColumnWidths.FIXED_COL_CHARS[i];
+                }
+            }
+            return 7;
+        }
         if (col0 >= 0 && col0 < ModelProdSalesColumnWidths.FIXED_COL_CHARS.length) {
             return ModelProdSalesColumnWidths.FIXED_COL_CHARS[col0];
         }
@@ -974,7 +961,7 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
         if (ct.getSheetFormatPr() == null) {
             ct.addNewSheetFormatPr();
         }
-        ct.getSheetFormatPr().setOutlineLevelCol((short) 1);
+        ct.getSheetFormatPr().setOutlineLevelCol(hideHistory ? (short) 2 : (short) 1);
         if (ct.getSheetPr() == null) {
             ct.addNewSheetPr();
         }
@@ -998,30 +985,21 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
             if (c < fixedHidden.length && fixedHidden[c]) {
                 col.setHidden(true);
             }
-            // 项目信息 A–R 一组可折叠；S（业务分类）不进组，折叠后仍可见
+            // 项目信息一组，级别 1。业务分类不进组，用来隔开后面的历史周。
             int groupEnd = bizGroupEnd(cols);
             if (groupEnd >= 0 && c <= groupEnd
                     && !(c < fixedHidden.length && fixedHidden[c])) {
                 col.setOutlineLevel((short) 1);
                 col.setHidden(false);
             }
+            // 历史周单独一组，级别 2。不要和项目信息同级，也不要再 setColumnHidden，
+            // 否则 CTCol 重叠，Excel 的 +/- 点了没反应。
             if (hideHistory && c >= cols.historyStart && c < cols.weekStart) {
-                col.setOutlineLevel((short) 1);
+                col.setOutlineLevel((short) 2);
                 col.setHidden(true);
                 if (c == cols.historyStart) {
                     col.setCollapsed(true);
                 }
-            }
-        }
-        // 勿再 setColumnWidth：会改写 CTCol，冲掉 outline/hidden；宽度已写在 CTCol 上
-        for (int c = 0; c < Math.min(fixedHidden.length, cols.totalCols); c++) {
-            if (fixedHidden[c]) {
-                sheet.setColumnHidden(c, true);
-            }
-        }
-        if (hideHistory) {
-            for (int c = cols.historyStart; c < cols.weekStart; c++) {
-                sheet.setColumnHidden(c, true);
             }
         }
     }

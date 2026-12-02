@@ -37,14 +37,20 @@ public final class ModelProdSalesHeaderLayoutMigrator {
 
     /** @return 改过的工作表张数 */
     public static int apply(Workbook workbook) {
+        return apply(workbook, false);
+    }
+
+    /** splitScope 为真时只重排项目、集团汇总、当前配置厂别。 */
+    public static int apply(Workbook workbook, boolean splitScope) {
         if (workbook == null) {
             return 0;
         }
+        com.poi.bottleneck.BottleneckExcelUtils.removeXssfCalculationChainSafely(workbook);
         List<Plan> plans = new ArrayList<Plan>();
         Map<String, int[]> maps = new HashMap<String, int[]>();
         for (int i = 0; i < workbook.getNumberOfSheets(); i++) {
             Sheet sheet = workbook.getSheetAt(i);
-            if (sheet == null || !shouldMigrate(sheet.getSheetName())) {
+            if (sheet == null || !shouldMigrate(sheet.getSheetName(), splitScope)) {
                 continue;
             }
             Plan plan = plan(sheet);
@@ -62,20 +68,28 @@ public final class ModelProdSalesHeaderLayoutMigrator {
 
     /** 按当前表头重排后的工作簿字节。没有需要改的表时，返回原来的字节。 */
     public static byte[] applyBytes(byte[] source) throws Exception {
+        return applyBytes(source, false);
+    }
+
+    public static byte[] applyBytes(byte[] source, boolean splitScope) throws Exception {
         if (source == null || source.length == 0) {
             return source;
         }
         try (Workbook workbook = com.poi.modelprodsales.ModelProdSalesPoiBootstrap.openWorkbook(source, "表头对齐")) {
-            if (apply(workbook) == 0) {
+            if (apply(workbook, splitScope) == 0) {
                 return source;
             }
+            // 源文件多半是 xlsm。POI write 会丢掉宏，拆分/汇总再用时 Excel 会报损坏或扩展名不符。
             java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
-            workbook.write(bos);
+            com.poi.modelprodsales.ModelProdSalesWorkbookFinish.writeValues(workbook, bos);
             return bos.toByteArray();
         }
     }
 
-    private static boolean shouldMigrate(String name) {
+    private static boolean shouldMigrate(String name, boolean splitScope) {
+        if (splitScope) {
+            return ModelProdSalesConstants.isSplitScopeSheet(name);
+        }
         return ModelProdSalesConstants.isProjectSummarySheetName(name)
                 || ModelProdSalesConstants.isGeneratedOutputSheet(name)
                 || ModelProdSalesConstants.isGroupSummarySheetName(name);
@@ -98,7 +112,7 @@ public final class ModelProdSalesHeaderLayoutMigrator {
                 ? ModelProdSalesHeaderCatalog.groupFixedHeaders()
                 : plant
                 ? ModelProdSalesHeaderCatalog.plantFixedHeaders()
-                : ModelProdSalesHeaderCatalog.masterFixedHeaders();
+                : ModelProdSalesHeaderCatalog.fillFixedHeaders();
         List<Integer> order = new ArrayList<Integer>();
         List<String> titles = new ArrayList<String>();
         boolean[] used = new boolean[width];

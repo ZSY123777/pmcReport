@@ -282,6 +282,8 @@ const allPages = {
     title: '瓶颈明细',
     chunks: ['chunk-vendors', 'chunk-common', 'pvaBottleneckDetail']
   },
+  // 页面源文件不在本仓库，先不参与编译。源码补回后去掉本段注释即可。
+  /*
   pvaArrivalPlanSheet: {
     entry: 'src/pages/pvaArrivalPlanSheet/main.js',
     template: 'public/index.html',
@@ -303,6 +305,7 @@ const allPages = {
     title: 'TOP7瓶颈到料计划',
     chunks: ['chunk-vendors', 'chunk-common', 'pvaArrivalPlanMine']
   },
+  */
   pvaDemandSummary: {
     entry: 'src/pages/pvaDemandSummary/main.js',
     template: 'public/index.html',

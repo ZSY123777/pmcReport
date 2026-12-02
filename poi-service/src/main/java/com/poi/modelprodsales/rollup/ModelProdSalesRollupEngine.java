@@ -1,6 +1,7 @@
 package com.poi.modelprodsales.rollup;
 
 import com.poi.modelprodsales.ModelProdSalesConstants;
+import com.poi.modelprodsales.ModelProdSalesMacroSupport;
 import com.poi.modelprodsales.ModelProdSalesPercentSupport;
 import com.poi.modelprodsales.ModelProdSalesPersonalDateTemplateSupport;
 import com.poi.modelprodsales.ModelProdSalesPoiBootstrap;
@@ -121,16 +122,18 @@ public final class ModelProdSalesRollupEngine {
                 ModelProdSalesPercentSupport.applyYieldIntegerDisplay(output);
                 ModelProdSalesProjectInfoLinkSupport.applyWorkbook(output, period);
                 com.poi.modelprodsales.integrate.ModelProdSalesSheetBalanceSupport.applyWorkbook(output);
-                com.poi.modelprodsales.integrate.ModelProdSalesHistoryLockSupport.lockBeforeAnchor(output, period);
                 ModelProdSalesFormulaLostHighlight.mark(output);
+                // 文件名是 xlsm。POI 直接 write 出来的是 xlsx 包，Excel 会报扩展名和格式不符。
+                ModelProdSalesMacroSupport.attach(output);
                 output.write(bytes);
+                byte[] packed = ModelProdSalesMacroSupport.ensureProject(bytes.toByteArray());
                 List<String> sheetNames = sheetNames(output);
                 List<String> countNames = new ArrayList<String>(names);
                 if (output.getSheet(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME) != null
                         && !countNames.contains(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME)) {
                     countNames.add(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME);
                 }
-                return new ModelProdSalesRollupResult(bytes.toByteArray(), warnings,
+                return new ModelProdSalesRollupResult(packed, warnings,
                         sheetNames, countSets(output, countNames));
             }
         } finally {
@@ -664,8 +667,12 @@ public final class ModelProdSalesRollupEngine {
                     styles = new HashMap<CellStyle, CellStyle>();
                     styleMaps.put(source.workbook, styles);
                 }
+                // 5001 等公共透传：合并终表原样拷贝，不落成值、不改公式
+                boolean keepSheetFormulas = keepFormulas
+                        || ModelProdSalesConstants.isPublicTailSheet(name)
+                        || ModelProdSalesConstants.isPublicSheetSlot(name);
                 org.apache.poi.ss.usermodel.FormulaEvaluator evaluator = null;
-                if (evaluators != null) {
+                if (evaluators != null && !keepSheetFormulas) {
                     evaluator = evaluators.get(source.workbook);
                     if (evaluator == null) {
                         evaluator = source.workbook.getCreationHelper().createFormulaEvaluator();
@@ -674,7 +681,7 @@ public final class ModelProdSalesRollupEngine {
                 }
                 copyRows(from, target, 0, last, 0,
                         Collections.<String, Map<Integer, Integer>>emptyMap(), name, styles,
-                        source.fileLabel, null, keepFormulas, evaluator);
+                        source.fileLabel, null, keepSheetFormulas, evaluator);
                 copyMergedRegions(from, target, 0, last, 0, true);
             }
         }
@@ -825,7 +832,6 @@ public final class ModelProdSalesRollupEngine {
                 } else if (ModelProdSalesConstants.isProjectSummarySheetName(name)) {
                     // 叠表可能保留跨表公式：只重刷列大纲，禁止 realign 重写数据格（会冲掉公式）
                     ModelProdSalesPersonalDateTemplateSupport.reapplyFillColumnOutline(sheet, period);
-                    ModelProdSalesProjectBottleneckRollupSupport.grayLockCurrentAndLaterWeeks(sheet, period);
                 }
             }
         } finally {

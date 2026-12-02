@@ -9,7 +9,7 @@ import java.time.format.DateTimeParseException;
  * 机种产销下载/落库文件名。
  * <ul>
  *   <li>空模板：{@code 空模板.xlsm}</li>
- *   <li>产销填写：{@code 产销填写_{M月}.xlsm}</li>
+ *   <li>产销填写：{@code 产销填写_{M月}.xlsx}，不带排序宏</li>
  *   <li>公式版 / 数据版（含生成下月、确认）：{@code 产销_公式_{M月}.xlsm} / {@code 产销_数据_{M月}.xlsm}</li>
  *   <li>系统汇总：{@code 产销汇总_{M月}.xlsm}</li>
  *   <li>上传源再下载：保留原上传文件名</li>
@@ -78,7 +78,7 @@ public final class ModelProdSalesDownloadFileNames {
 
     /** 上传项目信息后生成的产销填写模板 */
     public static String forProdFillTemplate(YearMonth period) {
-        return "产销填写_" + periodStamp(period) + ".xlsm";
+        return "产销填写_" + periodStamp(period) + ".xlsx";
     }
 
     /** @deprecated 请传月版本 {@link #forProdFillTemplate(YearMonth)} */

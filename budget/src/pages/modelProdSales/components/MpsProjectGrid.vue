@@ -500,26 +500,13 @@ function cleanPastedRows(lines) {
     }
     filled.push(row)
   }
-  const seen = new Set()
-  const kept = []
-  let removedDup = 0
-  for (const row of filled) {
-    const key = row.map(cell => String(cell ?? '').trim()).join('\u0001')
-    if (seen.has(key)) {
-      removedDup += 1
-      continue
-    }
-    seen.add(key)
-    kept.push(row)
-  }
-  return { rows: kept, removedEmpty, removedDup }
+  // 有内容的行原样保留：内容完全相同也各成一行，不做去重
+  return { rows: filled, removedEmpty }
 }
 
 function pasteNote(cleaned) {
-  const parts = []
-  if (cleaned.removedEmpty) parts.push(`去掉空行 ${cleaned.removedEmpty}`)
-  if (cleaned.removedDup) parts.push(`去掉重复 ${cleaned.removedDup}`)
-  return parts.length ? `，${parts.join('，')}` : ''
+  if (!cleaned.removedEmpty) return ''
+  return `，去掉空行 ${cleaned.removedEmpty}`
 }
 
 function scalarOf(lines) {

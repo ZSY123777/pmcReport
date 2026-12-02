@@ -168,10 +168,7 @@ public final class ModelProdSalesProjectBottleneckRollupSupport {
                 locked++;
             }
         }
-        XSSFSheet xssf = (XSSFSheet) sheet;
-        xssf.protectSheet("");
-        xssf.lockSelectLockedCells(false);
-        xssf.lockSelectUnlockedCells(false);
+        ModelProdSalesHistoryLockSupport.protectContentOnly(sheet);
         return locked;
     }
 

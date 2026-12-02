@@ -1,5 +1,6 @@
 package com.poi.modelprodsales;
 
+import org.apache.poi.ss.usermodel.SheetVisibility;
 import org.apache.poi.ss.util.CellRangeAddress;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.junit.jupiter.api.Test;
@@ -29,12 +30,29 @@ class ModelProdSalesSortWorkbookTest {
         try (XSSFWorkbook out = new XSSFWorkbook(new ByteArrayInputStream(bytes))) {
             assertTrue(out.isMacroEnabled());
             assertEquals(ModelProdSalesConstants.SHEET_SORT_MAP, out.getSheetName(out.getNumberOfSheets() - 1));
+            assertEquals(SheetVisibility.VERY_HIDDEN,
+                    out.getSheetVisibility(out.getSheetIndex(ModelProdSalesConstants.SHEET_SORT_MAP)));
             assertEquals("部门", out.getSheet(ModelProdSalesConstants.SHEET_SORT_MAP).getRow(0).getCell(0).getStringCellValue());
             assertEquals("速率", out.getSheet(ModelProdSalesConstants.SHEET_SORT_MAP).getRow(0).getCell(1).getStringCellValue());
             assertEquals("量产", out.getSheet(ModelProdSalesConstants.SHEET_SORT_MAP).getRow(1).getCell(0).getStringCellValue());
             assertEquals("低速率", out.getSheet(ModelProdSalesConstants.SHEET_SORT_MAP).getRow(1).getCell(1).getStringCellValue());
             assertEquals(18, out.getSheet(ModelProdSalesConstants.SHEET_SORT_MAP).getLastRowNum());
             assertEquals(1, out.getSheet("集团汇总").getNumMergedRegions());
+        }
+    }
+
+    @Test
+    void plainWriteSkipsSortSheetAndMacro() throws Exception {
+        byte[] bytes;
+        try (XSSFWorkbook wb = new XSSFWorkbook();
+             ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+            wb.createSheet("产销数据");
+            ModelProdSalesWorkbookFinish.writePlain(wb, bos);
+            bytes = bos.toByteArray();
+        }
+        try (XSSFWorkbook out = new XSSFWorkbook(new ByteArrayInputStream(bytes))) {
+            assertTrue(!out.isMacroEnabled());
+            assertEquals(null, out.getSheet(ModelProdSalesConstants.SHEET_SORT_MAP));
         }
     }
 

@@ -90,7 +90,8 @@ public final class ModelProdSalesConstants {
 
     /**
      * 产品唯一键 = 全部项目信息列（与 {@link #MASTER_DATA_HEADERS} 一致）。
-     * 仅作身份标识；主数据汇总 / 产销表叠套均<strong>不按此键去重合并</strong>，同键多套并存。
+     * 仅作身份标识；填写项目信息 / 主数据汇总 / 产销表叠套均<strong>不按此键去重合并</strong>。
+     * 页面输入多少有内容的行，就保存多少套；内容完全相同也各自成套。
      */
     public static final String[] PRODUCT_UNIQUE_KEY_HEADERS = PROJECT_INFO_HEADERS;
 
@@ -281,8 +282,7 @@ public final class ModelProdSalesConstants {
     };
 
     /**
-     * 项目套数据的 10 行。单独一份，不引用分厂套、集团套。
-     * 填写模板第一行仍是「销售预测（需填写厂别）」，其余 9 行与这里从第二行起一致。
+     * 分厂、集团汇总套内类别的 10 行。项目表和填写模板的业务分类不写后 9 行。
      */
     public static final String[] PROJECT_SUITE_LABELS = {
             "销售预测",
@@ -298,18 +298,15 @@ public final class ModelProdSalesConstants {
     };
 
     /**
-     * 每套主数据展开的业务分类行。
-     * <p>
-     * 前 10 行是项目套数据（销售预测占位 + {@link #PROJECT_SUITE_LABELS} 的后 9 行），
-     * 后面仍是瓶颈物料、良率、周期、各厂比例。
-     * 「Optics/Module 投产厂别 (xxxx)」按厂别各两行：格子里填的是<strong>比例</strong>（非数量），
-     * 月→周滚动须原样复制，禁止 ÷4。
+     * 项目表、填写模板每套业务分类。
+     * 销售预测、瓶颈物料、良率、周期、各厂比例。不含 PMC 到模块产出。
+     * 「Optics/Module 投产厂别 (xxxx)」按厂别各两行：格子里填的是比例，月→周滚动原样复制，禁止 ÷4。
      */
     public static final String[] DATE_TEMPLATE_BIZ_CATEGORIES =
-            buildDateTemplateBizCategoriesForPlants(SALES_FORECAST_PLANT_IDS, true);
+            buildDateTemplateBizCategoriesForPlants(SALES_FORECAST_PLANT_IDS, false);
 
     /**
-     * 加上项目套 10 行之前的六厂模板。旧上传行数对得上时仍按这份认，避免整单失败。
+     * 与当前模板相同的六厂行序。旧上传行数对得上时仍按这份认。
      */
     public static final String[] PRIOR_DATE_TEMPLATE_BIZ_CATEGORIES =
             buildDateTemplateBizCategoriesForPlants(SALES_FORECAST_PLANT_IDS, false);
@@ -327,13 +324,13 @@ public final class ModelProdSalesConstants {
     public static final String BIZ_SALES_FORECAST_TEMPLATE =
             DATE_TEMPLATE_BIZ_CATEGORIES[0];
 
-    /** 按厂别列表拼一套业务分类。含项目套后 9 行，再接瓶颈、良率、周期和各厂比例。 */
+    /** 按厂别列表拼项目表、填写模板的一套业务分类。不含 PMC 到模块产出。 */
     public static String[] buildDateTemplateBizCategoriesForPlants(String[] plantIds) {
-        return buildDateTemplateBizCategoriesForPlants(plantIds, true);
+        return buildDateTemplateBizCategoriesForPlants(plantIds, false);
     }
 
     /**
-     * @param projectSuiteRows true 时在销售预测后写入项目套后 9 行（PMC 到模块产出）
+     * @param projectSuiteRows true 只用于认 2026-11-30 那版多出的 9 行，新模板不写
      */
     public static String[] buildDateTemplateBizCategoriesForPlants(String[] plantIds, boolean projectSuiteRows) {
         java.util.ArrayList<String> list = new java.util.ArrayList<String>();
@@ -371,16 +368,16 @@ public final class ModelProdSalesConstants {
             return null;
         }
         String[] ids = plantIds != null && plantIds.length > 0 ? plantIds : SALES_FORECAST_PLANT_IDS;
-        String[] curCats = buildDateTemplateBizCategoriesForPlants(ids, true);
-        String[] priorCats = buildDateTemplateBizCategoriesForPlants(ids, false);
+        String[] curCats = buildDateTemplateBizCategoriesForPlants(ids, false);
+        String[] withSuiteRows = buildDateTemplateBizCategoriesForPlants(ids, true);
         int cur = curCats.length;
-        int prior = priorCats.length;
+        int withSuite = withSuiteRows.length;
         int legacy = LEGACY_DATE_TEMPLATE_BIZ_CATEGORIES.length;
         if (dataRowCount % cur == 0) {
             return curCats;
         }
-        if (prior != cur && dataRowCount % prior == 0) {
-            return priorCats;
+        if (withSuite != cur && dataRowCount % withSuite == 0) {
+            return withSuiteRows;
         }
         if (dataRowCount % legacy == 0) {
             return LEGACY_DATE_TEMPLATE_BIZ_CATEGORIES;
@@ -801,6 +798,44 @@ public final class ModelProdSalesConstants {
             }
         }
         return false;
+    }
+
+    /**
+     * 当前产销配置里的厂别表。不含「汇总」、不含任意数字页、不含 5001。
+     * 旧名「产销」+厂别也算。
+     */
+    public static boolean isActivePlantSheetName(String name) {
+        if (name == null || name.isEmpty()) {
+            return false;
+        }
+        String trimmed = name.trim();
+        if (isPublicSheetSlot(trimmed) || isPublicTailSheet(trimmed)) {
+            return false;
+        }
+        String legacySuffix = null;
+        if (trimmed.startsWith(OUTPUT_SHEET_PREFIX_LEGACY)
+                && trimmed.length() > OUTPUT_SHEET_PREFIX_LEGACY.length()) {
+            legacySuffix = trimmed.substring(OUTPUT_SHEET_PREFIX_LEGACY.length()).trim();
+        }
+        for (String plant : activeSalesForecastPlantIds()) {
+            if (plant == null || plant.isEmpty()) {
+                continue;
+            }
+            if (trimmed.equals(plant) || trimmed.equals(OUTPUT_SHEET_PREFIX_LEGACY + plant)) {
+                return true;
+            }
+            if (legacySuffix != null && legacySuffix.equals(plant)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 拆分只处理这几张：项目、集团汇总、当前配置厂别。 */
+    public static boolean isSplitScopeSheet(String name) {
+        return isProjectSummarySheetName(name)
+                || isGroupSummarySheetName(name)
+                || isActivePlantSheetName(name);
     }
 
     public static boolean isDigitsOnly(String s) {

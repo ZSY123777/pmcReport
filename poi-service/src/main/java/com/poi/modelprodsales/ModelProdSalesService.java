@@ -162,7 +162,7 @@ public interface ModelProdSalesService {
 
     /**
      * 将生成产销表（公式/数据）或手改 Excel 滚动生成下一月并直接下载，不入库。
-     * 漂移「项目汇总」「产销汇总」「产销xxxx」；公式按表头标签做列引用重写。
+     * 只改列组合：周列留在原处，早于目标月的周默认折叠。不拆月成周，不重写公式。
      */
     ExcelFileWithAccess buildFinalNextMonthWorkbook(Integer fileId, String username) throws Exception;
 
@@ -241,6 +241,12 @@ public interface ModelProdSalesService {
      * 每人一份写入手改产销表，文件名以「拆分_」开头。
      */
     Map<String, Object> splitRollupToEdited(Integer fileId, String username) throws Exception;
+
+    /**
+     * 单独功能：按当前配置重写分厂上部 Total，并重建「集团汇总」。
+     * 另存为新终表，不改原文件，不跑拆分。
+     */
+    Map<String, Object> rebuildRollupTopTotalAndGroup(Integer fileId, String username) throws Exception;
 
     /**
      * 产销汇总结果历史（普通用户与管理用户均可看全部）。

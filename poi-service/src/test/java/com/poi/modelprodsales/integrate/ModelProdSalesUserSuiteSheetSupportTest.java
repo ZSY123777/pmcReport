@@ -65,6 +65,116 @@ class ModelProdSalesUserSuiteSheetSupportTest {
     }
 
     @Test
+    void editFileRewritesProjectSuiteAndDropsRemovedProject() throws Exception {
+        try (XSSFWorkbook wb = new XSSFWorkbook()) {
+            Sheet project = wb.createSheet("项目");
+            Row head = project.createRow(0);
+            head.createCell(0).setCellValue("项目号");
+            head.createCell(1).setCellValue("部门");
+            head.createCell(2).setCellValue("业务分类");
+            project.createRow(1).createCell(0).setCellValue("P100");
+            project.getRow(1).createCell(1).setCellValue("RD");
+            project.getRow(1).createCell(2).setCellValue("销售预测（需填写厂别）");
+            project.createRow(2).createCell(0).setCellValue("P200");
+            project.getRow(2).createCell(1).setCellValue("RD");
+            project.getRow(2).createCell(2).setCellValue("销售预测（需填写厂别）");
+
+            fillSalesBlock(wb.createSheet("1000"), "P100", "P200");
+            fillSalesBlock(wb.createSheet(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME), "P100", "P200");
+
+            ModelProdSalesUserSuiteSheetSupport.Suite keep = new ModelProdSalesUserSuiteSheetSupport.Suite();
+            keep.uid = "keep-p100";
+            keep.fields.put("项目号", "P100");
+            keep.fields.put("部门", "QC");
+            java.util.List<ModelProdSalesUserSuiteSheetSupport.Suite> incoming =
+                    new java.util.ArrayList<ModelProdSalesUserSuiteSheetSupport.Suite>();
+            incoming.add(keep);
+
+            ModelProdSalesUserSuiteSheetSupport.ApplyCount count =
+                    ModelProdSalesUserSuiteSheetSupport.editFile(wb, incoming, YearMonth.of(2026, 12));
+
+            assertEquals(1, count.updated);
+            assertEquals(1, count.deleted);
+            assertEquals(0, count.appended);
+            assertTrue(wb.getSheet("1000") != null);
+            assertTrue(wb.getSheet(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME) != null);
+            assertFalse(containsText(wb, "P200"), "减少的项目应从分厂和集团汇总去掉");
+            assertEquals("P100", project.getRow(1).getCell(0).getStringCellValue());
+            assertEquals("QC", project.getRow(1).getCell(1).getStringCellValue());
+            Cell below = project.getRow(2).getCell(0);
+            assertEquals(org.apache.poi.ss.usermodel.CellType.FORMULA, below.getCellType());
+            assertEquals("A2", below.getCellFormula());
+            assertFalse(below.getCellFormula().contains("$"));
+        }
+    }
+
+    @Test
+    void editFileKeepsPlantAndGroupFormulasPointingAtProject() throws Exception {
+        try (XSSFWorkbook wb = new XSSFWorkbook()) {
+            Sheet project = wb.createSheet("项目");
+            Row head = project.createRow(0);
+            head.createCell(0).setCellValue("项目号");
+            head.createCell(1).setCellValue("部门");
+            head.createCell(2).setCellValue("业务分类");
+            Row first = project.createRow(1);
+            first.createCell(0).setCellValue("P100");
+            first.createCell(1).setCellValue("RD");
+            first.createCell(2).setCellValue("销售预测");
+            Row second = project.createRow(2);
+            second.createCell(0).setCellFormula("A2");
+            second.createCell(2).setCellValue("瓶颈物料");
+            project.getRow(1).createCell(3).setCellFormula("1+1");
+
+            Sheet plant = wb.createSheet("1000");
+            Row plantHead = plant.createRow(0);
+            plantHead.createCell(0).setCellValue("类别");
+            plantHead.createCell(1).setCellValue("部门");
+            plantHead.createCell(2).setCellValue("项目号");
+            plantHead.createCell(3).setCellValue("2026-12");
+            Row plantRow = plant.createRow(1);
+            plantRow.createCell(0).setCellValue("销售预测");
+            plantRow.createCell(2).setCellValue("P100");
+            plantRow.createCell(1).setCellFormula("项目!B2");
+            plantRow.createCell(3).setCellFormula("项目!A2");
+
+            Sheet group = wb.createSheet(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME);
+            Row groupHead = group.createRow(0);
+            groupHead.createCell(0).setCellValue("类别");
+            groupHead.createCell(1).setCellValue("部门");
+            groupHead.createCell(2).setCellValue("项目号");
+            groupHead.createCell(3).setCellValue("2026-12");
+            Row groupRow = group.createRow(1);
+            groupRow.createCell(0).setCellValue("销售预测");
+            groupRow.createCell(2).setCellValue("P100");
+            groupRow.createCell(3).setCellFormula("项目!A2");
+
+            ModelProdSalesUserSuiteSheetSupport.Suite keep = new ModelProdSalesUserSuiteSheetSupport.Suite();
+            keep.uid = "p100";
+            keep.sheetRow0 = 1;
+            keep.fields.put("项目号", "P100");
+            keep.fields.put("部门", "QC");
+            java.util.List<ModelProdSalesUserSuiteSheetSupport.Suite> incoming =
+                    new java.util.ArrayList<ModelProdSalesUserSuiteSheetSupport.Suite>();
+            incoming.add(keep);
+
+            ModelProdSalesUserSuiteSheetSupport.editFile(wb, incoming, YearMonth.of(2026, 12));
+
+            assertEquals("QC", project.getRow(1).getCell(1).getStringCellValue());
+            assertEquals("A2", project.getRow(2).getCell(0).getCellFormula());
+            assertEquals("1+1", project.getRow(1).getCell(3).getCellFormula());
+            String dept = plant.getRow(1).getCell(1).getCellFormula();
+            String qty = plant.getRow(1).getCell(3).getCellFormula();
+            String groupQty = group.getRow(1).getCell(3).getCellFormula();
+            assertFalse(dept.contains("REF"), dept);
+            assertTrue(dept.contains("项目!B2"), dept);
+            assertFalse(qty.contains("REF"), qty);
+            assertTrue(qty.contains("项目!A2"), qty);
+            assertFalse(groupQty.contains("REF"), groupQty);
+            assertTrue(groupQty.contains("项目!A2"), groupQty);
+        }
+    }
+
+    @Test
     void groupCheckSumsEveryPlantOfTheSameSuite() throws Exception {
         try (XSSFWorkbook wb = new XSSFWorkbook()) {
             int catCol = ModelProdSalesHeaderCatalog.plantCategoryColIndex();
@@ -125,7 +235,7 @@ class ModelProdSalesUserSuiteSheetSupportTest {
     }
 
     @Test
-    void plantReconcileSubtractsProjectColumn() throws Exception {
+    void plantReconcileSumsOnlyThisSheetTop() throws Exception {
         try (XSSFWorkbook wb = new XSSFWorkbook()) {
             Sheet project = wb.createSheet("项目");
             Row projectHead = project.createRow(13);
@@ -141,7 +251,7 @@ class ModelProdSalesUserSuiteSheetSupportTest {
 
             ModelProdSalesSheetBalanceSupport.writeReconcile(plant);
             String formula = plant.getRow(ModelProdSalesLayout.rowReconcile() - 1).getCell(4).getCellFormula();
-            assertTrue(formula.startsWith("SUM(E2:E7)-SUM('项目'!E15:E17)"), formula);
+            assertEquals("SUM(E2:E7)", formula);
         }
     }
 
@@ -173,6 +283,38 @@ class ModelProdSalesUserSuiteSheetSupportTest {
             assertTrue(formula.contains("'5000'!I2:I7"), formula);
             assertFalse(formula.contains("SUBTOTAL"), formula);
         }
+    }
+
+    private static void fillSalesBlock(Sheet sheet, String firstNo, String secondNo) {
+        Row head = sheet.createRow(0);
+        head.createCell(0).setCellValue("类别");
+        head.createCell(1).setCellValue("部门");
+        head.createCell(2).setCellValue("项目号");
+        sheet.createRow(1).createCell(0).setCellValue("销售预测");
+        sheet.getRow(1).createCell(2).setCellValue(firstNo);
+        sheet.createRow(11).createCell(0).setCellValue("销售预测");
+        sheet.getRow(11).createCell(2).setCellValue(secondNo);
+    }
+
+    private static boolean containsText(XSSFWorkbook wb, String text) {
+        for (int i = 0; i < wb.getNumberOfSheets(); i++) {
+            Sheet sheet = wb.getSheetAt(i);
+            for (int r = 0; r <= sheet.getLastRowNum(); r++) {
+                Row row = sheet.getRow(r);
+                if (row == null) {
+                    continue;
+                }
+                short last = row.getLastCellNum();
+                for (int c = 0; c < last; c++) {
+                    Cell cell = row.getCell(c);
+                    if (cell != null && cell.getCellType() == org.apache.poi.ss.usermodel.CellType.STRING
+                            && text.equals(cell.getStringCellValue())) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
     }
 
     private static void fillPlant(Sheet plant, int catCol, int noCol, int totalCol, int monthCol) {

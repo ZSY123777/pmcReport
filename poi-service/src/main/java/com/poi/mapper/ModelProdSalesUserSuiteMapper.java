@@ -36,10 +36,6 @@ public interface ModelProdSalesUserSuiteMapper {
             + "GROUP BY version_id")
     List<java.util.Map<String, Object>> countSuitesByVersion(@Param("username") String username);
 
-    @Select("SELECT version_id, fields_json FROM dbo.model_prod_sales_user_suite "
-            + "WHERE username = #{username} AND delete_mark = 0")
-    List<ModelProdSalesUserSuiteRow> selectActiveFieldsByUsername(@Param("username") String username);
-
     @Insert("INSERT INTO dbo.model_prod_sales_user_suite_ver "
             + "(username, version_no, source_label, source_file_id, is_current, created_at, updated_at) "
             + "VALUES (#{username}, #{versionNo}, #{sourceLabel}, #{sourceFileId}, #{isCurrent}, SYSDATETIME(), SYSDATETIME())")

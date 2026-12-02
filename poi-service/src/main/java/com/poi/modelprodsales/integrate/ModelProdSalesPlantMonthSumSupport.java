@@ -24,6 +24,15 @@ public final class ModelProdSalesPlantMonthSumSupport {
     }
 
     public static int rewriteAllPlantSheets(Workbook wb, ModelProdSalesIntegrateLog log) {
+        return rewritePlantSheets(wb, log, false);
+    }
+
+    /** 只给锚点月之前还空着的月格补 SUM(四周)。不改已有公式，也不动周格。 */
+    public static int fillBlankHistoryMonths(Workbook wb) {
+        return rewritePlantSheets(wb, null, true);
+    }
+
+    private static int rewritePlantSheets(Workbook wb, ModelProdSalesIntegrateLog log, boolean historyOnly) {
         if (wb == null) {
             return 0;
         }
@@ -37,7 +46,7 @@ public final class ModelProdSalesPlantMonthSumSupport {
             if (!ModelProdSalesSummaryModuleRollupSupport.countsAsPlantResultSheet(sheet)) {
                 continue;
             }
-            total += rewriteOnePlantSheet(sheet);
+            total += rewriteOnePlantSheet(sheet, historyOnly);
         }
         if (log != null) {
             log.info("厂别月/Total 已强制 SUM（四周/各月），改写格数 " + total + "（未改 5001）");
@@ -47,6 +56,10 @@ public final class ModelProdSalesPlantMonthSumSupport {
     }
 
     static int rewriteOnePlantSheet(Sheet sheet) {
+        return rewriteOnePlantSheet(sheet, false);
+    }
+
+    private static int rewriteOnePlantSheet(Sheet sheet, boolean historyOnly) {
         if (sheet == null) {
             return 0;
         }
@@ -83,11 +96,16 @@ public final class ModelProdSalesPlantMonthSumSupport {
                 for (int yi = 0; yi < years.size(); yi++) {
                     for (int month = 1; month <= ModelProdSalesLayout.MONTHS_PER_YEAR; month++) {
                         int monthCol = cols.monthCol(yi, month);
-                        if (monthBeforeAnchor(years.get(yi), month)) {
-                            continue;
-                        }
                         int weekFirst = cols.weekCol(yi, month, 0);
                         int weekLast = cols.weekColEnd(yi, month);
+                        if (monthBeforeAnchor(years.get(yi), month)) {
+                            rewritten += writeGapMonthSum(row, monthCol, weekFirst, weekLast, excelRow, true);
+                            continue;
+                        }
+                        if (historyOnly) {
+                            rewritten += writeGapMonthSum(row, monthCol, weekFirst, weekLast, excelRow, false);
+                            continue;
+                        }
                         Cell monthCell = row.getCell(monthCol);
                         if (monthCell == null) {
                             monthCell = row.createCell(monthCol);
@@ -114,6 +132,9 @@ public final class ModelProdSalesPlantMonthSumSupport {
                     }
                 }
                 Cell total = row.getCell(cols.bridgeTotalCol());
+                if (historyOnly && keepExistingFormulaOrNumber(total)) {
+                    continue;
+                }
                 if (total == null) {
                     total = row.createCell(cols.bridgeTotalCol());
                 }
@@ -161,7 +182,62 @@ public final class ModelProdSalesPlantMonthSumSupport {
         return ModelProdSalesLayout.columnMap(years);
     }
 
-    /** 当月之前的月格保持原公式，不再改成新的 SUM。 */
+    /**
+     * 已经有数字，或已经有不是常数 {@code 0} 的公式，就留着。
+     * 公式刚好是 {@code 0} 的，当成还没写合计。
+     */
+    static boolean keepExistingFormulaOrNumber(Cell cell) {
+        if (cell == null) {
+            return false;
+        }
+        if (cell.getCellType() == CellType.NUMERIC) {
+            return true;
+        }
+        if (cell.getCellType() != CellType.FORMULA) {
+            return false;
+        }
+        String formula = ModelProdSalesExcelFormula.getCellFormulaPreservingNewlines(cell);
+        if (formula == null) {
+            return false;
+        }
+        String text = formula.trim();
+        if (text.startsWith("=")) {
+            text = text.substring(1).trim();
+        }
+        return !"0".equals(text) && !"0.0".equals(text);
+    }
+
+    /**
+     * 空格，以及公式刚好是 {@code 0} 的月格，写成 {@code SUM(四周)}。
+     * 周格不动。{@code fillBlank} 为假时只替换常数 0，不给手填空格补公式。
+     */
+    private static int writeGapMonthSum(Row row, int monthCol, int weekFirst, int weekLast, int excelRow,
+                                       boolean fillBlank) {
+        Cell monthCell = row.getCell(monthCol);
+        if (keepExistingFormulaOrNumber(monthCell)) {
+            return 0;
+        }
+        boolean bareZero = monthCell != null && monthCell.getCellType() == CellType.FORMULA;
+        if (monthCell == null || monthCell.getCellType() == CellType.BLANK) {
+            if (!fillBlank) {
+                return 0;
+            }
+        } else if (!bareZero) {
+            return 0;
+        }
+        if (monthCell == null) {
+            monthCell = row.createCell(monthCol);
+        }
+        CellStyle keep = monthCell.getCellStyle();
+        ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(
+                monthCell, ModelProdSalesExcelFormula.sumMonthWeeks(weekFirst, weekLast, excelRow));
+        if (keep != null) {
+            monthCell.setCellStyle(keep);
+        }
+        return 1;
+    }
+
+    /** 当月之前的月。已有公式不改，空格才补 SUM。 */
     private static boolean monthBeforeAnchor(Integer year, int month) {
         YearMonth anchor = ModelProdSalesLayout.periodAnchor();
         if (anchor == null || year == null || month < 1 || month > 12) {

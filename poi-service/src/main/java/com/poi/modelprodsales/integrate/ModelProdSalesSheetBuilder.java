@@ -31,7 +31,35 @@ public final class ModelProdSalesSheetBuilder {
 
     private static final Logger LOG = LoggerFactory.getLogger(ModelProdSalesSheetBuilder.class);
 
+    /** 正在从上往下追加套时，已有合并区的最后一行。避免每套都重扫合并区。 */
+    private static final ThreadLocal<int[]> MERGE_FLOOR = new ThreadLocal<int[]>();
+
     private ModelProdSalesSheetBuilder() {
+    }
+
+    static void beginDownwardMerges(Sheet sheet) {
+        int max = -1;
+        if (sheet != null) {
+            int n = sheet.getNumMergedRegions();
+            for (int i = 0; i < n; i++) {
+                CellRangeAddress region = sheet.getMergedRegion(i);
+                if (region != null && region.getLastRow() > max) {
+                    max = region.getLastRow();
+                }
+            }
+        }
+        MERGE_FLOOR.set(new int[]{max});
+    }
+
+    static void noteMergeEnd(int row0) {
+        int[] floor = MERGE_FLOOR.get();
+        if (floor != null && row0 > floor[0]) {
+            floor[0] = row0;
+        }
+    }
+
+    static void endDownwardMerges() {
+        MERGE_FLOOR.remove();
     }
 
     /**
@@ -744,11 +772,12 @@ public final class ModelProdSalesSheetBuilder {
         int lastRow = startRow - 1;
         // 项目套很多时，周列边框重绘占大量时间（周列常折叠）；保留月列边框即可
         boolean paintWeekBorders = blockCount <= 48;
-
         long slowestMs = -1L;
         String slowestLabel = "";
         long writeSum = 0L;
         long borderSum = 0L;
+        beginDownwardMerges(sheet);
+        try {
         for (int block = 0; block < blockCount; block++) {
             int blockStart = startRow + block * ModelProdSalesLayout.ROWS_PER_BLOCK;
             int blockEnd = blockStart + ModelProdSalesLayout.ROWS_PER_BLOCK - 1;
@@ -782,6 +811,10 @@ public final class ModelProdSalesSheetBuilder {
             LOG.info("[机种产销][耗时] {}", line);
             ModelProdSalesIntegrateFileLog.line("耗时", line);
             lastRow = blockEnd;
+            noteMergeEnd(blockEnd);
+        }
+        } finally {
+            endDownwardMerges();
         }
         if (blockCount > 0) {
             String summary = "Sheet「" + sheet.getSheetName() + "」" + blockCount
@@ -879,7 +912,7 @@ public final class ModelProdSalesSheetBuilder {
         mergeBlockRemarkColumn(sheet, cols, blockStart, blockEnd, styles);
     }
 
-    /** 备注列：每个项目套纵向合并为一格，不按类别分行 */
+    /** 备注列：套内每一行都写同一句，不按类别分行，也不合并。 */
     static void mergeBlockRemarkColumn(Sheet sheet, ModelProdSalesColumnMap cols,
                                        int blockStart, int blockEnd,
                                        ModelProdSalesStyles styles) {
@@ -902,8 +935,6 @@ public final class ModelProdSalesSheetBuilder {
                 }
             }
         }
-        removeOverlappingMerges(sheet, blockStart, blockEnd, remarkCol, remarkCol);
-        addMergeQuietly(sheet, blockStart, blockEnd, remarkCol, remarkCol);
     }
 
     private static void fillRecordKeys(Sheet sheet, int blockStart, ModelProdSalesRecord record) {
@@ -941,7 +972,8 @@ public final class ModelProdSalesSheetBuilder {
     }
 
     /**
-     * 按库「分行/合并」配置纵向合并项目信息列（类别列除外）。
+     * 按库「分行/合并」配置给项目信息列刷同一套样式（类别列除外）。
+     * 不纵向合并：套内每一行都要留公式，合并会把下面的格子清掉。
      * 汇总 / 集团汇总 / 厂别表同一套规则。
      */
     static void mergeBlockFixedColumnsByConfig(Sheet sheet, int blockStart, int blockEnd,
@@ -951,7 +983,7 @@ public final class ModelProdSalesSheetBuilder {
         }
         boolean[] merge = ModelProdSalesHeaderCatalog.plantMergeFlags();
         CellStyle style = styles != null ? styles.blockData(false) : null;
-            for (int c = 0; c < merge.length; c++) {
+        for (int c = 0; c < merge.length; c++) {
             if (!merge[c]) {
                 continue;
             }
@@ -973,9 +1005,48 @@ public final class ModelProdSalesSheetBuilder {
                     }
                 }
             }
-            removeOverlappingMerges(sheet, blockStart, blockEnd, c, c);
-            addMergeQuietly(sheet, blockStart, blockEnd, c, c);
         }
+    }
+
+    /** 已有合并区都在这一行之上。新套纵向合并不会和它们重叠。 */
+    static boolean mergesEndBefore(Sheet sheet, int row0) {
+        int[] floor = MERGE_FLOOR.get();
+        if (floor != null) {
+            return row0 > floor[0];
+        }
+        if (sheet == null) {
+            return true;
+        }
+        int n = sheet.getNumMergedRegions();
+        for (int i = 0; i < n; i++) {
+            CellRangeAddress region = sheet.getMergedRegion(i);
+            if (region != null && region.getLastRow() >= row0) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * 纵向合并一列。clearBelow 时直接追加，不再逐个校验已有区域。
+     * 有重叠时先拆掉再追加。
+     */
+    static void mergeColumnDown(Sheet sheet, int r1, int r2, int col, boolean clearBelow) {
+        if (sheet == null || r2 <= r1 || col < 0) {
+            return;
+        }
+        if (!clearBelow) {
+            removeOverlappingMerges(sheet, r1, r2, col, col);
+        }
+        addMergeUnchecked(sheet, r1, r2, col, col);
+    }
+
+    /** 调用方已确认这一段没有重叠。 */
+    static void addMergeUnchecked(Sheet sheet, int r1, int r2, int c1, int c2) {
+        if (sheet == null || r2 < r1 || c2 < c1 || (r1 == r2 && c1 == c2)) {
+            return;
+        }
+        sheet.addMergedRegionUnsafe(new CellRangeAddress(r1, r2, c1, c2));
     }
 
     static void removeOverlappingMerges(Sheet sheet, int r1, int r2, int c1, int c2) {
@@ -1007,8 +1078,6 @@ public final class ModelProdSalesSheetBuilder {
                     }
                 }
             }
-            removeOverlappingMerges(sheet, blockStart, blockEnd, c, c);
-            addMergeQuietly(sheet, blockStart, blockEnd, c, c);
         }
     }
 

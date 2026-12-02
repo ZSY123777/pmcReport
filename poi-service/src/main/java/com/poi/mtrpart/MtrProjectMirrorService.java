@@ -73,11 +73,11 @@ public class MtrProjectMirrorService {
             if (fields == null) {
                 continue;
             }
-            String code = text(fields.get("项目号"));
+            String code = suiteValue(fields, "项目号");
             if (code.isEmpty()) {
                 continue;
             }
-            String name = text(fields.get("大机种"));
+            String name = suiteValue(fields, "大机种");
             if (name.isEmpty()) {
                 name = text(fields.get("项目名称"));
             }
@@ -360,6 +360,21 @@ public class MtrProjectMirrorService {
         }
     }
 
+    /** 先取项目表头配置里这一列现在的名字，再读格子。旧名字上的值也能对上。 */
+    public static String suiteValue(Map<String, String> fields, String logicalHeader) {
+        if (fields == null || logicalHeader == null) {
+            return "";
+        }
+        String current = ModelProdSalesHeaderNames.canonical("master", logicalHeader);
+        if (current != null) {
+            String direct = text(fields.get(current));
+            if (!direct.isEmpty()) {
+                return direct;
+            }
+        }
+        return text(ModelProdSalesConstants.fixedFieldValue(fields, logicalHeader));
+    }
+
     private static String text(Object value) {
         return value == null ? "" : String.valueOf(value).trim();
     }
@@ -406,7 +421,7 @@ public class MtrProjectMirrorService {
         }
         short last = row.getLastCellNum();
         for (int c = 0; c < last; c++) {
-            if (header.equals(ModelProdSalesCellReader.read(sheet, row0, c))) {
+            if (ModelProdSalesHeaderNames.same(header, ModelProdSalesCellReader.read(sheet, row0, c))) {
                 return c;
             }
         }

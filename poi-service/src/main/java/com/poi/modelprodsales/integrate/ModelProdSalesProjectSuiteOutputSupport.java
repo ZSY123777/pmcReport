@@ -45,7 +45,10 @@ public final class ModelProdSalesProjectSuiteOutputSupport {
     private ModelProdSalesProjectSuiteOutputSupport() {
     }
 
-    /** @return 写下公式或置灰的格子数 */
+    /**
+     * 按这 10 行补类别和差异公式。项目表和填写模板不再调用。
+     * @return 写下公式或置灰的格子数
+     */
     public static int apply(Sheet sheet) {
         if (!(sheet instanceof XSSFSheet)) {
             return 0;

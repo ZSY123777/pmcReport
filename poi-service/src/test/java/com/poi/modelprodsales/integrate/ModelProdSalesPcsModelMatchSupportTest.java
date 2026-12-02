@@ -20,14 +20,15 @@ class ModelProdSalesPcsModelMatchSupportTest {
                 {"P200", "机种乙", "名称乙"}
         });
         byte[] book = projectBytes(new String[][] {
-                {"项目号", "机种-DP/MRP"},
-                {"P100", "机种甲"},
-                {"P200", "P200"},
-                {"P300", "没有的机种"}
+                {"项目号", "大机种", "机种-DP/MRP"},
+                {"P100", "别的大机种", "机种甲"},
+                {"P200", "别的大机种", "P200"},
+                {"P300", "机种甲", "没有的机种"}
         });
         List<String> misses = ModelProdSalesPcsModelMatchSupport.unmatched(book, pcs);
         assertEquals(1, misses.size());
         assertTrue(misses.get(0).contains("P300"), misses.toString());
+        assertTrue(misses.get(0).contains("机种-DP/MRP"), misses.toString());
         assertTrue(misses.get(0).contains("没有的机种"), misses.toString());
     }
 

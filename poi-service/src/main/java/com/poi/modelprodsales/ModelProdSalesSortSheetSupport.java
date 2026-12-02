@@ -1,6 +1,7 @@
 package com.poi.modelprodsales;
 
 import org.apache.poi.ss.usermodel.BorderStyle;
+import org.apache.poi.ss.usermodel.SheetVisibility;
 import org.apache.poi.ss.usermodel.FillPatternType;
 import org.apache.poi.ss.usermodel.HorizontalAlignment;
 import org.apache.poi.ss.usermodel.VerticalAlignment;
@@ -46,7 +47,13 @@ public final class ModelProdSalesSortSheetSupport {
         sheet.setColumnWidth(1, 16 * 256);
         sheet.createFreezePane(0, 1);
         sheet.setTabColor(new XSSFColor(new byte[]{(byte) 0xB8, (byte) 0x95, (byte) 0x6A}, null));
+        int index = wb.getSheetIndex(ModelProdSalesConstants.SHEET_SORT_MAP);
         wb.setSheetOrder(ModelProdSalesConstants.SHEET_SORT_MAP, wb.getNumberOfSheets() - 1);
+        index = wb.getSheetIndex(ModelProdSalesConstants.SHEET_SORT_MAP);
+        if (wb.getActiveSheetIndex() == index && wb.getNumberOfSheets() > 1) {
+            wb.setActiveSheet(0);
+        }
+        wb.setSheetVisibility(index, SheetVisibility.VERY_HIDDEN);
     }
 
     private static void writeCell(XSSFRow row, int col, String text, XSSFCellStyle style) {

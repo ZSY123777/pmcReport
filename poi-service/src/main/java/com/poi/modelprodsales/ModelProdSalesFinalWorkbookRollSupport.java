@@ -5,6 +5,8 @@ import com.poi.modelprodsales.integrate.ModelProdSalesColumnGrouping;
 import com.poi.modelprodsales.integrate.ModelProdSalesColumnMap;
 import com.poi.modelprodsales.integrate.ModelProdSalesExcelFormula;
 import com.poi.modelprodsales.integrate.ModelProdSalesGroupSummarySupport;
+import com.poi.modelprodsales.integrate.ModelProdSalesHistoryLockSupport;
+import com.poi.modelprodsales.integrate.ModelProdSalesPlantMonthSumSupport;
 import com.poi.modelprodsales.integrate.ModelProdSalesHistoryWeekFoldSupport;
 import com.poi.modelprodsales.integrate.ModelProdSalesLayout;
 import com.poi.modelprodsales.integrate.ModelProdSalesProjectBottleneckRollupSupport;
@@ -36,11 +38,9 @@ import java.util.Map;
  * <p>
  * 要点：
  * <ul>
- *   <li>按标准表头标签对齐列（不绑死列号）</li>
- *   <li>项目汇总：近窗平移；新进近窗的月列拆四周（数量÷4；良率/周期/厂别比例原样）</li>
- *   <li>公式：按各 Sheet「旧列→新列」重写列字母（含跨表引用），行号不变</li>
- *   <li>厂别表年份窗口随源表保留（生成下月不扩到「再下一年」）；结构原样拷贝，只改写跨表公式列引用并刷新历史周折叠</li>
- *   <li>若源/目标年份窗口确有不同（异常源表），才重建厂别表头/数据并重写顶部 Total 区</li>
+ *   <li>格子、公式、列位置都不动。项目表已是周列，不再把月列拆成四周，也不 ÷4</li>
+ *   <li>按表头上的周标签，把早于目标月的周列收进历史组合并默认折叠；近窗周保持可见</li>
+ *   <li>厂别、汇总、集团汇总只按目标月重刷列组合，不重建表、不重写公式</li>
  * </ul>
  */
 final class ModelProdSalesFinalWorkbookRollSupport {
@@ -90,101 +90,38 @@ final class ModelProdSalesFinalWorkbookRollSupport {
                 throw new IllegalArgumentException("源文件缺少「项目」「汇总」或厂别产销表，无法生成下月");
             }
 
-            Map<String, SheetPlan> plans = new LinkedHashMap<>();
-            for (String name : rollable) {
-                Sheet sheet = srcWb.getSheet(name);
-                plans.put(name, buildPlan(sheet, name, srcYm, dstYm));
-            }
-            Map<String, Map<Integer, Integer>> colMaps = new HashMap<>();
-            for (Map.Entry<String, SheetPlan> e : plans.entrySet()) {
-                colMaps.put(e.getKey(), e.getValue().oldColToNewCol);
-                // 项目 Sheet 落盘名为「项目」：旧名「项目汇总」的列映射也挂到新名上
-                if (ModelProdSalesConstants.isProjectSummarySheetName(e.getKey())) {
-                    colMaps.put(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME,
-                            e.getValue().oldColToNewCol);
-                }
+            String legacy = ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME_LEGACY;
+            String modern = ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME;
+            if (srcWb.getSheet(legacy) != null && srcWb.getSheet(modern) == null) {
+                srcWb.setSheetName(srcWb.getSheetIndex(legacy), modern);
+                rewriteLegacyProjectSheetNameInFormulas(srcWb);
             }
 
-            // 厂别动态列年份窗口：生成下月保持与源表一致（如 2026+2027），不随跨年变成 2027+2028
+            // 厂别动态列年份窗口保持与源表一致，只用来重算哪些周该折叠
             List<Integer> srcYears = ModelProdSalesProdSalesDataSupport.yearsCoveringRollingWindow(srcYm);
-            List<Integer> dstYears = srcYears;
-            boolean plantYearsSame = true;
-
-            try (Workbook outWb = new XSSFWorkbook()) {
-                Map<CellStyle, CellStyle> styleMap = new HashMap<>();
+            ModelProdSalesLayout.setPeriodAnchor(dstYm);
+            try {
+                ModelProdSalesColumnMap plantCols = new ModelProdSalesColumnMap(srcYears, dstYm);
                 for (int i = 0; i < srcWb.getNumberOfSheets(); i++) {
-                    Sheet srcSheet = srcWb.getSheetAt(i);
-                    String name = srcSheet.getSheetName();
-                    SheetPlan plan = plans.get(name);
-                    if (plan == null) {
-                        boolean keepMerges = ModelProdSalesConstants.isPublicSheetSlot(name)
-                                || ModelProdSalesConstants.isPublicTailSheet(name);
-                        copySheetWithStyles(srcSheet, outWb.createSheet(name), outWb, styleMap, keepMerges);
-                        continue;
-                    }
-                    if (plan.kind == SheetKind.PROJECT) {
-                        String destName = ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME;
-                        rebuildProjectSheet(srcSheet, outWb.createSheet(destName), outWb, plan, colMaps,
-                                styleMap);
-                    } else if (plantYearsSame) {
-                        // 年份窗口不变：原样拷贝后就地改写公式列引用
-                        Sheet dest = outWb.createSheet(name);
-                        copySheetWithStyles(srcSheet, dest, outWb, styleMap, false);
-                        rewriteFormulasInPlace(dest, colMaps);
-                    } else {
-                        rebuildPlantSheet(srcSheet, outWb.createSheet(name), outWb, plan, dstYears, dstYm,
-                                colMaps, styleMap);
+                    Sheet sheet = srcWb.getSheetAt(i);
+                    String name = sheet.getSheetName();
+                    if (ModelProdSalesConstants.isProjectSummarySheetName(name)) {
+                        ModelProdSalesHistoryWeekFoldSupport.shiftWeekGroupToAnchor(sheet, headerRow0(sheet));
+                    } else if (ModelProdSalesConstants.isGroupSummarySheetName(name)) {
+                        ModelProdSalesColumnGrouping.applyForGroupSummary(sheet, plantCols);
+                        ModelProdSalesGroupSummarySupport.ensureMonthFormulas(sheet);
+                    } else if (ModelProdSalesConstants.isSummarySheetName(name)
+                            || ModelProdSalesSummaryModuleRollupSupport.countsAsPlantResultSheet(sheet)) {
+                        ModelProdSalesColumnGrouping.apply(sheet, plantCols);
                     }
                 }
-
-                ModelProdSalesLayout.setPeriodAnchor(dstYm);
-                try {
-                    ModelProdSalesColumnMap plantCols = new ModelProdSalesColumnMap(dstYears, dstYm);
-                    for (String name : rollable) {
-                        Sheet sheet = outWb.getSheet(name);
-                        if (sheet == null && ModelProdSalesConstants.isProjectSummarySheetName(name)) {
-                            sheet = ModelProdSalesConstants.findProjectSummarySheet(outWb);
-                        }
-                        if (sheet == null) {
-                            continue;
-                        }
-                        String sheetName = sheet.getSheetName();
-                        int hr = headerRow0(sheet);
-                        // 新进历史的周列隐藏；离开历史区的由 collapse 只处理「之前」——先解除再折叠
-                        unhideWeekColumnsFromAnchor(sheet, hr, dstYm);
-                        // copySheet 不带列大纲：按目标月锚点重建组合（近窗周随「生成下月」前移）
-                        if (ModelProdSalesConstants.isProjectSummarySheetName(sheetName)) {
-                            // 与产销数据同一套填写模板大纲（含当月前历史周）
-                            ModelProdSalesPersonalDateTemplateSupport.ensureProjectSheetMatchesFill(
-                                    sheet, dstYm);
-                            ModelProdSalesProjectBottleneckRollupSupport.grayLockCurrentAndLaterWeeks(
-                                    sheet, dstYm);
-                            ModelProdSalesProjectSheetViewSupport.applyHideAndFreeze(sheet);
-                            continue;
-                        }
-                        ModelProdSalesHistoryWeekFoldSupport.collapseWeekColumnsBeforeAnchor(sheet, hr);
-                        if (ModelProdSalesConstants.isGroupSummarySheetName(sheetName)) {
-                            // 月视图 + 删周列 + 库存 SUM（与生成口径一致）
-                            ModelProdSalesGroupSummarySupport.finalizeExisting(sheet);
-                        } else if (ModelProdSalesConstants.isSummarySheetName(sheetName)
-                                || ModelProdSalesSummaryModuleRollupSupport.countsAsPlantResultSheet(sheet)) {
-                            ModelProdSalesColumnGrouping.apply(sheet, plantCols);
-                        }
-                    }
-                    rewriteLegacyProjectSheetNameInFormulas(outWb);
-                    ModelProdSalesPercentSupport.applyYieldIntegerDisplay(outWb);
-                    ModelProdSalesProjectSheetViewSupport.applyHideAndFreeze(outWb);
-                    com.poi.modelprodsales.integrate.ModelProdSalesProjectInfoLinkSupport.applyWorkbook(outWb, dstYm);
-                    com.poi.modelprodsales.integrate.ModelProdSalesSheetBalanceSupport.applyWorkbook(outWb);
-                    com.poi.modelprodsales.integrate.ModelProdSalesFormulaLostHighlight.mark(outWb);
-                    com.poi.modelprodsales.integrate.ModelProdSalesHistoryLockSupport.lockBeforeAnchor(outWb, dstYm);
-                    com.poi.modelprodsales.integrate.ModelProdSalesFinalWorkbookTrimSupport.hideSummarySheet(outWb);
-                } finally {
-                    ModelProdSalesLayout.clearPeriodAnchor();
-                }
-
-                ModelProdSalesWorkbookFinish.write(outWb, bos);
+                ModelProdSalesPlantMonthSumSupport.fillBlankHistoryMonths(srcWb);
+                ModelProdSalesHistoryLockSupport.lockCategoryColumns(srcWb);
+            } finally {
+                ModelProdSalesLayout.clearPeriodAnchor();
             }
+
+            ModelProdSalesWorkbookFinish.write(srcWb, bos);
             return new RollResult(bos.toByteArray(), srcYm, dstYm, rollable.size());
         } finally {
             ModelProdSalesCellReader.clearCaches();

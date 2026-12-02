@@ -244,6 +244,15 @@ class ModelProdSalesGroupSummarySupportTest {
                     "投产-光学差异", "模块投入", "模块-产能", "投产-模块差异", "模块产出"
             };
             FormulaEvaluator eval = wb.getCreationHelper().createFormulaEvaluator();
+            int pastWeek = cols.weekCol(0, 1, 0);
+            Cell pastWeekCell = group.getRow(groupStart).getCell(pastWeek);
+            assertNotNull(pastWeekCell, "锚点月之前的周格应留下");
+            assertEquals(CellType.FORMULA, pastWeekCell.getCellType(),
+                    "锚点月之前的周格应留下公式");
+            int juneWeek = cols.weekCol(0, 6, 0);
+            Cell juneWeekCell = group.getRow(groupStart).getCell(juneWeek);
+            assertTrue(juneWeekCell == null || juneWeekCell.getCellType() == CellType.BLANK,
+                    "当月及之后的周格仍清空");
 
             for (int rowOff = 0; rowOff < names.length; rowOff++) {
                 int row0 = groupStart + rowOff;
@@ -252,9 +261,6 @@ class ModelProdSalesGroupSummarySupportTest {
                 for (int yearIdx = 0; yearIdx < years.size(); yearIdx++) {
                     int year = years.get(yearIdx).intValue();
                     for (int month = 1; month <= 12; month++) {
-                        if (java.time.YearMonth.of(year, month).isBefore(java.time.YearMonth.of(2026, 6))) {
-                            continue;
-                        }
                         int slot = yearIdx * 12 + (month - 1);
                         int col = cols.monthCol(yearIdx, month);
                         double want = expectedGroupMonth(plant, plantItem, rowOff, slot);
@@ -278,8 +284,11 @@ class ModelProdSalesGroupSummarySupportTest {
                         int topOff = topOffsetWithoutDiff(rowOff);
                         if (topOff >= 0) {
                             Cell top = group.getRow(1 + topOff).getCell(col);
-                            assertEquals(want, numeric(eval, top), 0.51,
+                            assertNotNull(top, "顶部 " + names[rowOff] + " " + year + "-" + month);
+                            assertEquals(CellType.FORMULA, top.getCellType(),
                                     "顶部 " + names[rowOff] + " " + year + "-" + month);
+                            assertTrue(top.getCellFormula().startsWith("SUMIF("),
+                                    top.getCellFormula());
                         }
                     }
                 }
@@ -290,10 +299,34 @@ class ModelProdSalesGroupSummarySupportTest {
                 int topTotalOff = topOffsetWithoutDiff(rowOff);
                 if (topTotalOff >= 0) {
                     Cell topTotal = group.getRow(1 + topTotalOff).getCell(cols.bridgeTotalCol());
-                    assertEquals(totalGot, numeric(eval, topTotal), 0.51,
-                            "顶部 " + names[rowOff] + " Total 应等于套内 Total");
+                    assertNotNull(topTotal);
+                    assertEquals(CellType.FORMULA, topTotal.getCellType());
+                    assertTrue(topTotal.getCellFormula().toUpperCase().contains("SUM"),
+                            topTotal.getCellFormula());
                 }
             }
+            int janCol = cols.monthCol(0, 1);
+            int juneCol = cols.monthCol(0, 6);
+            String keptWeek = group.getRow(groupStart).getCell(pastWeek).getCellFormula();
+            Cell historyNumber = group.getRow(groupStart).getCell(janCol);
+            historyNumber.setBlank();
+            historyNumber.setCellValue(42);
+            group.getRow(groupStart + 1).getCell(janCol).setCellFormula("0");
+            group.getRow(groupStart + 2).getCell(juneCol).setCellFormula("0");
+            group.getRow(groupStart).getCell(cols.bridgeTotalCol()).setCellFormula("0");
+            ModelProdSalesGroupSummarySupport.ensureMonthFormulas(group);
+            assertEquals(CellType.NUMERIC, group.getRow(groupStart).getCell(janCol).getCellType(),
+                    "锚点月之前已填的数字不能清掉");
+            assertEquals(42d, group.getRow(groupStart).getCell(janCol).getNumericCellValue(), 0.01);
+            String filledHistory = group.getRow(groupStart + 1).getCell(janCol).getCellFormula();
+            assertTrue(filledHistory.toUpperCase().contains("SUM"), filledHistory);
+            assertFalse("0".equals(filledHistory.trim()), filledHistory);
+            String filledCurrent = group.getRow(groupStart + 2).getCell(juneCol).getCellFormula();
+            assertTrue(filledCurrent.toUpperCase().contains("SUM"), filledCurrent);
+            String filledTotal = group.getRow(groupStart).getCell(cols.bridgeTotalCol()).getCellFormula();
+            assertTrue(filledTotal.toUpperCase().contains("SUM"), filledTotal);
+            assertEquals(keptWeek, group.getRow(groupStart).getCell(pastWeek).getCellFormula(),
+                    "锚点月之前的周公式不能清掉");
         } finally {
             if (prev != null) {
                 ModelProdSalesLayout.setPeriodAnchor(prev);

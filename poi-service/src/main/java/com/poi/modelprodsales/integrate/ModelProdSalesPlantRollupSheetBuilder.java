@@ -314,8 +314,8 @@ public final class ModelProdSalesPlantRollupSheetBuilder {
                 }
             }
             if (blockEnd > blockStart) {
-                ModelProdSalesSheetBuilder.removeOverlappingMerges(sheet, blockStart, blockEnd, c, c);
-                ModelProdSalesSheetBuilder.addMergeQuietly(sheet, blockStart, blockEnd, c, c);
+                ModelProdSalesSheetBuilder.mergeColumnDown(sheet, blockStart, blockEnd, c,
+                        ModelProdSalesSheetBuilder.mergesEndBefore(sheet, blockStart));
             }
         }
     }

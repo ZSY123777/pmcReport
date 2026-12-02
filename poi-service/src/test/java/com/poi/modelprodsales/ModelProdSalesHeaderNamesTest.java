@@ -1,5 +1,6 @@
 package com.poi.modelprodsales;
 
+import com.poi.mtrpart.MtrProjectMirrorService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -79,6 +80,11 @@ class ModelProdSalesHeaderNamesTest {
         assertEquals("小机种", ModelProdSalesHeaderNames.canonical("master", "大机种"));
         assertEquals("大机种", ModelProdSalesHeaderNames.canonical("plant", "大机种"));
         assertTrue(ModelProdSalesHeaderNames.same("大机种", "小机种"));
+        LinkedHashMap<String, String> stored = new LinkedHashMap<String, String>();
+        stored.put("小机种", "1.6T OSFP");
+        stored.put("项目号", "500603-2");
+        assertEquals("1.6T OSFP", MtrProjectMirrorService.suiteValue(stored, "大机种"));
+        assertEquals("500603-2", MtrProjectMirrorService.suiteValue(stored, "项目号"));
     }
 
     @Test

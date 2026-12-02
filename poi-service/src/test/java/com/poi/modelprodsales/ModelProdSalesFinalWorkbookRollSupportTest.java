@@ -92,17 +92,15 @@ class ModelProdSalesFinalWorkbookRollSupportTest {
         try (Workbook wb = open(rolled.bytes)) {
             Sheet project = wb.getSheet(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME);
             int hr = projectHeaderRow();
-            ModelProdSalesPersonalDateTemplateSupport.DateCols aug = fx.augCols;
-            YearMonth oct = YearMonth.of(2026, 10);
-            int octAug = aug.weekOnly.indexOf(oct);
-            assertEquals(2, octAug);
             for (int w = 0; w < 4; w++) {
-                assertEquals(100.0 + w, numeric(project, hr + 1, aug.weekCol(octAug, w)), 1e-6,
-                        "10 月周" + w + " 应原样平移");
+                int col = fx.julyCols.weekCol(octJuly, w);
+                assertEquals(100.0 + w, numeric(project, hr + 1, col), 1e-6,
+                        "10 月周" + w + " 应留在原列");
+                assertFalse(project.isColumnHidden(col), "10 月仍在近窗，应可见");
             }
             assertEquals(
                     ModelProdSalesLayout.weekHeaderText(2026, 10, 0),
-                    text(project.getRow(hr).getCell(aug.weekCol(octAug, 0))));
+                    text(project.getRow(hr).getCell(fx.julyCols.weekCol(octJuly, 0))));
         }
     }
 
@@ -124,8 +122,7 @@ class ModelProdSalesFinalWorkbookRollSupportTest {
         try (Workbook wb = open(rolled.bytes)) {
             Sheet project = wb.getSheet(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME);
             int hr = projectHeaderRow();
-            int octAug = fx.augCols.weekOnly.indexOf(YearMonth.of(2026, 10));
-            int octW0 = fx.augCols.weekCol(octAug, 0);
+            int octW0 = octWeek;
             assertEquals(80.0, numeric(project, hr + 1, octW0), 1e-6);
             assertEquals(0.98, numeric(project, hr + 2, octW0), 1e-9);
             assertEquals(0.95, numeric(project, hr + 3, octW0), 1e-9);
@@ -152,10 +149,9 @@ class ModelProdSalesFinalWorkbookRollSupportTest {
         try (Workbook wb = open(rolled.bytes)) {
             Sheet project = wb.getSheet(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME);
             int hr = projectHeaderRow();
-            assertEquals(10.0, numeric(project, hr + 1, fx.augCols.weekCol(0, 0)), 1e-6);
-            assertEquals(13.0, numeric(project, hr + 1, fx.augCols.weekCol(0, 3)), 1e-6);
-            int octAug = fx.augCols.weekOnly.indexOf(YearMonth.of(2026, 10));
-            assertEquals(40.0, numeric(project, hr + 2, fx.augCols.weekCol(octAug, 0)), 1e-6);
+            assertEquals(10.0, numeric(project, hr + 1, fx.julyCols.weekCol(1, 0)), 1e-6);
+            assertEquals(13.0, numeric(project, hr + 1, fx.julyCols.weekCol(1, 3)), 1e-6);
+            assertEquals(40.0, numeric(project, hr + 2, fx.julyCols.weekCol(octJuly, 0)), 1e-6);
         }
     }
 
@@ -173,17 +169,14 @@ class ModelProdSalesFinalWorkbookRollSupportTest {
         try (Workbook wb = open(rolled.bytes)) {
             Sheet project = wb.getSheet(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME);
             int hr = projectHeaderRow();
-            int histJul0 = fx.augCols.historyWeekCol(fx.augCols.historyWeeks.size() - 1, 0);
-            assertEquals(YearMonth.of(2026, 7),
-                    fx.augCols.historyWeeks.get(fx.augCols.historyWeeks.size() - 1));
+            int histJul0 = fx.julyCols.weekCol(0, 0);
             assertEquals(
                     ModelProdSalesLayout.weekHeaderText(2026, 7, 0),
                     text(project.getRow(hr).getCell(histJul0)));
             assertEquals(70.0, numeric(project, hr + 1, histJul0), 1e-6);
-            assertEquals(73.0, numeric(project, hr + 1,
-                    fx.augCols.historyWeekCol(fx.augCols.historyWeeks.size() - 1, 3)), 1e-6);
+            assertEquals(73.0, numeric(project, hr + 1, fx.julyCols.weekCol(0, 3)), 1e-6);
             assertTrue(project.isColumnHidden(histJul0), "过期 7 月周列应默认隐藏");
-            assertFalse(project.isColumnHidden(fx.augCols.weekStart), "8 月近窗应可见");
+            assertFalse(project.isColumnHidden(fx.julyCols.weekCol(1, 0)), "8 月近窗应可见");
         }
     }
 
@@ -205,13 +198,9 @@ class ModelProdSalesFinalWorkbookRollSupportTest {
             Sheet summary = wb.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME);
             String f = formula(summary, ModelProdSalesLayout.rowDataStart() - 1,
                     ModelProdSalesLayout.FIXED_COL_COUNT);
-            String expectCol = CellReference.convertNumToColString(
-                    fx.augCols.weekCol(fx.augCols.weekOnly.indexOf(YearMonth.of(2026, 10)), 0));
             assertNotNull(wb.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME));
             assertTrue(f.contains(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME), f);
-            assertTrue(f.contains(expectCol), "formula=" + f + " expectCol=" + expectCol);
-            assertFalse(f.contains(monthCol + projectDataRow1) && !expectCol.equals(monthCol),
-                    "不应再指向旧月列: " + f);
+            assertTrue(f.contains(monthCol + projectDataRow1), "公式列不应改动: " + f);
         }
     }
 
@@ -236,9 +225,7 @@ class ModelProdSalesFinalWorkbookRollSupportTest {
             Sheet plant = wb.getSheet("1000");
             String f = formula(plant, ModelProdSalesLayout.rowDataStart() - 1,
                     ModelProdSalesLayout.FIXED_COL_COUNT);
-            String expectCol = CellReference.convertNumToColString(
-                    fx.augCols.weekCol(fx.augCols.weekOnly.indexOf(YearMonth.of(2026, 10)), 0));
-            assertTrue(f.contains(expectCol + projectDataRow1), "formula=" + f);
+            assertTrue(f.contains(monthCol + projectDataRow1), "公式列不应改动: " + f);
             assertFalse(f.contains("$"), f);
             assertTrue(f.contains(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME), f);
         }
@@ -305,13 +292,11 @@ class ModelProdSalesFinalWorkbookRollSupportTest {
         try (Workbook wb = open(rolled.bytes)) {
             Sheet project = wb.getSheet(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME);
             int hr = projectHeaderRow();
-            int novAug = fx.augCols.weekOnly.indexOf(nov);
-            assertTrue(novAug >= 0, "11 月应仍是周列");
-            int novColAug = fx.augCols.weekCol(novAug, 0);
             assertEquals(
                     ModelProdSalesLayout.weekHeaderText(2026, 11, 0),
-                    text(project.getRow(hr).getCell(novColAug)));
-            assertEquals(88.0, numeric(project, hr + 1, novColAug), 1e-6);
+                    text(project.getRow(hr).getCell(novColJuly)));
+            assertEquals(88.0, numeric(project, hr + 1, novColJuly), 1e-6);
+            assertFalse(project.isColumnHidden(novColJuly), "11 月周列应留在原处且可见");
         }
     }
 
@@ -363,8 +348,7 @@ class ModelProdSalesFinalWorkbookRollSupportTest {
                     ModelProdSalesFinalWorkbookRollSupport.rollForwardOneMonth(bos.toByteArray(), july);
             try (Workbook out = open(rolled.bytes)) {
                 Sheet p = out.getSheet(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME);
-                int octAug = fx.augCols.weekCol(fx.augCols.weekOnly.indexOf(YearMonth.of(2026, 10)), 0);
-                Cell cell = p.getRow(hr + 1).getCell(octAug);
+                Cell cell = p.getRow(hr + 1).getCell(octJuly);
                 assertEquals(CellType.FORMULA, cell.getCellType());
                 String f = cell.getCellFormula();
                 assertFalse(f.contains("/4"), f);
@@ -462,7 +446,18 @@ class ModelProdSalesFinalWorkbookRollSupportTest {
             String header = rowText(group.getRow(hr));
             assertTrue(header.contains(ModelProdSalesLayout.monthHeaderText(2026, 12)), header);
             assertFalse(header.contains(ModelProdSalesLayout.weekHeaderText(2026, 12, 0)),
-                    "集团汇总不留周列");
+                    "集团汇总不补出目标月周列");
+            String janWeek = ModelProdSalesLayout.weekHeaderText(2026, 1, 0);
+            int janWeekCol = -1;
+            Row headerRow = group.getRow(hr);
+            for (int c = 0; headerRow != null && c < headerRow.getLastCellNum(); c++) {
+                if (janWeek.equals(text(headerRow.getCell(c)))) {
+                    janWeekCol = c;
+                    break;
+                }
+            }
+            assertTrue(janWeekCol >= 0, "原有周列留在表上: " + header);
+            assertTrue(group.isColumnHidden(janWeekCol), "集团汇总周列应隐藏");
         }
     }
 
@@ -472,8 +467,6 @@ class ModelProdSalesFinalWorkbookRollSupportTest {
         YearMonth jan = YearMonth.of(2027, 1);
         ModelProdSalesPersonalDateTemplateSupport.DateCols decCols =
                 ModelProdSalesPersonalDateTemplateSupport.DateCols.of(dec);
-        ModelProdSalesPersonalDateTemplateSupport.DateCols janCols =
-                ModelProdSalesPersonalDateTemplateSupport.DateCols.of(jan);
         byte[] bytes;
         try (Workbook wb = new XSSFWorkbook(); ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
             Sheet project = wb.createSheet("项目汇总");
@@ -498,17 +491,14 @@ class ModelProdSalesFinalWorkbookRollSupportTest {
                 ModelProdSalesFinalWorkbookRollSupport.rollForwardOneMonth(bytes, dec);
         assertEquals(jan, rolled.targetPeriod);
 
-        int histIdx = janCols.historyWeeks.indexOf(YearMonth.of(2026, 12));
-        assertTrue(histIdx >= 0, "1 月版历史周应含 2026-12: " + janCols.historyWeeks);
-
         try (Workbook wb = open(rolled.bytes)) {
             Sheet project = wb.getSheet(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME);
             int hr = projectHeaderRow();
-            int hist0 = janCols.historyWeekCol(histIdx, 0);
+            int hist0 = decCols.weekCol(0, 0);
             assertEquals(12.0, numeric(project, hr + 1, hist0), 1e-6);
-            assertEquals(15.0, numeric(project, hr + 1, janCols.historyWeekCol(histIdx, 3)), 1e-6);
+            assertEquals(15.0, numeric(project, hr + 1, decCols.weekCol(0, 3)), 1e-6);
             assertTrue(project.isColumnHidden(hist0), "跨年后 12 月周列应默认隐藏");
-            assertFalse(project.isColumnHidden(janCols.weekStart), "1 月近窗应可见");
+            assertFalse(project.isColumnHidden(decCols.weekCol(1, 0)), "1 月近窗应留在原列且可见");
         }
     }
 

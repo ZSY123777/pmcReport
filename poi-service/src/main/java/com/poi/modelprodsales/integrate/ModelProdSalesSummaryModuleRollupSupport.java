@@ -317,10 +317,10 @@ public final class ModelProdSalesSummaryModuleRollupSupport {
         Map<String, String> fixed = new LinkedHashMap<String, String>();
         for (int c = 0; c < fixedHeaders.length; c++) {
             String h = fixedHeaders[c];
-            if (h == null || h.isEmpty() || ModelProdSalesLayout.isCategoryHeader(h)) {
+            if (!ModelProdSalesProductKey.countsInSuiteMatch(fixedHeaders, h)) {
                 continue;
             }
-            String v = ModelProdSalesCellReader.readLink(sheet, row0, c);
+            String v = ModelProdSalesCellReader.readSuiteField(sheet, row0, c);
             if (v != null && !v.isEmpty()) {
                 fixed.put(h, v);
             }

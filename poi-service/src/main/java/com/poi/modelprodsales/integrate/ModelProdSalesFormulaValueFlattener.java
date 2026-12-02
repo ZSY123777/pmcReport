@@ -158,7 +158,8 @@ public final class ModelProdSalesFormulaValueFlattener {
                 }
                 // 两行差异的周、月都保持减法公式。数值版也不收成数字。
                 if (isDiffRow(sheet, cell.getRowIndex())
-                        || keepMonthOrTotalFormula(sheet, cell.getColumnIndex())) {
+                        || keepMonthOrTotalFormula(sheet, cell.getColumnIndex())
+                        || keepProjectInfoFormula(sheet, cell.getColumnIndex())) {
                     continue;
                 }
                 try {
@@ -187,6 +188,16 @@ public final class ModelProdSalesFormulaValueFlattener {
         int col = ModelProdSalesLayout.colItem();
         String cat = ModelProdSalesCellReader.read(sheet, row0, col);
         return ModelProdSalesLayout.isSuiteDiffLabel(cat);
+    }
+
+    /** 项目信息列保持指向项目表的公式，不收成文字。 */
+    private static boolean keepProjectInfoFormula(Sheet sheet, int col0) {
+        int header0 = ModelProdSalesLayout.rowHeader() - 1;
+        String name = ModelProdSalesCellReader.read(sheet, header0, col0);
+        if (name == null || name.trim().isEmpty()) {
+            return false;
+        }
+        return ModelProdSalesProjectInfoLinkSupport.isProjectInfoHeader(name.trim());
     }
 
     /** 月格、Total 保留 SUM，含锚点之前的月和顶部合计行。 */

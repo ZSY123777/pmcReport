@@ -30,23 +30,41 @@
         <div class="mps-layout">
           <aside class="paper-panel mps-flow" aria-label="产销配置与说明">
             <div class="mps-flow-track">
-              <button
-                type="button"
-                class="mps-flow-config-btn"
+                <button
+                  type="button"
+                  class="mps-flow-config-btn"
                 title="配置产销厂别名称"
-                @click="openPlantConfig"
-              >
-                产销配置
-              </button>
-              <button
+                  @click="openPlantConfig"
+                >
+                  产销配置
+                </button>
+                    <button
                 v-if="authenticated"
-                type="button"
+                      type="button"
                 class="mps-flow-config-btn mps-flow-guide-btn"
                 title="逻辑说明"
                 @click="openGuide('g-fill')"
               >
                 逻辑说明
-              </button>
+                    </button>
+                    <button
+                v-if="authenticated"
+                      type="button"
+                class="mps-flow-config-btn"
+                :disabled="macroInjecting || backendOnline === false || feishuInAppUploadBlocked"
+                :title="feishuInAppUploadBlocked ? FEISHU_UPLOAD_BLOCK_TIP : '写入两个宏并加上「产销宏」页。打开后点按映射排序或生成汇总。不进终表'"
+                @click="pickMacroInjectFile"
+              >
+                {{ macroInjecting ? '注入中...' : '注入宏' }}
+                    </button>
+                <input
+                ref="macroInjectInputRef"
+                  type="file"
+                accept=".xlsx,.xlsm"
+                class="mps-hidden-input"
+                :disabled="!authenticated || macroInjecting || feishuInAppUploadBlocked"
+                @change="onMacroInjectUpload"
+              >
               <ul class="mps-color-legend mps-color-legend--side">
                 <li>
                   <span class="mps-swatch mps-swatch--yellow" aria-hidden="true"></span>
@@ -71,20 +89,20 @@
                   format="YYYY年M月"
                   placeholder="选择月版本"
                   :clearable="false"
-                  :disabled="!authenticated || backendOnline === false"
+                            :disabled="!authenticated || backendOnline === false"
                   class="mps-period-picker"
                   @change="onCollectPeriodChange"
                 />
               </div>
-              <button
-                type="button"
+                          <button
+                            type="button"
                 class="paper-btn paper-btn--ghost mps-head-btn mps-chain-refresh"
                 :disabled="!authenticated || panelOutputRefreshing || backendOnline === false"
                 @click="refreshPanelOutput"
               >
                 {{ panelOutputRefreshing ? '刷新中...' : '刷新' }}
-              </button>
-            </div>
+                          </button>
+                        </div>
             <div class="mps-modules" aria-label="产销步骤">
               <!-- 一、项目信息区 -->
               <section id="mps-mod-master" class="paper-panel mps-panel mps-module mps-module--full mps-panel--master">
@@ -256,7 +274,7 @@
                       <span class="mps-help-icon" aria-hidden="true">?</span>
                     </button>
                   </div>
-                </div>
+                    </div>
                 <div class="mps-stack mps-stack--output-split">
                   <div class="mps-output-block">
                     <div class="mps-panel-head mps-panel-head--compact">
@@ -331,11 +349,10 @@
                                   </button>
                                   <SyncProjectButton
                                     :row="row"
-                                    :busy="syncingFileId === row.file_id"
                                     :disabled="!authenticated || mySuiteBusy || backendOnline === false || isRunningHistoryRow(row)"
-                                    @sync="syncProjectFromFile"
                                   />
                                   <button
+                                    v-if="showCapacityFill"
                                     type="button"
                                     class="paper-btn paper-btn--ghost mps-row-btn"
                                     :disabled="!authenticated || backendOnline === false || isRunningHistoryRow(row) || !row.file_id"
@@ -347,7 +364,7 @@
                                 </div>
                               </template>
                             </el-table-column>
-                            <el-table-column label="校验" width="168" align="left">
+                            <el-table-column v-if="showSheetChecks" label="校验" width="168" align="left">
                               <template #default="{ row }">
                                 <div class="mps-row-ops">
                                   <button
@@ -374,7 +391,7 @@
                             <el-table-column prop="upload_time" label="生成时间" width="168" show-overflow-tooltip>
                               <template #default="{ row }">
                                 <span>{{ formatUploadTime(row.upload_time) }}</span>
-                                <span v-if="isRunningHistoryRow(row)" class="mps-file-cell-tag mps-file-cell-tag--running">生成中</span>
+                                  <span v-if="isRunningHistoryRow(row)" class="mps-file-cell-tag mps-file-cell-tag--running">生成中</span>
                               </template>
                             </el-table-column>
                             <el-table-column prop="uploader_username" label="生成人" width="80" show-overflow-tooltip>
@@ -495,11 +512,10 @@
                                   </button>
                                   <SyncProjectButton
                                     :row="row"
-                                    :busy="syncingFileId === row.file_id"
                                     :disabled="!authenticated || mySuiteBusy || backendOnline === false || isRunningHistoryRow(row)"
-                                    @sync="syncProjectFromFile"
                                   />
                                   <button
+                                    v-if="showCapacityFill"
                                     type="button"
                                     class="paper-btn paper-btn--ghost mps-row-btn"
                                     :disabled="!authenticated || backendOnline === false || isRunningHistoryRow(row) || !row.file_id"
@@ -511,7 +527,7 @@
                                 </div>
                               </template>
                             </el-table-column>
-                            <el-table-column label="校验" width="168" align="left">
+                            <el-table-column v-if="showSheetChecks" label="校验" width="168" align="left">
                               <template #default="{ row }">
                                 <div class="mps-row-ops">
                                   <button
@@ -535,14 +551,22 @@
                                 </div>
                               </template>
                             </el-table-column>
+                            <el-table-column prop="file_name" label="文件" min-width="140" show-overflow-tooltip />
                             <el-table-column prop="upload_time" label="上传时间" width="148" show-overflow-tooltip>
                               <template #default="{ row }">{{ formatUploadTime(row.upload_time) }}</template>
                             </el-table-column>
                             <el-table-column prop="uploader_username" label="上传人" width="120" show-overflow-tooltip>
                               <template #default="{ row }">
                                 <span>{{ row.uploader_username || '—' }}</span>
-                                <span v-if="row.split_mark || row.source_label === '拆分'" class="mps-file-cell-tag mps-file-cell-tag--split">拆分</span>
+                                <span
+                                  v-if="isSplitEditedRow(row)"
+                                  class="mps-file-cell-tag mps-file-cell-tag--split"
+                                  :title="splitSourceTitle(row)"
+                                >拆分</span>
                               </template>
+                            </el-table-column>
+                            <el-table-column label="来源" min-width="160" show-overflow-tooltip>
+                              <template #default="{ row }">{{ editedSourceDisplay(row) }}</template>
                             </el-table-column>
                           </el-table>
                         </div>
@@ -622,7 +646,7 @@
                       <span class="mps-help-icon" aria-hidden="true">?</span>
                     </button>
                   </div>
-                </div>
+                    </div>
                 <div v-if="mpsIsPageManager" class="mps-action-list">
                   <div class="mps-action-row">
                     <button
@@ -671,6 +695,11 @@
                 <div v-if="rollupping" class="mps-progress">
                   正在{{ rollupDialogMode === 'data' ? '汇总（纯数据）' : '汇总（带公式）' }} · 已用时
                   <span class="mps-progress-sec">{{ rollupElapsedSec }}</span>
+                  秒
+                </div>
+                <div v-if="splittingRollupId" class="mps-progress">
+                  正在拆分终表 · 已用时
+                  <span class="mps-progress-sec">{{ splitElapsedSec }}</span>
                   秒
                 </div>
                 <div class="paper-result mps-result mps-history">
@@ -722,16 +751,15 @@
                                 type="button"
                                 class="paper-btn mps-row-btn mps-row-btn--edit"
                                 :disabled="isRunningHistoryRow(row) || !row.file_id || splittingRollupId === row.file_id"
-                                :title="`按 ${headerLabel('RD/智禾 PC', 'plant')} 拆开。不删行，只隐藏别人的套。拆出的表放入手改产销表，并标成拆分`"
+                                :title="`按 ${headerLabel('RD/智禾 PC', 'plant')} 拆开。删除别人的套并重修公式。拆出的表放入手改产销表，并标成拆分`"
                                 @click="splitRollupRow(row)"
                               >{{ splittingRollupId === row.file_id ? '拆分中...' : '拆分' }}</button>
                               <SyncProjectButton
                                 :row="row"
-                                :busy="syncingFileId === row.file_id"
                                 :disabled="!authenticated || mySuiteBusy || backendOnline === false || isRunningHistoryRow(row)"
-                                @sync="syncProjectFromFile"
                               />
                               <button
+                                v-if="showCapacityFill"
                                 type="button"
                                 class="paper-btn paper-btn--ghost mps-row-btn"
                                 :disabled="!authenticated || backendOnline === false || isRunningHistoryRow(row) || !row.file_id"
@@ -743,7 +771,7 @@
                             </div>
                           </template>
                         </el-table-column>
-                        <el-table-column label="校验" width="280" align="left">
+                        <el-table-column v-if="showSheetChecks" label="校验" width="280" align="left">
                           <template #default="{ row }">
                             <div class="mps-row-ops">
                               <button
@@ -773,7 +801,7 @@
                         <el-table-column prop="upload_time" label="生成时间" width="176" show-overflow-tooltip>
                           <template #default="{ row }">
                             <span>{{ formatUploadTime(row.upload_time) }}</span>
-                            <span v-if="isRunningHistoryRow(row)" class="mps-file-cell-tag mps-file-cell-tag--running">生成中</span>
+                              <span v-if="isRunningHistoryRow(row)" class="mps-file-cell-tag mps-file-cell-tag--running">生成中</span>
                           </template>
                         </el-table-column>
                         <el-table-column prop="uploader_username" label="生成人" width="120" show-overflow-tooltip>
@@ -1028,8 +1056,20 @@
               <el-table-column prop="upload_time" label="时间" width="168">
                 <template #default="{ row }">{{ formatUploadTime(row.upload_time) }}</template>
               </el-table-column>
-              <el-table-column prop="uploader_username" label="上传人" width="120" show-overflow-tooltip />
-              <el-table-column prop="file_name" label="文件" min-width="180" show-overflow-tooltip />
+              <el-table-column prop="uploader_username" label="上传人" width="120" show-overflow-tooltip>
+                <template #default="{ row }">
+                  <span>{{ row.uploader_username || '—' }}</span>
+                  <span
+                    v-if="isSplitEditedRow(row)"
+                    class="mps-file-cell-tag mps-file-cell-tag--split"
+                    :title="splitSourceTitle(row)"
+                  >拆分</span>
+                </template>
+              </el-table-column>
+              <el-table-column prop="file_name" label="文件" min-width="160" show-overflow-tooltip />
+              <el-table-column label="来源" min-width="160" show-overflow-tooltip>
+                <template #default="{ row }">{{ editedSourceDisplay(row) }}</template>
+              </el-table-column>
             </el-table>
           </div>
 
@@ -1037,9 +1077,9 @@
             <el-table border class="paper-table" size="small" :height="drawerTableHeight" :data="confirmedTableRows" empty-text="暂无定版">
               <el-table-column label="操作" width="120">
                 <template #default="{ row }">
-                  <button
+              <button
                     v-if="isOwnUploadRow(row)"
-                    type="button"
+                type="button"
                     class="paper-btn mps-row-btn mps-row-btn--danger"
                     :disabled="!canUnconfirmRow(row)"
                     @click="doUnconfirmRow(row)"
@@ -1108,9 +1148,9 @@
                       :disabled="!row.file_id || splittingRollupId === row.file_id"
                       @click="splitRollupRow(row)"
                     >{{ splittingRollupId === row.file_id ? '拆分中...' : '拆分' }}</button>
-                    <button type="button" class="paper-btn mps-row-btn mps-row-btn--compare" @click="runSheetCheck(row, 'project')">对比项目</button>
-                    <button type="button" class="paper-btn mps-row-btn mps-row-btn--check" @click="runSheetCheck(row, 'group')">校验汇总</button>
-                    <button type="button" class="paper-btn mps-row-btn mps-row-btn--check" @click="runSheetCheck(row, 'review')">校验审核</button>
+                    <button v-if="showSheetChecks" type="button" class="paper-btn mps-row-btn mps-row-btn--compare" @click="runSheetCheck(row, 'project')">对比项目</button>
+                    <button v-if="showSheetChecks" type="button" class="paper-btn mps-row-btn mps-row-btn--check" @click="runSheetCheck(row, 'group')">校验汇总</button>
+                    <button v-if="showSheetChecks" type="button" class="paper-btn mps-row-btn mps-row-btn--check" @click="runSheetCheck(row, 'review')">校验审核</button>
                   </div>
                 </template>
               </el-table-column>
@@ -1597,9 +1637,9 @@
         class="mps-gen-dialog mps-master-grid-dialog"
         modal-class="mps-gen-dialog-modal"
       >
-        <p v-if="!masterGridFileId" class="mps-dialog-lead">只显示你自己的项目。别人的套留在版本里，这里不列出，保存也不会删掉。</p>
+        <p v-if="!masterGridFileId" class="mps-dialog-lead">这里是你填写或保存的项目信息。创建人是当时操作的人。</p>
         <p v-if="masterGridFileId" class="mps-dialog-lead">
-          改的是「{{ masterGridFileName || '这份 Excel' }}」里的项目表。可以改选项目区的某个版本填进下面的表格，点保存才写回。保存会按表格重写项目表。分厂表保留，只删掉已经减少的项目；集团汇总里同一批项目一并去掉。
+          改的是「{{ masterGridFileName || '这份 Excel' }}」里的项目表。「同步项目」读取这份文件里的项目，填进下面的表格，并记为项目区的新版本。也可以改选已有版本填进来。点保存才写回。保存会按表格重写项目表。分厂表保留，只删掉已经减少的项目；集团汇总里同一批项目一并去掉。
         </p>
         <div class="mps-master-grid-bar">
           <el-select
@@ -1620,17 +1660,18 @@
               :value="ver.id"
             />
           </el-select>
+          <button
+            v-if="masterGridFileId"
+            type="button"
+            class="paper-btn paper-btn--primary"
+            :disabled="masterGridSaving || masterGridLoading"
+            title="读取这份 Excel 的项目表，填进下面的表格，并记为项目区的新版本"
+            @click="syncProjectsFromOpenFile"
+          >
+            同步项目
+          </button>
           <button type="button" class="paper-btn paper-btn--ghost" :disabled="masterGridSaving" @click="addMasterGridRow">
             新增一行
-          </button>
-          <button
-            type="button"
-            class="paper-btn paper-btn--ghost"
-            :disabled="masterGridSaving || masterGridLoading"
-            title="内容完全相同的行只留第一行，空行保留"
-            @click="dedupeMasterGridRows"
-          >
-            去重
           </button>
           <button
             type="button"
@@ -1638,7 +1679,7 @@
             :disabled="masterGridSaving || masterGridLoading"
             @click="saveMasterGrid(false)"
           >
-            {{ masterGridSaving ? '保存中...' : '保存' }}
+            {{ masterGridSaving ? (masterGridFileId ? '修改中...' : '保存中...') : '保存' }}
           </button>
           <button
             type="button"
@@ -1650,6 +1691,7 @@
             下载
           </button>
         </div>
+        <p v-if="masterGridFileId && masterGridSaving" class="mps-dialog-lead">修改中</p>
         <div v-loading="masterGridLoading" class="mps-master-grid-body">
           <MpsProjectGrid
             v-if="masterGridHeaders.length"
@@ -1852,7 +1894,7 @@
               </button>
             </template>
           </div>
-            </div>
+          </div>
           <button
             v-if="mpsIsPageManager"
             type="button"
@@ -2336,7 +2378,7 @@
                 <span v-if="slot.current" class="mps-header-move-now">当前</span>
               </el-radio>
             </el-radio-group>
-            <template #footer>
+        <template #footer>
               <div class="mps-dialog-footer">
                 <button type="button" class="paper-btn paper-btn--ghost" @click="headerMoveVisible = false">取消</button>
                 <button type="button" class="paper-btn paper-btn--primary" @click="applyHeaderMove">放到这里</button>
@@ -2395,10 +2437,30 @@
             >
               {{ capacityFillApplying ? '填充中...' : '填充' }}
             </button>
-          </div>
+    </div>
         </template>
       </el-dialog>
     </div>
+
+    <Teleport to="body">
+      <div
+        v-if="splittingRollupId"
+        class="mps-split-mask"
+        role="alertdialog"
+        aria-busy="true"
+        aria-live="polite"
+      >
+        <div class="mps-split-mask-card">
+          <p class="mps-split-mask-title">正在拆分终表</p>
+          <p class="mps-split-mask-desc">按「{{ headerLabel('RD/智禾 PC', 'plant') }}」删除别人的套并重修公式，请稍候</p>
+          <p class="mps-split-mask-meta">
+            已用时
+            <span class="mps-split-mask-sec">{{ splitElapsedSec }}</span>
+            秒
+          </p>
+        </div>
+      </div>
+    </Teleport>
   </FileVaultAuthShell>
 </template>
 
@@ -2407,7 +2469,6 @@ import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, shallowRe
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   FileVaultAuthShell,
-  fetchCurrentUser,
   isEmbedInParentFrame,
   OUT_TH_PARENT_SHELL_MSG,
   FV_REQUEST_PARENT_AUTH_MSG,
@@ -2466,6 +2527,7 @@ import {
   integrateModelProdSalesPeriod,
   rollupModelProdSales,
   uploadFinalRollup,
+  injectModelProdSalesStandaloneMacros,
   splitFinalRollup,
   uploadModelProdSalesRollupSource,
   uploadModelProdSalesMine,
@@ -3141,7 +3203,7 @@ async function openPlantConfig() {
         item?.formerCodes
       ))
     } else {
-      const codes = Array.isArray(data?.plantCodes) ? data.plantCodes : []
+    const codes = Array.isArray(data?.plantCodes) ? data.plantCodes : []
       plantConfigRows.value = (codes.length ? codes : ['']).map((code) => blankPlantRow(code, []))
     }
     const sorts = Array.isArray(data?.sortRows) ? data.sortRows : []
@@ -3579,7 +3641,6 @@ async function savePlantConfig() {
 
 const authenticated = ref(false)
 const authUsername = ref('')
-const authDisplayName = ref('')
 const authIsManager = ref(false)
 /** 机种产销页管理用户（权限管理配置；含全局超管） */
 const mpsIsPageManager = ref(false)
@@ -3608,7 +3669,10 @@ const rollupSourceChoices = ref([])
 const rollupSelectedFileIds = ref([])
 const rollupUploading = ref(false)
 const finalRollupUploading = ref(false)
+const macroInjecting = ref(false)
 const splittingRollupId = ref(null)
+const splitElapsedSec = ref(0)
+let splitTimerId = null
 const rollupDialogTip = ref('')
 const rollupDialogTipType = ref('error')
 const rollupTablePage = ref(1)
@@ -3666,6 +3730,7 @@ const rollupElapsedSec = ref(0)
 const publicInputRef = ref(null)
 const rollupEditedInputRef = ref(null)
 const finalRollupInputRef = ref(null)
+const macroInjectInputRef = ref(null)
 /** 飞书内置浏览器：DLP 不解密，禁止本页上传 */
 const feishuInAppUploadBlocked = ref(isFeishuInAppBrowser())
 const pendingPublicSheet = ref('')
@@ -3972,6 +4037,32 @@ const hasRollupHistory = computed(() => rollupHistoryRows.value.length > 0)
 const editedSourceRows = computed(() =>
   (rollupSourceChoices.value || []).filter(row => row?.source_type === 'edited_upload')
 )
+
+function isSplitEditedRow(row) {
+  if (!row) return false
+  if (row.split_mark) return true
+  const label = String(row.source_label || '')
+  if (label === '拆分' || label.startsWith('拆分自')) return true
+  const name = String(row.file_name || '')
+  return name.startsWith('拆分_')
+}
+
+function splitSourceTitle(row) {
+  if (!row) return '拆分'
+  if (row.source_file_name) return `来自 ${row.source_file_name}`
+  if (row.source_label && String(row.source_label).startsWith('拆分自')) return String(row.source_label)
+  return '拆分'
+}
+
+function editedSourceDisplay(row) {
+  if (!row) return '—'
+  if (isSplitEditedRow(row)) {
+    if (row.source_file_name) return `拆分自「${row.source_file_name}」`
+    if (row.source_label) return String(row.source_label)
+    return '拆分'
+  }
+  return row.source_label || '手改上传'
+}
 
 /** 第六步汇总弹窗：仅已确认 */
 const rollupConfirmedSourceRows = computed(() =>
@@ -4438,6 +4529,22 @@ function stopRollupTimer() {
   rollupElapsedSec.value = 0
 }
 
+function startSplitTimer() {
+  stopSplitTimer()
+  splitElapsedSec.value = 0
+  splitTimerId = setInterval(() => {
+    splitElapsedSec.value += 1
+  }, 1000)
+}
+
+function stopSplitTimer() {
+  if (splitTimerId) {
+    clearInterval(splitTimerId)
+    splitTimerId = null
+  }
+  splitElapsedSec.value = 0
+}
+
 function onAuthAlignedRefreshRole() {
   refreshMpsPageRole().catch(() => {})
 }
@@ -4461,6 +4568,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   stopExportTimer()
   stopRollupTimer()
+  stopSplitTimer()
   stopUploadIssuesTimer()
   stopPageRevisionPoll()
   if (resizeLayoutTimer) {
@@ -4851,7 +4959,6 @@ async function refreshMpsPageRole() {
 }
 
 async function onAuthReady() {
-  await ensureOwnName().catch(() => {})
   startPageRevisionPoll()
   refreshMpsPageRole().catch(() => {})
   refreshMetas()
@@ -4864,7 +4971,6 @@ async function onAuthReady() {
 }
 
 function onAuthLogout() {
-  authDisplayName.value = ''
   stopPageRevisionPoll()
   pageRevisionBaseline.value = null
   mpsIsPageManager.value = false
@@ -4903,6 +5009,37 @@ function pickFinalRollupFile() {
   finalRollupInputRef.value?.click()
 }
 
+function pickMacroInjectFile() {
+  if (blockUploadIfFeishuInApp()) return
+  macroInjectInputRef.value?.click()
+}
+
+async function onMacroInjectUpload(event) {
+  const input = event?.target
+  const file = input?.files?.[0]
+  resetInput(input)
+  if (!file) return
+  if (blockUploadIfFeishuInApp()) return
+  const lower = String(file.name || '').toLowerCase()
+  if (!(lower.endsWith('.xlsx') || lower.endsWith('.xlsm'))) {
+    mpsTip('error', '只接受 xlsx 或 xlsm')
+    return
+  }
+  if (!(await probeBackend())) {
+    mpsTip('error', 'POI 后端未连接')
+    return
+  }
+  macroInjecting.value = true
+  try {
+    const saved = await injectModelProdSalesStandaloneMacros(file)
+    mpsTip('success', `已下载 ${saved?.fileName || '注入宏的工作簿'}`)
+  } catch (error) {
+    mpsTip('error', error.message || '注入宏失败')
+  } finally {
+    macroInjecting.value = false
+  }
+}
+
 async function onFinalRollupUpload(event) {
   const input = event?.target
   const file = input?.files?.[0]
@@ -4929,7 +5066,7 @@ async function splitRollupRow(row) {
   if (!row?.file_id) return
   try {
     await ElMessageBox.confirm(
-      `按「${headerLabel('RD/智禾 PC', 'plant')}」拆开。不删行，只隐藏别人的套，公式行号不变。拆出的表放入手改产销表，并标成「拆分」。`,
+      `按「${headerLabel('RD/智禾 PC', 'plant')}」拆开。删除别人的套并重修公式后，拆出的表放入手改产销表，并标成「拆分」。`,
       '拆分终表',
       {
         type: 'warning',
@@ -4942,6 +5079,7 @@ async function splitRollupRow(row) {
     return
   }
   splittingRollupId.value = row.file_id
+  startSplitTimer()
   try {
     const res = await splitFinalRollup(row.file_id)
     const data = res?.data || {}
@@ -4951,6 +5089,7 @@ async function splitRollupRow(row) {
   } catch (error) {
     mpsTip('error', error.message || '拆分失败')
   } finally {
+    stopSplitTimer()
     splittingRollupId.value = null
   }
 }
@@ -5174,10 +5313,8 @@ async function rollFinalNextMonth(row) {
   const destHint = isEdited ? '手改区' : '直接生成区'
   try {
     await ElMessageBox.confirm(
-      `将根据「${sourceLabel}」这份${kind}，滚动生成「${nextLabel}」并写入${destHint}（同时下载）。\n\n`
-        + '漂移范围：项目、汇总、各产销xxxx。\n'
-        + '规则：按标准表头标签对齐列；项目近窗平移，新进近窗月列数量÷4 拆四周（良率/周期/厂别比例原样）；'
-        + '公式按旧列→新列重写列引用（含跨表），行号不变；历史周列按新月版本默认折叠。\n\n'
+      `将根据「${sourceLabel}」这份${kind}，生成「${nextLabel}」并写入${destHint}。\n\n`
+        + '只改列组合：早于目标月的周默认折叠。\n\n'
         + '是否继续？',
       '生成下月产销表',
       {
@@ -5300,29 +5437,8 @@ const mySuiteVersionGuard = ref(false)
 
 const SUITE_MIN_ROWS = 10
 
-function ownNames() {
-  const user = String(authUsername.value || '').trim()
-  return user ? [user] : []
-}
-
-function suitePcName(fields) {
-  const bag = fields || {}
-  const key = headerLabel('RD/智禾 PC')
-  const current = bag[key]
-  if (current != null && String(current).trim()) return String(current).trim()
-  const raw = bag['RD/智禾 PC']
-  return raw == null ? '' : String(raw).trim()
-}
-
-function isOwnSuite(item) {
-  const pc = suitePcName(item?.fields || item)
-  if (!pc) return false
-  const value = pc.toLowerCase()
-  return ownNames().some(name => name.toLowerCase() === value)
-}
-
 const suiteDisplayRows = computed(() =>
-  (mySuiteRows.value || []).filter(row => !row.deleted && isOwnSuite(row))
+  (mySuiteRows.value || []).filter(row => !row.deleted)
 )
 
 const mySuiteFileOptions = computed(() => {
@@ -5357,15 +5473,24 @@ function mySuiteRowClass({ row }) {
   return row?.deleted ? 'mps-suite-deleted' : ''
 }
 
+function versionIdOf(value) {
+  if (value == null || value === '') return null
+  const id = Number(value)
+  return Number.isFinite(id) ? id : null
+}
+
 function takeMySuitePayload(data) {
   const mapped = mapSuiteRows(data)
   rememberHeaderLabels(data)
   mySuiteHeaders.value = mapped.headers
   mySuiteRows.value = mapped.rows
-  mySuiteVersions.value = Array.isArray(data?.versions) ? data.versions : []
+  mySuiteVersions.value = (Array.isArray(data?.versions) ? data.versions : []).map(ver => ({
+    ...ver,
+    id: versionIdOf(ver?.id)
+  })).filter(ver => ver.id != null)
   mySuiteVersionGuard.value = true
-  mySuiteVersionId.value = data?.version_id ?? null
-  mySuiteCurrentVersionId.value = data?.current_version_id ?? null
+  mySuiteVersionId.value = versionIdOf(data?.version_id)
+  mySuiteCurrentVersionId.value = versionIdOf(data?.current_version_id)
   mySuiteDraft.value = false
   nextTick(() => {
     mySuiteVersionGuard.value = false
@@ -5626,6 +5751,7 @@ const masterGridRows = ref([])
 const masterGridFileId = ref(null)
 const masterGridFileName = ref('')
 const masterGridVersionPick = ref(null)
+const masterGridVersionGuard = ref(false)
 
 function blankMasterGridRow() {
   const row = {}
@@ -5642,12 +5768,6 @@ function padMasterGridRows() {
 
 function suitesFromMasterGrid(rows) {
   const prev = (mySuiteRows.value || []).filter(item => !item.deleted)
-  const kept = prev.filter(item => !isOwnSuite(item)).map(item => ({
-    uid: item.uid || '',
-    deleted: false,
-    fields: { ...(item.fields || {}) },
-    origin: item.origin && Object.keys(item.origin).length ? { ...item.origin } : { ...(item.fields || {}) }
-  }))
   const edited = (rows || []).map(row => {
     const fields = {}
     Object.keys(row || {}).forEach(key => {
@@ -5662,17 +5782,7 @@ function suitesFromMasterGrid(rows) {
       origin: old?.origin && Object.keys(old.origin).length ? { ...old.origin } : { ...fields }
     }
   }).filter(item => Object.keys(item.fields).some(key => String(item.fields[key] || '').trim()))
-  return [...kept, ...edited]
-}
-
-async function ensureOwnName() {
-  if (authDisplayName.value) return
-  try {
-    const me = await fetchCurrentUser()
-    authDisplayName.value = String(me?.displayName || me?.name || '').trim()
-  } catch {
-    authDisplayName.value = ''
-  }
+  return edited
 }
 
 async function openMasterGrid() {
@@ -5682,19 +5792,18 @@ async function openMasterGrid() {
   masterGridVisible.value = true
   masterGridLoading.value = true
   try {
-    await ensureOwnName()
     const suiteHeaders = mySuiteHeaders.value || []
-    const ownRows = (mySuiteRows.value || []).filter(item => !item.deleted && isOwnSuite(item))
+    const savedRows = (mySuiteRows.value || []).filter(item => !item.deleted)
     if (suiteHeaders.length) {
       masterGridHeaders.value = suiteHeaders.slice()
-      masterGridRows.value = ownRows.length
-        ? ownRows.map(item => ({ ...blankMasterGridRow(), ...(item.fields || {}), _uid: item.uid || '' }))
+      masterGridRows.value = savedRows.length
+        ? savedRows.map(item => ({ ...blankMasterGridRow(), ...(item.fields || {}), _uid: item.uid || '' }))
         : [blankMasterGridRow()]
     } else {
       const res = await getModelProdSalesMasterGrid()
       const data = res?.data || {}
       masterGridHeaders.value = Array.isArray(data.headers) ? data.headers : []
-      const rows = (Array.isArray(data.rows) ? data.rows : []).filter(item => isOwnSuite(item))
+      const rows = Array.isArray(data.rows) ? data.rows : []
       masterGridRows.value = rows.length
         ? rows.map(item => ({ ...blankMasterGridRow(), ...item }))
         : [blankMasterGridRow()]
@@ -5711,36 +5820,8 @@ function addMasterGridRow() {
   masterGridRows.value = [...masterGridRows.value, blankMasterGridRow()]
 }
 
-function masterGridRowKey(row) {
-  return masterGridHeaders.value
-    .map(header => String(row?.[header] ?? '').trim())
-    .join('\u0001')
-}
-
 function masterGridRowHasContent(row) {
   return masterGridHeaders.value.some(header => String(row?.[header] ?? '').trim())
-}
-
-function dedupeMasterGridRows() {
-  const seen = new Set()
-  const kept = []
-  let removed = 0
-  for (const row of masterGridRows.value) {
-    if (!masterGridRowHasContent(row)) {
-      kept.push(row)
-      continue
-    }
-    const key = masterGridRowKey(row)
-    if (seen.has(key)) {
-      removed += 1
-      continue
-    }
-    seen.add(key)
-    kept.push(row)
-  }
-  masterGridRows.value = kept
-  padMasterGridRows()
-  mpsTip(removed ? 'success' : 'info', removed ? `已去掉 ${removed} 行重复内容` : '没有内容相同的行')
 }
 
 watch(masterGridRows, () => {
@@ -5760,6 +5841,20 @@ function suitesFromFileGrid(rows) {
   }).filter(item => Object.keys(item.fields).some(key => key !== 'Total良率' && String(item.fields[key] || '').trim()))
 }
 
+function applyFileReadToGrid(data) {
+  const headers = Array.isArray(data?.headers) ? data.headers : []
+  if (headers.length) masterGridHeaders.value = headers
+  const suites = Array.isArray(data?.suites) ? data.suites : []
+  const rows = suites.filter(item => !item?.deleted).map(item => ({
+    ...blankMasterGridRow(),
+    ...(item.fields || {}),
+    _sheetRow: item.sheet_row
+  }))
+  masterGridRows.value = rows.length ? rows : [blankMasterGridRow()]
+  padMasterGridRows()
+  return suites.filter(item => !item?.deleted).length
+}
+
 async function openMasterGridFromFile(row) {
   const fileId = row?.file_id
   if (!fileId) return
@@ -5770,16 +5865,7 @@ async function openMasterGridFromFile(row) {
   masterGridLoading.value = true
   try {
     const res = await readMyProjectSuites(fileId)
-    const data = res?.data || {}
-    masterGridHeaders.value = Array.isArray(data.headers) ? data.headers : []
-    const suites = Array.isArray(data.suites) ? data.suites : []
-    const rows = suites.filter(item => !item?.deleted).map(item => ({
-      ...blankMasterGridRow(),
-      ...(item.fields || {}),
-      _sheetRow: item.sheet_row
-    }))
-    masterGridRows.value = rows.length ? rows : [blankMasterGridRow()]
-    padMasterGridRows()
+    applyFileReadToGrid(res?.data || {})
   } catch (error) {
     masterGridVisible.value = false
     mpsTip('error', error.message || '读取项目表失败')
@@ -5788,9 +5874,33 @@ async function openMasterGridFromFile(row) {
   }
 }
 
+async function syncProjectsFromOpenFile() {
+  const fileId = masterGridFileId.value
+  if (!fileId || masterGridSaving.value || masterGridLoading.value) return
+  masterGridLoading.value = true
+  try {
+    const read = await readMyProjectSuites(fileId)
+    const count = applyFileReadToGrid(read?.data || {})
+    const synced = await syncMyProjectSuites(fileId)
+    takeMySuitePayload(synced?.data)
+    masterGridVersionGuard.value = true
+    masterGridVersionPick.value = versionIdOf(synced?.data?.version_id)
+    nextTick(() => {
+      masterGridVersionGuard.value = false
+    })
+    const name = masterGridFileName.value || `文件 ${fileId}`
+    mpsTip('success', `已从「${name}」读取 ${count} 套，并记为新版本`)
+  } catch (error) {
+    mpsTip('error', error.message || '同步项目失败')
+  } finally {
+    masterGridLoading.value = false
+  }
+}
+
 provide('openProjectEdit', openMasterGridFromFile)
 
 async function loadSuiteVersionIntoFileGrid(id) {
+  if (masterGridVersionGuard.value) return
   if (!masterGridFileId.value || id == null || id === '') return
   masterGridLoading.value = true
   try {
@@ -5826,18 +5936,36 @@ async function downloadMasterGrid() {
 async function saveMasterGrid(thenGenerate) {
   if (masterGridFileId.value) {
     masterGridSaving.value = true
+    let editingTip = mpsTip('info', '修改中', { duration: 0, showClose: false, grouping: false })
+    const closeEditingTip = () => {
+      const tip = editingTip
+      editingTip = null
+      if (tip && typeof tip.close === 'function') {
+        tip.close()
+      }
+    }
     try {
       const res = await saveFileProjectSuites(masterGridFileId.value, suitesFromFileGrid(masterGridRows.value))
       const data = res?.data || {}
       const updated = Number(data.updated) || 0
       const appended = Number(data.appended) || 0
       const deleted = Number(data.deleted) || 0
-      const savedText = `已写回 Excel：项目表改 ${updated} 套，新增 ${appended} 套，去掉 ${deleted} 套。分厂表保留，已去掉减少的项目`
+      const savedText = `修改完成，文件已开始下载。项目表改 ${updated} 套，新增 ${appended} 套，去掉 ${deleted} 套。分厂表保留，已去掉减少的项目`
+      closeEditingTip()
       masterGridVisible.value = false
-      showNameCheck(data, savedText, 'file')
+      const opened = showNameCheck(data, savedText, 'file')
+      if (opened) {
+        mpsTip('success', '修改完成，文件已开始下载', { grouping: false })
+      }
+      const fileId = data.file_id || masterGridFileId.value
+      const fileName = data.file_name || masterGridFileName.value
+      if (fileName) masterGridFileName.value = fileName
+      await downloadMetaFile({ file_id: fileId, file_name: fileName }, { silent: true })
     } catch (error) {
+      closeEditingTip()
       mpsTip('error', error.message || '写回 Excel 失败')
     } finally {
+      closeEditingTip()
       masterGridSaving.value = false
     }
     return
@@ -6568,8 +6696,10 @@ async function downloadMetaFile(meta, options = {}) {
   }
 }
 
-/** 行内「Excel」打开 Luckysheet 预览。先关掉，按钮太抢。 */
+/** 行内 Excel 预览和校验先不放出来。填充产能写出瓶颈投产-产能和模块-产能。 */
 const showExcelPreview = false
+const showCapacityFill = true
+const showSheetChecks = false
 
 function openExcelPreview(meta, options = {}) {
   if (!meta?.file_id) {
@@ -7498,6 +7628,8 @@ async function confirmGenerateTemplate() {
 
 .mps-master-grid-bar {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
   margin: 0 0 8px;
 }
@@ -8025,6 +8157,11 @@ label.paper-btn.is-disabled {
   background: var(--paper-hover-bg, #f5ebe0);
   border-color: var(--paper-primary, #b8956a);
   color: var(--paper-primary-strong, #a67c52);
+}
+
+.mps-flow-config-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 .mps-plant-config-dialog {
@@ -9659,6 +9796,58 @@ label.paper-btn.is-disabled {
   line-height: 1;
   color: #e11d48;
   font-variant-numeric: tabular-nums;
+}
+
+.mps-split-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 5000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(28, 25, 23, 0.45);
+  backdrop-filter: blur(2px);
+  pointer-events: all;
+}
+
+.mps-split-mask-card {
+  width: min(420px, calc(100vw - 32px));
+  padding: 22px 24px 20px;
+  border-radius: 12px;
+  background: #fffaf3;
+  box-shadow: 0 18px 48px rgba(28, 25, 23, 0.22);
+  border: 1px solid rgba(120, 90, 50, 0.16);
+}
+
+.mps-split-mask-title {
+  margin: 0 0 6px;
+  font-size: 18px;
+  font-weight: 700;
+  color: #3f3428;
+}
+
+.mps-split-mask-desc {
+  margin: 0 0 4px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: #6b5d4d;
+}
+
+.mps-split-mask-meta {
+  margin: 10px 0 0;
+  font-size: 13px;
+  color: #6b5d4d;
+}
+
+.mps-split-mask-sec {
+  display: inline-block;
+  min-width: 1.2em;
+  margin: 0 2px;
+  font-size: 22px;
+  font-weight: 700;
+  color: #e11d48;
+  font-variant-numeric: tabular-nums;
+  vertical-align: -2px;
 }
 
 .mps-result {

@@ -8,10 +8,6 @@ import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.util.CellRangeAddress;
 
-import java.time.YearMonth;
-import java.util.ArrayList;
-import java.util.List;
-
 /**
  * 厂别 / 汇总 / 集团汇总顶部四块 Total。
  * 第 1 行是表头副本。第一块部门是「集团」，6 个类别，数量是后三块同类别相加。
@@ -42,9 +38,6 @@ public final class ModelProdSalesSheetTopTotalSupport {
         int totalMergeStart = Math.min(deptCol + 1, fixedEnd);
         int topLast0 = ModelProdSalesLayout.rowReconcile() - 2;
         boolean groupSheet = com.poi.modelprodsales.ModelProdSalesConstants.isGroupSummarySheetName(sheetName);
-        int suiteRows = ModelProdSalesLayout.blockRows(sheetName);
-        String[] suiteLabels = ModelProdSalesLayout.blockLabels(sheetName);
-        String suiteStart = suiteLabels.length == 0 ? "" : suiteLabels[0];
 
         copyMainHeaderToRow1(sheet, cols, header0);
         clearMergesInRange(sheet, 1, topLast0, 0, fixedEnd);
@@ -71,13 +64,21 @@ public final class ModelProdSalesSheetTopTotalSupport {
                     totalText, totalStyle);
         }
 
+        int deptAreaFirst = deptStart0 + 1;
+        int deptAreaLast = deptNames.length == 0
+                ? deptAreaFirst - 1
+                : deptStart0 + deptNames.length * deptLabels.length;
+        int dataFirst = ModelProdSalesLayout.rowDataStart();
+        int dataLast = Math.max(dataFirst, lastDataRow0 + 1);
+        String catLetter = ModelProdSalesExcelUtils.colLetterFromIndex(catCol);
+        String deptLetter = ModelProdSalesExcelUtils.colLetterFromIndex(deptCol);
         for (int i = 0; i < groupLabels.length; i++) {
             String label = groupLabels[i];
             int row0 = 1 + i;
             writeCategory(sheet, row0, catCol, label, itemStyle);
-            int[] sources = deptTotalRows(label);
             writeQuantity(sheet, cols, row0, catCol, totalCol, remarkCol, monthFirst, monthLast,
-                    styles, groupSheet, sources);
+                    styles, groupSheet, catLetter, deptLetter,
+                    deptAreaFirst, deptAreaLast, row0 + 1, false);
         }
         for (int d = 0; d < deptNames.length; d++) {
             String dept = deptNames[d];
@@ -86,15 +87,14 @@ public final class ModelProdSalesSheetTopTotalSupport {
                 String label = deptLabels[i];
                 int row0 = start0 + i;
                 writeCategory(sheet, row0, catCol, label, itemStyle);
-                int[] sources = dataRows(sheet, catCol, deptCol, lastDataRow0, suiteRows,
-                        suiteStart, dept, label);
                 writeQuantity(sheet, cols, row0, catCol, totalCol, remarkCol, monthFirst, monthLast,
-                        styles, groupSheet, sources);
+                        styles, groupSheet, catLetter, deptLetter,
+                        dataFirst, dataLast, start0 + 1, true);
             }
         }
     }
 
-    /** 一块 Total：部门纵向合并，部门右侧到类别前合并写 Total。 */
+    /** 一块 Total：部门名和 Total 文案写到块内每一行，不合并。 */
     private static void writeIdentityBlock(Sheet sheet, int start0, int rows, int deptCol,
                                            int totalMergeStart, int fixedEnd, String dept,
                                            String totalText, CellStyle style) {
@@ -112,12 +112,6 @@ public final class ModelProdSalesSheetTopTotalSupport {
                 }
             }
         }
-        if (deptCol >= 0 && deptCol < totalMergeStart) {
-            ModelProdSalesSheetBuilder.addMergeQuietly(sheet, start0, end0, deptCol, deptCol);
-        }
-        if (totalMergeStart <= fixedEnd) {
-            ModelProdSalesSheetBuilder.addMergeQuietly(sheet, start0, end0, totalMergeStart, fixedEnd);
-        }
     }
 
     private static void writeCategory(Sheet sheet, int row0, int catCol, String label, CellStyle style) {
@@ -128,20 +122,21 @@ public final class ModelProdSalesSheetTopTotalSupport {
     }
 
     /**
-     * 集团块：把三个部门块里同类别的格子相加。
-     * 部门块：把数据区该部门、该类别的格子相加。
+     * 集团块：SUMIF 后面各部门块里同名类别。
+     * 部门块：数据区整段范围，类别对上本行；部门对上本块第一格。
+     * 部门名纵向合并后，块内下面的格子是空的，不能拿本行去比。
      */
     private static void writeQuantity(Sheet sheet, ModelProdSalesColumnMap cols, int row0, int catCol,
                                      int totalCol, int remarkCol, String monthFirst, String monthLast,
-                                     ModelProdSalesStyles styles, boolean groupSheet, int[] sources) {
+                                     ModelProdSalesStyles styles, boolean groupSheet,
+                                     String catLetter, String deptLetter,
+                                     int firstExcel, int lastExcel, int deptAnchorExcel,
+                                     boolean matchDept) {
         Row row = getOrCreateRow(sheet, row0);
         int excelRow = row0 + 1;
         CellStyle numStyle = styles.blockNumeric(false);
         for (int c = catCol + 1; c < cols.totalCols(); c++) {
             if (groupSheet && isWeekColumn(cols, c)) {
-                continue;
-            }
-            if (groupSheet && monthBeforeAnchor(cols, c)) {
                 continue;
             }
             Cell cell = getOrCreateCell(row, c);
@@ -158,124 +153,47 @@ public final class ModelProdSalesSheetTopTotalSupport {
                 continue;
             }
             String colLetter = ModelProdSalesExcelUtils.colLetterFromIndex(c);
-            ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(
-                    cell, sumRows(colLetter, sources));
-        }
-    }
-
-    /** 三个部门块里与集团类别同名的行（Excel 行号）。 */
-    private static int[] deptTotalRows(String label) {
-        int idx = -1;
-        String[] deptLabels = ModelProdSalesLayout.activeDeptLabels();
-        for (int i = 0; i < deptLabels.length; i++) {
-            if (deptLabels[i].equals(label)) {
-                idx = i;
-                break;
-            }
-        }
-        if (idx < 0) {
-            return new int[0];
-        }
-        String[] deptNames = ModelProdSalesLayout.activeDeptNames();
-        int[] rows = new int[deptNames.length];
-        int start0 = 1 + ModelProdSalesLayout.activeGroupLabels().length;
-        for (int d = 0; d < rows.length; d++) {
-            rows[d] = start0 + d * deptLabels.length + idx + 1;
-        }
-        return rows;
-    }
-
-    /** 数据区里部门、类别都对上的 Excel 行号。套首行不是销售预测就停，返修段不收。 */
-    private static int[] dataRows(Sheet sheet, int catCol, int deptCol, int lastDataRow0,
-                                 int suiteRows, String suiteStart, String dept, String category) {
-        List<Integer> found = new ArrayList<Integer>();
-        int dataStart0 = ModelProdSalesLayout.rowDataStart() - 1;
-        if (suiteRows <= 0 || lastDataRow0 < dataStart0) {
-            return new int[0];
-        }
-        for (int s = dataStart0; s + suiteRows - 1 <= lastDataRow0; s += suiteRows) {
-            String first = readText(sheet, s, catCol);
-            if (first == null || !suiteStart.equals(first.trim())) {
-                break;
-            }
-            String suiteDept = readText(sheet, s, deptCol);
-            if (suiteDept == null || !dept.equals(suiteDept.trim())) {
-                continue;
-            }
-            for (int i = 0; i < suiteRows; i++) {
-                String cat = readText(sheet, s + i, catCol);
-                if (cat != null && category.equals(cat.trim())) {
-                    found.add(Integer.valueOf(s + i + 1));
+            String formula = rangeFormula(colLetter, catLetter, excelRow, deptLetter, deptAnchorExcel,
+                    firstExcel, lastExcel, matchDept);
+            if (matchDept) {
+                // 普通公式里的 ROW(整段) 在 Excel 365 会变成 @ROW，LOOKUP 不再按行展开，合计是 0。
+                sheet.setArrayFormula(formula, new CellRangeAddress(row0, row0, c, c));
+                Cell written = row.getCell(c);
+                if (written != null) {
+                    written.setCellStyle(numStyle);
                 }
+            } else {
+                ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(cell, formula);
             }
         }
-        int[] rows = new int[found.size()];
-        for (int i = 0; i < found.size(); i++) {
-            rows[i] = found.get(i).intValue();
-        }
-        return rows;
     }
 
-    private static String sumRows(String colLetter, int[] excelRows) {
-        if (excelRows == null || excelRows.length == 0) {
-            return "0";
+    /** 一段范围对上本行类别。部门块再对上本块第一格的部门。不写 $。 */
+    private static String rangeFormula(String colLetter, String catLetter, int excelRow,
+                                      String deptLetter, int deptAnchorExcel, int firstExcel, int lastExcel,
+                                      boolean matchDept) {
+        if (lastExcel < firstExcel || firstExcel <= 0) {
+            return "SUM(0)";
         }
-        StringBuilder sb = new StringBuilder("SUM(");
-        for (int i = 0; i < excelRows.length; i++) {
-            if (i > 0) {
-                sb.append(',');
-            }
-            sb.append(colLetter).append(excelRows[i]);
+        String catRange = catLetter + firstExcel + ":" + catLetter + lastExcel;
+        String valRange = colLetter + firstExcel + ":" + colLetter + lastExcel;
+        String catCell = catLetter + excelRow;
+        if (!matchDept) {
+            return "SUMIF(" + catRange + "," + catCell + "," + valRange + ")";
         }
-        sb.append(')');
-        return sb.toString();
+        String deptRange = deptLetter + firstExcel + ":" + deptLetter + lastExcel;
+        String deptCell = deptLetter + deptAnchorExcel;
+        // 没有项目时部门列是空的，LOOKUP 会得到 #N/A，整段合计和对账都会跟着报错。
+        // 部门列没有文字就直接得 0。有套时对不上的行也按空部门，不当成错误。
+        String suiteDept = "IFERROR(LOOKUP(ROW(" + catRange + "),ROW(" + deptRange + ")/("
+                + deptRange + "<>\"\")," + deptRange + "),\"\")";
+        String body = "SUMPRODUCT((" + catRange + "=" + catCell + ")*(" + suiteDept + "=" + deptCell
+                + ")*(" + valRange + "))";
+        return "IF(COUNTIF(" + deptRange + ",\"?*\")=0,0," + body + ")";
     }
 
     private static boolean isWeekColumn(ModelProdSalesColumnMap cols, int col) {
         return cols.weekCount() > 0 && col >= cols.weekStart() && col <= cols.weekEnd();
-    }
-
-    private static boolean monthBeforeAnchor(ModelProdSalesColumnMap cols, int col) {
-        YearMonth anchor = ModelProdSalesLayout.periodAnchor();
-        if (anchor == null || cols == null || cols.getYears() == null) {
-            return false;
-        }
-        List<Integer> years = cols.getYears();
-        for (int yearIdx = 0; yearIdx < years.size(); yearIdx++) {
-            Integer year = years.get(yearIdx);
-            if (year == null) {
-                continue;
-            }
-            for (int month = 1; month <= ModelProdSalesLayout.MONTHS_PER_YEAR; month++) {
-                if (cols.monthCol(yearIdx, month) != col) {
-                    continue;
-                }
-                return YearMonth.of(year.intValue(), month).isBefore(anchor);
-            }
-        }
-        return false;
-    }
-
-    private static String readText(Sheet sheet, int row0, int col) {
-        if (sheet == null || col < 0) {
-            return "";
-        }
-        Row row = sheet.getRow(row0);
-        if (row == null) {
-            return "";
-        }
-        Cell cell = row.getCell(col);
-        if (cell == null) {
-            return "";
-        }
-        switch (cell.getCellType()) {
-            case STRING:
-                return cell.getStringCellValue() == null ? "" : cell.getStringCellValue().trim();
-            case NUMERIC:
-                return String.valueOf(cell.getNumericCellValue());
-            default:
-                return "";
-        }
     }
 
     /**

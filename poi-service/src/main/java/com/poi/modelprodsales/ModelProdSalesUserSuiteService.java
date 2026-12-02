@@ -385,43 +385,11 @@ public class ModelProdSalesUserSuiteService {
         out.put("suites", toMaps(shown == null ? new ArrayList<Suite>() : suitesOf(shown.getId())));
         out.put("version_id", shown == null ? null : shown.getId());
         out.put("current_version_id", current == null ? null : current.getId());
-        out.put("versions", versionMaps(versions, ownSuiteCounts(username)));
+        out.put("versions", versionMaps(versions, suiteCounts(username)));
         return out;
     }
 
-    /** 版本条数只计「RD/智禾 PC」等于本人登录名的套。整份同步进来的别人的套不计入。 */
-    private Map<Long, Integer> ownSuiteCounts(String username) {
-        Map<Long, Integer> out = new HashMap<Long, Integer>();
-        List<ModelProdSalesUserSuiteRow> rows = suiteMapper.selectActiveFieldsByUsername(username);
-        if (rows == null) {
-            return out;
-        }
-        String me = username == null ? "" : username.trim();
-        for (ModelProdSalesUserSuiteRow row : rows) {
-            if (row == null || row.getVersionId() == null || !ownsSuite(me, row.getFieldsJson())) {
-                continue;
-            }
-            Integer count = out.get(row.getVersionId());
-            out.put(row.getVersionId(), Integer.valueOf(count == null ? 1 : count.intValue() + 1));
-        }
-        return out;
-    }
-
-    private static boolean ownsSuite(String username, String fieldsJson) {
-        if (!StringUtils.hasText(username)) {
-            return false;
-        }
-        String pc = "";
-        for (Map.Entry<String, String> entry : readJson(fieldsJson).entrySet()) {
-            if (!ModelProdSalesHeaderNames.same(entry.getKey(), "RD/智禾 PC")) {
-                continue;
-            }
-            pc = entry.getValue() == null ? "" : entry.getValue().trim();
-            break;
-        }
-        return username.equalsIgnoreCase(pc);
-    }
-
+    /** 项目信息的创建人是当时保存的登录人。条数是这一版里的全部套。 */
     private Map<Long, Integer> suiteCounts(String username) {
         Map<Long, Integer> out = new HashMap<Long, Integer>();
         List<Map<String, Object>> rows = suiteMapper.countSuitesByVersion(username);
@@ -497,12 +465,12 @@ public class ModelProdSalesUserSuiteService {
             return out;
         }
         for (ModelProdSalesUserSuiteVersion version : versions) {
-            if (version == null) {
+            if (version == null || version.getId() == null) {
                 continue;
             }
             Integer count = counts == null ? null : counts.get(version.getId());
-            if (count == null || count.intValue() <= 0) {
-                continue;
+            if (count == null) {
+                count = Integer.valueOf(0);
             }
             Map<String, Object> one = new LinkedHashMap<String, Object>();
             one.put("id", version.getId());

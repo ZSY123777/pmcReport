@@ -1,6 +1,7 @@
 package com.poi.modelprodsales.integrate;
 
 import com.poi.modelprodsales.ModelProdSalesConstants;
+import com.poi.modelprodsales.ModelProdSalesHeaderNames;
 import com.poi.modelprodsales.ModelProdSalesPoiBootstrap;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
@@ -12,7 +13,7 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * 生成结束后的对照：项目表里每个项目号那一行的「机种-DP/MRP」，
+ * 生成结束后的对照：项目表里每个项目号那一行的「机种-DP/MRP」（含改名后的这一列），
  * 只要出现在公共坑位 PCS_DP_DETAIL 的「项目号」或「机种」任一列，就算对上。
  * 对不上只返回提示，不改文件，也不让生成失败。
  */
@@ -41,14 +42,18 @@ public final class ModelProdSalesPcsModelMatchSupport {
         if (project == null) {
             return out;
         }
-        int header = findHeader(project, "项目号", "机种-DP/MRP");
+        int header = findHeader(project, "项目号", "机种-DP/MRP", true);
         if (header < 0) {
             return out;
         }
-        int codeCol = columnOf(project, header, "项目号");
-        int modelCol = columnOf(project, header, "机种-DP/MRP");
+        int codeCol = columnOf(project, header, "项目号", true);
+        int modelCol = columnOf(project, header, "机种-DP/MRP", true);
         if (codeCol < 0 || modelCol < 0) {
             return out;
+        }
+        String modelLabel = ModelProdSalesCellReader.read(project, header, modelCol);
+        if (modelLabel.isEmpty()) {
+            modelLabel = "机种-DP/MRP";
         }
         Set<String> pcsCodes = new LinkedHashSet<String>();
         Set<String> pcsModels = new LinkedHashSet<String>();
@@ -75,9 +80,9 @@ public final class ModelProdSalesPcsModelMatchSupport {
                 continue;
             }
             if (model.isEmpty()) {
-                out.add("项目号 " + code + " 没有填写「机种-DP/MRP」，PCS_DP_DETAIL 的「项目号」「机种」都对不上");
+                out.add("项目号 " + code + " 没有填写「" + modelLabel + "」，PCS_DP_DETAIL 的「项目号」「机种」都对不上");
             } else {
-                out.add("项目号 " + code + " 的「机种-DP/MRP」" + model
+                out.add("项目号 " + code + " 的「" + modelLabel + "」" + model
                         + " 在 PCS_DP_DETAIL 的「项目号」「机种」里都没有");
             }
         }
@@ -104,12 +109,12 @@ public final class ModelProdSalesPcsModelMatchSupport {
             if (sheet == null) {
                 return "公共坑位 PCS_DP_DETAIL 里没有可用的表，这次没有核对「机种-DP/MRP」";
             }
-            int header = findHeader(sheet, "项目号", "机种");
+            int header = findHeader(sheet, "项目号", "机种", false);
             if (header < 0) {
                 return "PCS_DP_DETAIL 里没有同时找到「项目号」和「机种」列，这次没有核对";
             }
-            int codeCol = columnOf(sheet, header, "项目号");
-            int modelCol = columnOf(sheet, header, "机种");
+            int codeCol = columnOf(sheet, header, "项目号", false);
+            int modelCol = columnOf(sheet, header, "机种", false);
             int last = sheet.getLastRowNum();
             for (int r = header + 1; r <= last; r++) {
                 String code = ModelProdSalesCellReader.read(sheet, r, codeCol);
@@ -145,24 +150,25 @@ public final class ModelProdSalesPcsModelMatchSupport {
         return null;
     }
 
-    private static int findHeader(Sheet sheet, String left, String right) {
+    private static int findHeader(Sheet sheet, String left, String right, boolean lineage) {
         int last = Math.min(sheet.getLastRowNum(), 40);
         for (int r = 0; r <= last; r++) {
-            if (columnOf(sheet, r, left) >= 0 && columnOf(sheet, r, right) >= 0) {
+            if (columnOf(sheet, r, left, lineage) >= 0 && columnOf(sheet, r, right, lineage) >= 0) {
                 return r;
             }
         }
         return -1;
     }
 
-    private static int columnOf(Sheet sheet, int row0, String header) {
+    private static int columnOf(Sheet sheet, int row0, String header, boolean lineage) {
         Row row = sheet.getRow(row0);
         if (row == null) {
             return -1;
         }
         short n = row.getLastCellNum();
         for (int c = 0; c < n; c++) {
-            if (header.equals(ModelProdSalesCellReader.read(sheet, row0, c))) {
+            String text = ModelProdSalesCellReader.read(sheet, row0, c);
+            if (lineage ? ModelProdSalesHeaderNames.same(header, text) : header.equals(text)) {
                 return c;
             }
         }

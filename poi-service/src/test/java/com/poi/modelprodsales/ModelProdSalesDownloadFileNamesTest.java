@@ -15,7 +15,7 @@ class ModelProdSalesDownloadFileNamesTest {
 
     @Test
     void forProdFillTemplate_usesMonthOnly() {
-        assertEquals("产销填写_11月.xlsm",
+        assertEquals("产销填写_11月.xlsx",
                 ModelProdSalesDownloadFileNames.forProdFillTemplate(YearMonth.of(2026, 11)));
     }
 

@@ -34,15 +34,15 @@ public final class ModelProdSalesSalesForecastIndex {
     }
 
     /**
-     * 按 record 查匹配行。若 record 带有 {@code salesForecastSourceRow0} 且仍匹配四键，仅返回该行（与原逻辑一致）。
+     * 按 record 查匹配行。有源行时只返回这一行，不把同四键的其它行并进来。
      */
     public List<Integer> rowsFor(SheetKeyContext ctx, ModelProdSalesRecord record) {
         if (record == null || ctx == null) {
             return Collections.emptyList();
         }
         Integer stored = record.getSalesForecastSourceRow0();
-        if (stored != null && ModelProdSalesSalesForecastLinker.rowMatches(
-                ctx.sheet, stored, ctx.majorCol, ctx.modelCol, ctx.customerCol, ctx.configCol, record)) {
+        // 有源行就只引用这一行。四键对不上时也不要退回同键的其它行，避免一套数据指到另一个项目。
+        if (stored != null) {
             return Collections.singletonList(stored);
         }
         List<Integer> rows = rowsByUnionKey.get(record.unionKey());

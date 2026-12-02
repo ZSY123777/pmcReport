@@ -2,7 +2,7 @@ Attribute VB_Name = "MpsSort"
 ' 按「排序映射」里部门+速率的先后，整组搬动厂别表和集团汇总。
 ' 表头按「部门」「类别」查找，不写死行号。受保护的表会先解除再重新保护。
 
-Sub 按映射排序整组数据()
+Private Sub 按映射排序整组数据()
     Dim ans As VbMsgBoxResult
     Dim 表名列表 As String
     Dim 表数组() As String
@@ -44,8 +44,12 @@ Sub 按映射排序整组数据()
         Exit Sub
     End If
 
-    Dim dictMap As Object
-    Set dictMap = CreateObject("Scripting.Dictionary")
+    Dim mapKeys() As String
+    Dim mapOrders() As Long
+    Dim mapCount As Long
+    mapCount = 0
+    ReDim mapKeys(1 To 1)
+    ReDim mapOrders(1 To 1)
     Dim rMap As Long
     rMap = 2
     Do While Trim(wsMap.Cells(rMap, 1).MergeArea.Cells(1, 1).Text) <> ""
@@ -53,8 +57,12 @@ Sub 按映射排序整组数据()
         dVal = Trim(wsMap.Cells(rMap, 1).MergeArea.Cells(1, 1).Text)
         sValMap = Trim(wsMap.Cells(rMap, 2).MergeArea.Cells(1, 1).Text)
         key = dVal & "|" & sValMap
-        If Not dictMap.Exists(key) Then
-            dictMap.Add key, rMap
+        If 映射序号(mapKeys, mapOrders, mapCount, key) = 0 Then
+            mapCount = mapCount + 1
+            ReDim Preserve mapKeys(1 To mapCount)
+            ReDim Preserve mapOrders(1 To mapCount)
+            mapKeys(mapCount) = key
+            mapOrders(mapCount) = rMap
         End If
         rMap = rMap + 1
     Loop
@@ -73,7 +81,7 @@ Sub 按映射排序整组数据()
             On Error GoTo 0
             If Not ws Is Nothing Then
                 If 找到表头行(ws) > 0 Then
-                    成功列表 = 成功列表 & "【" & 单表名 & "】" & 排序单张表的组(ws, dictMap) & vbCrLf
+                    成功列表 = 成功列表 & "【" & 单表名 & "】" & 排序单张表的组(ws, mapKeys, mapOrders, mapCount) & vbCrLf
                 Else
                     成功列表 = 成功列表 & "【" & 单表名 & "】格式不符，跳过" & vbCrLf
                 End If
@@ -105,28 +113,34 @@ End Function
 
 Function 找到表头行(ws As Worksheet) As Long
     Dim r As Long, c As Long
+    Dim hasDept As Boolean, hasCat As Boolean
+    ' 第 1 行是表头副本，真正的表头在更下面。取最后一行，避免从副本下面开始删行。
     找到表头行 = 0
-    For r = 1 To 45
-        If Trim(ws.Cells(r, 1).Text) = "部门" Then
-            For c = 1 To 40
-                If Trim(ws.Cells(r, c).Text) = "类别" Then
-                    找到表头行 = r
-                    Exit Function
-                End If
-            Next c
-        End If
+    For r = 1 To 200
+        hasDept = False
+        hasCat = False
+        For c = 1 To 80
+            If Trim(ws.Cells(r, c).Text) = "部门" Then hasDept = True
+            If Trim(ws.Cells(r, c).Text) = "类别" Then hasCat = True
+        Next c
+        If hasDept And hasCat Then 找到表头行 = r
     Next r
 End Function
 
-Function 类别列(ws As Worksheet, headerRow As Long) As Long
+Function 表头列(ws As Worksheet, headerRow As Long, name As String) As Long
     Dim c As Long
-    类别列 = 19
-    For c = 1 To 40
-        If Trim(ws.Cells(headerRow, c).Text) = "类别" Then
-            类别列 = c
+    表头列 = 0
+    If headerRow <= 0 Then Exit Function
+    For c = 1 To 80
+        If Trim(ws.Cells(headerRow, c).Text) = name Then
+            表头列 = c
             Exit Function
         End If
     Next c
+End Function
+
+Function 类别列(ws As Worksheet, headerRow As Long) As Long
+    类别列 = 表头列(ws, headerRow, "类别")
 End Function
 
 Function 是返修标记(text As String) As Boolean
@@ -135,7 +149,7 @@ Function 是返修标记(text As String) As Boolean
     是返修标记 = (InStr(",量产返修,RD返修,智禾返修,", "," & t & ",") > 0)
 End Function
 
-Function 排序单张表的组(ws As Worksheet, dictMap As Object) As String
+Function 排序单张表的组(ws As Worksheet, mapKeys() As String, mapOrders() As Long, mapCount As Long) As String
     Dim lastR As Long, lastGroupR As Long, r As Long
     Dim headerRow As Long, dataStart As Long, catCol As Long
     Dim hVal As String, catVal As String
@@ -148,6 +162,13 @@ Function 排序单张表的组(ws As Worksheet, dictMap As Object) As String
     End If
     dataStart = headerRow + 1
     catCol = 类别列(ws, headerRow)
+    Dim deptCol As Long, speedCol As Long
+    deptCol = 表头列(ws, headerRow, "部门")
+    speedCol = 表头列(ws, headerRow, "速率")
+    If catCol <= 0 Or deptCol <= 0 Or speedCol <= 0 Then
+        排序单张表的组 = "格式不符，跳过"
+        Exit Function
+    End If
 
     On Error Resume Next
     lastR = ws.Cells.Find("*", After:=ws.Cells(1, 1), LookAt:=xlPart, LookIn:=xlFormulas, _
@@ -160,7 +181,7 @@ Function 排序单张表的组(ws As Worksheet, dictMap As Object) As String
 
     lastGroupR = lastR
     For r = dataStart To lastR
-        hVal = Trim(ws.Cells(r, 8).Text)
+        hVal = Trim(ws.Cells(r, deptCol).MergeArea.Cells(1, 1).Text)
         catVal = Trim(ws.Cells(r, catCol).Text)
         If 是返修标记(hVal) Or 是返修标记(catVal) Then
             lastGroupR = r - 1
@@ -203,11 +224,13 @@ Function 排序单张表的组(ws As Worksheet, dictMap As Object) As String
 
     Dim i As Long, dept As String, speed As String, mapKey As String
     For i = 1 To gCount
-        dept = Trim(ws.Cells(gStarts(i), 1).MergeArea.Cells(1, 1).Text)
-        speed = Trim(ws.Cells(gStarts(i), 2).MergeArea.Cells(1, 1).Text)
+        dept = Trim(ws.Cells(gStarts(i), deptCol).MergeArea.Cells(1, 1).Text)
+        speed = Trim(ws.Cells(gStarts(i), speedCol).MergeArea.Cells(1, 1).Text)
         mapKey = dept & "|" & speed
-        If dictMap.Exists(mapKey) Then
-            gIndices(i) = dictMap(mapKey)
+        Dim order As Long
+        order = 映射序号(mapKeys, mapOrders, mapCount, mapKey)
+        If order > 0 Then
+            gIndices(i) = order
         Else
             gIndices(i) = 99999
         End If
@@ -225,47 +248,112 @@ Function 排序单张表的组(ws As Worksheet, dictMap As Object) As String
     Next i
 
     wasProtected = ws.ProtectContents
-    On Error Resume Next
+    On Error GoTo 排序失败
     ws.Unprotect ""
     ws.Unprotect
-    On Error GoTo 0
+    拆掉跨界合并 ws, dataStart, lastGroupR
 
-    Dim tempWs As Worksheet
-    Set tempWs = ThisWorkbook.Worksheets.Add
-    tempWs.Name = "TempSort_" & Format(Now, "hhmmss") & CStr(Int(Rnd() * 1000))
-
-    Dim tRow As Long, rCount As Long
-    tRow = 1
+    ' 不新建工作表。新建表会去创建 ActiveX，这台 Excel 会报 429。
+    ' 先按顺序抄到数据区下面，删掉原来的组，再抄回来。
+    Dim hold As Long, tRow As Long, rCount As Long, copied As Long
+    hold = lastR + 2
+    tRow = hold
+    copied = 0
     For i = 1 To gCount
         rCount = gEnds(i) - gStarts(i) + 1
-        ws.Rows(gStarts(i) & ":" & gEnds(i)).Copy Destination:=tempWs.Rows(tRow)
+        ws.Rows(gStarts(i) & ":" & gEnds(i)).Copy Destination:=ws.Rows(tRow)
         tRow = tRow + rCount
+        copied = copied + rCount
     Next i
 
     Dim totalRows As Long
     totalRows = lastGroupR - dataStart + 1
     ws.Rows(dataStart & ":" & lastGroupR).Delete
     ws.Rows(dataStart & ":" & (dataStart + totalRows - 1)).Insert
-    tempWs.Rows("1:" & totalRows).Copy Destination:=ws.Rows(dataStart & ":" & (dataStart + totalRows - 1))
-
-    Application.DisplayAlerts = False
-    tempWs.Delete
-    Application.DisplayAlerts = True
+    ws.Rows(hold & ":" & (hold + copied - 1)).Copy Destination:=ws.Rows(dataStart)
+    ws.Rows(hold & ":" & (hold + copied - 1)).Delete
 
     If wasProtected Then
         On Error Resume Next
         ws.Protect Password:="", DrawingObjects:=True, Contents:=True, Scenarios:=True, _
                    UserInterfaceOnly:=False
         ws.EnableSelection = xlNoRestrictions
-        On Error GoTo 0
     End If
+    On Error GoTo 0
 
     排序单张表的组 = "成功排序 " & gCount & " 组"
+    Exit Function
+排序失败:
+    On Error Resume Next
+    Application.DisplayAlerts = True
+    Application.ScreenUpdating = True
+    排序单张表的组 = "排序失败：" & Err.Description
 End Function
+
+Function 映射序号(keys() As String, orders() As Long, n As Long, key As String) As Long
+    Dim i As Long
+    映射序号 = 0
+    If n <= 0 Then Exit Function
+    For i = 1 To n
+        If keys(i) = key Then
+            映射序号 = orders(i)
+            Exit Function
+        End If
+    Next i
+End Function
+
+Sub 拆掉跨界合并(ws As Worksheet, firstRow As Long, lastRow As Long)
+    Dim addrs() As String
+    Dim n As Long
+    Dim i As Long
+    If ws Is Nothing Then Exit Sub
+    n = 0
+    ReDim addrs(1 To 1)
+    收集跨界合并 ws, firstRow, True, addrs, n
+    If lastRow <> firstRow Then 收集跨界合并 ws, lastRow, False, addrs, n
+    For i = 1 To n
+        ws.Range(addrs(i)).UnMerge
+    Next i
+End Sub
+
+Sub 收集跨界合并(ws As Worksheet, rowNum As Long, fromAbove As Boolean, addrs() As String, n As Long)
+    Dim c As Long
+    Dim area As Range
+    Dim key As String
+    Dim top As Long
+    Dim bot As Long
+    Dim i As Long
+    Dim seen As Boolean
+    Dim hit As Boolean
+    For c = 1 To 80
+        If ws.Cells(rowNum, c).MergeCells Then
+            Set area = ws.Cells(rowNum, c).MergeArea
+            top = area.Row
+            bot = top + area.Rows.Count - 1
+            If fromAbove Then
+                hit = (top < rowNum And bot >= rowNum)
+            Else
+                hit = (top <= rowNum And bot > rowNum)
+            End If
+            If hit Then
+                key = area.Address
+                seen = False
+                For i = 1 To n
+                    If addrs(i) = key Then seen = True
+                Next i
+                If Not seen Then
+                    n = n + 1
+                    ReDim Preserve addrs(1 To n)
+                    addrs(n) = key
+                End If
+            End If
+        End If
+    Next c
+End Sub
 
 ' 按分厂表现生成「汇总」。分厂有哪些 Total 模块、哪些项目，汇总就有哪些。
 ' 数量列写成各分厂同一格相加。不置灰，不保护。代码生成时不建这张表。
-Sub 生成汇总()
+Private Sub 生成汇总()
     Dim plants As Collection
     Dim src As Worksheet
     Dim dest As Worksheet

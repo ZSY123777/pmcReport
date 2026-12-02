@@ -6,8 +6,11 @@ import com.poi.modelprodsales.ModelProdSalesHeaderCatalog;
 import com.poi.modelprodsales.ModelProdSalesHeaderNames;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellStyle;
+import org.apache.poi.ss.usermodel.CellType;
 import org.apache.poi.ss.usermodel.FillPatternType;
+import org.apache.poi.ss.usermodel.Font;
 import org.apache.poi.ss.usermodel.HorizontalAlignment;
+import org.apache.poi.ss.usermodel.IndexedColors;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.VerticalAlignment;
@@ -21,17 +24,20 @@ import java.time.YearMonth;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * 写表硬规则（与 {@code .cursor/rules/model-prod-sales-sheet.mdc}、开发手册一致，禁止另写）：
  * 整页公式相对引用，禁止 {@code $}。
- * 项目表一套是一个项目。项目信息只有套首行是实际值，其余行等于套首行；
- * 样式从套首格格式刷（{@link StyleKit#projectInfo} / {@link StyleKit#yieldLocked}），再纵向合并。
- * 业务分类每行一个，不进这次合并。
- * 分厂、汇总、集团汇总：套首行指向项目表，其余行清空后纵向合并。
+ * 项目表一套是一个项目。项目信息只有套首行是实际值，其余行等于套首行。
+ * 分厂、汇总、集团汇总每一行都等于项目表套首行。不真实合并，筛选时每一行都有值。
+ * 合并：先在空白列做出同样行数的合并，字号 10、水平垂直居中，再格式刷到套内。
  * Total良率置灰锁定，公式是当月四周平均光学良率乘当月四周平均模块良率。
  * 分厂、汇总的项目信息锁定，只有「项目」套首行可以填写。
  */
@@ -47,14 +53,13 @@ public final class ModelProdSalesProjectInfoLinkSupport {
     private ModelProdSalesProjectInfoLinkSupport() {
     }
 
-    /** 填写模板 / 项目表：套首行是实际值，其余行等于套首行（相对引用），格式刷后纵向合并。 */
+    /** 填写模板 / 项目表：套首行是实际值，其余行等于套首行（相对引用），不合并。 */
     public static void applyFillTemplate(Sheet sheet, YearMonth anchor) {
         if (sheet == null) {
             return;
         }
         YearMonth ym = anchor != null ? anchor : ModelProdSalesLayout.periodAnchor();
         com.poi.mtrpart.MtrProjectMirrorService.rewriteSheet(sheet);
-        ModelProdSalesProjectSuiteOutputSupport.apply(sheet);
         int header0 = findHeader(sheet, "业务分类");
         if (header0 < 0) {
             header0 = ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW - 1;
@@ -70,6 +75,13 @@ public final class ModelProdSalesProjectInfoLinkSupport {
      * 终表：项目表套内公式；厂别 / 汇总 / 集团汇总的项目信息等于「项目」套首行。
      */
     public static void applyWorkbook(Workbook wb, YearMonth anchor) {
+        applyWorkbook(wb, anchor, false);
+    }
+
+    /**
+     * @param splitScope 为真时只绑项目、集团汇总、当前配置厂别，不碰汇总和其他表
+     */
+    public static void applyWorkbook(Workbook wb, YearMonth anchor, boolean splitScope) {
         if (wb == null) {
             return;
         }
@@ -85,23 +97,16 @@ public final class ModelProdSalesProjectInfoLinkSupport {
             }
         }
         StyleKit kit = new StyleKit(wb);
-        Map<String, ArrayDeque<Integer>> sources = new LinkedHashMap<String, ArrayDeque<Integer>>();
         int projectHeader = -1;
+        List<int[]> projectSuites = new ArrayList<int[]>();
         if (project != null) {
-            ModelProdSalesProjectSuiteOutputSupport.apply(project);
             projectHeader = findHeader(project, "业务分类");
             if (projectHeader < 0) {
                 projectHeader = ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW - 1;
             }
-            String[] fixed = ModelProdSalesHeaderCatalog.plantFixedHeaders();
-            for (int[] suite : fillSuites(project, projectHeader)) {
-                String key = blockKey(project, suite[0], fixed);
-                ArrayDeque<Integer> q = sources.get(key);
-                if (q == null) {
-                    q = new ArrayDeque<Integer>();
-                    sources.put(key, q);
-                }
-                q.add(Integer.valueOf(suite[0]));
+            projectSuites = fillSuites(project, projectHeader);
+            for (int i = 0; i < projectSuites.size(); i++) {
+                int[] suite = projectSuites.get(i);
                 linkBlock(project, projectHeader, suite[0], suite[1], null, -1, null, ym, kit);
             }
         }
@@ -112,10 +117,13 @@ public final class ModelProdSalesProjectInfoLinkSupport {
             }
             String name = sheet.getSheetName();
             if (ModelProdSalesConstants.isGroupSummarySheetName(name)) {
-                linkOutputBlocks(sheet, project, projectHeader, sources, ym, kit, true);
-            } else if (ModelProdSalesConstants.isSummarySheetName(name)
-                    || ModelProdSalesConstants.isPlantOutputSheetName(name)) {
-                linkOutputBlocks(sheet, project, projectHeader, sources, ym, kit, false);
+                linkOutputBlocks(sheet, project, projectHeader, projectSuites, ym, kit, true);
+            } else if (!splitScope && ModelProdSalesConstants.isSummarySheetName(name)) {
+                linkOutputBlocks(sheet, project, projectHeader, projectSuites, ym, kit, false);
+            } else if (splitScope
+                    ? ModelProdSalesConstants.isActivePlantSheetName(name)
+                    : ModelProdSalesConstants.isPlantOutputSheetName(name)) {
+                linkOutputBlocks(sheet, project, projectHeader, projectSuites, ym, kit, false);
             }
         }
     }
@@ -221,7 +229,7 @@ public final class ModelProdSalesProjectInfoLinkSupport {
     }
 
     private static void linkOutputBlocks(Sheet sheet, Sheet project, int projectHeader,
-            Map<String, ArrayDeque<Integer>> sources, YearMonth anchor, StyleKit kit, boolean group) {
+            List<int[]> projectSuites, YearMonth anchor, StyleKit kit, boolean group) {
         int header0 = findHeader(sheet, ModelProdSalesLayout.HEADER_CATEGORY);
         if (header0 < 0) {
             header0 = group
@@ -229,27 +237,210 @@ public final class ModelProdSalesProjectInfoLinkSupport {
                     : ModelProdSalesLayout.rowHeader() - 1;
         }
         String[] fixed = ModelProdSalesHeaderCatalog.plantFixedHeaders();
-        if (group) {
-            int start = ModelProdSalesLayout.groupSummaryDataStartRow0();
-            int step = ModelProdSalesLayout.GROUP_ROWS_PER_BLOCK;
-            int last = sheet.getLastRowNum();
-            for (int block = start; block <= last; block += step) {
-                if (!looksLikeDataBlock(sheet, block, header0)) {
-                    break;
-                }
-                int end = Math.min(last, block + step - 1);
-                Integer src = pollSource(sources, blockKey(sheet, block, fixed));
-                linkBlock(sheet, header0, block, end, project, projectHeader, src, anchor, kit);
-            }
-        } else {
-            for (ModelProdSalesSummaryModuleRollupSupport.SuiteBlock block
-                    : ModelProdSalesSummaryModuleRollupSupport.listSuiteBlocks(sheet)) {
-                int end = Math.min(sheet.getLastRowNum(),
-                        block.row0 + ModelProdSalesLayout.ROWS_PER_BLOCK - 1);
-                Integer src = pollSource(sources, block.key);
-                linkBlock(sheet, header0, block.row0, end, project, projectHeader, src, anchor, kit);
+        // 每张分厂、集团汇总各自按项目表顺序配对。不能几张表共用一个队列，
+        // 否则先写的分厂把项目行用掉，后面的分厂和集团汇总会对错或对不上。
+        Map<String, ArrayDeque<Integer>> sources = new LinkedHashMap<String, ArrayDeque<Integer>>();
+        Map<String, ArrayDeque<Integer>> byProjectNo = new LinkedHashMap<String, ArrayDeque<Integer>>();
+        Map<String, ArrayDeque<Integer>> byModel = new LinkedHashMap<String, ArrayDeque<Integer>>();
+        if (project != null && projectSuites != null) {
+            for (int i = 0; i < projectSuites.size(); i++) {
+                int[] suite = projectSuites.get(i);
+                push(sources, blockKey(project, projectHeader, suite[0], fixed), suite[0]);
+                push(byProjectNo, identityValue(project, projectHeader, suite[0], "项目号"), suite[0]);
+                push(byModel, identityValue(project, projectHeader, suite[0], "机种-DP/MRP"), suite[0]);
             }
         }
+        Set<Integer> used = new HashSet<Integer>();
+        int start = group
+                ? ModelProdSalesLayout.groupSummaryDataStartRow0()
+                : ModelProdSalesLayout.rowDataStart() - 1;
+        int step = group
+                ? ModelProdSalesLayout.GROUP_ROWS_PER_BLOCK
+                : ModelProdSalesLayout.ROWS_PER_BLOCK;
+        String firstLabel = group
+                ? ModelProdSalesLayout.GROUP_SUITE_LABELS[0]
+                : ModelProdSalesLayout.PLANT_SUITE_LABELS[0];
+        int catCol = columnOf(sheet, header0, ModelProdSalesLayout.HEADER_CATEGORY);
+        int last = sheet.getLastRowNum();
+        String projectName = project == null ? "" : project.getSheetName();
+        for (int block = Math.max(0, start); block <= last; ) {
+            String cat = catCol < 0 ? "" : ModelProdSalesCellReader.read(sheet, block, catCol);
+            if (cat == null || !firstLabel.equals(cat.trim())) {
+                block++;
+                continue;
+            }
+            int end = Math.min(last, block + step - 1);
+            Integer src = matchProjectRow(sheet, header0, block, end, fixed, projectSuites, projectName,
+                    sources, byProjectNo, byModel, used);
+            if (src != null) {
+                used.add(src);
+            }
+            linkBlock(sheet, header0, block, end, project, projectHeader, src, anchor, kit);
+            block = end + 1;
+        }
+    }
+
+    /**
+     * 一套只对应一个项目行，而且同一张表里不重复占用。
+     * 数量公式已经指向某一套时，项目信息跟这一套，避免套内数据指到另一个项目。
+     * 整行对不上时，项目号或机种必须只剩一个没用过的套才采用，避免两套抢同一个项目。
+     */
+    private static Integer matchProjectRow(Sheet sheet, int header0, int row0, int end, String[] fixed,
+            List<int[]> projectSuites, String projectName,
+            Map<String, ArrayDeque<Integer>> sources,
+            Map<String, ArrayDeque<Integer>> byProjectNo,
+            Map<String, ArrayDeque<Integer>> byModel,
+            Set<Integer> used) {
+        Integer fromFormula = formulaSuiteStart(sheet, row0, end, projectSuites, projectName, used);
+        if (fromFormula != null) {
+            return fromFormula;
+        }
+        Integer src = pollUnused(sources, blockKey(sheet, header0, row0, fixed), used);
+        if (src != null) {
+            return src;
+        }
+        src = onlyUnused(byProjectNo, identityValue(sheet, header0, row0, "项目号"), used);
+        if (src != null) {
+            return src;
+        }
+        return onlyUnused(byModel, identityValue(sheet, header0, row0, "机种-DP/MRP"), used);
+    }
+
+    /** 数量公式里的项目行落在哪一套，就用那一套的首行。多套同时出现时取出现最多的那套。 */
+    private static Integer formulaSuiteStart(Sheet sheet, int start, int end, List<int[]> suites,
+            String projectName, Set<Integer> used) {
+        if (sheet == null || suites == null || suites.isEmpty() || projectName == null || projectName.isEmpty()) {
+            return null;
+        }
+        String quoted = projectName.replace("'", "''");
+        Pattern ref = Pattern.compile("(?:'" + Pattern.quote(quoted) + "'|"
+                + Pattern.quote(projectName) + ")!\\$?[A-Z]{1,3}\\$?(\\d+)");
+        Map<Integer, Integer> hits = new LinkedHashMap<Integer, Integer>();
+        for (int r = start; r <= end; r++) {
+            Row row = sheet.getRow(r);
+            if (row == null) {
+                continue;
+            }
+            short lastCol = row.getLastCellNum();
+            for (int c = 0; c < lastCol; c++) {
+                Cell cell = row.getCell(c);
+                if (cell == null || cell.getCellType() != CellType.FORMULA) {
+                    continue;
+                }
+                String formula = cell.getCellFormula();
+                if (formula == null || formula.isEmpty()) {
+                    continue;
+                }
+                Matcher matcher = ref.matcher(formula);
+                while (matcher.find()) {
+                    int row0;
+                    try {
+                        row0 = Integer.parseInt(matcher.group(1)) - 1;
+                    } catch (NumberFormatException ex) {
+                        continue;
+                    }
+                    Integer suiteStart = suiteStartContaining(suites, row0);
+                    if (suiteStart == null || used.contains(suiteStart)) {
+                        continue;
+                    }
+                    Integer n = hits.get(suiteStart);
+                    hits.put(suiteStart, n == null ? Integer.valueOf(1) : Integer.valueOf(n.intValue() + 1));
+                }
+            }
+        }
+        Integer best = null;
+        int bestN = 0;
+        for (Map.Entry<Integer, Integer> e : hits.entrySet()) {
+            if (e.getValue().intValue() > bestN) {
+                bestN = e.getValue().intValue();
+                best = e.getKey();
+            }
+        }
+        return best;
+    }
+
+    private static Integer suiteStartContaining(List<int[]> suites, int row0) {
+        for (int i = 0; i < suites.size(); i++) {
+            int[] suite = suites.get(i);
+            if (row0 >= suite[0] && row0 <= suite[1]) {
+                return Integer.valueOf(suite[0]);
+            }
+        }
+        return null;
+    }
+
+    private static Integer pollUnused(Map<String, ArrayDeque<Integer>> sources, String key, Set<Integer> used) {
+        if (key == null || key.isEmpty()) {
+            return null;
+        }
+        Integer hit = pollUnusedQueue(sources, key, used);
+        if (hit != null) {
+            return hit;
+        }
+        if (key.startsWith("pk:")) {
+            return pollUnusedQueue(sources, key.substring(3), used);
+        }
+        return null;
+    }
+
+    private static Integer pollUnusedQueue(Map<String, ArrayDeque<Integer>> sources, String key, Set<Integer> used) {
+        ArrayDeque<Integer> q = sources.get(key);
+        if (q == null) {
+            return null;
+        }
+        while (!q.isEmpty()) {
+            Integer hit = q.poll();
+            if (hit != null && (used == null || !used.contains(hit))) {
+                return hit;
+            }
+        }
+        return null;
+    }
+
+    /** 同名还剩不止一套时不猜，避免两套指向同一个项目。 */
+    private static Integer onlyUnused(Map<String, ArrayDeque<Integer>> sources, String key, Set<Integer> used) {
+        if (sources == null || key == null || key.isEmpty()) {
+            return null;
+        }
+        ArrayDeque<Integer> q = sources.get(key);
+        if (q == null) {
+            return null;
+        }
+        Integer only = null;
+        for (Integer row : q) {
+            if (row == null || (used != null && used.contains(row))) {
+                continue;
+            }
+            if (only != null) {
+                return null;
+            }
+            only = row;
+        }
+        if (only != null) {
+            q.remove(only);
+        }
+        return only;
+    }
+
+    private static void push(Map<String, ArrayDeque<Integer>> map, String key, int row0) {
+        if (map == null || key == null || key.isEmpty()) {
+            return;
+        }
+        ArrayDeque<Integer> q = map.get(key);
+        if (q == null) {
+            q = new ArrayDeque<Integer>();
+            map.put(key, q);
+        }
+        q.add(Integer.valueOf(row0));
+    }
+
+    private static String identityValue(Sheet sheet, int header0, int row0, String header) {
+        int col = columnOf(sheet, header0, header);
+        if (col < 0) {
+            return "";
+        }
+        String v = ModelProdSalesCellReader.readSuiteField(sheet, row0, col);
+        return v == null ? "" : ModelProdSalesKeyNormalizer.norm(v);
     }
 
     private static void linkBlock(Sheet sheet, int header0, int start, int end,
@@ -268,7 +459,7 @@ public final class ModelProdSalesProjectInfoLinkSupport {
         }
         for (int c = 0; c < lastCol; c++) {
             String name = ModelProdSalesCellReader.read(sheet, header0, c);
-            if (!isProjectInfoHeader(name)) {
+            if (!shouldLinkColumn(name)) {
                 continue;
             }
             unmergeColumn(sheet, c, start, end);
@@ -278,49 +469,55 @@ public final class ModelProdSalesProjectInfoLinkSupport {
                 srcCol = columnOf(project, projectHeader, name.trim());
             }
             Cell first = cell(sheet, start, c);
-            if (project != null && projectRow0 != null && srcCol >= 0) {
-                first.setCellFormula(crossRef(project.getSheetName(), srcCol, projectRow0.intValue()));
-            } else if (totalYield && yieldFormula != null) {
+            boolean onProjectSheet = project == null;
+            if (!onProjectSheet && projectRow0 != null && srcCol >= 0) {
+                String formula = crossRef(project.getSheetName(), srcCol, projectRow0.intValue());
+                for (int r = start; r <= end; r++) {
+                    cell(sheet, r, c).setCellFormula(formula);
+                }
+                brushStyle(sheet, c, start, end, totalYield, kit);
+                continue;
+            }
+            if (totalYield && yieldFormula != null) {
                 first.setCellFormula(yieldFormula);
             }
-            boolean onProjectSheet = project == null;
-            if (onProjectSheet) {
-                fakeMergeDown(sheet, c, start, end, first, totalYield, kit);
-            } else {
-                CellStyle look = totalYield
-                        ? kit.yieldLocked(first.getCellStyle())
-                        : kit.projectInfo(first.getCellStyle());
-                first.setCellStyle(look);
-                for (int r = start + 1; r <= end; r++) {
-                    Cell below = cell(sheet, r, c);
-                    below.setBlank();
-                    below.setCellStyle(look);
-                }
-                if (end > start && mergeRangeFree(sheet, c, start, end)) {
-                    sheet.addMergedRegion(new CellRangeAddress(start, end, c, c));
-                }
-            }
+            fakeMergeDown(sheet, c, start, end, first, totalYield, kit);
         }
     }
 
     /**
      * 套首行是实际值。下面每格等于套首行，相对引用，不写 $。
-     * 样式从套首格格式刷下去，再按填写模板同样纵向合并。
+     * 公式写完后，按空白处同样行数的合并格式刷过来。
      */
     private static void fakeMergeDown(Sheet sheet, int col, int start, int end,
             Cell first, boolean totalYield, StyleKit kit) {
-        CellStyle look = totalYield
-                ? kit.yieldLocked(first.getCellStyle())
-                : kit.projectInfo(first.getCellStyle());
-        first.setCellStyle(look);
         String ref = CellReference.convertNumToColString(col) + (start + 1);
         for (int r = start + 1; r <= end; r++) {
-            Cell below = cell(sheet, r, col);
-            below.setCellFormula(ref);
-            below.setCellStyle(look);
+            cell(sheet, r, col).setCellFormula(ref);
         }
-        if (end > start && mergeRangeFree(sheet, col, start, end)) {
-            sheet.addMergedRegion(new CellRangeAddress(start, end, col, col));
+        brushStyle(sheet, col, start, end, totalYield, kit);
+    }
+
+    /** 套内每一行都留公式。只刷样式，不 Merge Cells，筛选和每一行都能看到项目信息。 */
+    private static void brushStyle(Sheet sheet, int col, int start, int end, boolean yield, StyleKit kit) {
+        unmergeColumn(sheet, col, start, end);
+        CellStyle style = kit.brushSource(sheet, end - start + 1, yield);
+        for (int r = start; r <= end; r++) {
+            cell(sheet, r, col).setCellStyle(style);
+        }
+    }
+
+    /** 拆掉盖住这一段的合并。真实合并只留左上角，下面的公式会被 Excel 丢掉。 */
+    private static void unmergeColumn(Sheet sheet, int col, int start, int end) {
+        for (int i = sheet.getNumMergedRegions() - 1; i >= 0; i--) {
+            CellRangeAddress region = sheet.getMergedRegion(i);
+            if (region == null || region.getFirstColumn() != col || region.getLastColumn() != col) {
+                continue;
+            }
+            if (region.getLastRow() < start || region.getFirstRow() > end) {
+                continue;
+            }
+            sheet.removeMergedRegion(i);
         }
     }
 
@@ -379,32 +576,38 @@ public final class ModelProdSalesProjectInfoLinkSupport {
         return out;
     }
 
-    private static Integer pollSource(Map<String, ArrayDeque<Integer>> sources, String key) {
-        if (sources == null || key == null) {
-            return null;
-        }
-        ArrayDeque<Integer> q = sources.get(key);
-        if (q == null || q.isEmpty()) {
-            return null;
-        }
-        return q.poll();
-    }
-
-    private static String blockKey(Sheet sheet, int row0, String[] fixedHeaders) {
+    /**
+     * 按表头名取值。只认到「配置」列（A～K）。Total良率以及配置后面的列不参与配对。
+     * 公式指向项目表时读项目表上的字，对上后整列写成 =项目!。
+     */
+    private static String blockKey(Sheet sheet, int header0, int row0, String[] fixedHeaders) {
         Map<String, String> fixed = new LinkedHashMap<String, String>();
-        if (fixedHeaders != null) {
-            for (int c = 0; c < fixedHeaders.length; c++) {
-                String h = fixedHeaders[c];
-                if (h == null || h.isEmpty() || !isProjectInfoHeader(h)) {
+        if (fixedHeaders != null && header0 >= 0) {
+            for (int i = 0; i < fixedHeaders.length; i++) {
+                String h = fixedHeaders[i];
+                if (!ModelProdSalesProductKey.countsInSuiteMatch(fixedHeaders, h)) {
                     continue;
                 }
-                String v = ModelProdSalesCellReader.read(sheet, row0, c);
-                if (v != null && !v.isEmpty()) {
-                    fixed.put(h, v);
+                int col = columnOf(sheet, header0, h);
+                if (col < 0) {
+                    continue;
                 }
+                String v = ModelProdSalesCellReader.readSuiteField(sheet, row0, col);
+                if (v == null) {
+                    continue;
+                }
+                v = v.trim();
+                if (v.isEmpty() || zeroLike(v)) {
+                    continue;
+                }
+                fixed.put(h, v);
             }
         }
         return ModelProdSalesProductKey.of(fixed);
+    }
+
+    private static boolean zeroLike(String value) {
+        return "0".equals(value) || "0.0".equals(value) || "0%".equals(value) || "0.00%".equals(value);
     }
 
     private static boolean looksLikeDataBlock(Sheet sheet, int block, int header0) {
@@ -428,6 +631,29 @@ public final class ModelProdSalesProjectInfoLinkSupport {
             }
             String v = ModelProdSalesCellReader.read(sheet, block, c);
             if (v != null && !v.isEmpty()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 分厂表头里的项目信息列都要链到项目表，不因主数据目录漏了一列就留下文字。 */
+    private static boolean shouldLinkColumn(String header) {
+        if (header == null) {
+            return false;
+        }
+        String h = header.trim();
+        if (h.isEmpty() || ModelProdSalesLayout.isCategoryHeader(h) || "业务分类".equals(h)
+                || "Total".equalsIgnoreCase(h) || "备注".equals(h)) {
+            return false;
+        }
+        if (isProjectInfoHeader(h)) {
+            return true;
+        }
+        String[] plant = ModelProdSalesHeaderCatalog.plantFixedHeaders();
+        for (int i = 0; i < plant.length; i++) {
+            if (plant[i] != null && ModelProdSalesHeaderNames.same(plant[i], h)
+                    && !ModelProdSalesLayout.isCategoryHeader(plant[i])) {
                 return true;
             }
         }
@@ -582,33 +808,6 @@ public final class ModelProdSalesProjectInfoLinkSupport {
         return -1;
     }
 
-    private static boolean mergeRangeFree(Sheet sheet, int col, int start, int end) {
-        for (int i = 0; i < sheet.getNumMergedRegions(); i++) {
-            CellRangeAddress region = sheet.getMergedRegion(i);
-            if (region == null) {
-                continue;
-            }
-            if (region.getFirstColumn() <= col && region.getLastColumn() >= col
-                    && region.getLastRow() >= start && region.getFirstRow() <= end) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    private static void unmergeColumn(Sheet sheet, int col, int start, int end) {
-        for (int i = sheet.getNumMergedRegions() - 1; i >= 0; i--) {
-            CellRangeAddress region = sheet.getMergedRegion(i);
-            if (region == null || region.getFirstColumn() != col || region.getLastColumn() != col) {
-                continue;
-            }
-            if (region.getLastRow() < start || region.getFirstRow() > end) {
-                continue;
-            }
-            sheet.removeMergedRegion(i);
-        }
-    }
-
     private static Cell cell(Sheet sheet, int row0, int col) {
         Row row = sheet.getRow(row0);
         if (row == null) {
@@ -632,51 +831,68 @@ public final class ModelProdSalesProjectInfoLinkSupport {
     }
 
     private static final class StyleKit {
+        private static final int SAMPLE_COL = 300;
         private final Workbook wb;
-        private final Map<Integer, CellStyle> locked = new HashMap<Integer, CellStyle>();
-        private final Map<Integer, CellStyle> centered = new HashMap<Integer, CellStyle>();
+        private final Map<String, CellStyle> brushed = new HashMap<String, CellStyle>();
 
         private StyleKit(Workbook wb) {
             this.wb = wb;
         }
 
-        private CellStyle yieldLocked(CellStyle src) {
-            int key = src == null ? -1 : src.getIndex();
-            CellStyle cached = locked.get(Integer.valueOf(key));
+        /**
+         * 在空白列合并出同样的行数，字号 10、微软雅黑、水平垂直居中。
+         * 返回这个合并格的样式，调用方再刷到套内。样例合并随即拆掉。
+         */
+        private CellStyle brushSource(Sheet sheet, int rows, boolean yield) {
+            int n = Math.max(1, rows);
+            String key = System.identityHashCode(sheet) + ":" + n + ":" + yield;
+            CellStyle cached = brushed.get(key);
             if (cached != null) {
                 return cached;
             }
-            XSSFCellStyle st = (XSSFCellStyle) wb.createCellStyle();
-            if (src != null) {
-                st.cloneStyleFrom(src);
+            int end = n - 1;
+            XSSFCellStyle prepared = baseBrush(yield);
+            for (int r = 0; r <= end; r++) {
+                Cell sample = cell(sheet, r, SAMPLE_COL);
+                sample.setBlank();
+                sample.setCellStyle(prepared);
             }
-            st.setLocked(true);
-            st.setFillForegroundColor(new XSSFColor(GRAY_RGB, null));
-            st.setFillPattern(FillPatternType.SOLID_FOREGROUND);
-            st.setDataFormat(wb.createDataFormat().getFormat("0%"));
-            st.setAlignment(HorizontalAlignment.CENTER);
-            st.setVerticalAlignment(VerticalAlignment.CENTER);
-            ModelProdSalesBorderSupport.applyAllBlack(st);
-            locked.put(Integer.valueOf(key), st);
-            return st;
+            if (end > 0) {
+                unmergeColumn(sheet, SAMPLE_COL, 0, end);
+                ModelProdSalesSheetBuilder.addMergeUnchecked(sheet, 0, end, SAMPLE_COL, SAMPLE_COL);
+            }
+            CellStyle painted = cell(sheet, 0, SAMPLE_COL).getCellStyle();
+            if (end > 0) {
+                unmergeColumn(sheet, SAMPLE_COL, 0, end);
+            }
+            for (int r = 0; r <= end; r++) {
+                Cell sample = cell(sheet, r, SAMPLE_COL);
+                sample.setBlank();
+            }
+            brushed.put(key, painted);
+            return painted;
         }
 
-        /** 保留原字体、底色、数字格式，补上固定列的细黑边和居中。 */
-        private CellStyle projectInfo(CellStyle src) {
-            int key = src == null ? -1 : src.getIndex();
-            CellStyle cached = centered.get(Integer.valueOf(key));
-            if (cached != null) {
-                return cached;
-            }
+        private XSSFCellStyle baseBrush(boolean yield) {
             XSSFCellStyle st = (XSSFCellStyle) wb.createCellStyle();
-            if (src != null) {
-                st.cloneStyleFrom(src);
-            }
+            Font font = wb.createFont();
+            font.setFontName("微软雅黑");
+            font.setFontHeightInPoints((short) 10);
+            font.setColor(IndexedColors.BLACK.getIndex());
+            st.setFont(font);
             st.setAlignment(HorizontalAlignment.CENTER);
             st.setVerticalAlignment(VerticalAlignment.CENTER);
-            st.setLocked(false);
+            st.setWrapText(false);
             ModelProdSalesBorderSupport.applyAllBlack(st);
-            centered.put(Integer.valueOf(key), st);
+            st.setFillPattern(FillPatternType.SOLID_FOREGROUND);
+            if (yield) {
+                st.setLocked(true);
+                st.setFillForegroundColor(new XSSFColor(GRAY_RGB, null));
+                st.setDataFormat(wb.createDataFormat().getFormat("0%"));
+            } else {
+                st.setLocked(false);
+                st.setFillForegroundColor(new XSSFColor(new byte[]{(byte) 255, (byte) 255, (byte) 255}, null));
+            }
             return st;
         }
     }

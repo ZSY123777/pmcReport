@@ -2088,6 +2088,10 @@ public final class BottleneckExcelUtils {
             Method removeRelation = POIXMLDocumentPart.class.getDeclaredMethod("removeRelation", POIXMLDocumentPart.class);
             removeRelation.setAccessible(true);
             removeRelation.invoke(xwb, chain);
+            // 关系摘掉后字段还指着旧链。随后删格子会逐条改这条链，大表会卡十几分钟。
+            java.lang.reflect.Field field = XSSFWorkbook.class.getDeclaredField("calculationChain");
+            field.setAccessible(true);
+            field.set(xwb, null);
         } catch (ReflectiveOperationException | RuntimeException ignored) {
             // 写出时设 fullCalcOnLoad=false，配合公式缓存，打开时不全表重算
         }

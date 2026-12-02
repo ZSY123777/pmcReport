@@ -41,6 +41,11 @@ public final class ModelProdSalesGroupCheckColumnSupport {
     }
 
     public static void apply(Workbook wb, YearMonth anchor) {
+        apply(wb, anchor, false);
+    }
+
+    /** configuredPlantsOnly 为真时，差异公式只减当前配置厂别，不引用其他表。 */
+    public static void apply(Workbook wb, YearMonth anchor, boolean configuredPlantsOnly) {
         if (!(wb instanceof org.apache.poi.xssf.usermodel.XSSFWorkbook)) {
             return;
         }
@@ -59,7 +64,7 @@ public final class ModelProdSalesGroupCheckColumnSupport {
         if (ym == null) {
             ym = YearMonth.now();
         }
-        write((XSSFSheet) group, plantSheets(wb), ym);
+        write((XSSFSheet) group, plantSheets(wb, configuredPlantsOnly), ym);
     }
 
     private static void write(XSSFSheet group, List<Sheet> plants, YearMonth anchor) {
@@ -97,9 +102,7 @@ public final class ModelProdSalesGroupCheckColumnSupport {
         paint(group, reconcile0, reconcile0, monthDiffCol, totalDiffCol);
         int last = group.getLastRowNum();
         lockWholeSheet(group, monthDiffCol, totalDiffCol);
-        ModelProdSalesPlantEditLockSupport.grayDiffQuantity(group);
         expandDimension(group, totalDiffCol, Math.max(last, header0));
-        group.protectSheet("");
     }
 
     private static void putDiff(Sheet sheet, int row0, int col, String self, List<String> refs) {
@@ -308,11 +311,17 @@ public final class ModelProdSalesGroupCheckColumnSupport {
         return out;
     }
 
-    private static List<Sheet> plantSheets(Workbook wb) {
+    private static List<Sheet> plantSheets(Workbook wb, boolean configuredPlantsOnly) {
         List<Sheet> out = new ArrayList<Sheet>();
         for (int i = 0; i < wb.getNumberOfSheets(); i++) {
             Sheet sheet = wb.getSheetAt(i);
-            if (sheet != null && ModelProdSalesSummaryModuleRollupSupport.countsAsPlantResultSheet(sheet)) {
+            if (sheet == null) {
+                continue;
+            }
+            boolean take = configuredPlantsOnly
+                    ? ModelProdSalesConstants.isActivePlantSheetName(sheet.getSheetName())
+                    : ModelProdSalesSummaryModuleRollupSupport.countsAsPlantResultSheet(sheet);
+            if (take) {
                 out.add(sheet);
             }
         }

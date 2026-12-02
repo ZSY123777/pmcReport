@@ -170,6 +170,7 @@ logging:
     com.poi.bottleneck.integrate.BottleneckHeapDiag: info  # 堆内存打点 [瓶颈堆]
     com.poi.splitmonth.SplitMonthServiceImpl: info
     com.poi.modelprodsales: warn  # 机种产销：诊断写入 logs/model-prod-sales-integrate-latest.log
+    org.apache.poi.ss.formula.FormulaParser: error  # LET 每格一条 warn，对齐时会把日志写成数 GB
     com.poi.service.impl.LPlanBomServiceImpl: info  # 只对 BOM 导入服务保留 info 级别
     com.poi.controller.TuvFormulaResetController: info
     com.poi.service.impl.TuvFormulaResetServiceImpl: info

@@ -111,8 +111,12 @@ class ModelProdSalesTopLayoutTest {
             String sales = formula(sheet, 1, cols.monthStart());
             String output = formula(sheet, 2, cols.monthStart());
             String letter = com.poi.modelprodsales.ModelProdSalesExcelUtils.colLetterFromIndex(cols.monthStart());
-            assertEquals("SUM(" + letter + "4," + letter + "6)", sales);
-            assertEquals("0", output);
+            String catLetter = com.poi.modelprodsales.ModelProdSalesExcelUtils.colLetterFromIndex(
+                    ModelProdSalesLayout.COL_ITEM);
+            assertEquals("SUMIF(" + catLetter + "4:" + catLetter + "7," + catLetter + "2,"
+                    + letter + "4:" + letter + "7)", sales);
+            assertEquals("SUMIF(" + catLetter + "4:" + catLetter + "7," + catLetter + "3,"
+                    + letter + "4:" + letter + "7)", output);
             assertEquals(8, ModelProdSalesLayout.rowReconcile());
             assertEquals(11, ModelProdSalesLayout.rowDataStart());
         }

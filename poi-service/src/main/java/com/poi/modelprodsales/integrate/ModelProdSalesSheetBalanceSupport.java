@@ -39,6 +39,11 @@ public final class ModelProdSalesSheetBalanceSupport {
     }
 
     public static void applyWorkbook(Workbook wb) {
+        applyWorkbook(wb, false);
+    }
+
+    /** splitScope 为真时只写当前配置厂别和集团汇总，不写「汇总」和其他表。 */
+    public static void applyWorkbook(Workbook wb, boolean splitScope) {
         if (wb == null) {
             return;
         }
@@ -48,22 +53,24 @@ public final class ModelProdSalesSheetBalanceSupport {
                 continue;
             }
             String name = sheet.getSheetName();
-            if (ModelProdSalesConstants.isPlantOutputSheetName(name)
-                    || ModelProdSalesConstants.isSummarySheetName(name)
-                    || ModelProdSalesConstants.isGroupSummarySheetName(name)) {
+            boolean plant = splitScope
+                    ? ModelProdSalesConstants.isActivePlantSheetName(name)
+                    : ModelProdSalesConstants.isPlantOutputSheetName(name);
+            boolean summary = !splitScope && ModelProdSalesConstants.isSummarySheetName(name);
+            if (plant || summary || ModelProdSalesConstants.isGroupSummarySheetName(name)) {
                 writeReconcile(sheet);
                 writeWeekMonthChecks(sheet);
             }
-            if (ModelProdSalesConstants.isPlantOutputSheetName(name)) {
+            if (plant) {
                 writeRdRepair(sheet, null);
             }
         }
-        ModelProdSalesGroupCheckColumnSupport.apply(wb, ModelProdSalesLayout.periodAnchor());
+        ModelProdSalesGroupCheckColumnSupport.apply(wb, ModelProdSalesLayout.periodAnchor(), splitScope);
     }
 
     /**
      * 对账在上部 Total 套外面（Excel 第 10 行），不写进套数据，也不进 Total 合并。
-     * 分厂是上部 Total 八行合计，减去「项目」表同一列表头以下的合计。
+     * 分厂对账只合计本表上部 Total。
      * 集团汇总是上部八行合计，减去每一张分厂表同一列表头的上部八行。
      * 两边都按表头文字对列，不按同一个列号。只写月列和 Total。
      */
@@ -100,9 +107,12 @@ public final class ModelProdSalesSheetBalanceSupport {
             int col = targets.get(i).intValue();
             String letter = ModelProdSalesExcelUtils.colLetterFromIndex(col);
             Cell value = cell(row, col);
+            boolean plant = ModelProdSalesConstants.isPlantOutputSheetName(sheet.getSheetName());
             String formula = group
                     ? groupReconcileFormula(sheet, col, letter, catLetter, topFirstExcel, topLastExcel,
                             dataStartExcel, endExcel)
+                    : plant
+                    ? "SUM(" + letter + topFirstExcel + ":" + letter + topLastExcel + ")"
                     : plantReconcileFormula(sheet, col, letter, topFirstExcel, topLastExcel);
             ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(value, formula);
         }

@@ -3,6 +3,7 @@ package com.poi.modelprodsales.integrate;
 import com.poi.modelprodsales.ModelProdSalesConstants;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellType;
+import org.apache.poi.ss.usermodel.FillPatternType;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.util.CellRangeAddress;
@@ -12,6 +13,7 @@ import org.junit.jupiter.api.Test;
 import java.time.YearMonth;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -25,6 +27,8 @@ class ModelProdSalesProjectInfoLinkSupportTest {
             int header = ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW - 1;
             Row head = project.createRow(header);
             head.createCell(0).setCellValue("部门");
+            head.createCell(3).setCellValue("项目号");
+            head.createCell(8).setCellValue("机种-DP/MRP");
             head.createCell(ModelProdSalesLayout.COL_TOTAL_YIELD).setCellValue("Total良率");
             head.createCell(ModelProdSalesLayout.COL_TOTAL_CYCLE).setCellValue("总生产周期");
             head.createCell(ModelProdSalesLayout.COL_PIC_VERSION).setCellValue("PIC版本");
@@ -39,6 +43,8 @@ class ModelProdSalesProjectInfoLinkSupportTest {
             int start = header + 1;
             Row sales = project.createRow(start);
             sales.createCell(0).setCellValue("RD");
+            sales.createCell(3).setCellValue("500603-2");
+            sales.createCell(8).setCellValue("1.6T OSFP224 2xFR4 Gen2.0 SiP");
             sales.createCell(20).setCellValue("销售预测（1000）");
             Row optics = project.createRow(start + 1);
             optics.createCell(20).setCellValue("Optics良率");
@@ -58,6 +64,9 @@ class ModelProdSalesProjectInfoLinkSupportTest {
                 Row row = plant.createRow(data + i);
                 if (i == 0) {
                     row.createCell(0).setCellValue("RD");
+                    row.createCell(3).setCellValue("500603-2");
+                    row.createCell(8).setCellValue("1.6T OSFP224 2xFR4 Gen2.0 SiP");
+                    row.createCell(9).setCellValue("699");
                 }
                 row.createCell(ModelProdSalesLayout.COL_ITEM)
                         .setCellValue(ModelProdSalesLayout.ITEM_LABELS[i]);
@@ -68,7 +77,7 @@ class ModelProdSalesProjectInfoLinkSupportTest {
             Cell deptNext = project.getRow(start + 1).getCell(0);
             assertEquals(CellType.FORMULA, deptNext.getCellType());
             assertEquals("A" + (start + 1), deptNext.getCellFormula());
-            assertTrue(merged(project, start, start + 2, 0));
+            assertFalse(merged(project, start, start + 2, 0));
             assertEquals("RD", project.getRow(start).getCell(0).getStringCellValue());
 
             Cell yield = project.getRow(start).getCell(ModelProdSalesLayout.COL_TOTAL_YIELD);
@@ -89,10 +98,14 @@ class ModelProdSalesProjectInfoLinkSupportTest {
 
             Cell plantDept = plant.getRow(data).getCell(0);
             assertEquals(CellType.FORMULA, plantDept.getCellType());
-            assertEquals("'项目'!A" + (start + 1), plantDept.getCellFormula());
+            assertEquals("项目!A" + (start + 1), plantDept.getCellFormula());
+            Cell plantModel = plant.getRow(data).getCell(8);
+            assertEquals(CellType.FORMULA, plantModel.getCellType());
+            assertEquals("项目!I" + (start + 1), plantModel.getCellFormula());
             Cell plantNext = plant.getRow(data + 1).getCell(0);
-            assertEquals(CellType.BLANK, plantNext.getCellType());
-            assertTrue(merged(plant, data, data + ModelProdSalesLayout.ROWS_PER_BLOCK - 1, 0));
+            assertEquals(CellType.FORMULA, plantNext.getCellType());
+            assertEquals("项目!A" + (start + 1), plantNext.getCellFormula());
+            assertFalse(merged(plant, data, data + ModelProdSalesLayout.ROWS_PER_BLOCK - 1, 0));
             boolean plantHasMultiplier = false;
             short plantLast = plantHead.getLastCellNum();
             for (int c = 0; c < plantLast; c++) {
@@ -103,7 +116,20 @@ class ModelProdSalesProjectInfoLinkSupportTest {
             assertTrue(!plantHasMultiplier);
             Cell plantYield = plant.getRow(data).getCell(ModelProdSalesLayout.COL_TOTAL_YIELD);
             assertEquals(CellType.FORMULA, plantYield.getCellType());
-            assertEquals("'项目'!Q" + (start + 1), plantYield.getCellFormula());
+            assertEquals("项目!Q" + (start + 1), plantYield.getCellFormula());
+            Cell plantYieldNext = plant.getRow(data + 1).getCell(ModelProdSalesLayout.COL_TOTAL_YIELD);
+            assertEquals(CellType.FORMULA, plantYieldNext.getCellType());
+            assertEquals("项目!Q" + (start + 1), plantYieldNext.getCellFormula());
+
+            ModelProdSalesHistoryLockSupport.lockBeforeAnchor(wb, anchor);
+            Cell biz = project.getRow(start).getCell(20);
+            assertTrue(biz.getCellStyle().getLocked());
+            assertTrue(biz.getCellStyle().getFillPattern() != FillPatternType.SOLID_FOREGROUND);
+            assertTrue(!project.getRow(start).getCell(0).getCellStyle().getLocked());
+            assertTrue(deptNext.getCellStyle().getLocked());
+            Cell plantCat = plant.getRow(data).getCell(ModelProdSalesLayout.COL_ITEM);
+            assertTrue(plantCat.getCellStyle().getLocked());
+            assertTrue(plantCat.getCellStyle().getFillPattern() != FillPatternType.SOLID_FOREGROUND);
         }
     }
 
@@ -116,6 +142,131 @@ class ModelProdSalesProjectInfoLinkSupportTest {
             }
         }
         return false;
+    }
+
+    @Test
+    void eachSheetLinksInProjectOrderAndDoesNotStealRows() throws Exception {
+        YearMonth anchor = YearMonth.of(2026, 11);
+        try (XSSFWorkbook wb = new XSSFWorkbook()) {
+            Sheet project = wb.createSheet(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME);
+            int header = ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW - 1;
+            Row head = project.createRow(header);
+            head.createCell(0).setCellValue("部门");
+            head.createCell(3).setCellValue("项目号");
+            head.createCell(8).setCellValue("机种-DP/MRP");
+            head.createCell(20).setCellValue("业务分类");
+            int first = header + 1;
+            int second = first + 6;
+            fillProjectSuite(project, first, "RD", "P-A", "Model-A");
+            fillProjectSuite(project, second, "QC", "P-B", "Model-B");
+
+            int plantHeader = ModelProdSalesLayout.rowHeader() - 1;
+            int data = ModelProdSalesLayout.rowDataStart() - 1;
+            Sheet plant1000 = plantSheet(wb, "1000", plantHeader, data);
+            fillPlantBlock(plant1000, data, "RD", "P-A", "Model-A");
+            fillPlantBlock(plant1000, data + ModelProdSalesLayout.ROWS_PER_BLOCK, "QC", "P-B", "Model-B");
+            Sheet plant5000 = plantSheet(wb, "5000", plantHeader, data);
+            fillPlantBlock(plant5000, data, "RD", "P-A", "Model-A");
+            fillPlantBlock(plant5000, data + ModelProdSalesLayout.ROWS_PER_BLOCK, "QC", "P-B", "Model-B");
+
+            Sheet group = wb.createSheet(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME);
+            int groupHeader = ModelProdSalesLayout.groupSummaryHeaderRow0();
+            int groupData = ModelProdSalesLayout.groupSummaryDataStartRow0();
+            Row groupHead = group.createRow(groupHeader);
+            for (int c = 0; c < ModelProdSalesLayout.FIXED_HEADERS.length; c++) {
+                groupHead.createCell(c).setCellValue(ModelProdSalesLayout.FIXED_HEADERS[c]);
+            }
+            fillGroupBlock(group, groupData, "RD", "P-A", "Model-A");
+            fillGroupBlock(group, groupData + ModelProdSalesLayout.GROUP_ROWS_PER_BLOCK, "QC", "P-B", "Model-B");
+
+            ModelProdSalesProjectInfoLinkSupport.applyWorkbook(wb, anchor);
+
+            assertEquals("项目!A" + (first + 1), plant1000.getRow(data).getCell(0).getCellFormula());
+            assertEquals("项目!A" + (second + 1),
+                    plant1000.getRow(data + ModelProdSalesLayout.ROWS_PER_BLOCK).getCell(0).getCellFormula());
+            assertEquals("项目!A" + (first + 1), plant5000.getRow(data).getCell(0).getCellFormula());
+            assertEquals("项目!A" + (second + 1),
+                    plant5000.getRow(data + ModelProdSalesLayout.ROWS_PER_BLOCK).getCell(0).getCellFormula());
+            assertEquals("项目!A" + (first + 1), group.getRow(groupData).getCell(0).getCellFormula());
+            assertEquals("项目!A" + (second + 1),
+                    group.getRow(groupData + ModelProdSalesLayout.GROUP_ROWS_PER_BLOCK).getCell(0).getCellFormula());
+        }
+    }
+
+    @Test
+    void sameProjectNoDoesNotPointAtTheFirstSuite() throws Exception {
+        YearMonth anchor = YearMonth.of(2026, 11);
+        try (XSSFWorkbook wb = new XSSFWorkbook()) {
+            Sheet project = wb.createSheet(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME);
+            int header = ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW - 1;
+            Row head = project.createRow(header);
+            head.createCell(0).setCellValue("部门");
+            head.createCell(3).setCellValue("项目号");
+            head.createCell(8).setCellValue("机种-DP/MRP");
+            head.createCell(20).setCellValue("业务分类");
+            int first = header + 1;
+            int second = first + 6;
+            fillProjectSuite(project, first, "RD", "P-1", "Model-A");
+            fillProjectSuite(project, second, "RD", "P-1", "Model-B");
+
+            int plantHeader = ModelProdSalesLayout.rowHeader() - 1;
+            int data = ModelProdSalesLayout.rowDataStart() - 1;
+            Sheet plant = plantSheet(wb, "1000", plantHeader, data);
+            fillPlantBlock(plant, data, "RD", "P-1", "Model-A");
+            int secondBlock = data + ModelProdSalesLayout.ROWS_PER_BLOCK;
+            fillPlantBlock(plant, secondBlock, "其他部门", "P-1", "Model-B");
+            plant.getRow(secondBlock).createCell(30).setCellFormula("项目!A" + (second + 1));
+
+            ModelProdSalesProjectInfoLinkSupport.applyWorkbook(wb, anchor);
+
+            assertEquals("项目!A" + (first + 1), plant.getRow(data).getCell(0).getCellFormula());
+            assertEquals("项目!I" + (second + 1), plant.getRow(secondBlock).getCell(8).getCellFormula());
+        }
+    }
+
+    private static void fillProjectSuite(Sheet project, int row0, String dept, String projectNo, String model) {
+        Row sales = project.createRow(row0);
+        sales.createCell(0).setCellValue(dept);
+        sales.createCell(3).setCellValue(projectNo);
+        sales.createCell(8).setCellValue(model);
+        sales.createCell(20).setCellValue("销售预测（1000）");
+        Row next = project.createRow(row0 + 1);
+        next.createCell(20).setCellValue("Optics良率");
+    }
+
+    private static Sheet plantSheet(XSSFWorkbook wb, String name, int header0, int data0) {
+        Sheet plant = wb.createSheet(name);
+        Row head = plant.createRow(header0);
+        for (int c = 0; c < ModelProdSalesLayout.FIXED_HEADERS.length; c++) {
+            head.createCell(c).setCellValue(ModelProdSalesLayout.FIXED_HEADERS[c]);
+        }
+        return plant;
+    }
+
+    private static void fillPlantBlock(Sheet plant, int row0, String dept, String projectNo, String model) {
+        for (int i = 0; i < ModelProdSalesLayout.ROWS_PER_BLOCK; i++) {
+            Row row = plant.createRow(row0 + i);
+            if (i == 0) {
+                row.createCell(0).setCellValue(dept);
+                row.createCell(3).setCellValue(projectNo);
+                row.createCell(8).setCellValue(model);
+            }
+            row.createCell(ModelProdSalesLayout.COL_ITEM)
+                    .setCellValue(ModelProdSalesLayout.PLANT_SUITE_LABELS[i]);
+        }
+    }
+
+    private static void fillGroupBlock(Sheet group, int row0, String dept, String projectNo, String model) {
+        for (int i = 0; i < ModelProdSalesLayout.GROUP_ROWS_PER_BLOCK; i++) {
+            Row row = group.createRow(row0 + i);
+            if (i == 0) {
+                row.createCell(0).setCellValue(dept);
+                row.createCell(3).setCellValue(projectNo);
+                row.createCell(8).setCellValue(model);
+            }
+            row.createCell(ModelProdSalesLayout.COL_ITEM)
+                    .setCellValue(ModelProdSalesLayout.GROUP_SUITE_LABELS[i]);
+        }
     }
 
     @Test

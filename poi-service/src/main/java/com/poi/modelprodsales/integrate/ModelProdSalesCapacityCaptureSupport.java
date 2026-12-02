@@ -22,6 +22,7 @@ import java.util.Set;
  * 从分厂表读取「瓶颈投产-产能」「模块-产能」的月格和周格。
  * 一套的键是项目号、大机种、机种-DP/MRP、客户、配置。
  * 填进目标表时只写周格。「瓶颈投产-产能」和「模块-产能」的月格保持 SUM(四周)，不改。
+ * 同一键有多套时，按出现顺序各写一套；产能行比套少时，剩下的套用最后一条。表底返修不写。
  */
 public final class ModelProdSalesCapacityCaptureSupport {
 
@@ -167,47 +168,108 @@ public final class ModelProdSalesCapacityCaptureSupport {
         if (workbook == null || rows == null) {
             return result;
         }
+        Map<String, List<Captured>> groups = new LinkedHashMap<String, List<Captured>>();
         for (int i = 0; i < rows.size(); i++) {
             Captured row = rows.get(i);
             if (row == null) {
                 continue;
             }
             rememberRow(result, row);
-            Sheet sheet = workbook.getSheet(row.plant);
-            if (sheet == null) {
-                addMiss(result, row, "没有分厂表「" + row.plant + "」");
-                continue;
+            String groupKey = projectKey(row) + "\u0001" + canonicalCategory(row.category);
+            List<Captured> group = groups.get(groupKey);
+            if (group == null) {
+                group = new ArrayList<Captured>();
+                groups.put(groupKey, group);
             }
-            int header = findHeader(sheet);
-            int catCol = header < 0 ? -1 : categoryColumn(sheet, header);
-            int projectCol = header < 0 ? -1 : columnOf(sheet, header, "项目号");
-            if (header < 0 || catCol < 0 || projectCol < 0) {
-                addMiss(result, row, "表「" + row.plant + "」没有项目号和类别表头");
-                continue;
-            }
-            int target = findTargetRow(sheet, header, projectCol, catCol, row);
-            if (target < 0) {
-                addMiss(result, row, "没有对上的项目");
-                continue;
-            }
-            if (write) {
-                keepMonthSums(sheet, target, header);
-            }
-            int wrote = write
-                    ? writeMap(sheet, target, header, row.weeks, false)
-                    : countMap(sheet, header, row.weeks, false);
-            if (wrote > 0) {
-                result.matchedRows++;
-                result.written += wrote;
-                result.hitKeys.add(projectKey(row));
-            } else {
-                addMiss(result, row, "表头里没有对应的周");
-            }
+            group.add(row);
+        }
+        for (List<Captured> group : groups.values()) {
+            applyGroup(workbook, group, write, result);
         }
         return result;
     }
 
-    private static int findTargetRow(Sheet sheet, int header, int projectCol, int catCol, Captured row) {
+    /** 同一厂、同一套键、同一类别的产能行，按顺序写到每一套。套更多时，其余套用最后一条。 */
+    private static void applyGroup(Workbook workbook, List<Captured> group, boolean write, ApplyResult result) {
+        Captured first = group.get(0);
+        Sheet sheet = workbook.getSheet(first.plant);
+        if (sheet == null) {
+            missAll(result, group, "没有分厂表「" + first.plant + "」");
+            return;
+        }
+        int header = findHeader(sheet);
+        int catCol = header < 0 ? -1 : categoryColumn(sheet, header);
+        int projectCol = header < 0 ? -1 : columnOf(sheet, header, "项目号");
+        if (header < 0 || catCol < 0 || projectCol < 0) {
+            missAll(result, group, "表「" + first.plant + "」没有项目号和类别表头");
+            return;
+        }
+        List<Integer> targets = findTargetRows(sheet, header, projectCol, catCol, first);
+        if (targets.isEmpty()) {
+            missAll(result, group, "没有对上的项目");
+            return;
+        }
+        List<Captured> sources = new ArrayList<Captured>();
+        for (int i = 0; i < group.size(); i++) {
+            Captured row = group.get(i);
+            if (countMap(sheet, header, row.weeks, false) > 0) {
+                sources.add(row);
+            } else {
+                addMiss(result, row, "表头里没有对应的周");
+            }
+        }
+        if (sources.isEmpty()) {
+            return;
+        }
+        boolean[] filled = new boolean[targets.size()];
+        int cursor = 0;
+        Captured lastSource = null;
+        for (int s = 0; s < sources.size(); s++) {
+            int targetIndex = Math.min(cursor, targets.size() - 1);
+            int wrote = writeOne(sheet, header, targets.get(targetIndex).intValue(), sources.get(s), write);
+            noteWrite(result, sources.get(s), wrote, filled, targetIndex);
+            lastSource = sources.get(s);
+            if (cursor < targets.size()) {
+                cursor++;
+            }
+        }
+        for (int t = cursor; t < targets.size(); t++) {
+            int wrote = writeOne(sheet, header, targets.get(t).intValue(), lastSource, write);
+            noteWrite(result, lastSource, wrote, filled, t);
+        }
+    }
+
+    private static int writeOne(Sheet sheet, int header, int target, Captured row, boolean write) {
+        if (write) {
+            keepMonthSums(sheet, target, header);
+            return writeMap(sheet, target, header, row.weeks, false);
+        }
+        return countMap(sheet, header, row.weeks, false);
+    }
+
+    private static void noteWrite(ApplyResult result, Captured row, int wrote, boolean[] filled, int targetIndex) {
+        if (wrote <= 0) {
+            return;
+        }
+        if (!filled[targetIndex]) {
+            result.matchedRows++;
+            filled[targetIndex] = true;
+        }
+        result.written += wrote;
+        result.hitKeys.add(projectKey(row));
+    }
+
+    private static void missAll(ApplyResult result, List<Captured> group, String reason) {
+        for (int i = 0; i < group.size(); i++) {
+            addMiss(result, group.get(i), reason);
+        }
+    }
+
+    /**
+     * 套内对上的每一行。新的「销售预测」才另起一套，套内重复的项目号不另起。
+     * 超过一套 10 行的不写，表底返修因此留在套外。
+     */
+    private static List<Integer> findTargetRows(Sheet sheet, int header, int projectCol, int catCol, Captured row) {
         int majorCol = columnOf(sheet, header, "大机种");
         int modelCol = columnOf(sheet, header, "机种-DP/MRP");
         int customerCol = columnOf(sheet, header, "客户");
@@ -215,29 +277,47 @@ public final class ModelProdSalesCapacityCaptureSupport {
         String[] key = new String[] {"", "", "", "", ""};
         int suiteStart = -1;
         int last = sheet.getLastRowNum();
-        int found = -1;
+        List<Integer> found = new ArrayList<Integer>();
+        String want = canonicalCategory(row.category);
         for (int r = header + 1; r <= last; r++) {
-            String category = ModelProdSalesCellReader.read(sheet, r, catCol);
-            String projectNo = ModelProdSalesCellReader.read(sheet, r, projectCol);
-            if (category.startsWith("销售预测") || !projectNo.isEmpty()) {
-                key = new String[] {
-                        projectNo,
-                        readCol(sheet, r, majorCol),
-                        readCol(sheet, r, modelCol),
-                        readCol(sheet, r, customerCol),
-                        readCol(sheet, r, configCol)
-                };
+            String category = ModelProdSalesCellReader.readCalculated(sheet, r, catCol);
+            String projectNo = ModelProdSalesCellReader.readCalculated(sheet, r, projectCol);
+            String[] next = new String[] {
+                    projectNo,
+                    readCalculated(sheet, r, majorCol),
+                    readCalculated(sheet, r, modelCol),
+                    readCalculated(sheet, r, customerCol),
+                    readCalculated(sheet, r, configCol)
+            };
+            boolean newSuite = category.startsWith("销售预测");
+            boolean projectChanged = !projectNo.isEmpty() && !sameText(key, next);
+            if (newSuite || projectChanged) {
+                key = next;
                 suiteStart = r;
             }
-            if (suiteStart < 0 || !sameKey(key, row)) {
+            if (suiteStart < 0 || !sameKey(key, row) || want.isEmpty()) {
                 continue;
             }
-            String want = canonicalCategory(row.category);
-            if (!want.isEmpty() && want.equals(canonicalCategory(category))) {
-                found = r;
+            if (r - suiteStart >= ModelProdSalesLayout.ROWS_PER_BLOCK) {
+                continue;
+            }
+            if (want.equals(canonicalCategory(category))) {
+                found.add(Integer.valueOf(r));
             }
         }
         return found;
+    }
+
+    private static boolean sameText(String[] left, String[] right) {
+        if (left.length != right.length) {
+            return false;
+        }
+        for (int i = 0; i < left.length; i++) {
+            if (!left[i].equals(right[i])) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static boolean sameKey(String[] key, Captured row) {
@@ -467,6 +547,13 @@ public final class ModelProdSalesCapacityCaptureSupport {
             return "";
         }
         return ModelProdSalesCellReader.read(sheet, row, col);
+    }
+
+    private static String readCalculated(Sheet sheet, int row, int col) {
+        if (col < 0) {
+            return "";
+        }
+        return ModelProdSalesCellReader.readCalculated(sheet, row, col);
     }
 
     private static Cell cell(Sheet sheet, int row0, int col) {

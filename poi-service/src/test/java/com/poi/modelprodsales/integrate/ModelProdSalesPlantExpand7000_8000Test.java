@@ -44,12 +44,12 @@ class ModelProdSalesPlantExpand7000_8000Test {
         assertTrue(plants.contains("7000"));
         assertTrue(plants.contains("8000"));
         assertEquals(6, plants.size());
-        assertEquals(27, ModelProdSalesConstants.DATE_TEMPLATE_BIZ_CATEGORIES.length);
+        assertEquals(18, ModelProdSalesConstants.DATE_TEMPLATE_BIZ_CATEGORIES.length);
         assertEquals(18, ModelProdSalesConstants.PRIOR_DATE_TEMPLATE_BIZ_CATEGORIES.length);
         assertEquals(14, ModelProdSalesConstants.LEGACY_DATE_TEMPLATE_BIZ_CATEGORIES.length);
-        assertEquals("投产-光学差异", ModelProdSalesConstants.DATE_TEMPLATE_BIZ_CATEGORIES[5]);
-        assertEquals("投产-模块差异", ModelProdSalesConstants.DATE_TEMPLATE_BIZ_CATEGORIES[8]);
-        assertEquals("瓶颈物料", ModelProdSalesConstants.DATE_TEMPLATE_BIZ_CATEGORIES[10]);
+        assertEquals("瓶颈物料", ModelProdSalesConstants.DATE_TEMPLATE_BIZ_CATEGORIES[1]);
+        assertTrue(!Arrays.asList(ModelProdSalesConstants.DATE_TEMPLATE_BIZ_CATEGORIES)
+                .contains("PMC回复出货"));
         assertTrue(Arrays.asList(ModelProdSalesConstants.DATE_TEMPLATE_BIZ_CATEGORIES)
                 .contains(ModelProdSalesConstants.opticsPlantRatioBiz("7000")));
         assertTrue(Arrays.asList(ModelProdSalesConstants.DATE_TEMPLATE_BIZ_CATEGORIES)
@@ -115,24 +115,22 @@ class ModelProdSalesPlantExpand7000_8000Test {
                     "销售厂 8000 应有数据块");
 
             Sheet project = out.getSheet(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME);
-            boolean saw8000 = false;
+            boolean projectHasPmc = false;
             for (int r = 0; r <= project.getLastRowNum(); r++) {
                 Row row = project.getRow(r);
                 if (row == null) {
                     continue;
                 }
                 for (Cell cell : row) {
-                    if (cell == null || cell.getCellType() != CellType.FORMULA) {
+                    if (cell == null || cell.getCellType() != CellType.STRING) {
                         continue;
                     }
-                    String f = cell.getCellFormula();
-                    if (f != null && f.contains("'8000'!")) {
-                        saw8000 = true;
+                    if ("PMC回复出货".equals(cell.getStringCellValue())) {
+                        projectHasPmc = true;
                     }
                 }
             }
-            // 项目瓶颈 SUM：有数据套的销售厂应进公式
-            assertTrue(saw8000, "项目表公式应引用销售厂 8000");
+            assertTrue(!projectHasPmc, "项目表业务分类不写 PMC回复出货");
 
             Sheet group = out.getSheet(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME);
             boolean groupRefsPlant = false;

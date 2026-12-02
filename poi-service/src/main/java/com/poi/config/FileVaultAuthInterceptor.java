@@ -36,6 +36,12 @@ public class FileVaultAuthInterceptor implements HandlerInterceptor {
         if (isPublicAuthPath(request)) {
             return true;
         }
+        // Excel 宏在本机读排序配置，没有浏览器登录态。只放行回环上的查询，保存仍要登录。
+        if (isLoopback(request) && "GET".equalsIgnoreCase(request.getMethod())
+                && "/model-prod-sales/plant-config".equals(normalizeUri(request))) {
+            request.setAttribute("fileVaultUsername", "excel-macro");
+            return true;
+        }
         if (isAgentPath(request) && apiKeyOk(request)) {
             request.setAttribute("fileVaultUsername", "agent-api-key");
             return true;

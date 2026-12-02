@@ -169,8 +169,9 @@ public final class ModelProdSalesUserSuiteSheetSupport {
     }
 
     /**
-     * 项目修改写回：按传入的套重写「项目」表。
-     * 分厂表保留，只删掉已经减少的项目；集团汇总里同一批项目一并去掉。
+     * 项目修改写回：读出每套的行范围，只改套首行里有变化的值。
+     * 公式格子原样留下。不重刷分厂、集团汇总的公式和合并。
+     * 减少的项目仍从分厂和集团汇总删掉对应套，表本身留下。
      */
     public static ApplyCount editFile(Workbook wb, List<Suite> incoming, YearMonth anchor) {
         ApplyCount count = new ApplyCount();
@@ -203,7 +204,7 @@ public final class ModelProdSalesUserSuiteSheetSupport {
         List<Suite> before = extract(wb);
         List<Integer> removed = removedProjectIndexes(before, rows);
         int oldCount = before.size();
-        rewriteProjectSuites(sheet, header0, rows);
+        boolean patched = rewriteProjectSuites(sheet, header0, rows);
         int kept = Math.min(oldCount, rows.size());
         count.updated = kept;
         count.deleted = Math.max(0, oldCount - rows.size());
@@ -221,6 +222,9 @@ public final class ModelProdSalesUserSuiteSheetSupport {
             suite.deleted = false;
         }
         writeKeySheet(wb, now);
+        if (patched) {
+            return count;
+        }
         Sheet info = findInfoSheet(wb);
         if (info != null) {
             ModelProdSalesProjectInfoLinkSupport.applyFillTemplate(info, anchor);
@@ -546,8 +550,13 @@ public final class ModelProdSalesUserSuiteSheetSupport {
         return value == null ? "" : value.trim();
     }
 
-    /** 重写项目表。已经是一套多行就沿用；只有一行「销售预测」的，展开成套数据。 */
-    private static void rewriteProjectSuites(Sheet sheet, int header0, List<Suite> rows) {
+    /**
+     * 重写项目表。已经是一套多行时按原行写入，只删掉减少的套、只在末尾追加新套。
+     * 不把整段删掉再插回去，否则分厂和集团汇总里指向这些行的公式会变成 #REF!。
+     * 只有一行「销售预测」的，仍展开成套数据。
+     */
+    /** @return 已经按套范围改完值。调用方不要再重刷整本公式。 */
+    private static boolean rewriteProjectSuites(Sheet sheet, int header0, List<Suite> rows) {
         List<int[]> spans = suiteSpans(sheet, header0);
         int insertAt = spans.isEmpty() ? header0 + 1 : spans.get(0)[0];
         int oldEnd = spans.isEmpty() ? insertAt - 1 : spans.get(spans.size() - 1)[1];
@@ -555,15 +564,19 @@ public final class ModelProdSalesUserSuiteSheetSupport {
         boolean fullSuite = isFullSuiteBlock(sheet, header0, spans, template);
         int srcStartExcel = spans.isEmpty() ? 0 : spans.get(0)[0] + 1;
         int srcEndExcel = spans.isEmpty() ? 0 : spans.get(0)[1] + 1;
+        if (fullSuite) {
+            rewriteFullSuitesInPlace(sheet, header0, spans, template, srcStartExcel, srcEndExcel, rows);
+            return true;
+        }
         if (!spans.isEmpty()) {
             removeRows(sheet, insertAt, oldEnd);
         }
         if (rows.isEmpty()) {
-            return;
+            return false;
         }
         if (!fullSuite) {
             writeSuiteBlocks(sheet, header0, insertAt, rows, template.isEmpty() ? null : template.get(0));
-            return;
+            return false;
         }
         int blockLen = template.size();
         int newLen = rows.size() * blockLen;
@@ -575,6 +588,111 @@ public final class ModelProdSalesUserSuiteSheetSupport {
             writeFields(sheet, header0, start, rows.get(i).fields);
             rows.get(i).sheetRow0 = start;
             rows.get(i).deleted = false;
+        }
+        return false;
+    }
+
+    /**
+     * 保留还在的套的行号，只改套首行里有变化的值。公式格子不动。
+     * 减少的套从下往上删。新套追加在最后一套后面。
+     */
+    private static void rewriteFullSuitesInPlace(Sheet sheet, int header0, List<int[]> spans,
+                                                  List<RowSnap> template, int srcStartExcel, int srcEndExcel,
+                                                  List<Suite> rows) {
+        boolean[] keep = new boolean[spans.size()];
+        Suite[] placed = new Suite[spans.size()];
+        List<Suite> fresh = new ArrayList<Suite>();
+        boolean byRow = false;
+        for (int i = 0; i < rows.size(); i++) {
+            Suite row = rows.get(i);
+            if (row != null && row.sheetRow0 >= 0) {
+                byRow = true;
+                break;
+            }
+        }
+        if (byRow) {
+            for (int i = 0; i < rows.size(); i++) {
+                Suite row = rows.get(i);
+                int hit = -1;
+                if (row != null && row.sheetRow0 >= 0) {
+                    for (int s = 0; s < spans.size(); s++) {
+                        if (spans.get(s)[0] == row.sheetRow0) {
+                            hit = s;
+                            break;
+                        }
+                    }
+                }
+                if (hit >= 0 && !keep[hit]) {
+                    keep[hit] = true;
+                    placed[hit] = row;
+                } else if (row != null) {
+                    fresh.add(row);
+                }
+            }
+        } else {
+            Map<String, java.util.ArrayDeque<Integer>> slots =
+                    new LinkedHashMap<String, java.util.ArrayDeque<Integer>>();
+            for (int s = 0; s < spans.size(); s++) {
+                Suite probe = new Suite();
+                probe.fields = readFields(sheet, header0, spans.get(s)[0]);
+                String key = projectKey(probe);
+                java.util.ArrayDeque<Integer> queue = slots.get(key);
+                if (queue == null) {
+                    queue = new java.util.ArrayDeque<Integer>();
+                    slots.put(key, queue);
+                }
+                queue.add(Integer.valueOf(s));
+            }
+            for (int i = 0; i < rows.size(); i++) {
+                Suite row = rows.get(i);
+                if (row == null) {
+                    continue;
+                }
+                java.util.ArrayDeque<Integer> queue = slots.get(projectKey(row));
+                if (queue == null || queue.isEmpty()) {
+                    fresh.add(row);
+                    continue;
+                }
+                int s = queue.removeFirst().intValue();
+                keep[s] = true;
+                placed[s] = row;
+            }
+        }
+        for (int s = 0; s < spans.size(); s++) {
+            if (!keep[s] || placed[s] == null) {
+                continue;
+            }
+            patchChangedValues(sheet, header0, spans.get(s)[0], placed[s].fields);
+            placed[s].sheetRow0 = spans.get(s)[0];
+            placed[s].deleted = false;
+        }
+        for (int s = spans.size() - 1; s >= 0; s--) {
+            if (keep[s]) {
+                continue;
+            }
+            removeRows(sheet, spans.get(s)[0], spans.get(s)[1]);
+        }
+        if (!fresh.isEmpty()) {
+            appendFullBlocks(sheet, header0, template, srcStartExcel, srcEndExcel, fresh);
+        }
+    }
+
+    private static void appendFullBlocks(Sheet sheet, int header0, List<RowSnap> template,
+                                          int srcStartExcel, int srcEndExcel, List<Suite> fresh) {
+        if (template == null || template.isEmpty() || fresh == null || fresh.isEmpty()) {
+            return;
+        }
+        List<int[]> now = suiteSpans(sheet, header0);
+        int start = now.isEmpty() ? header0 + 1 : now.get(now.size() - 1)[1] + 1;
+        int blockLen = template.size();
+        openRows(sheet, start, fresh.size() * blockLen);
+        for (int i = 0; i < fresh.size(); i++) {
+            int at = start + i * blockLen;
+            int delta = (at + 1) - srcStartExcel;
+            writeBlock(sheet, at, template, srcStartExcel, srcEndExcel, delta);
+            writeFields(sheet, header0, at, fresh.get(i).fields);
+            fresh.get(i).sheetRow0 = at;
+            fresh.get(i).deleted = false;
         }
     }
 
@@ -654,19 +772,96 @@ public final class ModelProdSalesUserSuiteSheetSupport {
         }
     }
 
+    /** 腾出空行。不用 {@link Sheet#shiftRows}，那个方法会把整本公式拿去解析，LET 会变成 #REF!。 */
     private static void openRows(Sheet sheet, int insertAt, int newLen) {
         if (newLen <= 0) {
             return;
         }
         int last = sheet.getLastRowNum();
         if (last >= insertAt) {
-            sheet.shiftRows(insertAt, last, newLen, true, false);
+            insertRowsNoParser(sheet, insertAt, newLen);
         }
         for (int r = insertAt; r < insertAt + newLen; r++) {
             Row old = sheet.getRow(r);
             if (old != null) {
                 sheet.removeRow(old);
             }
+        }
+    }
+
+    private static void insertRowsNoParser(Sheet sheet, int insertAt, int count) {
+        ModelProdSalesFormulaRowShift.rewriteInsertedRows(
+                sheet.getWorkbook(), sheet.getSheetName(), insertAt, count);
+        int last = sheet.getLastRowNum();
+        for (int r = last; r >= insertAt; r--) {
+            Row src = sheet.getRow(r);
+            Row existing = sheet.getRow(r + count);
+            if (existing != null) {
+                sheet.removeRow(existing);
+            }
+            if (src == null) {
+                continue;
+            }
+            Row dest = sheet.createRow(r + count);
+            dest.setHeight(src.getHeight());
+            short lastCell = src.getLastCellNum();
+            for (int c = 0; c < lastCell; c++) {
+                Cell old = src.getCell(c);
+                if (old == null) {
+                    continue;
+                }
+                copyCell(old, dest.createCell(c));
+            }
+            sheet.removeRow(src);
+        }
+        shiftMergesDown(sheet, insertAt, count);
+    }
+
+    private static void copyCell(Cell from, Cell to) {
+        to.setCellStyle(from.getCellStyle());
+        CellType type = from.getCellType();
+        if (type == CellType.FORMULA) {
+            try {
+                to.setCellFormula(ModelProdSalesExcelFormula.getCellFormulaPreservingNewlines(from));
+            } catch (RuntimeException ex) {
+                to.setBlank();
+            }
+        } else if (type == CellType.NUMERIC) {
+            to.setCellValue(from.getNumericCellValue());
+        } else if (type == CellType.BOOLEAN) {
+            to.setCellValue(from.getBooleanCellValue());
+        } else if (type == CellType.STRING) {
+            to.setCellValue(from.getStringCellValue());
+        } else if (type == CellType.BLANK) {
+            to.setBlank();
+        }
+    }
+
+    private static void shiftMergesDown(Sheet sheet, int insertAt, int count) {
+        List<org.apache.poi.ss.util.CellRangeAddress> next =
+                new ArrayList<org.apache.poi.ss.util.CellRangeAddress>();
+        for (int i = sheet.getNumMergedRegions() - 1; i >= 0; i--) {
+            org.apache.poi.ss.util.CellRangeAddress region = sheet.getMergedRegion(i);
+            sheet.removeMergedRegion(i);
+            if (region == null) {
+                continue;
+            }
+            int first = region.getFirstRow();
+            int end = region.getLastRow();
+            if (end < insertAt) {
+                next.add(region);
+            } else if (first >= insertAt) {
+                next.add(new org.apache.poi.ss.util.CellRangeAddress(
+                        first + count, end + count, region.getFirstColumn(), region.getLastColumn()));
+            } else {
+                next.add(new org.apache.poi.ss.util.CellRangeAddress(
+                        first, end + count, region.getFirstColumn(), region.getLastColumn()));
+            }
+        }
+        for (int i = 0; i < next.size(); i++) {
+            org.apache.poi.ss.util.CellRangeAddress region = next.get(i);
+            ModelProdSalesSheetBuilder.addMergeUnchecked(sheet, region.getFirstRow(), region.getLastRow(),
+                    region.getFirstColumn(), region.getLastColumn());
         }
     }
 
@@ -881,23 +1076,9 @@ public final class ModelProdSalesUserSuiteSheetSupport {
         if (end0 > last) {
             end0 = last;
         }
-        for (int i = sheet.getNumMergedRegions() - 1; i >= 0; i--) {
-            CellRangeAddress region = sheet.getMergedRegion(i);
-            if (region.getFirstRow() <= end0 && region.getLastRow() >= start0) {
-                sheet.removeMergedRegion(i);
-            }
-        }
-        int count = end0 - start0 + 1;
-        if (end0 < last) {
-            sheet.shiftRows(end0 + 1, last, -count, true, false);
-        } else {
-            for (int r = end0; r >= start0; r--) {
-                Row row = sheet.getRow(r);
-                if (row != null) {
-                    sheet.removeRow(row);
-                }
-            }
-        }
+        List<int[]> one = new ArrayList<int[]>();
+        one.add(new int[]{start0, end0});
+        ModelProdSalesSheetRowDelete.deleteRanges(sheet.getWorkbook(), sheet, one);
     }
 
     static List<int[]> suiteSpans(Sheet sheet, int header0) {
@@ -998,6 +1179,59 @@ public final class ModelProdSalesUserSuiteSheetSupport {
         return fields;
     }
 
+    /**
+     * 只改套首行里和现有值不同的格子。公式格子不改，样式不改，没变的值不写。
+     */
+    private static void patchChangedValues(Sheet sheet, int header0, int row0, Map<String, String> fields) {
+        if (fields == null) {
+            return;
+        }
+        Row row = sheet.getRow(row0);
+        if (row == null) {
+            return;
+        }
+        for (String header : ModelProdSalesHeaderCatalog.masterFixedHeaders()) {
+            if (ModelProdSalesProjectInfoLinkSupport.HEADER_TOTAL_YIELD.equals(header)) {
+                continue;
+            }
+            if (!fieldPresent(fields, header)) {
+                continue;
+            }
+            int col = columnOf(sheet, header0, header);
+            if (col < 0) {
+                continue;
+            }
+            Cell cell = row.getCell(col);
+            if (cell != null && cell.getCellType() == CellType.FORMULA) {
+                continue;
+            }
+            String next = ModelProdSalesConstants.fixedFieldValue(fields, header);
+            if (next == null) {
+                next = "";
+            }
+            String current = cell == null ? "" : ModelProdSalesCellReader.read(sheet, row0, col);
+            if (current == null) {
+                current = "";
+            }
+            if (next.equals(current.trim())) {
+                continue;
+            }
+            if (cell == null) {
+                cell = row.createCell(col);
+            }
+            cell.setCellValue(next);
+        }
+    }
+
+    private static boolean fieldPresent(Map<String, String> fields, String header) {
+        for (String key : fields.keySet()) {
+            if (key != null && ModelProdSalesHeaderNames.same(key, header)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     static void writeFields(Sheet sheet, int header0, int row0, Map<String, String> fields) {
         if (fields == null) {
             return;
@@ -1081,7 +1315,12 @@ public final class ModelProdSalesUserSuiteSheetSupport {
             row.createCell(2).setCellValue(suite.deleted ? "1" : "0");
         }
         int keyIndex = wb.getSheetIndex(keys);
-        wb.setSheetHidden(keyIndex, true);
+        if (wb instanceof org.apache.poi.xssf.usermodel.XSSFWorkbook) {
+            ((org.apache.poi.xssf.usermodel.XSSFWorkbook) wb).setSheetVisibility(
+                    keyIndex, org.apache.poi.ss.usermodel.SheetVisibility.VERY_HIDDEN);
+        } else {
+            wb.setSheetHidden(keyIndex, true);
+        }
         wb.setActiveSheet(0);
     }
 

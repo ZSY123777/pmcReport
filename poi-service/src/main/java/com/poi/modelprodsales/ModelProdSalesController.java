@@ -1199,6 +1199,47 @@ public class ModelProdSalesController {
         }
     }
 
+    /**
+     * 上传一份 xlsx/xlsm，写入独立的「按映射排序整组数据」和「生成汇总」，再把 xlsm 下载回去。
+     * 不入库，也不换生成用的宏。
+     */
+    @PostMapping("/macro/inject")
+    public void injectStandaloneMacros(@RequestParam("file") MultipartFile file,
+                                       HttpServletRequest request,
+                                       HttpServletResponse response) {
+        try {
+            if (file == null || file.isEmpty()) {
+                writeDownloadError(response, HttpServletResponse.SC_BAD_REQUEST, "请上传 xlsx 或 xlsm");
+                return;
+            }
+            String original = file.getOriginalFilename();
+            String lower = original == null ? "" : original.toLowerCase();
+            if (!(lower.endsWith(".xlsx") || lower.endsWith(".xlsm"))) {
+                writeDownloadError(response, HttpServletResponse.SC_BAD_REQUEST, "只接受 xlsx 或 xlsm");
+                return;
+            }
+            byte[] out = ModelProdSalesStandaloneMacroInject.inject(file.getBytes());
+            String name = ModelProdSalesStandaloneMacroInject.xlsmName(original);
+            response.setContentType("application/vnd.ms-excel.sheet.macroEnabled.12");
+            response.setContentLength(out.length);
+            response.setHeader("Content-Disposition", buildAttachmentDisposition(name));
+            response.setHeader("Access-Control-Expose-Headers", "Content-Disposition");
+            OutputStream stream = response.getOutputStream();
+            for (int offset = 0; offset < out.length; offset += DOWNLOAD_CHUNK_SIZE) {
+                int len = Math.min(DOWNLOAD_CHUNK_SIZE, out.length - offset);
+                stream.write(out, offset, len);
+            }
+            stream.flush();
+            auditOk(request, "inject_standalone_macro", "file", name, "注入排序和汇总宏", null);
+        } catch (IllegalArgumentException e) {
+            writeDownloadError(response, HttpServletResponse.SC_BAD_REQUEST, e.getMessage());
+        } catch (Exception e) {
+            log.error("注入独立宏失败", e);
+            writeDownloadError(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR,
+                    e.getMessage() == null ? "注入宏失败" : e.getMessage());
+        }
+    }
+
     @PostMapping("/rollup/split")
     public Result<Map<String, Object>> splitFinalRollup(@RequestBody Map<String, Object> body,
                                                         HttpServletRequest request) {
@@ -1210,6 +1251,24 @@ public class ModelProdSalesController {
             return Result.success(message, meta);
         } catch (Exception e) {
             log.error("拆分终表失败", e);
+            return Result.error(e.getMessage());
+        }
+    }
+
+    /** 单独功能：重写分厂上部 Total + 重建集团汇总；另存新终表，不改拆分。 */
+    @PostMapping("/rollup/rebuild-top-total")
+    public Result<Map<String, Object>> rebuildRollupTopTotal(@RequestBody Map<String, Object> body,
+                                                             HttpServletRequest request) {
+        try {
+            Integer fileId = intValue(body == null ? null : body.get("fileId"));
+            Map<String, Object> meta = modelProdSalesService.rebuildRollupTopTotalAndGroup(
+                    fileId, username(request));
+            auditOk(request, "rebuild_rollup_top_total", "file", String.valueOf(fileId),
+                    "重建上部Total/集团汇总", meta);
+            String message = meta.get("message") == null ? "已重建" : String.valueOf(meta.get("message"));
+            return Result.success(message, meta);
+        } catch (Exception e) {
+            log.error("重建上部 Total / 集团汇总失败", e);
             return Result.error(e.getMessage());
         }
     }

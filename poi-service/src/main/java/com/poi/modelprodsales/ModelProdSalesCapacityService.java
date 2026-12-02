@@ -190,6 +190,8 @@ public class ModelProdSalesCapacityService {
         ApplyResult applied;
         try (Workbook workbook = ModelProdSalesPoiBootstrap.openWorkbook(ctx.file.getFileData(), "比对产能")) {
             applied = ModelProdSalesCapacityCaptureSupport.compare(workbook, ctx.rows);
+        } finally {
+            com.poi.modelprodsales.integrate.ModelProdSalesCellReader.clearCaches();
         }
         return fillMeta(ctx.file, ctx.version, applied, false);
     }
@@ -210,6 +212,8 @@ public class ModelProdSalesCapacityService {
                 file.setContentType("application/vnd.ms-excel.sheet.macroEnabled.12");
             }
             excelFileMapper.updateById(file);
+        } finally {
+            com.poi.modelprodsales.integrate.ModelProdSalesCellReader.clearCaches();
         }
         return fillMeta(file, ctx.version, applied, true);
     }

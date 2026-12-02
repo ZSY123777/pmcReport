@@ -42,6 +42,8 @@ class ModelProdSalesRollupEngineTest {
             assertEquals("A" + (data0 + suite + 1) + "+1", sheet.getRow(data0 + suite).getCell(1).getCellFormula());
         }
         assertEquals(Integer.valueOf(2), result.getSetCounts().get("1000"));
+        String packed = new String(result.getBytes(), java.nio.charset.StandardCharsets.ISO_8859_1);
+        assertTrue(packed.contains("xl/vbaProject.bin"), "汇总 xlsm 必须带宏，否则 Excel 拒开");
     }
 
     @Test

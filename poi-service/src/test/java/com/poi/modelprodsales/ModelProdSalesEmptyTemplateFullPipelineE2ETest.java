@@ -27,6 +27,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -179,10 +180,10 @@ class ModelProdSalesEmptyTemplateFullPipelineE2ETest {
         try (Workbook wb = open(roll.getBytes(), "rollup")) {
             Sheet plant = wb.getSheet("7000");
             assertNotNull(plant);
-            int r1 = ModelProdSalesLayout.rowDataStart() - 1 + ModelProdSalesLayout.ITEM_DP_PLAN;
-            int r2 = r1 + ModelProdSalesLayout.ROWS_PER_BLOCK;
-            assertDpFormulaOnRow(plant, r1, W_NORMAL, e1);
-            assertDpFormulaOnRow(plant, r2, W_NORMAL, e2);
+            int[] dpRows = rowsWithCategory(plant, "投产计划-DP");
+            assertEquals(2, dpRows.length, "汇总后应有两套投产计划-DP");
+            assertDpFormulaOnRow(plant, dpRows[0], W_NORMAL, e1);
+            assertDpFormulaOnRow(plant, dpRows[1], W_NORMAL, e2);
             for (String p : ModelProdSalesConstants.SALES_FORECAST_PLANT_IDS) {
                 assertNotNull(wb.getSheet(p));
             }
@@ -317,13 +318,16 @@ class ModelProdSalesEmptyTemplateFullPipelineE2ETest {
                 assertNotNull(wb.getSheet(p));
             }
             assertNotNull(wb.getSheet(salesPlant));
-            // 页签顺序：项目、集团、隐藏的汇总、厂别升序
+            assertNoRefErrors(wb);
+            assertTotalCycleMerged(wb.getSheet(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME));
+            assertTotalCycleMerged(wb.getSheet(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME));
+            assertTotalCycleMerged(wb.getSheet(salesPlant));
+            // 页签顺序：项目、集团汇总，然后厂别。汇总由宏生成，这里不占位。
             assertEquals(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME, wb.getSheetName(0));
             assertEquals(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME, wb.getSheetName(1));
-            assertEquals(ModelProdSalesConstants.SUMMARY_SHEET_NAME, wb.getSheetName(2));
-            assertEquals("1000", wb.getSheetName(3));
-            assertEquals("7000", wb.getSheetName(7));
-            assertEquals("8000", wb.getSheetName(8));
+            assertEquals("1000", wb.getSheetName(2));
+            assertEquals("7000", wb.getSheetName(6));
+            assertEquals("8000", wb.getSheetName(7));
         }
     }
 
@@ -391,6 +395,41 @@ class ModelProdSalesEmptyTemplateFullPipelineE2ETest {
         }
     }
 
+    private static int[] rowsWithCategory(Sheet sheet, String label) {
+        int header = ModelProdSalesLayout.rowHeader() - 1;
+        int catCol = -1;
+        Row head = sheet.getRow(header);
+        if (head != null) {
+            for (int c = 0; c < head.getLastCellNum(); c++) {
+                Cell cell = head.getCell(c);
+                if (cell != null && cell.getCellType() == CellType.STRING
+                        && "类别".equals(cell.getStringCellValue())) {
+                    catCol = c;
+                    break;
+                }
+            }
+        }
+        java.util.List<Integer> rows = new ArrayList<Integer>();
+        if (catCol >= 0) {
+            for (int r = header + 1; r <= sheet.getLastRowNum(); r++) {
+                Row row = sheet.getRow(r);
+                if (row == null) {
+                    continue;
+                }
+                Cell cell = row.getCell(catCol);
+                if (cell != null && cell.getCellType() == CellType.STRING
+                        && label.equals(cell.getStringCellValue())) {
+                    rows.add(Integer.valueOf(r));
+                }
+            }
+        }
+        int[] out = new int[rows.size()];
+        for (int i = 0; i < rows.size(); i++) {
+            out[i] = rows.get(i).intValue();
+        }
+        return out;
+    }
+
     private static void assertDpFormulaOnRow(Sheet sheet, int row0, String dpWeek, long expectDp) {
         assertNotNull(sheet);
         Cell cell = cellAtRow(sheet, row0, dpWeek);
@@ -398,8 +437,90 @@ class ModelProdSalesEmptyTemplateFullPipelineE2ETest {
         assertEquals(CellType.FORMULA, cell.getCellType(),
                 "DP@" + dpWeek + " 应为公式（手算期望=" + expectDp + "）");
         String f = cell.getCellFormula();
-        assertTrue(f != null && (f.contains("ROUND") || f.contains("LET") || f.contains("_xlfn")),
+        assertTrue(f != null && !f.contains("#REF!"),
+                "DP@" + dpWeek + " 公式不能含 #REF!，实际=" + f);
+        assertTrue(f.contains("ROUND") || f.contains("LET") || f.contains("_xlfn"),
                 "DP 公式应含 ROUND/LET，手算期望=" + expectDp + "，实际=" + f);
+    }
+
+    /** 公式里出现字面 #REF!，或格子本身是错误值，都算生成坏了。 */
+    private static void assertNoRefErrors(Workbook wb) {
+        for (int i = 0; i < wb.getNumberOfSheets(); i++) {
+            Sheet sheet = wb.getSheetAt(i);
+            int last = sheet.getLastRowNum();
+            for (int r = 0; r <= last; r++) {
+                Row row = sheet.getRow(r);
+                if (row == null) {
+                    continue;
+                }
+                short n = row.getLastCellNum();
+                for (int c = 0; c < n; c++) {
+                    Cell cell = row.getCell(c);
+                    if (cell == null) {
+                        continue;
+                    }
+                    if (cell.getCellType() == CellType.FORMULA) {
+                        String formula = cell.getCellFormula();
+                        assertTrue(formula == null || !formula.contains("#REF!"),
+                                sheet.getSheetName() + "!" + cell.getAddress()
+                                        + " 公式含 #REF!：" + formula);
+                    } else if (cell.getCellType() == CellType.ERROR) {
+                        assertTrue(false, sheet.getSheetName() + "!" + cell.getAddress() + " 是错误值");
+                    }
+                }
+            }
+        }
+    }
+
+    /** 总生产周期只占列。套内每一行都有值，不真实合并。 */
+    private static void assertTotalCycleMerged(Sheet sheet) {
+        assertNotNull(sheet);
+        int header = -1;
+        int col = -1;
+        int scan = Math.min(sheet.getLastRowNum(), 80);
+        for (int r = 0; r <= scan && header < 0; r++) {
+            Row row = sheet.getRow(r);
+            if (row == null) {
+                continue;
+            }
+            short n = row.getLastCellNum();
+            for (int c = 0; c < n; c++) {
+                Cell cell = row.getCell(c);
+                if (cell == null || cell.getCellType() != CellType.STRING) {
+                    continue;
+                }
+                if ("总生产周期".equals(cell.getStringCellValue())) {
+                    header = r;
+                    col = c;
+                    break;
+                }
+            }
+        }
+        assertTrue(header >= 0 && col >= 0, sheet.getSheetName() + " 缺少「总生产周期」表头");
+        boolean merged = false;
+        for (int i = 0; i < sheet.getNumMergedRegions(); i++) {
+            org.apache.poi.ss.util.CellRangeAddress region = sheet.getMergedRegion(i);
+            if (region.getFirstColumn() == col && region.getLastColumn() == col
+                    && region.getFirstRow() > header && region.getLastRow() > region.getFirstRow()) {
+                merged = true;
+                break;
+            }
+        }
+        assertFalse(merged, sheet.getSheetName() + "「总生产周期」不应真实合并");
+        int first = -1;
+        for (int r = header + 1; r <= sheet.getLastRowNum(); r++) {
+            Row row = sheet.getRow(r);
+            Cell cell = row == null ? null : row.getCell(col);
+            if (cell != null && cell.getCellType() != CellType.BLANK) {
+                first = r;
+                break;
+            }
+        }
+        assertTrue(first >= 0, sheet.getSheetName() + "「总生产周期」没有套内值");
+        Row nextRow = sheet.getRow(first + 1);
+        Cell next = nextRow == null ? null : nextRow.getCell(col);
+        assertTrue(next != null && next.getCellType() != CellType.BLANK,
+                sheet.getSheetName() + "「总生产周期」套内下一行是空的");
     }
 
     private static void assertGroupMonthSumsPlant(byte[] out, String plant) throws Exception {
@@ -555,8 +676,8 @@ class ModelProdSalesEmptyTemplateFullPipelineE2ETest {
             row[8] = "大机种A";
             row[9] = "客户A";
             row[10] = "CFG";
-            row[17] = "PIC";
-            row[18] = cat;
+            row[18] = "PIC";
+            row[row.length - 1] = cat;
             rows.add(row);
         }
         byte[] styled = ModelProdSalesPersonalDateTemplateSupport.buildStyledFromDataRows(ANCHOR, rows);

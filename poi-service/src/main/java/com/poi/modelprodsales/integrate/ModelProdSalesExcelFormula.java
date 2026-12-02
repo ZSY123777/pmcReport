@@ -4,6 +4,9 @@ import com.poi.bottleneck.BottleneckExcelUtils;
 import com.poi.modelprodsales.ModelProdSalesExcelUtils;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellType;
+import org.apache.poi.ss.usermodel.Row;
+import org.apache.poi.ss.usermodel.Sheet;
+import org.apache.poi.ss.usermodel.Workbook;
 import org.apache.poi.xssf.usermodel.XSSFCell;
 import org.openxmlformats.schemas.spreadsheetml.x2006.main.CTCell;
 import org.openxmlformats.schemas.spreadsheetml.x2006.main.CTCellFormula;
@@ -128,6 +131,59 @@ public final class ModelProdSalesExcelFormula {
         return cell.getCellFormula();
     }
 
+    /**
+     * 把共享公式全部写成独立 NORMAL 公式。删行/改行号时若只改组里一部分格子，
+     * 会留下孤儿 {@code t="shared"}，Excel 会打不开。
+     */
+    public static void expandSharedFormulas(Workbook wb) {
+        if (wb == null) {
+            return;
+        }
+        for (int i = 0; i < wb.getNumberOfSheets(); i++) {
+            expandSharedFormulas(wb.getSheetAt(i));
+        }
+    }
+
+    public static void expandSharedFormulas(Sheet sheet) {
+        if (sheet == null) {
+            return;
+        }
+        int last = sheet.getLastRowNum();
+        for (int r = 0; r <= last; r++) {
+            Row row = sheet.getRow(r);
+            if (row == null) {
+                continue;
+            }
+            short n = row.getLastCellNum();
+            for (int c = 0; c < n; c++) {
+                Cell cell = row.getCell(c);
+                if (!(cell instanceof XSSFCell)) {
+                    continue;
+                }
+                CTCell ct = ((XSSFCell) cell).getCTCell();
+                if (ct == null || !ct.isSetF()) {
+                    continue;
+                }
+                CTCellFormula f = ct.getF();
+                if (f == null || !f.isSetT() || f.getT() != STCellFormulaType.SHARED) {
+                    continue;
+                }
+                String text = f.getStringValue();
+                if (text == null || text.isEmpty()) {
+                    try {
+                        text = cell.getCellFormula();
+                    } catch (RuntimeException ignored) {
+                        text = null;
+                    }
+                }
+                if (text == null || text.isEmpty()) {
+                    continue;
+                }
+                setCellFormulaPreservingNewlines(cell, text);
+            }
+        }
+    }
+
     private static void writePrettyFormulaXml(XSSFCell xssf, String pretty) {
         writeXssfFormulaDirect(xssf, pretty);
     }
@@ -153,6 +209,10 @@ public final class ModelProdSalesExcelFormula {
         xf.setT(STCellFormulaType.NORMAL);
         if (xf.isSetSi()) {
             xf.unsetSi();
+        }
+        // 共享公式主格带 ref="A1:B10"；写成 NORMAL 后必须去掉，否则 Excel 打不开
+        if (xf.isSetRef()) {
+            xf.unsetRef();
         }
         Node node = xf.getDomNode();
         if (node instanceof Element && stored.indexOf('\n') >= 0) {
