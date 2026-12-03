@@ -1,6 +1,7 @@
 package com.poi.modelprodsales.integrate;
 
 import com.poi.modelprodsales.ModelProdSalesConstants;
+import com.poi.modelprodsales.ModelProdSalesHeaderCatalog;
 import com.poi.modelprodsales.ModelProdSalesHeaderNames;
 import com.poi.modelprodsales.ModelProdSalesProdSalesDataSupport;
 import org.apache.poi.ss.usermodel.Cell;
@@ -11,20 +12,29 @@ import org.apache.poi.ss.usermodel.Workbook;
 import org.apache.poi.ss.util.CellRangeAddress;
 import org.apache.poi.ss.util.CellReference;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.time.YearMonth;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * 按「RD/智禾 PC」把最终汇总拆开。每个 PC 从原始终表各开一份副本删行，互不影响。
+ * 按「RD/智禾 PC」把最终汇总拆开。先数出有哪些 PC，再为每个 PC 复制一份终表字节，多份同时删行，互不影响。
  * 顺序：去掉集团汇总 → 删分厂/汇总非本 PC 套 → 按仍被分厂引用的行保留项目套并删其余 →
  * 重写分厂 Total → 重建集团汇总 → 再绑项目信息（每一行都写公式）→ 对账/返修。
  * 项目表不能只按 PC 列删，否则 PC 空时会把整表项目行删光，分厂 LET 全变 #REF!。
@@ -33,6 +43,8 @@ import java.util.regex.Pattern;
  * 各表用自己的列位置。「销售预测」之间的实际间隔就是一套，行数和配置不一致也认。
  */
 public final class ModelProdSalesRollupPcSplit {
+
+    private static final Logger LOG = LoggerFactory.getLogger(ModelProdSalesRollupPcSplit.class);
 
     public static final String PC_HEADER = "RD/智禾 PC";
     public static final String UNASSIGNED = "未填写PC";
@@ -57,15 +69,88 @@ public final class ModelProdSalesRollupPcSplit {
 
     public static List<Piece> split(byte[] source) throws Exception {
         Map<String, Integer> counts = countBlocks(source);
-        List<Piece> out = new ArrayList<Piece>();
+        List<Map.Entry<String, Integer>> jobs = new ArrayList<Map.Entry<String, Integer>>();
         for (Map.Entry<String, Integer> entry : counts.entrySet()) {
             if (UNASSIGNED.equals(entry.getKey())) {
                 continue;
             }
-            out.add(new Piece(entry.getKey(), entry.getValue().intValue(),
-                    keepOnlyPc(source, entry.getKey())));
+            jobs.add(entry);
         }
-        return out;
+        if (jobs.size() <= 1) {
+            List<Piece> out = new ArrayList<Piece>();
+            for (int i = 0; i < jobs.size(); i++) {
+                Map.Entry<String, Integer> entry = jobs.get(i);
+                out.add(new Piece(entry.getKey(), entry.getValue().intValue(),
+                        keepOnlyPc(source, entry.getKey())));
+            }
+            return out;
+        }
+        return splitCopiesInParallel(source, jobs);
+    }
+
+    /**
+     * 先为每个 PC 复制一份终表字节，再按 CPU 核数同时拆。工作簿不能共用，所以每条线程只打开自己的副本。
+     * 结果顺序与数套时的 PC 顺序一致。有一份失败就停掉还没开始的，已经在跑的那几份跑完自己的收尾。
+     */
+    private static List<Piece> splitCopiesInParallel(byte[] source,
+                                                     List<Map.Entry<String, Integer>> jobs) throws Exception {
+        final YearMonth anchor = ModelProdSalesLayout.periodAnchor();
+        int threads = Math.min(jobs.size(), Math.max(2, Runtime.getRuntime().availableProcessors()));
+        LOG.info("拆分 {} 个 PC，先复制 {} 份终表，{} 线程同时执行",
+                Integer.valueOf(jobs.size()), Integer.valueOf(jobs.size()), Integer.valueOf(threads));
+        final AtomicInteger seq = new AtomicInteger();
+        ExecutorService pool = Executors.newFixedThreadPool(threads, new java.util.concurrent.ThreadFactory() {
+            @Override
+            public Thread newThread(Runnable runnable) {
+                Thread thread = new Thread(runnable, "mps-split-" + seq.incrementAndGet());
+                thread.setDaemon(false);
+                return thread;
+            }
+        });
+        try {
+            List<Future<Piece>> futures = new ArrayList<Future<Piece>>();
+            for (int i = 0; i < jobs.size(); i++) {
+                final Map.Entry<String, Integer> job = jobs.get(i);
+                final byte[] copy = Arrays.copyOf(source, source.length);
+                futures.add(pool.submit(new Callable<Piece>() {
+                    @Override
+                    public Piece call() throws Exception {
+                        if (anchor != null) {
+                            ModelProdSalesLayout.setPeriodAnchor(anchor);
+                        }
+                        try {
+                            return new Piece(job.getKey(), job.getValue().intValue(),
+                                    keepOnlyPc(copy, job.getKey()));
+                        } finally {
+                            ModelProdSalesCellReader.clearCaches();
+                            ModelProdSalesExcelFormula.clearRemembered();
+                            ModelProdSalesPlantColBind.clear();
+                            ModelProdSalesHeaderCatalog.useOutputScope(null);
+                            ModelProdSalesSheetBuilder.endDownwardMerges();
+                            ModelProdSalesLayout.clearPeriodAnchor();
+                        }
+                    }
+                }));
+            }
+            List<Piece> out = new ArrayList<Piece>();
+            for (int i = 0; i < futures.size(); i++) {
+                try {
+                    out.add(futures.get(i).get());
+                } catch (ExecutionException ex) {
+                    for (int j = i + 1; j < futures.size(); j++) {
+                        futures.get(j).cancel(true);
+                    }
+                    Throwable cause = ex.getCause();
+                    if (cause instanceof Exception) {
+                        throw (Exception) cause;
+                    }
+                    throw new Exception(cause);
+                }
+            }
+            return out;
+        } finally {
+            pool.shutdownNow();
+        }
     }
 
     private static Map<String, Integer> countBlocks(byte[] source) throws Exception {

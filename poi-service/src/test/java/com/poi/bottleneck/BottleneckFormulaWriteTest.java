@@ -25,6 +25,7 @@ import java.util.zip.ZipInputStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class BottleneckFormulaWriteTest {
@@ -242,6 +243,33 @@ class BottleneckFormulaWriteTest {
             byte[] bytes = bos.toByteArray();
             BottleneckExcelUtils.assertOoxmlZipPackage(bytes);
             assertFalse(BottleneckExcelUtils.zipContainsEntry(bytes, "xl/calcChain.xml"));
+        }
+    }
+
+    @Test
+    void removeCalcChainClearsPoiFieldBeforeCellDelete() throws Exception {
+        try (XSSFWorkbook wb = new XSSFWorkbook()) {
+            Sheet sh = wb.createSheet("t");
+            Row row = sh.createRow(0);
+            Cell cell = row.createCell(0);
+            cell.setCellFormula("1+1");
+            org.apache.poi.xssf.model.CalculationChain chain = new org.apache.poi.xssf.model.CalculationChain();
+            org.openxmlformats.schemas.spreadsheetml.x2006.main.CTCalcChain ct = chain.getCTCalcChain();
+            for (int i = 0; i < 2000; i++) {
+                org.openxmlformats.schemas.spreadsheetml.x2006.main.CTCalcCell item = ct.addNewC();
+                item.setR("A1");
+                item.setI(1);
+            }
+            java.lang.reflect.Field field = XSSFWorkbook.class.getDeclaredField("calcChain");
+            field.setAccessible(true);
+            field.set(wb, chain);
+            assertTrue(wb.getCalculationChain() != null);
+            long start = System.nanoTime();
+            BottleneckExcelUtils.removeXssfCalculationChainSafely(wb);
+            row.removeCell(cell);
+            long elapsedMs = (System.nanoTime() - start) / 1000000L;
+            assertNull(wb.getCalculationChain());
+            assertTrue(elapsedMs < 2000L, "删格仍在改计算链，耗时 " + elapsedMs + " ms");
         }
     }
 

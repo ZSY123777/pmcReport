@@ -2084,16 +2084,26 @@ public final class BottleneckExcelUtils {
         if (chain == null) {
             return;
         }
+        // 先清字段。POI 5.2.3 的字段名是 calcChain，不是 calculationChain。
+        // 名字写错时异常被吃掉，关系摘了字段还在，随后每个删格都走 CalculationChain.removeItem，大表会卡几十分钟。
+        nullCalcChainField(xwb);
         try {
             Method removeRelation = POIXMLDocumentPart.class.getDeclaredMethod("removeRelation", POIXMLDocumentPart.class);
             removeRelation.setAccessible(true);
             removeRelation.invoke(xwb, chain);
-            // 关系摘掉后字段还指着旧链。随后删格子会逐条改这条链，大表会卡十几分钟。
-            java.lang.reflect.Field field = XSSFWorkbook.class.getDeclaredField("calculationChain");
-            field.setAccessible(true);
-            field.set(xwb, null);
         } catch (ReflectiveOperationException | RuntimeException ignored) {
-            // 写出时设 fullCalcOnLoad=false，配合公式缓存，打开时不全表重算
+            // 字段已经清空，删格子不会再逐条改链
+        }
+    }
+
+    /** POI 5.2.3：{@code XSSFWorkbook.calcChain}。删格时 onDeleteFormula 只看这个字段。 */
+    private static void nullCalcChainField(XSSFWorkbook workbook) {
+        try {
+            java.lang.reflect.Field field = XSSFWorkbook.class.getDeclaredField("calcChain");
+            field.setAccessible(true);
+            field.set(workbook, null);
+        } catch (ReflectiveOperationException | RuntimeException ignored) {
+            // 字段名变了就留着链；调用方仍会摘掉关系
         }
     }
 
