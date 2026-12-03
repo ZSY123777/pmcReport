@@ -1,0 +1,197 @@
+server:
+  port: 8082
+  servlet:
+    context-path: /pva-api
+  tomcat:
+    uri-encoding: UTF-8
+    connection-timeout: 600000
+  # Sheet JSON 动辄 5~10MB，必须 gzip，否则浏览器下载就很慢
+  compression:
+    enabled: true
+    mime-types: application/json,text/html,text/plain,text/css,application/javascript
+    min-response-size: 2048
+
+app:
+  startup:
+    host: localhost
+
+pva:
+  public-api-base: http://127.0.0.1:8082/pva-api
+  pp-export-xlsm: true
+  # 到料计划存档：原样落盘，按 Sheet 授权给采购在线查看（保留原格式）
+  arrival-plan-archive:
+    directory: ${ARRIVAL_PLAN_ARCHIVE_DIR:./data/arrival-plan-archive}
+    max-size-mb: ${ARRIVAL_PLAN_ARCHIVE_MAX_MB:120}
+    # 按 Sheet 释放：哪些采购能看哪些 sheet，存 permissions.json（页面内可配）
+    permissions-file: ${ARRIVAL_PLAN_ARCHIVE_PERM:permissions.json}
+  # ─────────────────────────────────────────────────────────────
+  # ONLYOFFICE 在线编辑  ——  【DEV / 本地开发】
+  #
+  # 本机没有 Docker/WSL（装 Docker Desktop 需要管理员），所以本地方案是：
+  #   **复用服务器上已部署的 DS，靠 SSH 反向隧道回连本地**
+  #
+  # 链路：
+  #   浏览器(你电脑) → DS(10.162.122.141:19000)
+  #                  → DS 拉文件/保存回调 http://172.17.0.1/pva-dev/pva-api
+  #                  → nginx(80) 去掉 /pva-dev 前缀 → 127.0.0.1:19080/pva-api
+  #                  → 服务器 19080（SSH 反向隧道，MobaXterm）
+  #                  → 你电脑 127.0.0.1:8082（本地 pva-service）
+  #
+  # 启动前必须先建立隧道（MobaXterm → Tunneling → Remote port forwarding）：
+  #   Remote server 10.162.122.141 : 19080
+  #   Local server  127.0.0.1       : 8082
+  #   SSH server    10.162.122.141  用户 l
+  # 服务器上需有 nginx snippet（把 /pva-dev/ 前缀剥掉后转给隧道）：
+  #   location ^~ /pva-dev/ {
+  #       rewrite ^/pva-dev/(.*)$ /$1 break;
+  #       proxy_pass http://127.0.0.1:19080;
+  #       ...
+  #   }
+  #
+  # 配置好后自检（服务器上执行，期望 200）：
+  #   curl -s -o /dev/null -w "%{http_code}\n" http://172.17.0.1/pva-dev/pva-api/health
+  #
+  # 为什么用 /pva-dev 而不是直连 19080：
+  #   隧道默认只绑 127.0.0.1，容器访问不到；走 nginx 80 是唯一不需要
+  #   改 sshd GatewayPorts 的办法（改 sshd 会影响服务器其他 SSH 隧道）。
+  # ─────────────────────────────────────────────────────────────
+  onlyoffice:
+    enabled: ${ONLYOFFICE_ENABLED:true}
+    server-url: ${ONLYOFFICE_SERVER_URL:http://10.162.122.141:19000}
+    callback-base-url: ${ONLYOFFICE_CALLBACK_BASE:http://172.17.0.1/pva-dev/pva-api}
+    secret: ${ONLYOFFICE_SECRET:pva-onlyoffice-2026-11-dev-secret}
+    token-ttl-seconds: ${ONLYOFFICE_TOKEN_TTL:43200}
+    editing-enabled: ${ONLYOFFICE_EDITING:true}
+  # 到料计划：飞书在线表格作为唯一真源（只读+按登录人过滤，管理员可编辑回写）
+  arrival-plan-feishu:
+    enabled: ${ARRIVAL_PLAN_FEISHU_ENABLED:true}
+    app-id: ${ARRIVAL_PLAN_FEISHU_APP_ID:cli_ab890c0744f8dd2e}
+    app-secret: ${ARRIVAL_PLAN_FEISHU_APP_SECRET:4qGjqdT0AZJAF2p6WyYVabeeKizl7XcR}
+    # 飞书表格 token（URL 里 /sheets/ 后面那段）
+    spreadsheet-token: ${ARRIVAL_PLAN_FEISHU_TOKEN:O1OpsttrzhvOtVtvqjdc2F8UnVe}
+    # 目标 sheet 的 sheet_id（URL 里 ?sheet= 后面那段）
+    sheet-id: ${ARRIVAL_PLAN_FEISHU_SHEET_ID:3OtmCm}
+    sheet-web-base: ${ARRIVAL_PLAN_FEISHU_WEB_BASE:https://zj-innolight.feishu.cn}
+    # 关闭全表 xlsx 导出拉样式（否则每次加载可等 1～2 分钟）；缺口色等由后端启发式 + 前端 paintRow
+    style-export-enabled: ${ARRIVAL_PLAN_STYLE_EXPORT:false}
+  # 组织人才盘点 PPT：上传后落盘，前端用 @vue-office/pptx 直接渲染预览
+  talent-ppt:
+    directory: ./data/talent-ppt
+    max-size-mb: 100
+  pp-weekly-snapshot:
+    enabled: true
+    cron: "0 0 6 * * MON"
+  auto-fetch:
+    enabled: false
+    cron: "0 30 8 * * MON-FRI"
+    default-trigger-user: admin
+    sources:
+      bom-catalog:
+        enabled: true
+        table-key: bomCatalog
+        label: BOM清册
+        watch-dir: "\\\\sznas01\\MFGOA\\PMC\\PMC（物控组&RD物料组)"
+        file-pattern: "RD需求汇总*.xlsx"
+        exclude-file-patterns:
+          - "*- DP*.xlsx"
+          - "*-DP*.xlsx"
+          - "* DP*.xlsx"
+        env-dir-key: PVA_AUTO_FETCH_BOM_WATCH_DIR
+
+# 飞书开放平台配置；App ID 和 App Secret 已配置。
+# Verification Token、Encrypt Key 在飞书「事件与回调」页面复制。
+feishu:
+  app-id: ${FEISHU_APP_ID:}
+  app-secret: ${FEISHU_APP_SECRET:}
+  verification-token:
+  encrypt-key:
+  inventory-notify:
+    # false=只写多维表格不发私聊；凭证用 FEISHU_DM_*，未填则回退 FEISHU_APP_*
+    enabled: true
+    app-id: ${FEISHU_DM_APP_ID:${FEISHU_APP_ID:}}
+    app-secret: ${FEISHU_DM_APP_SECRET:${FEISHU_APP_SECRET:}}
+    bitable:
+      enabled: ${FEISHU_PROJECT_CHANGE_BITABLE_ENABLED:true}
+      # 写表可用独立应用（须开通 bitable:app）；未填则与 FEISHU_DM_* / FEISHU_APP_* 相同
+      app-id: ${FEISHU_PROJECT_CHANGE_BITABLE_APP_ID:}
+      app-secret: ${FEISHU_PROJECT_CHANGE_BITABLE_APP_SECRET:}
+      app-token: ${FEISHU_PROJECT_CHANGE_BITABLE_APP_TOKEN:LmIRbcZFWaSpfAsFBhUcVRiknXe}
+      table-id: ${FEISHU_PROJECT_CHANGE_BITABLE_TABLE_ID:}
+      table-name: ${FEISHU_PROJECT_CHANGE_BITABLE_TABLE_NAME:项目价值分析项目变更表}
+      startup-probe: ${FEISHU_PROJECT_CHANGE_BITABLE_STARTUP_PROBE:true}
+      field-change-user: 变更人
+      # 旧列名「提交人」仍可用环境变量 FEISHU_PROJECT_CHANGE_BITABLE_FIELD_SUBMIT_USER 覆盖 field-submit-user
+      field-submit-user:
+      field-material-no: 物料号
+      field-project-name: 变更后项目
+      field-new-mc: MC
+      field-pc: PC
+      field-change-time: 变更时间
+      # 表内无「来源」列时留空，否则 batch_create 会 FieldNameNotFound
+      field-source: ${FEISHU_PROJECT_CHANGE_BITABLE_FIELD_SOURCE:}
+
+security:
+  auth:
+    enabled: true
+    poi-base-url: ${POI_AUTH_BASE_URL:http://127.0.0.1:8081/poi-api}
+  cors:
+    allowed-origins:
+      - http://localhost:8091
+      - http://localhost:*
+      - http://127.0.0.1:8091
+      - http://127.0.0.1:*
+      - http://10.162.100.144:8091
+      - http://10.162.100.228:8091
+      - http://10.162.122.141
+      - http://10.162.122.141:8091
+      - http://rdpmc.apps.innolight.com:18888
+      - http://rdpmc.apps.innolight.com:*
+      - https://rdpmc.apps.innolight.com:*
+      - http://*.apps.innolight.com:*
+      - https://*.apps.innolight.com:*
+      - https://open.feishu.cn
+      - https://*.feishu.cn
+      - https://*.larksuite.com
+      - https://*.feishucdn.com
+      - https://*.larksuitecdn.com
+      - https://*.larkoffice.com
+
+spring:
+  application:
+    name: pva-service
+  # ProjMTR — 账号密码写在 yml（dev/prod 同库）
+  datasource:
+    type: com.alibaba.druid.pool.DruidDataSource
+    driver-class-name: com.microsoft.sqlserver.jdbc.SQLServerDriver
+    url: jdbc:sqlserver://10.168.0.104:1433;databaseName=ProjMTR;encrypt=false;trustServerCertificate=true;socketTimeout=3600000;socketKeepAlive=true;loginTimeout=30;useBulkCopyForBatchInsert=true;responseBuffering=full
+    username: ProjmtrUser
+    password: ProjmtrUser2025
+    druid:
+      initial-size: 3
+      min-idle: 3
+      max-active: 20
+      max-wait: 120000
+      test-while-idle: true
+      validation-query: SELECT 1
+      # 长导入/拆月勿回收连接（默认 remove-abandoned 可能误杀）
+      remove-abandoned: false
+      query-timeout: 0
+      connection-properties: socketTimeout=3600000;socketKeepAlive=true
+  servlet:
+    multipart:
+      enabled: true
+      max-file-size: 512MB
+      max-request-size: 512MB
+
+# MTRDB_V2 料号-项目关系，只读用于 OPO/库存的第四级匹配 — 账号密码写在 yml
+mtrdb:
+  driver-class-name: com.microsoft.sqlserver.jdbc.SQLServerDriver
+  url: jdbc:sqlserver://10.168.0.93:1433;databaseName=MTRDB_V2;encrypt=false;trustServerCertificate=true;socketTimeout=600000;loginTimeout=30
+  username: ProjmtrUser
+  password: fmhPJgb1
+
+logging:
+  level:
+    root: warn
+    com.pva: info
+    com.pva.feishu: info
