@@ -106,7 +106,8 @@ public final class PortalPageCatalog {
                 "pvaProdDemandPlanPersonal",
                 "pvaOpoEdit",
                 "pvaMpBomMaintain",
-                "pvaMpDemandSummary"
+                "pvaMpDemandSummary",
+                "pvaMpAltGroupLarge"
         );
     }
 

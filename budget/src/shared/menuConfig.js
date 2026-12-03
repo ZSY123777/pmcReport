@@ -181,6 +181,7 @@ export const MENU_DEFAULT = [
         items: [
           { id: 'pvaMpBomMaintain', pageKey: 'pvaMpBomMaintain', label: 'BOM维护：在线表格编辑', desc: 'BOM维护', path: '/pvaMpBomMaintain/', type: 'primary', hint: '版本号 + BOM 固定列；按人整人替换并记录提交人/时间' },
           { id: 'pvaMpDemandSummary', pageKey: 'pvaMpDemandSummary', label: '光学投产汇总：默认本人 · 可查他人（只读）', desc: '光学投产汇总', path: '/pvaMpDemandSummary/', type: 'primary', hint: '版本号 + 机种/项目号/PM/MC/工厂/PIC/类型 + 动态周区间列' },
+          { id: 'pvaMpAltGroupLarge', pageKey: 'pvaMpAltGroupLarge', label: '大替代组：实时计算（A↔B↔C 同组 · 老料优先）', desc: '大替代组', path: '/pvaMpAltGroupLarge/', type: 'primary', hint: '由 BOM 替代组求连通分量 + 库存账龄排优先级，只读不维护' },
           pendingMenuItem('mpBottleneckBoard', '瓶颈物料看板（待开发）', '瓶颈物料看板（功能待开发）')
         ]
       },

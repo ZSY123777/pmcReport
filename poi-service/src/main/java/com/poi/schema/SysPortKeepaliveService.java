@@ -404,8 +404,19 @@ public class SysPortKeepaliveService {
         list.add(tcpProbe("pva", "pva-service", pvaPort, "127.0.0.1", prevByKey, now));
         list.add(tcpProbe("executor", "Executor", agentPorts.executor, "127.0.0.1", prevByKey, now));
         list.add(tcpProbe("agent", "Agent", agentPorts.agent, "127.0.0.1", prevByKey, now));
-        list.add(tcpProbe("mfa", "MFA", mfaPort, "127.0.0.1", prevByKey, now));
+        // MFA（maa-rpa :18082）只在 Windows 上跑：ubuntu-agent 的 use_maa_engine()
+        // 在非 Windows 直接返回 false，Linux 的 start.sh 也从来没起过它。
+        // 非 Windows 直接不列这一项，否则会永远 down，巡检每 30 分钟误报一次。
+        if (mfaAvailableOnThisHost()) {
+            list.add(tcpProbe("mfa", "MFA", mfaPort, "127.0.0.1", prevByKey, now));
+        }
         return list;
+    }
+
+    /** MFA 引擎（maa-rpa :18082）只有 Windows 主机会起。 */
+    private static boolean mfaAvailableOnThisHost() {
+        String os = System.getProperty("os.name", "");
+        return os != null && os.toLowerCase(java.util.Locale.ROOT).contains("windows");
     }
 
     private Probe httpProbe(String key, String name, int port, String url, Map<String, Prev> prevByKey, long now) {

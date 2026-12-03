@@ -9,14 +9,18 @@ import com.pva.service.PvaViewAllService;
 import java.sql.Timestamp;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
  * 物料计划 · 缺料管理：BOM维护表 / 机种需求维护表 的在线表格读写。
- * 按 UploadUser 隔离，保存时整人全量替换（与瓶颈明细「上传并替换我的数据」一致）。
+ * <p>BOM维护：按 UploadUser 隔离，保存时整人全量替换。</p>
+ * <p>机种需求（光学投产汇总）：按「机种 + 项目号 + 类型」主键增量覆盖，
+ * 未提交（被筛选掉）的行不动；过去区间的记录在保存时一并清理。</p>
  */
 @Service
 public class MpMaintainService {
@@ -46,7 +50,10 @@ public class MpMaintainService {
             {"materialPhase", "MaterialPhase", "材料阶段 Material Phase"}
     };
 
-    /** 表2 固定列：版本号 + 7 个固定列。 */
+    /**
+     * 表2 固定列：{前端 key, 库列, 表头文案}。
+     * 顺序即「个人视图」的横向列顺序（版本号不在个人视图展示，见 {@link #demandColumns(boolean)}）。
+     */
     public static final String[][] DEMAND_COLUMNS = {
             {"versionNo", "VersionNo", "版本号"},
             {"modelName", "ModelName", "机种"},
@@ -56,6 +63,13 @@ public class MpMaintainService {
             {"factory", "Factory", "工厂"},
             {"pic", "Pic", "PIC"},
             {"materialType", "MaterialType", "类型"}
+    };
+
+    /** 主键：机种 + 项目号 + 类型（一行 = 这三者的组合，时间区间是横向坐标）。 */
+    private static final String[][] DEMAND_KEY_COLUMNS = {
+            {"modelName", "ModelName"},
+            {"projectCode", "ProjectCode"},
+            {"materialType", "MaterialType"}
     };
 
     private final JdbcTemplate jdbc;
@@ -93,6 +107,131 @@ public class MpMaintainService {
         return currentVersionNo();
     }
 
+    /**
+     * 本次提交要写入的版本号。
+     * <p>同一自然周内首次提交 = {@code 2026-11-WK49}；同一周再次提交（例如导入 Excel 改完再提交）
+     * 自动进位到 {@code 2026-11-WK49.2}、{@code .3}…，保证版本号确实跟着变更。</p>
+     * <p>按「已有最大修订号 + 1」递增：旧数据被覆盖删除后也不会退回 WK49，
+     * 只会一路 WK49.3、WK49.4… 往上走。</p>
+     */
+    private String nextVersionNoFor(String table, java.util.Collection<String> owners) {
+        String base = weeklyVersionNo();
+        if (owners == null || owners.isEmpty() || !tableExists(table)) {
+            return base;
+        }
+        java.util.LinkedHashSet<String> used = new java.util.LinkedHashSet<String>();
+        StringBuilder in = new StringBuilder();
+        List<Object> args = new ArrayList<Object>();
+        for (String owner : owners) {
+            if (owner == null || owner.trim().isEmpty()) {
+                continue;
+            }
+            if (in.length() > 0) {
+                in.append(", ");
+            }
+            in.append("?");
+            args.add(owner.trim());
+        }
+        if (in.length() == 0) {
+            return base;
+        }
+        for (Map<String, Object> row : jdbc.queryForList(
+                "SELECT DISTINCT VersionNo FROM dbo." + table + " WHERE UploadUser IN (" + in
+                        + ") AND VersionNo IS NOT NULL", args.toArray())) {
+            String v = stringOrEmpty(row.get("VersionNo"));
+            if (!v.isEmpty()) {
+                used.add(v);
+            }
+        }
+        // 本周已有版本里取最大修订号（base 本身算第 1 版）
+        int maxRevision = 0;
+        for (String v : used) {
+            if (!v.startsWith(base)) {
+                continue;
+            }
+            String tail = v.substring(base.length());
+            int revision = 1;
+            if (tail.startsWith(".")) {
+                try {
+                    revision = Integer.parseInt(tail.substring(1).trim());
+                } catch (NumberFormatException ex) {
+                    revision = 1;
+                }
+            } else if (!tail.isEmpty()) {
+                continue; // 不是本周的版本号（例如 base 是别的前缀），跳过
+            }
+            if (revision > maxRevision) {
+                maxRevision = revision;
+            }
+        }
+        if (maxRevision == 0) {
+            return base;
+        }
+        return base + "." + (maxRevision + 1);
+    }
+
+    // ------------------------------------------------------------------ 期间列
+
+    /** 光学投产汇总当前可见的期间列：今天所在段 → 第 13 个月最后一段。 */
+    public static List<Map<String, Object>> currentPeriods() {
+        List<Map<String, Object>> list = new ArrayList<Map<String, Object>>();
+        for (MpPeriodGenerator.Period p : MpPeriodGenerator.buildDefault()) {
+            Map<String, Object> item = new LinkedHashMap<String, Object>();
+            item.put("colNo", Integer.valueOf(p.colNo));
+            item.put("year", Integer.valueOf(p.year));
+            item.put("label", p.label);
+            list.add(item);
+        }
+        return list;
+    }
+
+    /**
+     * 解析区间文案得到结束日，用于判断该列是否已经过去。
+     * 文案由 {@link MpPeriodGenerator} 生成，形如 {@code 12/1`12/7}，year 为起始日所属年份。
+     *
+     * @return 解析失败返回 null（此时按「未过期」处理，宁可不删）
+     */
+    public static LocalDate periodEndDate(Integer year, String label) {
+        String text = label == null ? "" : label.trim();
+        int sep = text.indexOf('`');
+        if (sep <= 0 || sep >= text.length() - 1) {
+            return null;
+        }
+        int[] start = parseMonthDay(text.substring(0, sep));
+        int[] end = parseMonthDay(text.substring(sep + 1));
+        if (start == null || end == null) {
+            return null;
+        }
+        int baseYear = year == null ? LocalDate.now().getYear() : year.intValue();
+        boolean crossYear = end[0] < start[0];
+        int endYear = baseYear + (crossYear ? 1 : 0);
+        int endMonth = end[0];
+        if (endMonth < 1 || endMonth > 12) {
+            return null;
+        }
+        int day = Math.min(end[1], YearMonth.of(endYear, endMonth).lengthOfMonth());
+        return LocalDate.of(endYear, endMonth, Math.max(day, 1));
+    }
+
+    /** {@code 12/7} → [12, 7]。 */
+    private static int[] parseMonthDay(String text) {
+        String s = text == null ? "" : text.trim();
+        int slash = s.indexOf('/');
+        if (slash <= 0 || slash >= s.length() - 1) {
+            return null;
+        }
+        try {
+            int month = Integer.parseInt(s.substring(0, slash).trim());
+            int day = Integer.parseInt(s.substring(slash + 1).trim());
+            if (month < 1 || month > 12 || day < 1 || day > 31) {
+                return null;
+            }
+            return new int[]{month, day};
+        } catch (NumberFormatException ex) {
+            return null;
+        }
+    }
+
     // ------------------------------------------------------------------ 读取
 
     /** 表1：BOM维护，返回 {columns, rows}。 */
@@ -123,46 +262,54 @@ public class MpMaintainService {
         return out;
     }
 
-    /** 表2：光学投产汇总。
-     * 返回全部数据 + 权限标记，由前端按固定列筛选框过滤：
+    /**
+     * 表2：光学投产汇总。
      * <ul>
-     *   <li>MC 人员：默认只加载自己 MC 的行，可提交自己那一份；</li>
-     *   <li>筛到别人 MC：提交按钮置灰（只读）；</li>
-     *   <li>非 MC 人员：默认加载全部，但不能提交/修改；</li>
-     *   <li>admin / 赵永晓 / 孙静（同项目价值分析全量账号）：可改可提交。</li>
+     *   <li>{@code scope=self}：MC 人员只返回本人的行，可编辑提交；</li>
+     *   <li>{@code scope=all}：返回全部 MC 的数据，<b>一律只读</b>（只可导出）；</li>
+     *   <li>admin / 赵永晓 / 孙静 等白名单账号（{@code PVA_InventoryFullSubmitUser}）：
+     *       「个人」视图返回<b>全部数据</b>并可编辑提交（他们本来不拥有业务行，
+     *       若按 UploadUser 过滤会得到空表）。</li>
      * </ul>
+     * 版本号：个人视图不展示（接口也不回传）；「全部」视图放在表格第一列（A 列）。
+     * 个人视图期间列从第 8 列（H 列）开始，全部视图从第 9 列（I 列）开始，
+     * 都用「今天起」的区间生成，库里已过去区间的记录不再返回。
      */
-    public Map<String, Object> loadDemand(String user, String mcFilter, PvaViewAllService viewAllService) {
+    public Map<String, Object> loadDemand(String user, String scope, PvaViewAllService viewAllService) {
         String uid = requireUser(user);
-        String owner = stringOrEmpty(mcFilter);
         // 同项目价值分析：全量提交账号（admin / 赵永晓 / 孙静）可改全部
         boolean canEditAll = viewAllService != null && viewAllService.isInventoryFullSubmitUser(uid);
         boolean scopeViewAll = com.pva.PvaMcScope.isViewAll(uid);
         boolean isMcPerson = isMcPerson(uid);
+        boolean viewAll = resolveViewAll(scope, isMcPerson, canEditAll);
 
         Map<String, Object> out = new LinkedHashMap<String, Object>();
-        out.put("columns", columnsOf(DEMAND_COLUMNS));
+        // 固定列：个人视图 7 列（周区间从 H 列起）；全部视图版本号在最前（周区间从 I 列起）
+        out.put("columns", demandColumns(viewAll));
+        out.put("scope", viewAll ? "all" : "self");
         out.put("scopeViewAll", Boolean.valueOf(scopeViewAll));
         out.put("canEditAll", Boolean.valueOf(canEditAll));
         out.put("isMcPerson", Boolean.valueOf(isMcPerson));
-        // 选中范围：显式传了就用传的；否则 MC 人员默认本人，非 MC 人员默认全部
-        String selected = owner.isEmpty()
-                ? (isMcPerson ? uid : "__ALL__")
-                : owner;
-        out.put("selectedMc", selected);
         out.put("selfMc", uid);
+        // 版本号由后端按「年-月-WK」自动生成；个人视图不回传，避免被看到
+        out.put("versionNo", viewAll ? weeklyVersionNo() : "");
 
-        // 可提交条件：筛到自己（或全量账号）
-        boolean viewingSelf = uid.equalsIgnoreCase(selected);
-        boolean canSubmit = canEditAll || (isMcPerson && viewingSelf);
+        // 「全部」视图一律只读（所有人都只能看/导出）；「个人」视图按账号权限决定能否提交
+        boolean canSubmit = !viewAll && (canEditAll || isMcPerson);
         out.put("canEdit", Boolean.valueOf(canSubmit));
         out.put("readonly", Boolean.valueOf(!canSubmit));
 
-        List<Map<String, Object>> periodList = loadPeriodMeta(uid);
+        List<Map<String, Object>> periodList = currentPeriods();
         out.put("periods", periodList);
+        // 期间列横向坐标：year|label → 第几列
+        Map<String, Integer> colIndex = new LinkedHashMap<String, Integer>();
+        for (int i = 0; i < periodList.size(); i++) {
+            Map<String, Object> p = periodList.get(i);
+            colIndex.put(periodKey(p.get("year"), p.get("label")), Integer.valueOf(i));
+        }
 
         List<Map<String, Object>> rows = new ArrayList<Map<String, Object>>();
-        if (tableExists("BN_DemandMaintain")) {
+        if (tableExists("BN_DemandMaintain") && !colIndex.isEmpty()) {
             StringBuilder sql = new StringBuilder("SELECT ");
             for (int i = 0; i < DEMAND_COLUMNS.length; i++) {
                 if (i > 0) {
@@ -170,40 +317,91 @@ public class MpMaintainService {
                 }
                 sql.append(DEMAND_COLUMNS[i][1]);
             }
-            sql.append(", RowNo, PeriodColNo, QtyValue FROM dbo.BN_DemandMaintain")
-                    .append(" ORDER BY RowNo, PeriodColNo");
-            Map<Integer, Map<String, Object>> byRow = new LinkedHashMap<Integer, Map<String, Object>>();
-            Map<Integer, Map<Integer, Object>> qtyByRow = new LinkedHashMap<Integer, Map<Integer, Object>>();
-            for (Map<String, Object> dbRow : jdbc.queryForList(sql.toString())) {
-                int rowNo = ((Number) dbRow.get("RowNo")).intValue();
-                Map<String, Object> row = byRow.get(rowNo);
+            sql.append(", RowNo, UploadUser, PeriodYear, PeriodLabel, QtyValue FROM dbo.BN_DemandMaintain");
+            Object[] args = new Object[0];
+            // 白名单账号（admin / 赵永晓 / 孙静 等）本来就不拥有业务行，
+            // 个人视图若按 UploadUser 过滤会是空表 —— 他们在「个人」里就该看到并能维护全部数据。
+            boolean selfShowsAll = !viewAll && canEditAll;
+            if (!viewAll && !selfShowsAll) {
+                sql.append(" WHERE UploadUser=?");
+                args = new Object[]{uid};
+            }
+            sql.append(" ORDER BY RowNo, PeriodColNo");
+            // 同一 RowNo 在不同提交人之间不保证唯一，用「提交人#行号」做分组键
+            Map<String, Map<String, Object>> byRow = new LinkedHashMap<String, Map<String, Object>>();
+            Map<String, Object[]> cellsByRow = new LinkedHashMap<String, Object[]>();
+            for (Map<String, Object> dbRow : jdbc.queryForList(sql.toString(), args)) {
+                String owner = stringOrEmpty(dbRow.get("UploadUser"));
+                String rowKey = owner + "#" + stringOrEmpty(dbRow.get("RowNo"));
+                Map<String, Object> row = byRow.get(rowKey);
                 if (row == null) {
                     row = new LinkedHashMap<String, Object>();
-                    row.put("rowNo", rowNo);
+                    row.put("rowNo", dbRow.get("RowNo"));
+                    row.put("owner", owner);
                     for (String[] col : DEMAND_COLUMNS) {
                         row.put(col[0], dbRow.get(col[1]));
                     }
-                    byRow.put(rowNo, row);
-                    qtyByRow.put(rowNo, new LinkedHashMap<Integer, Object>());
+                    byRow.put(rowKey, row);
+                    cellsByRow.put(rowKey, new Object[periodList.size()]);
                 }
-                Object colNo = dbRow.get("PeriodColNo");
-                if (colNo instanceof Number) {
-                    qtyByRow.get(rowNo).put(((Number) colNo).intValue(), dbRow.get("QtyValue"));
+                Integer idx = colIndex.get(periodKey(dbRow.get("PeriodYear"), dbRow.get("PeriodLabel")));
+                if (idx != null && idx.intValue() < periodList.size()) {
+                    cellsByRow.get(rowKey)[idx.intValue()] = dbRow.get("QtyValue");
                 }
             }
-            for (Map.Entry<Integer, Map<String, Object>> e : byRow.entrySet()) {
+            for (Map.Entry<String, Map<String, Object>> e : byRow.entrySet()) {
                 Map<String, Object> row = e.getValue();
-                Map<Integer, Object> qty = qtyByRow.get(e.getKey());
-                List<Object> cells = new ArrayList<Object>();
-                for (Map<String, Object> p : periodList) {
-                    cells.add(qty.get(((Number) p.get("colNo")).intValue()));
-                }
-                row.put("qty", cells);
+                row.put("qty", new ArrayList<Object>(java.util.Arrays.asList(cellsByRow.get(e.getKey()))));
                 rows.add(row);
             }
+            String firstPeriodKey = periodList.isEmpty() ? "—"
+                    : periodKey(periodList.get(0).get("year"), periodList.get(0).get("label"));
+            System.out.println("[MpMaintainService] loadDemand uid=" + uid
+                    + " viewAll=" + viewAll + " sqlRows=" + byRow.size()
+                    + " periods=" + periodList.size()
+                    + " colIndexSize=" + colIndex.size()
+                    + " firstPeriodKey=" + firstPeriodKey
+                    + (rows.isEmpty() ? " → 未匹配到任何行" : ""));
+        } else {
+            System.out.println("[MpMaintainService] loadDemand uid=" + uid + " viewAll=" + viewAll
+                    + " SKIP tableExists=" + tableExists("BN_DemandMaintain")
+                    + " colIndexEmpty=" + colIndex.isEmpty());
         }
         out.put("rows", rows);
         return out;
+    }
+
+    /**
+     * 解析「个人 / 全部」视图。
+     *
+     * <p>默认一律进「个人」（页面打开就是个人），只有显式传 {@code scope=all} 才进全部。
+     * 以前是「MC 人员进个人、其他人进全部」，导致 admin 等账号一进来就落在只读的全部视图。</p>
+     */
+    private static boolean resolveViewAll(String scope, boolean isMcPerson, boolean canEditAll) {
+        String s = scope == null ? "" : scope.trim().toLowerCase(Locale.ROOT);
+        return "all".equals(s);
+    }
+
+    /**
+     * 表2 展示列。
+     * <ul>
+     *   <li>个人视图：7 个固定列（机种/项目号/PM/MC/工厂/PIC/类型），周区间从 H 列开始，<b>不含版本号</b>；</li>
+     *   <li>全部视图：版本号放在<b>最前面（A 列）</b>，随后 7 个固定列，周区间从 I 列开始。</li>
+     * </ul>
+     */
+    private static List<Map<String, Object>> demandColumns(boolean viewAll) {
+        List<Map<String, Object>> list = new ArrayList<Map<String, Object>>();
+        if (viewAll) {
+            // 全部视图：版本号放在第一列
+            list.add(columnDef(new String[]{"versionNo", "VersionNo", "版本号"}));
+        }
+        for (String[] def : DEMAND_COLUMNS) {
+            if ("versionNo".equals(def[0])) {
+                continue;
+            }
+            list.add(columnDef(def));
+        }
+        return list;
     }
 
     /** 是否 MC 人员：登录名在项目清单（PVA_ProjectList）的 MC 列里出现即视为 MC。
@@ -245,47 +443,40 @@ public class MpMaintainService {
         return new ArrayList<String>(set);
     }
 
-    /** 期间列元数据直接从 BN_DemandMaintain 去重取（不额外建表）。 */
-    private List<Map<String, Object>> loadPeriodMeta(String uid) {
-        List<Map<String, Object>> list = new ArrayList<Map<String, Object>>();
-        if (tableExists("BN_DemandMaintain")) {
-            for (Map<String, Object> dbRow : jdbc.queryForList(
-                    "SELECT PeriodColNo, PeriodYear, PeriodLabel FROM dbo.BN_DemandMaintain "
-                            + "WHERE UploadUser=? GROUP BY PeriodColNo, PeriodYear, PeriodLabel "
-                            + "ORDER BY PeriodColNo", uid)) {
-                Map<String, Object> p = new LinkedHashMap<String, Object>();
-                p.put("colNo", dbRow.get("PeriodColNo"));
-                p.put("year", dbRow.get("PeriodYear"));
-                p.put("label", dbRow.get("PeriodLabel"));
-                list.add(p);
-            }
-        }
-        if (list.isEmpty()) {
-            for (MpPeriodGenerator.Period p : MpPeriodGenerator.buildDefault()) {
-                Map<String, Object> item = new LinkedHashMap<String, Object>();
-                item.put("colNo", Integer.valueOf(p.colNo));
-                item.put("year", Integer.valueOf(p.year));
-                item.put("label", p.label);
-                list.add(item);
-            }
-        }
-        return list;
+    private static Map<String, Object> columnDef(String[] def) {
+        Map<String, Object> col = new LinkedHashMap<String, Object>();
+        col.put("key", def[0]);
+        col.put("label", def[2]);
+        return col;
     }
 
     private static List<Map<String, Object>> columnsOf(String[][] defs) {
         List<Map<String, Object>> list = new ArrayList<Map<String, Object>>();
         for (String[] def : defs) {
-            Map<String, Object> col = new LinkedHashMap<String, Object>();
-            col.put("key", def[0]);
-            col.put("label", def[2]);
-            list.add(col);
+            list.add(columnDef(def));
         }
         return list;
     }
 
+    private static String periodKey(Object year, Object label) {
+        return intOf(year) + "|" + stringOrEmpty(label);
+    }
+
     // ------------------------------------------------------------------ 保存
 
-    /** 表1 全量替换（提交人 = 当前登录人，提交时间 = 服务端时间）。 */
+    /**
+     * 表1 保存：**按机种增量更新**。
+     *
+     * <p>为什么不是整人全量替换：用户会经常把某个机种里的料号换掉/新增/删除，
+     * 而页面可能只筛选了部分机种提交。所以按「本次提交涉及的机种」逐机种覆盖：</p>
+     * <ol>
+     *   <li>本次提交里出现的机种 → 先删掉这些机种的旧行，再写入新行
+     *       （料号被替换/删除的，旧行自然消失；新增的，新行自动出现）；</li>
+     *   <li>本次没提交的机种 → 一行不动，避免误删别人的数据。</li>
+     * </ol>
+     *
+     * <p>机种为空的行无法定位范围，按「提交人」维度处理：只替换提交人自己的空机种行。</p>
+     */
     @Transactional
     public Map<String, Object> saveBom(String user, List<Map<String, Object>> rows) {
         String uid = requireUser(user);
@@ -293,9 +484,28 @@ public class MpMaintainService {
         Timestamp now = Timestamp.valueOf(LocalDateTime.now());
         // 版本号由后端按「年-月-WK」自动生成，同一周内提交共用同一版本号
         String versionNo = weeklyVersionNo();
+
+        // 1) 先收集本次提交涉及哪些机种（去重、保序）
+        java.util.LinkedHashSet<String> submittedModels = new java.util.LinkedHashSet<String>();
+        boolean hasBlankModel = false;
+        for (Map<String, Object> row : safeRows(rows)) {
+            if (row == null || isBlankRow(row, BOM_COLUMNS)) {
+                continue;
+            }
+            String model = stringOrEmpty(row.get("modelName"));
+            if (!model.isEmpty()) {
+                submittedModels.add(model);
+            } else {
+                hasBlankModel = true;
+            }
+        }
+        if (submittedModels.isEmpty() && !hasBlankModel) {
+            throw new IllegalArgumentException("没有可提交的数据行");
+        }
+
+        // 2) 行号：按机种分别从 1 开始（同机种连续，便于分组显示）
+        Map<String, Integer> rowNoByModel = new LinkedHashMap<String, Integer>();
         int saved = 0;
-        int rowNo = 0;
-        // 批量插入，避免逐条往返
         StringBuilder headSql = new StringBuilder("INSERT INTO dbo.BN_BomMaintain (");
         StringBuilder headVals = new StringBuilder(") VALUES (");
         for (int i = 0; i < BOM_COLUMNS.length; i++) {
@@ -308,12 +518,17 @@ public class MpMaintainService {
         }
         headSql.append(", RowNo, UploadUser, UploadTime").append(headVals).append(", ?, ?, ?)");
         String insertSql = headSql.toString();
+
         List<Object[]> batchArgs = new ArrayList<Object[]>();
         for (Map<String, Object> row : safeRows(rows)) {
             if (row == null || isBlankRow(row, BOM_COLUMNS)) {
                 continue;
             }
-            rowNo++;
+            String model = stringOrEmpty(row.get("modelName"));
+            Integer next = rowNoByModel.get(model);
+            int rowNo = next == null ? 1 : next.intValue() + 1;
+            rowNoByModel.put(model, Integer.valueOf(rowNo));
+
             Object[] args = new Object[BOM_COLUMNS.length + 3];
             for (int i = 0; i < BOM_COLUMNS.length; i++) {
                 // 版本号列统一写自动生成值，忽略前端传的内容
@@ -327,17 +542,35 @@ public class MpMaintainService {
             batchArgs.add(args);
             saved++;
         }
+
+        // 3) 先删本次涉及的机种（按机种=全量覆盖，料号删除/替换都能生效），再插新值
+        int deleted = 0;
+        for (String model : submittedModels) {
+            deleted += jdbc.update(
+                    "DELETE FROM dbo.BN_BomMaintain WHERE UploadUser=? AND ModelName=?", uid, model);
+        }
+        if (hasBlankModel) {
+            // 机种为空的行：只替换本人在「空机种」范围内的行
+            deleted += jdbc.update("DELETE FROM dbo.BN_BomMaintain WHERE UploadUser=? "
+                    + "AND (ModelName IS NULL OR LTRIM(RTRIM(ModelName))='')", uid);
+        }
         if (!batchArgs.isEmpty()) {
             jdbc.batchUpdate(insertSql, batchArgs);
         }
-        // 插入成功后再删旧数据，避免中途失败丢数据
-        jdbc.update("DELETE FROM dbo.BN_BomMaintain WHERE UploadUser=?", uid);
+
         Map<String, Object> out = result("BN_BomMaintain", saved);
         out.put("versionNo", versionNo);
+        out.put("models", Integer.valueOf(submittedModels.size()));
+        out.put("deleted", Integer.valueOf(deleted));
+        out.put("mode", "byModel");
         return out;
     }
 
-    /** 表2 全量替换（含期间列元数据）：一行 = 一个业务行的全部周列值。 */
+    /**
+     * 表2 保存：按「机种 + 项目号 + 类型」主键覆盖。
+     * <p>只提交前端筛选后的行 → 未提交的行原样保留，提交体积也更小。</p>
+     * <p>已过去的时间区间（结束日 &lt; 今天）既不再写入，也会顺手把这部分旧记录删掉。</p>
+     */
     @Transactional
     public Map<String, Object> saveDemand(String user, List<Map<String, Object>> rows,
                                           List<Map<String, Object>> periods,
@@ -352,64 +585,80 @@ public class MpMaintainService {
         // - 其他人员：不能提交
         boolean canEditAll = viewAllService != null && viewAllService.isInventoryFullSubmitUser(uid);
         boolean isMcPerson = isMcPerson(uid);
-        if (!canEditAll) {
-            if (!isMcPerson) {
-                throw new IllegalArgumentException("当前账号不是 MC 人员，只能查看，不能提交或修改");
-            }
-            int line = 0;
-            for (Map<String, Object> row : safeRows(rows)) {
-                if (row == null) {
-                    continue;
-                }
-                line++;
-                String mc = stringOrEmpty(row.get("mc"));
-                if (!mc.isEmpty() && !mc.equalsIgnoreCase(uid)) {
-                    throw new IllegalArgumentException(
-                            "第 " + line + " 行 MC 为「" + mc + "」，不是你本人的数据，不能提交");
-                }
-            }
+        if (!canEditAll && !isMcPerson) {
+            throw new IllegalArgumentException("当前账号不是 MC 人员，只能查看，不能提交或修改");
         }
 
-        // 期间列优先用前端传来的表头（用户看到的），否则按当前时间生成
-        List<Map<String, Object>> cols = new ArrayList<Map<String, Object>>();
-        if (periods != null && !periods.isEmpty()) {
-            int colNo = 1;
-            for (Map<String, Object> p : periods) {
-                if (p == null) {
-                    continue;
-                }
-                String label = stringOrEmpty(p.get("label"));
-                if (label.isEmpty()) {
-                    continue;
-                }
-                Map<String, Object> col = new LinkedHashMap<String, Object>();
-                col.put("colNo", Integer.valueOf(colNo++));
-                col.put("year", Integer.valueOf(intOf(p.get("year"))));
-                col.put("label", label);
-                cols.add(col);
+        LocalDate today = LocalDate.now();
+        List<PeriodCol> cols = normalizePeriods(periods, today);
+
+        // 主键去重：同一 (提交人 + 机种 + 项目号 + 类型) 只保留最后一行，避免重复写入
+        Map<String, Map<String, Object>> byKey = new LinkedHashMap<String, Map<String, Object>>();
+        Map<String, String[]> keys = new LinkedHashMap<String, String[]>();
+        int line = 0;
+        int duplicated = 0;
+        List<Integer> foreignLines = new ArrayList<Integer>();
+        List<String> foreignRows = new ArrayList<String>();
+        for (Map<String, Object> row : safeRows(rows)) {
+            if (row == null) {
+                continue;
             }
+            line++;
+            String modelName = stringOrEmpty(row.get("modelName"));
+            String projectCode = stringOrEmpty(row.get("projectCode"));
+            String materialType = stringOrEmpty(row.get("materialType"));
+            if (modelName.isEmpty() && projectCode.isEmpty() && materialType.isEmpty()) {
+                continue; // 空行（没填主键）直接跳过
+            }
+            String mc = stringOrEmpty(row.get("mc"));
+            String owner = uid;
+            if (canEditAll) {
+                if (!mc.isEmpty()) {
+                    owner = mc;
+                }
+            } else if (!mc.isEmpty() && !mc.equalsIgnoreCase(uid)) {
+                // 逐行收集，最后一次性报出来，避免用户改一行试一次
+                foreignLines.add(Integer.valueOf(line));
+                foreignRows.add("第 " + line + " 行：" + mc
+                        + " / " + modelName + " / " + projectCode + " / " + materialType);
+                continue;
+            }
+            String bizKey = bizKey(modelName, projectCode, materialType);
+            String fullKey = owner + "\u0001" + bizKey;
+            if (byKey.containsKey(fullKey)) {
+                duplicated++;
+            }
+            byKey.put(fullKey, row);
+            keys.put(fullKey, new String[]{owner, modelName, projectCode, materialType});
         }
-        if (cols.isEmpty()) {
-            for (MpPeriodGenerator.Period p : MpPeriodGenerator.buildDefault()) {
-                Map<String, Object> col = new LinkedHashMap<String, Object>();
-                col.put("colNo", Integer.valueOf(p.colNo));
-                col.put("year", Integer.valueOf(p.year));
-                col.put("label", p.label);
-                cols.add(col);
+        if (byKey.isEmpty()) {
+            throw new IllegalArgumentException("筛选后没有可提交的数据行（机种 / 项目号 / 类型 至少填一个）");
+        }
+        // MC 归属校验：有别人的数据就整批拒绝（不静默跳过，避免误覆盖别人）
+        if (!foreignLines.isEmpty()) {
+            StringBuilder msg = new StringBuilder();
+            msg.append("有 ").append(foreignLines.size()).append(" 行的 MC 不是你本人（")
+                    .append(uid).append("），不能提交：");
+            for (int i = 0; i < foreignRows.size() && i < 10; i++) {
+                msg.append("\n").append(foreignRows.get(i));
             }
+            if (foreignRows.size() > 10) {
+                msg.append("\n…还有 ").append(foreignRows.size() - 10).append(" 行");
+            }
+            msg.append("\n请只保留 MC = ").append(uid).append(" 的行后再提交。");
+            throw new IllegalArgumentException(msg.toString());
         }
 
-        // 版本号：后端按「年-月-WK」自动生成，同一周提交共用同一版本号
-        String versionNo = weeklyVersionNo();
-        boolean viewAllSubmit = canEditAll;
-        int saved = 0;
-        int rowNo = 0;
-        java.util.Set<String> deletedOwners = new java.util.LinkedHashSet<String>();
-        // 普通账号：插入成功后再删旧数据（避免中途失败丢数据）
-        if (!viewAllSubmit) {
-            deletedOwners.add(uid);
+        // 版本号要先算：它要读库里已有的 VersionNo 来决定是否加修订号（.2/.3…）
+        java.util.LinkedHashSet<String> submitOwners = new java.util.LinkedHashSet<String>();
+        for (String[] key : keys.values()) {
+            submitOwners.add(key[0]);
         }
-        // 批量插入，避免逐条 jdbc.update 造成 2 万次往返（300+ 行 × 54 周会超时）
+        String versionNo = nextVersionNoFor("BN_DemandMaintain", submitOwners);
+
+        // 再按主键删掉旧值，写新值：未提交的行不受影响
+        deleteByKeys(new ArrayList<String[]>(keys.values()));
+
         List<Object[]> batchArgs = new ArrayList<Object[]>();
         StringBuilder headSql = new StringBuilder("INSERT INTO dbo.BN_DemandMaintain (");
         StringBuilder headVals = new StringBuilder(") VALUES (");
@@ -424,29 +673,23 @@ public class MpMaintainService {
         headSql.append(", PeriodYear, PeriodLabel, PeriodColNo, QtyValue, RowNo, UploadUser, UploadTime")
                 .append(headVals).append(", ?, ?, ?, ?, ?, ?, ?)");
         String insertSql = headSql.toString();
-        for (Map<String, Object> row : safeRows(rows)) {
-            if (row == null || (isBlankRow(row, DEMAND_COLUMNS) && isBlankQty(row.get("qty")))) {
-                continue;
-            }
+
+        java.util.Set<String> owners = new java.util.LinkedHashSet<String>();
+        int saved = 0;
+        int rowNo = 0;
+        for (Map.Entry<String, Map<String, Object>> e : byKey.entrySet()) {
+            Map<String, Object> row = e.getValue();
+            String[] key = keys.get(e.getKey());
+            String owner = key[0];
+            owners.add(owner);
             rowNo++;
             Object qtyObj = row.get("qty");
             List<?> qty = qtyObj instanceof List ? (List<?>) qtyObj : new ArrayList<Object>();
-            // 归属人：普通账号=本人；看全部账号=行上 MC（为空则用本人）
-            String owner = uid;
-            if (viewAllSubmit) {
-                String rowMc = stringOrEmpty(row.get("mc"));
-                if (!rowMc.isEmpty()) {
-                    owner = rowMc;
-                }
-                // 记录需清理的归属人，插入成功后再统一删除
-                deletedOwners.add(owner);
-            }
-            for (int i = 0; i < cols.size(); i++) {
-                Object val = i < qty.size() ? qty.get(i) : null;
+            for (PeriodCol col : cols) {
+                Object val = col.srcIndex < qty.size() ? qty.get(col.srcIndex) : null;
                 if (stringOrEmpty(val).isEmpty()) {
                     continue;
                 }
-                Map<String, Object> col = cols.get(i);
                 Object[] args = new Object[DEMAND_COLUMNS.length + 7];
                 for (int c = 0; c < DEMAND_COLUMNS.length; c++) {
                     // 版本号列统一写自动生成值
@@ -454,9 +697,9 @@ public class MpMaintainService {
                             ? versionNo
                             : blankToNull(row.get(DEMAND_COLUMNS[c][0]));
                 }
-                args[DEMAND_COLUMNS.length] = col.get("year");
-                args[DEMAND_COLUMNS.length + 1] = col.get("label");
-                args[DEMAND_COLUMNS.length + 2] = col.get("colNo");
+                args[DEMAND_COLUMNS.length] = Integer.valueOf(col.year);
+                args[DEMAND_COLUMNS.length + 1] = col.label;
+                args[DEMAND_COLUMNS.length + 2] = Integer.valueOf(col.colNo);
                 args[DEMAND_COLUMNS.length + 3] = decimalOrNull(val);
                 args[DEMAND_COLUMNS.length + 4] = Integer.valueOf(rowNo);
                 args[DEMAND_COLUMNS.length + 5] = owner;
@@ -468,14 +711,130 @@ public class MpMaintainService {
         if (!batchArgs.isEmpty()) {
             jdbc.batchUpdate(insertSql, batchArgs);
         }
-        // 删除旧版本数据：只删本次涉及的归属人、且版本号不等于本次（保留刚插入的数据）
-        for (String owner : deletedOwners) {
-            jdbc.update("DELETE FROM dbo.BN_DemandMaintain WHERE UploadUser=? AND "
-                    + "(VersionNo IS NULL OR VersionNo<>?)", owner, versionNo);
+        // 清理已过去区间的历史记录（本次提交涉及的人）
+        int purged = 0;
+        for (String owner : owners) {
+            purged += purgePastPeriods(owner, today);
         }
         Map<String, Object> out = result("BN_DemandMaintain", saved);
         out.put("versionNo", versionNo);
+        out.put("duplicated", Integer.valueOf(duplicated));
+        out.put("purged", Integer.valueOf(purged));
+        out.put("periods", Integer.valueOf(cols.size()));
         return out;
+    }
+
+    /** 一个期间列（含它在请求 qty 数组里的下标，用于对齐）。 */
+    private static final class PeriodCol {
+        final int year;
+        final String label;
+        final int colNo;
+        final int srcIndex;
+
+        PeriodCol(int year, String label, int colNo, int srcIndex) {
+            this.year = year;
+            this.label = label;
+            this.colNo = colNo;
+            this.srcIndex = srcIndex;
+        }
+    }
+
+    /**
+     * 规范化期间列：剔除今天之前已经结束的区间，剩下的重新编号 1..n。
+     * 前端没传时按当前时间生成。
+     */
+    private static List<PeriodCol> normalizePeriods(List<Map<String, Object>> periods, LocalDate today) {
+        List<PeriodCol> out = new ArrayList<PeriodCol>();
+        if (periods != null && !periods.isEmpty()) {
+            int colNo = 1;
+            for (int i = 0; i < periods.size(); i++) {
+                Map<String, Object> p = periods.get(i);
+                if (p == null) {
+                    continue;
+                }
+                String label = stringOrEmpty(p.get("label"));
+                if (label.isEmpty()) {
+                    continue;
+                }
+                int year = intOf(p.get("year"));
+                LocalDate end = periodEndDate(Integer.valueOf(year), label);
+                if (end != null && end.isBefore(today)) {
+                    continue; // 已经过去的时间列，不再写入
+                }
+                out.add(new PeriodCol(year, label, colNo++, i));
+            }
+        }
+        if (out.isEmpty()) {
+            int idx = 0;
+            for (MpPeriodGenerator.Period p : MpPeriodGenerator.buildDefault()) {
+                out.add(new PeriodCol(p.year, p.label, idx + 1, idx));
+                idx++;
+            }
+        }
+        return out;
+    }
+
+    /** 按 (提交人 + 机种 + 项目号 + 类型) 批量删除，分块避免参数超限。 */
+    private int deleteByKeys(List<String[]> keys) {
+        int deleted = 0;
+        int chunk = 120;
+        for (int from = 0; from < keys.size(); from += chunk) {
+            int to = Math.min(from + chunk, keys.size());
+            StringBuilder sql = new StringBuilder("DELETE FROM dbo.BN_DemandMaintain WHERE ");
+            List<Object> args = new ArrayList<Object>();
+            for (int i = from; i < to; i++) {
+                String[] k = keys.get(i);
+                if (i > from) {
+                    sql.append(" OR ");
+                }
+                sql.append("(UploadUser=? AND ISNULL(LTRIM(RTRIM(ModelName)),'')=? "
+                        + "AND ISNULL(LTRIM(RTRIM(ProjectCode)),'')=? "
+                        + "AND ISNULL(LTRIM(RTRIM(MaterialType)),'')=?)");
+                args.add(k[0]);
+                args.add(k[1]);
+                args.add(k[2]);
+                args.add(k[3]);
+            }
+            deleted += jdbc.update(sql.toString(), args.toArray());
+        }
+        return deleted;
+    }
+
+    /** 删掉某人名下「结束日 &lt; 今天」的区间记录。 */
+    private int purgePastPeriods(String owner, LocalDate today) {        if (owner == null || owner.trim().isEmpty() || !tableExists("BN_DemandMaintain")) {
+            return 0;
+        }
+        List<Map<String, Object>> pairs = jdbc.queryForList(
+                "SELECT DISTINCT PeriodYear, PeriodLabel FROM dbo.BN_DemandMaintain WHERE UploadUser=?", owner);
+        List<Object> args = new ArrayList<Object>();
+        StringBuilder where = new StringBuilder();
+        for (Map<String, Object> p : pairs) {
+            String label = stringOrEmpty(p.get("PeriodLabel"));
+            if (label.isEmpty()) {
+                continue;
+            }
+            int year = intOf(p.get("PeriodYear"));
+            LocalDate end = periodEndDate(Integer.valueOf(year), label);
+            if (end == null || !end.isBefore(today)) {
+                continue;
+            }
+            if (where.length() > 0) {
+                where.append(" OR ");
+            }
+            where.append("(ISNULL(PeriodYear,0)=? AND ISNULL(PeriodLabel,'')=?)");
+            args.add(Integer.valueOf(year));
+            args.add(label);
+        }
+        if (where.length() == 0) {
+            return 0;
+        }
+        args.add(0, owner);
+        return jdbc.update("DELETE FROM dbo.BN_DemandMaintain WHERE UploadUser=? AND (" + where + ")",
+                args.toArray());
+    }
+
+    private static String bizKey(String modelName, String projectCode, String materialType) {
+        return modelName + "\u0001" + projectCode + "\u0001" + materialType;
     }
 
     private static Map<String, Object> result(String table, int rows) {
@@ -495,18 +854,6 @@ public class MpMaintainService {
     private static boolean isBlankRow(Map<String, Object> row, String[][] defs) {
         for (String[] def : defs) {
             if (!stringOrEmpty(row.get(def[0])).isEmpty()) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    private static boolean isBlankQty(Object qty) {
-        if (!(qty instanceof List)) {
-            return true;
-        }
-        for (Object v : (List<?>) qty) {
-            if (!stringOrEmpty(v).isEmpty()) {
                 return false;
             }
         }

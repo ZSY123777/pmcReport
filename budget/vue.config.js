@@ -327,6 +327,13 @@ const allPages = {
     title: '光学投产汇总',
     chunks: ['chunk-vendors', 'chunk-common', 'pvaMpDemandSummary']
   },
+  pvaMpAltGroupLarge: {
+    entry: 'src/pages/pvaMpAltGroupLarge/main.js',
+    template: 'public/index.html',
+    filename: 'pvaMpAltGroupLarge/index.html',
+    title: '大替代组维护',
+    chunks: ['chunk-vendors', 'chunk-common', 'pvaMpAltGroupLarge']
+  },
   pvaProdDemandPlan: {
     entry: 'src/pages/pvaProdDemandPlan/main.js',
     template: 'public/index.html',

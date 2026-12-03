@@ -1,8 +1,11 @@
 package com.pva.controller;
 
 import com.pva.common.Result;
+import com.pva.materialplan.MpDemandFullExportService;
 import com.pva.materialplan.MpMaintainService;
-import com.pva.materialplan.MpPeriodGenerator;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -10,7 +13,6 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -27,23 +29,20 @@ public class MpMaintainController {
 
     private final com.pva.service.PvaViewAllService viewAllService;
 
-    public MpMaintainController(MpMaintainService service, com.pva.service.PvaViewAllService viewAllService) {
+    private final MpDemandFullExportService fullExportService;
+
+    public MpMaintainController(MpMaintainService service,
+                                com.pva.service.PvaViewAllService viewAllService,
+                                MpDemandFullExportService fullExportService) {
         this.service = service;
         this.viewAllService = viewAllService;
+        this.fullExportService = fullExportService;
     }
 
     /** 本次动态周区间（按服务器执行时间生成），前端可用于预览。 */
     @GetMapping("/periods")
     public Result<List<Map<String, Object>>> periods() {
-        List<Map<String, Object>> list = new ArrayList<Map<String, Object>>();
-        for (MpPeriodGenerator.Period p : MpPeriodGenerator.buildDefault()) {
-            Map<String, Object> item = new LinkedHashMap<String, Object>();
-            item.put("colNo", Integer.valueOf(p.colNo));
-            item.put("year", Integer.valueOf(p.year));
-            item.put("label", p.label);
-            list.add(item);
-        }
-        return Result.success(list);
+        return Result.success(MpMaintainService.currentPeriods());
     }
 
     /** 本周自动版本号（年月WK），前端展示与提交提示用。 */
@@ -68,10 +67,15 @@ public class MpMaintainController {
                 service.saveBom(mc, rows instanceof List ? (List<Map<String, Object>>) rows : null));
     }
 
+    /**
+     * 光学投产汇总。
+     *
+     * @param scope self=只看本人（默认，可提交）；all=看全部（只读，含版本号）
+     */
     @GetMapping("/demand")
     public Result<Map<String, Object>> loadDemand(@RequestParam(value = "mc", required = false) String mc,
-                                                  @RequestParam(value = "owner", required = false) String owner) {
-        return Result.success(service.loadDemand(mc, owner, viewAllService));
+                                                  @RequestParam(value = "scope", required = false) String scope) {
+        return Result.success(service.loadDemand(mc, scope, viewAllService));
     }
 
     /** 可筛选的 MC 列表（所有人），供「筛选别人的料号」下拉用。 */
@@ -90,5 +94,33 @@ public class MpMaintainController {
                 rows instanceof List ? (List<Map<String, Object>>) rows : null,
                 periods instanceof List ? (List<Map<String, Object>>) periods : null,
                 viewAllService));
+    }
+
+    /**
+     * 整包导出：一个 xlsx 内按参考文件顺序铺多张 Sheet
+     * （光学投产汇总 / PCBA投产汇总 / 库存 / PIC需求 / 透视数据-DP1·DP2 /
+     * BOM清单&amp;需求-DP / 大替代组 / 大制程），跳过 Sheet1/2/3。
+     *
+     * @param scope self=本人（默认）| all=全部
+     */
+    @GetMapping("/demand/export-full")
+    public ResponseEntity<byte[]> exportFull(@RequestParam(value = "mc", required = false) String mc,
+                                            @RequestParam(value = "scope", required = false) String scope) {
+        try {
+            byte[] bytes = fullExportService.exportFull(mc, scope);
+            String fileName = "光学投产汇总_整包_" + MpMaintainService.currentVersionNo()
+                    + "_" + java.time.LocalDate.now() + ".xlsx";
+            String encoded = java.net.URLEncoder.encode(fileName, "UTF-8").replace("+", "%20");
+            return ResponseEntity.ok()
+                    .header(HttpHeaders.CONTENT_DISPOSITION,
+                            "attachment; filename=\"demand-full.xlsx\"; filename*=UTF-8''" + encoded)
+                    .contentType(MediaType.parseMediaType(
+                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
+                    .body(bytes);
+        } catch (IllegalArgumentException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            throw new IllegalStateException("整包导出失败：" + ex.getMessage(), ex);
+        }
     }
 }

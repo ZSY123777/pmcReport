@@ -25,7 +25,8 @@ public final class PvaPageCatalog {
             "pvaProdDemandPlan",
             "pvaProdDemandPlanPersonal",
             "pvaMpBomMaintain",
-            "pvaMpDemandSummary"
+            "pvaMpDemandSummary",
+            "pvaMpAltGroupLarge"
     ));
 
     private PvaPageCatalog() {
@@ -52,6 +53,7 @@ public final class PvaPageCatalog {
                 "/pvaProdDemandPlanPersonal/");
         add(list, "pvaMpBomMaintain", "BOM维护", "物料计划", "/pvaMpBomMaintain/");
         add(list, "pvaMpDemandSummary", "光学投产汇总", "物料计划", "/pvaMpDemandSummary/");
+        add(list, "pvaMpAltGroupLarge", "大替代组维护", "物料计划", "/pvaMpAltGroupLarge/");
         return Collections.unmodifiableList(list);
     }
 

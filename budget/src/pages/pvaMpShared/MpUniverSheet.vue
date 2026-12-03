@@ -1,7 +1,7 @@
 <template>
   <div class="mp-univer-shell">
     <div class="mp-tip" v-if="readonly">
-      只读：你正在查看其他人的数据，不能编辑或提交。
+      只读：当前视图不能编辑或提交。
     </div>
     <div ref="host" class="mp-univer-host" />
   </div>
@@ -24,12 +24,12 @@ import '@univerjs/ui/facade'
 export default {
   name: 'MpUniverSheet',
   props: {
-    /** {sheetId, sheetName, workbookId, workbookName, columns, rows, periods} */
+    /** {sheetId, sheetName, workbookId, workbookName, columns, rows, periods, groupBy} */
     model: { type: Object, required: true },
     dataEpoch: { type: Number, default: 0 },
     readonly: { type: Boolean, default: false }
   },
-  emits: ['change', 'filter-state'],
+  emits: ['change', 'error'],
   data() {
     return {
       _univer: null,
@@ -57,31 +57,45 @@ export default {
   methods: {
     initUniver() {
       const el = this.$refs.host
-      if (!el) return
-      const { univer, univerAPI } = createUniver({
-        locale: LocaleType.ZH_CN,
-        locales: {
-          [LocaleType.ZH_CN]: mergeLocales(
-            UniverPresetSheetsCoreZhCN,
-            UniverPresetSheetsFilterZhCN
-          )
-        },
-        presets: [
-          UniverSheetsCorePreset({
-            container: el,
-            toolbar: !this.readonly,
-            formulaBar: false,
-            footer: true
-          }),
-          // 表头筛选（MC / 机种 / 项目号 / PM / 工厂 / PIC / 类型 等列都可筛选）
-          UniverSheetsFilterPreset()
-        ]
+      if (!el) {
+        console.error('[MpUniverSheet] host 元素不存在，无法初始化')
+        return
+      }
+      const rect = el.getBoundingClientRect()
+      console.warn('[MpUniverSheet] initUniver host 尺寸', {
+        w: rect.width, h: rect.height,
+        offsetW: el.offsetWidth, offsetH: el.offsetHeight,
+        readonly: this.readonly
       })
-      this._univer = univer
-      this._univerAPI = univerAPI
-      this.buildWorkbook()
-      this.bindEvents()
-      this.applyReadonly(this.readonly)
+      try {
+        const { univer, univerAPI } = createUniver({
+          locale: LocaleType.ZH_CN,
+          locales: {
+            [LocaleType.ZH_CN]: mergeLocales(
+              UniverPresetSheetsCoreZhCN,
+              UniverPresetSheetsFilterZhCN
+            )
+          },
+          presets: [
+            UniverSheetsCorePreset({
+              container: el,
+              toolbar: !this.readonly,
+              formulaBar: false,
+              footer: true
+            }),
+            // 表头筛选（机种 / 项目号 / PM / MC / 工厂 / PIC / 类型 等列都可筛选）
+            UniverSheetsFilterPreset()
+          ]
+        })
+        this._univer = univer
+        this._univerAPI = univerAPI
+        this.buildWorkbook()
+        this.bindEvents()
+        this.applyReadonly(this.readonly)
+      } catch (e) {
+        console.error('[MpUniverSheet] initUniver failed', e)
+        this.$emit('error', 'Univer 初始化失败：' + (e?.message || e))
+      }
     },
     bindEvents() {
       const univerAPI = this._univerAPI
@@ -108,58 +122,82 @@ export default {
         el.addEventListener('keyup', mark, true)
         this._domHandlers = { el, mark }
       }
-      // 监听表头筛选状态变化，把 MC 列当前筛选值回传给页面
-      this._filterTimer = setInterval(() => this.emitFilterState(), 800)
-      this.emitFilterState()
     },
-    /** 读取当前筛选状态里 MC 列的取值，emit 给页面判断能否提交。
-     *  未筛选 → null；筛选了 → 该列被勾选的值数组。 */
-    emitFilterState() {
-      const univerAPI = this._univerAPI
-      const wb = univerAPI?.getActiveWorkbook?.()
-      const sheetId = this.model?.sheetId
-      const sheet = wb?.getSheetBySheetId?.(sheetId)
-      if (!sheet) return
-      const mcCol = (this.model?.columns || []).findIndex((c) => c.key === 'mc')
-      if (mcCol < 0) {
-        this.$emit('filter-state', { mc: null })
-        return
-      }
-      let values = null
+    /** 构建工作簿；「全部」视图月汇总块异常时自动退回无月汇总版。 */
+    buildWorkbookPayload() {
       try {
-        const filter = sheet.getFilter?.()
-        const criteria = filter?.getFilterCriteria?.() || filter?.getCriteria?.()
-        if (criteria && typeof criteria === 'object') {
-          // Univer 的筛选条件按列索引存
-          const colCriteria = criteria[mcCol] || criteria[String(mcCol)]
-          if (colCriteria) {
-            const raw = colCriteria.filters || colCriteria.values || colCriteria
-            if (Array.isArray(raw)) {
-              values = raw.map((v) => (v && typeof v === 'object' ? v.v : v))
-            }
-          }
-        }
+        return buildSingleSheetWorkbook(this.model)
       } catch (e) {
-        values = null
+        if (Number(this.model?.monthCount) > 0) {
+          console.warn('[MpUniverSheet] 退回「不带月汇总」的模型重试…', e)
+          const fallback = { ...this.model, monthSummary: false, monthCount: 0 }
+          const ret = buildSingleSheetWorkbook(fallback)
+          ret._monthSummaryFallback = e
+          return ret
+        }
+        throw e
       }
-      this.$emit('filter-state', { mc: values })
     },
     buildWorkbook() {
       const univerAPI = this._univerAPI
       if (!univerAPI) return
       this._ignore = true
       try {
-        const { workbook } = buildSingleSheetWorkbook(this.model)
-        univerAPI.createWorkbook(workbook)
+        const built = this.buildWorkbookPayload()
+        univerAPI.createWorkbook(built.workbook)
         this._builtEpoch = this.dataEpoch
+        if (built._monthSummaryFallback) {
+          const e = built._monthSummaryFallback
+          this.$emit('error', '月汇总列渲染失败，已自动退回不含月汇总的表格：' + (e?.message || e))
+        }
+      } catch (e) {
+        console.error('[MpUniverSheet] buildWorkbook failed', e, {
+          model: this.model,
+          columns: this.model?.columns?.length,
+          rows: this.model?.rows?.length,
+          periods: this.model?.periods?.length,
+          monthCount: this.model?.monthCount
+        })
+        this.$emit('error', e?.message || String(e))
       } finally {
         this._ignore = false
       }
     },
     rebuild() {
       if (!this._univerAPI || this._builtEpoch === this.dataEpoch) return
-      this.destroyUniver()
-      this.$nextTick(() => this.initUniver())
+      // 只替换工作簿，不销毁 Univer 实例。
+      // 以前是 destroyUniver() + $nextTick(initUniver)：销毁后 host 尺寸瞬间归零，
+      // 重建时 Univer 拿不到容器尺寸就画出空白（页面只剩白色区域）。
+      this.replaceWorkbook()
+    },
+    /** 在同一个 Univer 实例里换掉工作簿（保留容器、事件、工具栏）。 */
+    replaceWorkbook() {
+      const univerAPI = this._univerAPI
+      if (!univerAPI) {
+        this.initUniver()
+        return
+      }
+      this._ignore = true
+      try {
+        const old = univerAPI.getActiveWorkbook?.()
+        const built = this.buildWorkbookPayload()
+        if (old && typeof old.dispose === 'function') {
+          old.dispose()
+        }
+        univerAPI.createWorkbook(built.workbook)
+        this._builtEpoch = this.dataEpoch
+        if (built._monthSummaryFallback) {
+          const e = built._monthSummaryFallback
+          this.$emit('error', '月汇总列渲染失败，已自动退回不含月汇总的表格：' + (e?.message || e))
+        }
+      } catch (e) {
+        console.error('[MpUniverSheet] replaceWorkbook failed', e)
+        // 换不动就整块重建（至少还能恢复）
+        this.destroyUniver()
+        this.$nextTick(() => this.initUniver())
+      } finally {
+        this._ignore = false
+      }
     },
     applyReadonly(flag) {
       try {
@@ -168,7 +206,55 @@ export default {
         /* ignore */
       }
     },
-    /** 读回编辑后的行（保留所有列 + qty 数组） */
+    /** 当前表最大行数；取 max(工作表行数, 兜底下限) */
+    sheetMaxRows(sheet, fallback) {
+      let maxRows = 0
+      try {
+        maxRows = Number(sheet.getMaxRows?.() || 0)
+      } catch (e) {
+        maxRows = 0
+      }
+      return Math.max(maxRows, Number(fallback) || 0)
+    },
+    /** 一次读回整块数据，避免逐行 getRange 造成上千次往返（提交慢的主因）。 */
+    readMatrix(sheet, firstRow, rows, width) {
+      if (rows <= 0 || width <= 0) return []
+      try {
+        return sheet.getRange(firstRow, 0, rows, width).getValues?.() || []
+      } catch (e) {
+        return []
+      }
+    },
+    /** 表格宽度：固定列 +（可选月汇总列）+ 周列 */
+    sheetWidth(columns, periods) {
+      const monthCount = Number(this.model?.monthCount) || 0
+      return (columns || []).length + monthCount + (periods || []).length
+    },
+    /** 周列在矩阵里的起始下标（跳过月汇总块） */
+    weekOffset0(columns) {
+      return (columns || []).length + (Number(this.model?.monthCount) || 0)
+    },
+    rowFromValues(values, columns, periods) {
+      const item = {}
+      let hasValue = false
+      columns.forEach((col, c) => {
+        const v = this.normalize(values[c])
+        item[col.key] = v
+        if (v !== '') hasValue = true
+      })
+      if (periods.length) {
+        const week0 = this.weekOffset0(columns)
+        const qty = []
+        for (let i = 0; i < periods.length; i += 1) {
+          const v = this.normalize(values[week0 + i])
+          qty.push(v)
+          if (v !== '') hasValue = true
+        }
+        item.qty = qty
+      }
+      return { item, hasValue }
+    },
+    /** 读回编辑后的行（保留所有列 + qty 数组），自动跳过完全空白的行 */
     readRows() {
       const wb = this._univerAPI?.getActiveWorkbook?.()
       const model = this.model || {}
@@ -177,45 +263,63 @@ export default {
       const columns = model.columns || []
       const periods = model.periods || []
       const dataFirstRow0 = model.headerRows || (periods.length ? 2 : 1)
-      const width = columns.length + periods.length
+      const width = this.sheetWidth(columns, periods)
       if (width <= 0) return []
       const knownRows = (model.rows || []).length
-      // 修复：原来下限 120 会把 300+ 行截断；改为按表格最大行扫描
-      let maxRows = 0
-      try {
-        maxRows = Number(sheet.getMaxRows?.() || 0)
-      } catch (e) {
-        maxRows = 0
-      }
-      const scanRows = Math.max(maxRows, knownRows + 400, 3000) - dataFirstRow0
+      const maxRows = this.sheetMaxRows(sheet, knownRows + dataFirstRow0 + 200)
+      const scanRows = Math.max(maxRows - dataFirstRow0, knownRows + 200, 1)
+      const matrix = this.readMatrix(sheet, dataFirstRow0, scanRows, width)
       const rows = []
-      for (let r = dataFirstRow0; r < dataFirstRow0 + scanRows; r += 1) {
-        let values
-        try {
-          values = sheet.getRange(r, 0, 1, width).getValues?.()?.[0] || []
-        } catch (e) {
-          values = []
-        }
-        const item = {}
-        let hasValue = false
-        columns.forEach((col, c) => {
-          const v = this.normalize(values[c])
-          item[col.key] = v
-          if (v !== '') hasValue = true
-        })
-        if (periods.length) {
-          const qty = []
-          for (let i = 0; i < periods.length; i += 1) {
-            const v = this.normalize(values[columns.length + i])
-            qty.push(v)
-            if (v !== '') hasValue = true
-          }
-          item.qty = qty
-        }
+      for (const values of matrix) {
+        const { item, hasValue } = this.rowFromValues(values || [], columns, periods)
         if (!hasValue) continue
         rows.push(item)
       }
       return rows
+    },
+    /**
+     * 按位置读回前 count 行（含空白行），用于「筛选前把编辑写回完整数据集」。
+     * 比整表扫描快，也不会把筛选后不可见的行重复算进来。
+     */
+    readRowsAt(count) {
+      const wb = this._univerAPI?.getActiveWorkbook?.()
+      const model = this.model || {}
+      const sheet = wb?.getSheetBySheetId?.(model.sheetId)
+      if (!sheet?.getRange) return null
+      const columns = model.columns || []
+      const periods = model.periods || []
+      const dataFirstRow0 = model.headerRows || (periods.length ? 2 : 1)
+      const width = this.sheetWidth(columns, periods)
+      const need = Math.max(Number(count) || 0, 0)
+      if (width <= 0 || need <= 0) return []
+      const matrix = this.readMatrix(sheet, dataFirstRow0, need, width)
+      if (!matrix.length) return null
+      return matrix.map((values) => this.rowFromValues(values || [], columns, periods).item)
+    },
+    /**
+     * 表头筛选隐藏掉的数据行下标（0-based，相对数据首行）。
+     * 提交时用：筛选后只提交看得到的行。
+     */
+    filteredOutDataRows() {
+      const wb = this._univerAPI?.getActiveWorkbook?.()
+      const model = this.model || {}
+      const sheet = wb?.getSheetBySheetId?.(model.sheetId)
+      const periods = model.periods || []
+      const dataFirstRow0 = model.headerRows || (periods.length ? 2 : 1)
+      const out = new Set()
+      if (!sheet?.getFilter) return out
+      let filteredOut = []
+      try {
+        filteredOut = sheet.getFilter?.()?.getFilteredOutRows?.() || []
+      } catch (e) {
+        filteredOut = []
+      }
+      for (const r of filteredOut) {
+        const idx = Number(r)
+        if (!Number.isFinite(idx)) continue
+        if (idx >= dataFirstRow0) out.add(idx - dataFirstRow0)
+      }
+      return out
     },
     normalize(raw) {
       if (raw == null) return ''
@@ -224,10 +328,6 @@ export default {
       return typeof v === 'string' ? v.trim() : v
     },
     destroyUniver() {
-      if (this._filterTimer) {
-        clearInterval(this._filterTimer)
-        this._filterTimer = null
-      }
       if (this._domHandlers) {
         const { el, mark } = this._domHandlers
         try {
