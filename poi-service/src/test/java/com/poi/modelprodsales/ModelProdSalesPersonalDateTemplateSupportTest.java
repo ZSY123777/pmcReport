@@ -50,16 +50,31 @@ class ModelProdSalesPersonalDateTemplateSupportTest {
     }
 
     @Test
-    void historyWindow_januaryPadsPrevYearOctNovDec() {
-        YearMonth anchor = YearMonth.of(2026, 1);
+    void historyWindow_januaryCoversPreviousFullYear() throws Exception {
+        YearMonth anchor = YearMonth.of(2027, 1);
         List<YearMonth> hist = ModelProdSalesPersonalDateTemplateSupport.resolveHistoryMonths(anchor);
-        assertEquals(List.of(
-                YearMonth.of(2025, 10),
-                YearMonth.of(2025, 11),
-                YearMonth.of(2025, 12)), hist);
+        assertEquals(12, hist.size());
+        assertEquals(YearMonth.of(2026, 1), hist.get(0));
+        assertEquals(YearMonth.of(2026, 12), hist.get(11));
         List<YearMonth> rolling = ModelProdSalesPersonalDateTemplateSupport.resolveRollingMonths(anchor);
         assertEquals(24, rolling.size());
-        assertEquals(YearMonth.of(2027, 12), rolling.get(23));
+        assertEquals(YearMonth.of(2027, 1), rolling.get(0));
+        assertEquals(YearMonth.of(2028, 12), rolling.get(23));
+        ModelProdSalesPersonalDateTemplateSupport.DateCols cols =
+                ModelProdSalesPersonalDateTemplateSupport.DateCols.of(anchor);
+        assertEquals(YearMonth.of(2026, 1), cols.historyWeeks.get(0));
+        assertEquals(YearMonth.of(2028, 12), cols.weekOnly.get(cols.weekOnly.size() - 1));
+        assertEquals("26/1/1", ModelProdSalesLayout.weekHeaderText(2026, 1, 0));
+        assertEquals("28/12/22", ModelProdSalesLayout.weekHeaderText(2028, 12, 3));
+        byte[] bytes = ModelProdSalesPersonalDateTemplateSupport.buildHeaderOnlyDateTemplate(anchor);
+        try (Workbook wb = new XSSFWorkbook(new java.io.ByteArrayInputStream(bytes))) {
+            Sheet sheet = wb.getSheet(ModelProdSalesConstants.SHEET_PROD_SALES_DATA);
+            int headerIdx = ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW - 1;
+            Row header = sheet.getRow(headerIdx);
+            assertEquals("26/1/1", header.getCell(cols.historyStart).getStringCellValue());
+            assertEquals("28/12/22", header.getCell(cols.totalCols - 1).getStringCellValue());
+            assertEquals("@", header.getCell(cols.weekStart).getCellStyle().getDataFormatString());
+        }
     }
 
     @Test
@@ -112,10 +127,25 @@ class ModelProdSalesPersonalDateTemplateSupportTest {
             assertTrue(modelCol >= 0);
             assertEquals(18 * 256, sheet.getColumnWidth(modelCol), "机种-DP/MRP 列宽应在大纲折叠后仍生效");
             Row dataRow = sheet.getRow(ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW);
-            assertTrue(dataRow.getCell(modelCol).getCellStyle().getWrapText(), "业务分类左侧列应自动换行");
+            Row nextRow = sheet.getRow(ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW + 1);
+            org.apache.poi.ss.usermodel.Cell nextModel = nextRow.getCell(modelCol);
+            int firstExcel = ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW + 1;
+            String modelColName = org.apache.poi.ss.util.CellReference.convertNumToColString(modelCol);
+            assertEquals(org.apache.poi.ss.usermodel.CellType.FORMULA, nextModel.getCellType());
+            assertEquals(modelColName + firstExcel, nextModel.getCellFormula());
+            assertEquals(org.apache.poi.ss.usermodel.BorderStyle.THIN,
+                    nextModel.getCellStyle().getBorderTop());
+            assertEquals(org.apache.poi.ss.usermodel.BorderStyle.THIN,
+                    nextModel.getCellStyle().getBorderBottom());
+            assertEquals(org.apache.poi.ss.usermodel.HorizontalAlignment.CENTER,
+                    nextModel.getCellStyle().getAlignment());
+            assertEquals(org.apache.poi.ss.usermodel.VerticalAlignment.CENTER,
+                    nextModel.getCellStyle().getVerticalAlignment());
+            assertTrue(nextModel.getCellStyle().getWrapText(), "项目信息列自动换行");
+            assertTrue(mergedDown(sheet, dataRow.getRowNum(), modelCol), "项目信息列应按套合并显示");
             int bizCol = -1;
             for (int i = 0; i < ModelProdSalesConstants.DATE_TEMPLATE_FIXED_HEADERS.length; i++) {
-                if ("业务分类".equals(ModelProdSalesConstants.DATE_TEMPLATE_FIXED_HEADERS[i])) {
+                if ("类别".equals(ModelProdSalesConstants.DATE_TEMPLATE_FIXED_HEADERS[i])) {
                     bizCol = i;
                     break;
                 }
@@ -123,7 +153,7 @@ class ModelProdSalesPersonalDateTemplateSupportTest {
             assertTrue(bizCol > modelCol);
             assertTrue(!dataRow.getCell(bizCol).getCellStyle().getWrapText(), "业务分类列本身不换行");
             assertEquals(5 * 256, sheet.getColumnWidth(0), "A 列宽");
-            assertEquals(22 * 256, sheet.getColumnWidth(bizCol), "S 业务分类列宽");
+            assertEquals(25 * 256, sheet.getColumnWidth(bizCol), "类别列宽");
             org.apache.poi.xssf.usermodel.XSSFSheet xssf = (org.apache.poi.xssf.usermodel.XSSFSheet) sheet;
             org.openxmlformats.schemas.spreadsheetml.x2006.main.CTCol infoCol = null;
             org.openxmlformats.schemas.spreadsheetml.x2006.main.CTCol bizCt = null;
@@ -209,6 +239,18 @@ class ModelProdSalesPersonalDateTemplateSupportTest {
         assertEquals("项目_PCS_DP_DETAIL_v2",
                 ModelProdSalesConstants.pickSheetNameForSlot(
                         List.of("封面", "项目_PCS_DP_DETAIL_v2"), "PCS_DP_DETAIL"));
+    }
+
+    private static boolean mergedDown(Sheet sheet, int row, int col) {
+        for (int i = 0; i < sheet.getNumMergedRegions(); i++) {
+            org.apache.poi.ss.util.CellRangeAddress region = sheet.getMergedRegion(i);
+            if (region.getFirstColumn() == col && region.getLastColumn() == col
+                    && region.getFirstRow() <= row && region.getLastRow() >= row
+                    && region.getFirstRow() != region.getLastRow()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static byte[] buildMaster(String projectCode) throws Exception {

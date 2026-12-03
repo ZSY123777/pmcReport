@@ -944,6 +944,12 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
     public ExcelFileWithAccess buildMasterDateTemplate(String username, String years, Integer fileId,
             String period, boolean headerOnly,
             boolean aggregateAll) {
+        return buildMasterDateTemplate(username, years, fileId, null, period, headerOnly, aggregateAll);
+    }
+
+    @Override
+    public ExcelFileWithAccess buildMasterDateTemplate(String username, String years, Integer fileId,
+            Long suiteVersionId, String period, boolean headerOnly, boolean aggregateAll) {
         requireUsername(username);
         java.time.YearMonth ym = ModelProdSalesPersonalCollectSupport.parsePeriod(period);
         try {
@@ -953,6 +959,17 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
                 return new ExcelFileWithAccess(bytes, fileName, resolveContentType(fileName));
             }
             byte[] pcsBytes = loadPublicPcsDpDetailBytes();
+            if (suiteVersionId != null) {
+                if (userSuiteService == null) {
+                    throw new IllegalStateException("项目信息版本服务不可用");
+                }
+                List<Map<String, String>> rows = userSuiteService.projectRowsOf(username, suiteVersionId);
+                ModelProdSalesPersonalDateTemplateSupport.DateTemplateBuildResult built = ModelProdSalesPersonalDateTemplateSupport
+                        .buildDateTemplateFromMasterRows(rows, pcsBytes, years, ym);
+                String fileName = ModelProdSalesDownloadFileNames.forProdFillTemplate(ym);
+                return new ExcelFileWithAccess(built.getBytes(), fileName, resolveContentType(fileName),
+                        built.getWarningMessage());
+            }
             if (aggregateAll) {
                 List<Map<String, String>> merged = loadAggregatedMasterRows();
                 if (merged.isEmpty()) {
@@ -990,6 +1007,61 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
             throw e;
         } catch (Exception e) {
             throw new IllegalStateException("生成产销数据模板失败：" + e.getMessage(), e);
+        }
+    }
+
+    @Override
+    public ExcelFileWithAccess buildFillMacroDateTemplate(String username, String years, Integer fileId,
+            String period, boolean headerOnly, boolean aggregateAll) {
+        return buildFillMacroDateTemplate(username, years, fileId, null, period, headerOnly, aggregateAll);
+    }
+
+    @Override
+    public ExcelFileWithAccess buildFillMacroDateTemplate(String username, String years, Integer fileId,
+            Long suiteVersionId, String period, boolean headerOnly, boolean aggregateAll) {
+        requireUsername(username);
+        java.time.YearMonth ym = ModelProdSalesPersonalCollectSupport.parsePeriod(period);
+        try {
+            List<java.util.Map<String, String>> masters = java.util.Collections.emptyList();
+            byte[] pcsBytes = null;
+            if (!headerOnly) {
+                pcsBytes = loadPublicPcsDpDetailBytes();
+                if (suiteVersionId != null) {
+                    if (userSuiteService == null) {
+                        throw new IllegalStateException("项目信息版本服务不可用");
+                    }
+                    masters = userSuiteService.projectRowsOf(username, suiteVersionId);
+                } else if (aggregateAll) {
+                    masters = loadAggregatedMasterRows();
+                    if (masters.isEmpty()) {
+                        throw new IllegalArgumentException("请先上传至少一份有效主数据");
+                    }
+                } else {
+                    ExcelFile master;
+                    if (fileId != null) {
+                        master = excelFileMapper.selectWithDataById(fileId);
+                        if (master == null) {
+                            throw new IllegalArgumentException("主数据文件不存在或已删除");
+                        }
+                        if (!FILE_CATEGORY_MASTER.equals(master.getFileCategory())) {
+                            throw new IllegalArgumentException("所选文件不是主数据");
+                        }
+                    } else {
+                        master = excelFileMapper.selectLatestWithDataByCategory(FILE_CATEGORY_MASTER);
+                    }
+                    if (master == null || master.getFileData() == null || master.getFileData().length == 0) {
+                        throw new IllegalArgumentException("请先上传主数据，或选择「空模板（仅表头）」");
+                    }
+                    masters = ModelProdSalesPersonalDateTemplateSupport.readMasterRows(master.getFileData());
+                }
+            }
+            byte[] bytes = ModelProdSalesFillMacroTemplateSupport.build(ym, masters, pcsBytes);
+            String fileName = ModelProdSalesDownloadFileNames.forFillMacroTemplate(ym);
+            return new ExcelFileWithAccess(bytes, fileName, resolveContentType(fileName));
+        } catch (IllegalArgumentException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new IllegalStateException("生成填写副本模板失败：" + e.getMessage(), e);
         }
     }
 
@@ -1941,8 +2013,8 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
                     throw new IllegalArgumentException("文件「" + file.getFileName() + "」不属于月版本 " + periodLabel);
                 }
                 String label = (file.getFileName() == null ? ("#" + fileId) : file.getFileName());
-                byte[] aligned = com.poi.modelprodsales.integrate.ModelProdSalesHeaderLayoutMigrator
-                        .applyBytes(file.getFileData());
+                byte[] aligned = com.poi.modelprodsales.integrate.ModelProdSalesLegacyConfigAlignSupport
+                        .alignBytes(file.getFileData(), false, true, ym);
                 sources.add(new com.poi.modelprodsales.rollup.ModelProdSalesRollupEngine.NamedBytes(
                         label, aligned));
                 sourceNames.add(label);
@@ -2314,12 +2386,13 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
         if (!StringUtils.hasText(periodKey)) {
             throw new IllegalArgumentException("这份终表没有月版本");
         }
+        java.time.YearMonth ym = ModelProdSalesPersonalCollectSupport.parsePeriod(periodKey);
         java.util.List<com.poi.modelprodsales.integrate.ModelProdSalesRollupPcSplit.Piece> pieces;
         try {
             byte[] source = rollup.getFileData();
             try {
-                source = com.poi.modelprodsales.integrate.ModelProdSalesHeaderLayoutMigrator
-                        .applyBytes(rollup.getFileData(), true);
+                source = com.poi.modelprodsales.integrate.ModelProdSalesLegacyConfigAlignSupport
+                        .alignBytes(rollup.getFileData(), true, false, ym);
             } catch (Exception ignored) {
                 source = rollup.getFileData();
             }

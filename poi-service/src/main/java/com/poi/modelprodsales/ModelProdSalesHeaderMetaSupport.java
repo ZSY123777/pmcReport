@@ -37,11 +37,17 @@ public class ModelProdSalesHeaderMetaSupport {
     @Autowired
     private ModelProdSalesHeaderColMapper colMapper;
 
+    /** 项目信息在线填写：首次未勾必填时，按语义种上原先那几列。 */
+    private static final String[] SUITE_REQUIRED_SEEDS = {
+            "部门", "速率", "项目号", "RD/智禾 PC", "大机种", "机种-DP/MRP", "客户", "配置"
+    };
+
     @PostConstruct
     void publishHeaderNames() {
         ensureGroupScope();
         ensureSheetShape();
         ensureLinkKeys();
+        ensureSuiteRequiredDefaults();
         refreshAliasCache();
     }
 
@@ -141,6 +147,13 @@ public class ModelProdSalesHeaderMetaSupport {
                             : "1".equals(String.valueOf(h)) || "true".equalsIgnoreCase(String.valueOf(h))
                             || "隐藏".equals(String.valueOf(h));
                     row.setIsHidden(hidden);
+                }
+                if (edit.containsKey("is_required")) {
+                    Object r = edit.get("is_required");
+                    boolean required = r instanceof Boolean ? (Boolean) r
+                            : "1".equals(String.valueOf(r)) || "true".equalsIgnoreCase(String.valueOf(r))
+                            || "必填".equals(String.valueOf(r));
+                    row.setIsRequired(required);
                 }
                 row.setUpdatedAt(LocalDateTime.now());
                 colMapper.updateById(row);
@@ -341,6 +354,7 @@ public class ModelProdSalesHeaderMetaSupport {
                 copy.setLinkKey(source.getLinkKey());
                 copy.setRowMode(source.getRowMode());
                 copy.setIsHidden(Boolean.TRUE.equals(source.getIsHidden()));
+                copy.setIsRequired(Boolean.TRUE.equals(source.getIsRequired()));
                 copy.setExpandRule(source.getExpandRule());
                 copy.setEnabled(source.getEnabled() == null ? Boolean.TRUE : source.getEnabled());
                 copy.setRemark(source.getRemark());
@@ -471,6 +485,104 @@ public class ModelProdSalesHeaderMetaSupport {
         }
     }
 
+    /**
+     * 项目信息在线填写的必填表头：读 master 里勾了必填的现名。
+     * 列尚未加上或还没勾过时，按种子语义对照现名回退。
+     */
+    public String[] suiteRequiredHeaders() {
+        try {
+            List<ModelProdSalesHeaderCol> rows = colMapper.selectByScope("master");
+            if (rows == null || rows.isEmpty()) {
+                return SUITE_REQUIRED_SEEDS.clone();
+            }
+            List<String> marked = new ArrayList<String>();
+            for (ModelProdSalesHeaderCol row : rows) {
+                if (row == null || !Boolean.TRUE.equals(row.getIsRequired()) || hasExpand(row)) {
+                    continue;
+                }
+                String name = text(row.getHeaderName());
+                if (StringUtils.hasText(name) && !marked.contains(name)) {
+                    marked.add(name);
+                }
+            }
+            if (!marked.isEmpty()) {
+                return marked.toArray(new String[0]);
+            }
+            return resolveRequiredSeeds(rows);
+        } catch (RuntimeException ex) {
+            return SUITE_REQUIRED_SEEDS.clone();
+        }
+    }
+
+    /** 库里还没有任何必填勾选时，按种子语义写一次 master.is_required。 */
+    void ensureSuiteRequiredDefaults() {
+        try {
+            List<ModelProdSalesHeaderCol> rows = colMapper.selectByScope("master");
+            if (rows == null || rows.isEmpty()) {
+                return;
+            }
+            for (ModelProdSalesHeaderCol row : rows) {
+                if (row != null && Boolean.TRUE.equals(row.getIsRequired())) {
+                    return;
+                }
+            }
+            LocalDateTime now = LocalDateTime.now();
+            for (ModelProdSalesHeaderCol row : rows) {
+                if (row == null || hasExpand(row) || !matchesRequiredSeed(row)) {
+                    continue;
+                }
+                row.setIsRequired(Boolean.TRUE);
+                row.setUpdatedAt(now);
+                colMapper.updateById(row);
+            }
+        } catch (RuntimeException ex) {
+            // 列还没加上时不挡启动
+        }
+    }
+
+    private static String[] resolveRequiredSeeds(List<ModelProdSalesHeaderCol> rows) {
+        List<String> out = new ArrayList<String>();
+        for (String seed : SUITE_REQUIRED_SEEDS) {
+            String current = null;
+            for (ModelProdSalesHeaderCol row : rows) {
+                if (row == null || hasExpand(row) || !matchesRequiredSeed(row, seed)) {
+                    continue;
+                }
+                current = text(row.getHeaderName());
+                break;
+            }
+            String name = StringUtils.hasText(current) ? current : seed;
+            if (!out.contains(name)) {
+                out.add(name);
+            }
+        }
+        return out.toArray(new String[0]);
+    }
+
+    private static boolean matchesRequiredSeed(ModelProdSalesHeaderCol row) {
+        for (String seed : SUITE_REQUIRED_SEEDS) {
+            if (matchesRequiredSeed(row, seed)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean matchesRequiredSeed(ModelProdSalesHeaderCol row, String seed) {
+        if (row == null || !StringUtils.hasText(seed)) {
+            return false;
+        }
+        if (ModelProdSalesHeaderNames.same(row.getHeaderName(), seed)) {
+            return true;
+        }
+        for (String former : splitFormers(row.getFormerNames())) {
+            if (ModelProdSalesHeaderNames.same(former, seed)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     static String sectionTitle(String scope, String stored) {
         if ("master".equals(scope)) {
             return "项目";
@@ -532,6 +644,79 @@ public class ModelProdSalesHeaderMetaSupport {
             throw new IllegalStateException("表头配置为空 scope=" + scopeKey);
         }
         return cols;
+    }
+
+    /**
+     * 填写模板固定列：列位置仍按填写这一套，和「项目」同一关联的列用项目里的现名。
+     * 项目没有的列（类别、周）保持填写这一套自己的名字。
+     */
+    public String[] fillTemplateHeaders() {
+        String[] fill = fixedHeaderNames("fill");
+        String[] master;
+        try {
+            master = fixedHeaderNames("master");
+        } catch (RuntimeException ex) {
+            return fill;
+        }
+        return overlayByLink(fill, linkKeys("fill", fill.length), master, linkKeys("master", master.length));
+    }
+
+    /** 同一 link_key 用项目表头现名盖住填写列名。关联对不上的列保持原名。 */
+    static String[] overlayByLink(String[] fillNames, String[] fillLinks,
+                                   String[] masterNames, String[] masterLinks) {
+        if (fillNames == null) {
+            return new String[0];
+        }
+        String[] out = fillNames.clone();
+        Map<String, String> nameByLink = new LinkedHashMap<String, String>();
+        if (masterNames != null && masterLinks != null) {
+            int n = Math.min(masterNames.length, masterLinks.length);
+            for (int i = 0; i < n; i++) {
+                String link = masterLinks[i] == null ? "" : masterLinks[i].trim();
+                String name = masterNames[i] == null ? "" : masterNames[i].trim();
+                if (!link.isEmpty() && !name.isEmpty() && !nameByLink.containsKey(link)) {
+                    nameByLink.put(link, name);
+                }
+            }
+        }
+        if (fillLinks == null) {
+            return out;
+        }
+        int n = Math.min(out.length, fillLinks.length);
+        for (int i = 0; i < n; i++) {
+            String link = fillLinks[i] == null ? "" : fillLinks[i].trim();
+            if (link.isEmpty()) {
+                continue;
+            }
+            String projectName = nameByLink.get(link);
+            if (projectName != null && !projectName.isEmpty()) {
+                out[i] = projectName;
+            }
+        }
+        return out;
+    }
+
+    private String[] linkKeys(String scope, int length) {
+        String[] links = new String[Math.max(0, length)];
+        for (int i = 0; i < links.length; i++) {
+            links[i] = "";
+        }
+        List<ModelProdSalesHeaderCol> cols;
+        try {
+            cols = loadScope(scope);
+        } catch (RuntimeException ex) {
+            return links;
+        }
+        for (ModelProdSalesHeaderCol c : cols) {
+            if (c.getExpandRule() != null && !c.getExpandRule().isBlank()) {
+                continue;
+            }
+            if (c.getColIndex() == null || c.getColIndex() < 0 || c.getColIndex() >= links.length) {
+                continue;
+            }
+            links[c.getColIndex()] = c.getLinkKey() == null ? "" : c.getLinkKey().trim();
+        }
+        return links;
     }
 
     /**
@@ -656,6 +841,7 @@ public class ModelProdSalesHeaderMetaSupport {
             m.put("link_key", c.getLinkKey() == null ? "" : c.getLinkKey().trim());
             m.put("row_mode", c.getRowMode());
             m.put("is_hidden", Boolean.TRUE.equals(c.getIsHidden()));
+            m.put("is_required", Boolean.TRUE.equals(c.getIsRequired()));
             m.put("expand_rule", c.getExpandRule());
             m.put("dynamic", c.getExpandRule() != null && !c.getExpandRule().isBlank());
             rows.add(m);
@@ -673,13 +859,14 @@ public class ModelProdSalesHeaderMetaSupport {
             }
             String rule = def.getExpandRule() == null ? "" : def.getExpandRule().trim();
             boolean hidden = Boolean.TRUE.equals(def.getIsHidden());
+            boolean required = Boolean.TRUE.equals(def.getIsRequired());
             if (rule.isEmpty()) {
                 int idx = def.getColIndex() != null ? def.getColIndex() : nextIndex;
                 String letter = def.getColLetter();
                 if (letter == null || letter.isBlank()) {
                     letter = excelColLetter(idx);
                 }
-                cells.add(cell(def.getId(), letter, idx, def.getHeaderName(), def.getRowMode(), hidden, false, true,
+                cells.add(cell(def.getId(), letter, idx, def.getHeaderName(), def.getRowMode(), hidden, required, false, true,
                         splitFormers(def.getFormerNames())));
                 nextIndex = idx + 1;
                 continue;
@@ -693,7 +880,7 @@ public class ModelProdSalesHeaderMetaSupport {
                 int idx = start + i;
                 String shown = names.get(i);
                 cells.add(cell(def.getId(), excelColLetter(idx), idx, shown, def.getRowMode(),
-                        hidden, true, nameEditable, shown.equals(configured) ? formers : Collections.<String>emptyList()));
+                        hidden, required, true, nameEditable, shown.equals(configured) ? formers : Collections.<String>emptyList()));
             }
             nextIndex = start + names.size();
         }
@@ -778,7 +965,9 @@ public class ModelProdSalesHeaderMetaSupport {
                 int near = Math.min(ModelProdSalesPersonalDateTemplateSupport.NEAR_TERM_WEEK_MONTHS, rolling.size());
                 for (int i = near; i < rolling.size(); i++) {
                     YearMonth ym = rolling.get(i);
-                    out.add(ModelProdSalesLayout.monthHeaderText(ym.getYear(), ym.getMonthValue()));
+                    for (int w = 0; w < ModelProdSalesLayout.WEEKS_PER_MONTH; w++) {
+                        out.add(ModelProdSalesLayout.weekHeaderText(ym.getYear(), ym.getMonthValue(), w));
+                    }
                 }
                 return out;
             }
@@ -788,7 +977,7 @@ public class ModelProdSalesHeaderMetaSupport {
     }
 
     private static Map<String, Object> cell(Long configId, String col, int index, String name,
-                                            String rowMode, boolean hidden, boolean dynamic,
+                                            String rowMode, boolean hidden, boolean required, boolean dynamic,
                                             boolean nameEditable, List<String> formerNames) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("config_id", configId);
@@ -800,6 +989,7 @@ public class ModelProdSalesHeaderMetaSupport {
         m.put("row_mode", rowMode == null ? "" : rowMode);
         m.put("is_hidden", hidden);
         m.put("visibility", hidden ? "隐藏" : "显示");
+        m.put("is_required", required);
         m.put("dynamic", dynamic);
         m.put("name_editable", nameEditable);
         m.put("sample", sampleValueFor(name, 0));

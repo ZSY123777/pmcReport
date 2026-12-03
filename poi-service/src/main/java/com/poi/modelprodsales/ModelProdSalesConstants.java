@@ -211,8 +211,8 @@ public final class ModelProdSalesConstants {
     public static final String[] MASTER_DATA_HEADERS = PROJECT_INFO_HEADERS;
 
     /**
-     * 产销数据模板固定表头（第 14 行）：项目信息 + 「业务分类」
-     * （填报表末列；厂别表对应位置为「类别」）。
+     * 产销数据模板固定表头（第 14 行）：项目信息 + 「类别」。
+     * 旧表这一列写「业务分类」，读入时仍对照到「类别」。
      */
     public static final String[] DATE_TEMPLATE_FIXED_HEADERS = {
             "部门", "速率", "量产PC", "项目号", "RD/智禾 PC",
@@ -220,7 +220,7 @@ public final class ModelProdSalesConstants {
             "上月未开工单", "WIP(换算成模块产出)",
             "Module 库存", "VIM库存", "未清销售PO", "Total良率", "总生产周期", "PIC版本",
             "倍数",
-            "业务分类"
+            "类别"
     };
 
     /** 日期模板中项目信息合并列（不含业务分类） */

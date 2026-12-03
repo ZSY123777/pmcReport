@@ -197,7 +197,11 @@ public class PvaAuthInterceptor implements HandlerInterceptor {
      * 因为那是浏览器发起的。</p>
      */
     private static boolean isOnlyOfficeServerCall(String uri) {
-        if (uri == null || !uri.startsWith("/onlyoffice/")) {
+        if (uri == null) {
+            return false;
+        }
+        boolean oo = uri.startsWith("/onlyoffice/") || uri.startsWith("/oo-excel/");
+        if (!oo) {
             return false;
         }
         return uri.endsWith("/download") || uri.endsWith("/callback");

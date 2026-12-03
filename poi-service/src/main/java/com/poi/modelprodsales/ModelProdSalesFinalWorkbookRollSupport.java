@@ -7,6 +7,7 @@ import com.poi.modelprodsales.integrate.ModelProdSalesExcelFormula;
 import com.poi.modelprodsales.integrate.ModelProdSalesGroupSummarySupport;
 import com.poi.modelprodsales.integrate.ModelProdSalesHistoryLockSupport;
 import com.poi.modelprodsales.integrate.ModelProdSalesPlantMonthSumSupport;
+import com.poi.modelprodsales.integrate.ModelProdSalesProjectInfoLinkSupport;
 import com.poi.modelprodsales.integrate.ModelProdSalesHistoryWeekFoldSupport;
 import com.poi.modelprodsales.integrate.ModelProdSalesLayout;
 import com.poi.modelprodsales.integrate.ModelProdSalesProjectBottleneckRollupSupport;
@@ -39,6 +40,7 @@ import java.util.Map;
  * 要点：
  * <ul>
  *   <li>格子、公式、列位置都不动。项目表已是周列，不再把月列拆成四周，也不 ÷4</li>
+ *   <li>例外：项目表 Total良率改成引用目标月四周。一周只有光学或模块就取那个，都有则相乘，都没有不进平均；没有可平均的周或出错显示「0%」</li>
  *   <li>按表头上的周标签，把早于目标月的周列收进历史组合并默认折叠；近窗周保持可见</li>
  *   <li>厂别、汇总、集团汇总只按目标月重刷列组合，不重建表、不重写公式</li>
  * </ul>
@@ -96,6 +98,7 @@ final class ModelProdSalesFinalWorkbookRollSupport {
                 srcWb.setSheetName(srcWb.getSheetIndex(legacy), modern);
                 rewriteLegacyProjectSheetNameInFormulas(srcWb);
             }
+            com.poi.modelprodsales.integrate.ModelProdSalesLegacyConfigAlignSupport.align(srcWb, false, false);
 
             // 厂别动态列年份窗口保持与源表一致，只用来重算哪些周该折叠
             List<Integer> srcYears = ModelProdSalesProdSalesDataSupport.yearsCoveringRollingWindow(srcYm);
@@ -107,6 +110,7 @@ final class ModelProdSalesFinalWorkbookRollSupport {
                     String name = sheet.getSheetName();
                     if (ModelProdSalesConstants.isProjectSummarySheetName(name)) {
                         ModelProdSalesHistoryWeekFoldSupport.shiftWeekGroupToAnchor(sheet, headerRow0(sheet));
+                        ModelProdSalesProjectInfoLinkSupport.rewriteTotalYield(sheet, dstYm);
                     } else if (ModelProdSalesConstants.isGroupSummarySheetName(name)) {
                         ModelProdSalesColumnGrouping.applyForGroupSummary(sheet, plantCols);
                         ModelProdSalesGroupSummarySupport.ensureMonthFormulas(sheet);
@@ -117,6 +121,7 @@ final class ModelProdSalesFinalWorkbookRollSupport {
                 }
                 ModelProdSalesPlantMonthSumSupport.fillBlankHistoryMonths(srcWb);
                 ModelProdSalesHistoryLockSupport.lockCategoryColumns(srcWb);
+                com.poi.modelprodsales.integrate.ModelProdSalesLegacyConfigAlignSupport.refreshTop(srcWb, false);
             } finally {
                 ModelProdSalesLayout.clearPeriodAnchor();
             }
@@ -241,8 +246,14 @@ final class ModelProdSalesFinalWorkbookRollSupport {
 
         int bizOrItem = -1;
         if (kind == SheetKind.PROJECT) {
-            Integer c = srcLabelToCol.get("业务分类");
-            bizOrItem = c == null ? indexOf(srcHeaders, "业务分类") : c;
+            Integer c = srcLabelToCol.get("类别");
+            if (c == null) {
+                c = srcLabelToCol.get("业务分类");
+            }
+            bizOrItem = c == null ? indexOf(srcHeaders, "类别") : c;
+            if (bizOrItem < 0) {
+                bizOrItem = indexOf(srcHeaders, "业务分类");
+            }
         } else {
             Integer c = srcLabelToCol.get(ModelProdSalesLayout.HEADER_CATEGORY);
             bizOrItem = c == null ? indexOf(srcHeaders, ModelProdSalesLayout.HEADER_CATEGORY) : c;

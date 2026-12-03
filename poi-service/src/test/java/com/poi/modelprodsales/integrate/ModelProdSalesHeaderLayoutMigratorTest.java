@@ -82,7 +82,7 @@ class ModelProdSalesHeaderLayoutMigratorTest {
             }
 
             assertEquals(0, ModelProdSalesHeaderLayoutMigrator.apply(wb));
-            assertEquals("业务分类", header.getCell(fixed.length - 1).getStringCellValue());
+            assertEquals("类别", header.getCell(fixed.length - 1).getStringCellValue());
             assertTrue(ModelProdSalesRollupHeaderValidator.validate(
                     wb, "产销_公式_12月.xlsm", period).isEmpty());
         } catch (Exception ex) {

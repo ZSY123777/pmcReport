@@ -284,7 +284,8 @@ public final class ModelProdSalesProjectBottleneckRollupSupport {
         }
         short last = header.getLastCellNum();
         for (int c = 0; c < last; c++) {
-            if ("业务分类".equals(ModelProdSalesCellReader.read(sheet, header0, c))) {
+            if (com.poi.modelprodsales.ModelProdSalesHeaderNames.isProjectBizHeader(
+                    ModelProdSalesCellReader.read(sheet, header0, c))) {
                 return c;
             }
         }

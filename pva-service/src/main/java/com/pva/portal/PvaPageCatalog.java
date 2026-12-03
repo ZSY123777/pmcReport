@@ -47,6 +47,7 @@ public final class PvaPageCatalog {
                 "/pvaArrivalPlanArchive/");
         add(list, "pvaArrivalPlanMine", "TOP7瓶颈到料计划", "瓶颈",
                 "/pvaArrivalPlanMine/");
+        add(list, "pvaOoExcel", "Excel 在线编辑", "瓶颈", "/pvaOoExcel/");
         add(list, "pvaDemandSummary", "RD需求汇总", "瓶颈", "/pvaDemandSummary/");
         add(list, "pvaProdDemandPlan", "投产需求汇总", "MRP · 计划输入", "/pvaProdDemandPlan/");
         add(list, "pvaProdDemandPlanPersonal", "投产需求个人填写", "MRP · 计划输入",

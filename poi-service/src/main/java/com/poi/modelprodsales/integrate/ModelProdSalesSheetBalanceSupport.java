@@ -227,7 +227,8 @@ public final class ModelProdSalesSheetBalanceSupport {
             }
             short n = row.getLastCellNum();
             for (int c = 0; c < n; c++) {
-                if ("业务分类".equals(ModelProdSalesCellReader.read(project, r, c).trim())) {
+                if (com.poi.modelprodsales.ModelProdSalesHeaderNames.isProjectBizHeader(
+                        ModelProdSalesCellReader.read(project, r, c))) {
                     found = r;
                 }
             }

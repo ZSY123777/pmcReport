@@ -27,6 +27,7 @@ public final class ModelProdSalesHeaderNames {
         builtin.put("PIC 版本", "PIC版本");
         builtin.put("项目代码", "项目号");
         builtin.put("机种", "机种-DP/MRP");
+        builtin.put("业务分类", "类别");
         BUILTIN = Collections.unmodifiableMap(builtin);
     }
 
@@ -145,6 +146,15 @@ public final class ModelProdSalesHeaderNames {
             out.put(names[i], current == null || current.isEmpty() ? names[i] : current);
         }
         return out;
+    }
+
+    /** 项目表这一列。现在叫「类别」，旧表仍写「业务分类」。 */
+    public static boolean isProjectBizHeader(String header) {
+        if (header == null) {
+            return false;
+        }
+        String name = header.trim();
+        return "类别".equalsIgnoreCase(name) || "业务分类".equalsIgnoreCase(name);
     }
 
     public static boolean same(String left, String right) {

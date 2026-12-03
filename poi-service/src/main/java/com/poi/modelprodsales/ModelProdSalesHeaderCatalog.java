@@ -129,7 +129,25 @@ public class ModelProdSalesHeaderCatalog {
             return stored;
         }
         return ensureBefore(
-                ModelProdSalesConstants.DATE_TEMPLATE_FIXED_HEADERS, "倍数", "业务分类");
+                ModelProdSalesConstants.DATE_TEMPLATE_FIXED_HEADERS, "倍数", "类别");
+    }
+
+    /**
+     * 生成填写模板时写到表头上的名字。
+     * 和「项目」同一关联的列用项目里的现名；类别和周仍用填写这一套。
+     */
+    public static String[] fillTemplateHeaders() {
+        if (META != null) {
+            try {
+                String[] headers = META.fillTemplateHeaders();
+                if (headers != null && headers.length > 0) {
+                    return headers;
+                }
+            } catch (RuntimeException e) {
+                // 库不可用时仍用填写套自己的表头
+            }
+        }
+        return fillFixedHeaders();
     }
 
     public static int fillFixedCount() {
@@ -159,7 +177,7 @@ public class ModelProdSalesHeaderCatalog {
         boolean[] out = new boolean[headers.length];
         for (int i = 0; i < headers.length; i++) {
             String h = headers[i] == null ? "" : headers[i].trim();
-            out[i] = !h.isEmpty() && !"业务分类".equals(h);
+            out[i] = !h.isEmpty() && !ModelProdSalesHeaderNames.same("业务分类", h);
         }
         return out;
     }
@@ -178,6 +196,19 @@ public class ModelProdSalesHeaderCatalog {
             return stored;
         }
         return ModelProdSalesConstants.MASTER_DATA_HEADERS;
+    }
+
+    /** 项目信息在线填写必填列：来自 master 表头配置的现名。 */
+    public static String[] suiteRequiredHeaders() {
+        if (META == null) {
+            return new String[0];
+        }
+        try {
+            String[] headers = META.suiteRequiredHeaders();
+            return headers == null ? new String[0] : headers;
+        } catch (RuntimeException e) {
+            return new String[0];
+        }
     }
 
     public static int masterFixedCount() {

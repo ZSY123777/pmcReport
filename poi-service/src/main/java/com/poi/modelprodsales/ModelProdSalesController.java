@@ -496,6 +496,7 @@ public class ModelProdSalesController {
     @GetMapping("/master/date-template")
     public void downloadMasterDateTemplate(@RequestParam(value = "years", required = false) String years,
                                            @RequestParam(value = "fileId", required = false) Integer fileId,
+                                           @RequestParam(value = "suiteVersionId", required = false) Long suiteVersionId,
                                            @RequestParam(value = "period", required = false) String period,
                                            @RequestParam(value = "headerOnly", defaultValue = "false") boolean headerOnly,
                                            @RequestParam(value = "aggregateAll", defaultValue = "false") boolean aggregateAll,
@@ -504,7 +505,7 @@ public class ModelProdSalesController {
         try {
             ModelProdSalesService.ExcelFileWithAccess file =
                     modelProdSalesService.buildMasterDateTemplate(
-                            username(request), years, fileId, period, headerOnly, aggregateAll);
+                            username(request), years, fileId, suiteVersionId, period, headerOnly, aggregateAll);
             writeBinaryDownload(response, file);
         } catch (IllegalArgumentException e) {
             writeDownloadError(response, HttpServletResponse.SC_BAD_REQUEST, e.getMessage());
@@ -512,6 +513,29 @@ public class ModelProdSalesController {
             log.error("下载产销数据模板失败", e);
             writeDownloadError(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR,
                     "下载产销数据模板失败: " + e.getMessage());
+        }
+    }
+
+    @GetMapping("/master/date-template-fill")
+    public void downloadFillMacroDateTemplate(@RequestParam(value = "years", required = false) String years,
+                                              @RequestParam(value = "fileId", required = false) Integer fileId,
+                                              @RequestParam(value = "suiteVersionId", required = false) Long suiteVersionId,
+                                              @RequestParam(value = "period", required = false) String period,
+                                              @RequestParam(value = "headerOnly", defaultValue = "false") boolean headerOnly,
+                                              @RequestParam(value = "aggregateAll", defaultValue = "false") boolean aggregateAll,
+                                              HttpServletRequest request,
+                                              HttpServletResponse response) {
+        try {
+            ModelProdSalesService.ExcelFileWithAccess file =
+                    modelProdSalesService.buildFillMacroDateTemplate(
+                            username(request), years, fileId, suiteVersionId, period, headerOnly, aggregateAll);
+            writeBinaryDownload(response, file);
+        } catch (IllegalArgumentException e) {
+            writeDownloadError(response, HttpServletResponse.SC_BAD_REQUEST, e.getMessage());
+        } catch (Exception e) {
+            log.error("下载填写副本模板失败", e);
+            writeDownloadError(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR,
+                    "下载填写副本模板失败: " + e.getMessage());
         }
     }
 
@@ -676,6 +700,50 @@ public class ModelProdSalesController {
             return Result.error(e.getMessage());
         } catch (Exception e) {
             log.error("填充产能失败", e);
+            return Result.error(e.getMessage());
+        }
+    }
+
+    @GetMapping("/my-suites/workbook")
+    public void downloadMySuiteWorkbook(@RequestParam(value = "versionId", required = false) Long versionId,
+                                        @RequestParam(value = "empty", defaultValue = "false") boolean empty,
+                                        @RequestParam(value = "period", required = false) String period,
+                                        HttpServletRequest request,
+                                        HttpServletResponse response) {
+        try {
+            String text = period == null ? "" : period.trim();
+            java.time.YearMonth ym = text.isEmpty()
+                    ? java.time.YearMonth.now()
+                    : ModelProdSalesPersonalCollectSupport.parsePeriod(text);
+            byte[] bytes = userSuiteService.buildWorkbook(username(request), versionId, empty, ym);
+            writeBinaryDownload(response, new ModelProdSalesService.ExcelFileWithAccess(
+                    bytes,
+                    empty ? "项目信息-空表.xlsx" : "项目信息.xlsx",
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"));
+        } catch (IllegalArgumentException e) {
+            writeDownloadError(response, HttpServletResponse.SC_BAD_REQUEST, e.getMessage());
+        } catch (Exception e) {
+            log.error("导出项目信息工作簿失败", e);
+            writeDownloadError(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR,
+                    "导出项目信息失败: " + e.getMessage());
+        }
+    }
+
+    @PostMapping("/my-suites/import")
+    public Result<Map<String, Object>> importMySuites(@RequestParam("file") MultipartFile file,
+                                                      @RequestParam(value = "versionId", required = false) Long versionId,
+                                                      HttpServletRequest request) {
+        try {
+            byte[] data = file == null ? null : file.getBytes();
+            Map<String, Object> meta = userSuiteService.importWorkbook(username(request), data, versionId);
+            boolean overwrote = meta != null && Boolean.TRUE.equals(meta.get("overwrote"));
+            auditOk(request, "import_my_suites", "user", username(request),
+                    overwrote ? "在线表写回项目信息原版本" : "在线表记为项目信息新版本", meta);
+            return Result.success(overwrote ? "项目信息已保存到原版本" : "项目信息已另存为新版本", meta);
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            log.error("导入在线项目信息失败", e);
             return Result.error(e.getMessage());
         }
     }

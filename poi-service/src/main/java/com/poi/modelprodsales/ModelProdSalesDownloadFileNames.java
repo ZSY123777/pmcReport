@@ -81,6 +81,11 @@ public final class ModelProdSalesDownloadFileNames {
         return "产销填写_" + periodStamp(period) + ".xlsx";
     }
 
+    /** 填写副本：宏填写的产销模板 */
+    public static String forFillMacroTemplate(YearMonth period) {
+        return "产销填写_" + periodStamp(period) + "_宏.xlsm";
+    }
+
     /** @deprecated 请传月版本 {@link #forProdFillTemplate(YearMonth)} */
     @Deprecated
     public static String forProdFillTemplate() {

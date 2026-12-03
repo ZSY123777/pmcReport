@@ -2,6 +2,7 @@ package com.poi.modelprodsales.rollup;
 
 import com.poi.modelprodsales.ModelProdSalesConstants;
 import com.poi.modelprodsales.ModelProdSalesHeaderCatalog;
+import com.poi.modelprodsales.ModelProdSalesPersonalDateTemplateSupport;
 import com.poi.modelprodsales.ModelProdSalesProdSalesDataSupport;
 import com.poi.modelprodsales.integrate.ModelProdSalesBundleAlignedLayout;
 import com.poi.modelprodsales.integrate.ModelProdSalesLayout;
@@ -27,7 +28,6 @@ import java.util.Set;
  * </ul>
  */
 public final class ModelProdSalesRollupHeaderValidator {
-    private static final int PROJECT_HISTORY_MIN_MONTHS = 3;
 
     private ModelProdSalesRollupHeaderValidator() {
     }
@@ -306,22 +306,7 @@ public final class ModelProdSalesRollupHeaderValidator {
 
     /** 与个人日期模板历史周算法对齐 */
     static List<YearMonth> resolveHistoryMonths(YearMonth period) {
-        YearMonth start = period == null ? YearMonth.now() : period;
-        List<YearMonth> out = new ArrayList<YearMonth>();
-        for (int m = 1; m < start.getMonthValue(); m++) {
-            out.add(YearMonth.of(start.getYear(), m));
-        }
-        if (out.size() >= PROJECT_HISTORY_MIN_MONTHS) {
-            return out;
-        }
-        int need = PROJECT_HISTORY_MIN_MONTHS - out.size();
-        List<YearMonth> prefix = new ArrayList<YearMonth>(need);
-        YearMonth prevDec = YearMonth.of(start.getYear() - 1, 12);
-        for (int i = need; i >= 1; i--) {
-            prefix.add(prevDec.minusMonths(i - 1L));
-        }
-        prefix.addAll(out);
-        return prefix;
+        return ModelProdSalesPersonalDateTemplateSupport.resolveHistoryMonths(period);
     }
 
     private static List<String> readNonEmptyHeaders(Row header) {

@@ -37,7 +37,7 @@ import java.util.Map;
  * 匹配不上的项目号仍写入模板，补全列留空，不弹提醒。
  * <b>日期模板</b>动态列（与产销表不同，无桥接 Total/差异/备注）：
  * <ul>
- *   <li>历史周（过期区，默认折叠）：本年锚点之前；不足 {@link #MIN_HISTORY_MONTHS} 时补上年（如 1 月 → 上年 10–12）</li>
+ *   <li>历史周（过期区，默认折叠）：本年锚点之前；不足 {@link #MIN_HISTORY_MONTHS} 时补上年。1 月则留上一年整年，和当年、下一年凑满三个自然年</li>
  *   <li>向前滚动 {@link #ROLLING_MONTHS} 个月（可跨年）：近 3 月出周列，其后出月列</li>
  *   <li>物理顺序：历史周列 → 近窗周列 → 远月列</li>
  * </ul>
@@ -136,6 +136,86 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
         }
     }
 
+    /**
+     * 在线填写用的项目信息表：表头第 1 行，仅配置里的项目信息列。
+     * 列宽默认偏窄，只有「大机种」「机种-DP/MRP」加宽；表头与预留行统一细黑框。
+     */
+    static byte[] buildSuiteInfoWorkbook(List<Map<String, String>> rows) throws IOException {
+        String[] cols = ModelProdSalesHeaderCatalog.masterFixedHeaders();
+        try (Workbook wb = new XSSFWorkbook(); ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+            Sheet sheet = wb.createSheet(ModelProdSalesConstants.SHEET_MASTER_DATA);
+            XSSFCellStyle headerStyle = suiteInfoHeaderStyle(wb);
+            XSSFCellStyle dataStyle = suiteInfoDataStyle(wb);
+            Row header = sheet.createRow(0);
+            header.setHeightInPoints(22);
+            for (int i = 0; i < cols.length; i++) {
+                Cell hc = header.createCell(i);
+                hc.setCellValue(cols[i] == null ? "" : cols[i]);
+                hc.setCellStyle(headerStyle);
+                sheet.setColumnWidth(i, suiteInfoColWidthChars(cols[i]) * 256);
+                sheet.setDefaultColumnStyle(i, dataStyle);
+            }
+            int next = 1;
+            if (rows != null) {
+                for (Map<String, String> rec : rows) {
+                    if (rec == null || rec.isEmpty()) {
+                        continue;
+                    }
+                    Row row = sheet.createRow(next++);
+                    row.setHeightInPoints(18);
+                    for (int c = 0; c < cols.length; c++) {
+                        Cell cell = row.createCell(c);
+                        String value = ModelProdSalesConstants.fixedFieldValue(rec, cols[c]);
+                        cell.setCellValue(value == null ? "" : value);
+                        cell.setCellStyle(dataStyle);
+                    }
+                }
+            }
+            int blankEnd = Math.max(next + 14, 16);
+            for (int r = next; r <= blankEnd; r++) {
+                Row row = sheet.createRow(r);
+                row.setHeightInPoints(18);
+                for (int c = 0; c < cols.length; c++) {
+                    Cell cell = row.createCell(c);
+                    cell.setBlank();
+                    cell.setCellStyle(dataStyle);
+                }
+            }
+            ModelProdSalesWorkbookFinish.writePlain(wb, bos);
+            return bos.toByteArray();
+        }
+    }
+
+    /** 在线项目信息：只有大机种、机种列加宽，其余列统一偏窄。 */
+    private static int suiteInfoColWidthChars(String header) {
+        if (ModelProdSalesHeaderNames.same("大机种", header)
+                || ModelProdSalesHeaderNames.same("机种-DP/MRP", header)) {
+            return 28;
+        }
+        return 11;
+    }
+
+    private static XSSFCellStyle suiteInfoHeaderStyle(Workbook wb) {
+        XSSFCellStyle st = (XSSFCellStyle) wb.createCellStyle();
+        st.setAlignment(HorizontalAlignment.CENTER);
+        st.setVerticalAlignment(VerticalAlignment.CENTER);
+        st.setWrapText(true);
+        Font headerFont = wb.createFont();
+        headerFont.setBold(true);
+        st.setFont(headerFont);
+        ModelProdSalesBorderSupport.applyAllBlack(st);
+        return st;
+    }
+
+    private static XSSFCellStyle suiteInfoDataStyle(Workbook wb) {
+        XSSFCellStyle st = (XSSFCellStyle) wb.createCellStyle();
+        st.setDataFormat(wb.createDataFormat().getFormat("@"));
+        st.setAlignment(HorizontalAlignment.CENTER);
+        st.setVerticalAlignment(VerticalAlignment.CENTER);
+        ModelProdSalesBorderSupport.applyAllBlack(st);
+        return st;
+    }
+
     /** 项目信息模板列宽：整体加宽，机种/项目号等更宽 */
     private static int masterColWidthChars(String header) {
         if (ModelProdSalesHeaderNames.same("机种-DP/MRP", header)
@@ -159,6 +239,46 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
             return 18;
         }
         return 16;
+    }
+
+    /**
+     * 填写副本「生成模板」用的纯文字行。只含固定列，动态周列留空。不写样式。
+     */
+    static List<String[]> plainFillRows(List<Map<String, String>> masters, byte[] pcsBytes)
+            throws IOException {
+        Map<String, Map<String, String>> pcsByProjectNo = indexPcsByProjectNo(pcsBytes);
+        String[] fixed = ModelProdSalesHeaderCatalog.fillFixedHeaders();
+        String[] bizCats = ModelProdSalesConstants.activeDateTemplateBizCategories();
+        int bizCol = -1;
+        for (int i = 0; i < fixed.length; i++) {
+            if (ModelProdSalesHeaderNames.same("业务分类", fixed[i])) {
+                bizCol = i;
+                break;
+            }
+        }
+        List<String[]> rows = new ArrayList<>();
+        if (masters == null) {
+            return rows;
+        }
+        for (Map<String, String> master : masters) {
+            if (master == null) {
+                continue;
+            }
+            Map<String, String> enriched = enrichFromPcs(master, pcsByProjectNo);
+            for (String biz : bizCats) {
+                String[] line = new String[fixed.length];
+                for (int c = 0; c < fixed.length; c++) {
+                    if (c == bizCol) {
+                        line[c] = biz == null ? "" : biz;
+                    } else {
+                        String v = ModelProdSalesConstants.fixedFieldValue(enriched, fixed[c]);
+                        line[c] = v == null ? "" : v;
+                    }
+                }
+                rows.add(line);
+            }
+        }
+        return rows;
     }
 
     static DateTemplateBuildResult buildDateTemplate(byte[] masterBytes, byte[] pcsBytes, String yearsCsv)
@@ -205,7 +325,7 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
             String[] bizCats = ModelProdSalesConstants.activeDateTemplateBizCategories();
             int bizCol = -1;
             for (int i = 0; i < fixed.length; i++) {
-                if ("业务分类".equals(fixed[i])) {
+                if (com.poi.modelprodsales.ModelProdSalesHeaderNames.same("业务分类", fixed[i])) {
                     bizCol = i;
                     break;
                 }
@@ -219,10 +339,10 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
                     for (int c = 0; c < fixed.length; c++) {
                         String key = fixed[c];
                         Cell cell = row.createCell(c);
-                        if ("业务分类".equals(key)) {
+                        if (com.poi.modelprodsales.ModelProdSalesHeaderNames.same("业务分类", key)) {
                             writeBizCategoryCell(cell, biz, styles);
                         } else {
-                            cell.setCellValue(enriched.getOrDefault(key, ""));
+                            cell.setCellValue(ModelProdSalesConstants.fixedFieldValue(enriched, key));
                             cell.setCellStyle(styles.textCenter);
                         }
                     }
@@ -289,7 +409,7 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
                 boolean any = false;
                 String[] line = new String[fixed.length];
                 for (int c = 0; c < fixed.length; c++) {
-                    String value = project.get(fixed[c]);
+                    String value = ModelProdSalesConstants.fixedFieldValue(project, fixed[c]);
                     line[c] = value == null ? "" : value;
                     if (!line[c].trim().isEmpty() && !"Total良率".equals(fixed[c])) {
                         any = true;
@@ -479,7 +599,7 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
         String[] fixed = ModelProdSalesHeaderCatalog.fillFixedHeaders();
         int bizCol = -1;
         for (int i = 0; i < fixed.length; i++) {
-            if ("业务分类".equals(fixed[i])) {
+            if (com.poi.modelprodsales.ModelProdSalesHeaderNames.same("业务分类", fixed[i])) {
                 bizCol = i;
                 break;
             }
@@ -771,10 +891,19 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
 
     /**
      * 历史周（不含锚点当月）：优先本年 1 月～锚点前一月；
-     * 不足 {@link #MIN_HISTORY_MONTHS} 时从上年补齐（1 月 → 上年 10/11/12）。
+     * 不足 {@link #MIN_HISTORY_MONTHS} 时从上年补齐（2 月 → 上年 11/12 + 当年 1 月）。
+     * 1 月改为上一年整年，和当年、下一年凑满三个自然年。
      */
-    static List<java.time.YearMonth> resolveHistoryMonths(java.time.YearMonth anchor) {
+    public static List<java.time.YearMonth> resolveHistoryMonths(java.time.YearMonth anchor) {
         java.time.YearMonth start = anchor == null ? java.time.YearMonth.now() : anchor;
+        if (start.getMonthValue() == 1) {
+            List<java.time.YearMonth> year = new ArrayList<>(12);
+            int prev = start.getYear() - 1;
+            for (int m = 1; m <= 12; m++) {
+                year.add(java.time.YearMonth.of(prev, m));
+            }
+            return year;
+        }
         List<java.time.YearMonth> out = new ArrayList<>();
         for (int m = 1; m < start.getMonthValue(); m++) {
             out.add(java.time.YearMonth.of(start.getYear(), m));
@@ -795,7 +924,7 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
     private static void writeHeaderRows(Sheet sheet, Styles styles, DateCols cols) {
         int headerIdx = ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW - 1;
         int groupIdx = headerIdx - 1;
-        String[] fixed = ModelProdSalesHeaderCatalog.fillFixedHeaders();
+        String[] fixed = ModelProdSalesHeaderCatalog.fillTemplateHeaders();
 
         sheet.setDefaultRowHeightInPoints(15f);
         Row groupRow = sheet.createRow(groupIdx);
@@ -902,17 +1031,37 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
         applyHistoryWeekOutlineCollapsed(sheet, cols, widths);
     }
 
-    /** 业务分类左侧最后一列（0-based）。没有业务分类列时不分组。 */
-    private static int bizGroupEnd(DateCols cols) {
-        int bizCol = ModelProdSalesHeaderCatalog.fillBizCategoryColIndex();
-        if (bizCol <= 0) {
-            return -1;
+    /** 产销数据模板列组合：A–H / L–U / V–当前月（Excel 字母，0-based）。 */
+    private static final int FILL_GROUP1_START = 0;
+    private static final int FILL_GROUP1_END = 6;
+    private static final int FILL_GROUP2_START = 11;
+    private static final int FILL_GROUP2_END = 19;
+    private static final int FILL_GROUP3_START = 21;
+
+    /** 锚点「上一月」四周周列的末列（0-based）= 当前月周块前一列。 */
+    static int fillPrevMonthEndCol(DateCols cols) {
+        if (cols == null) {
+            return FILL_GROUP3_START - 1;
         }
-        int end = bizCol - 1;
-        if (cols != null && cols.fixedCount > 0) {
-            end = Math.min(end, cols.fixedCount - 1);
+        return Math.min(cols.totalCols - 1, cols.weekStart - 1);
+    }
+
+    /** 列落在三个组合里的哪一段；不在组合内返回 0。 */
+    static int fillOutlineLevel(int col0, DateCols cols) {
+        if (col0 < 0) {
+            return 0;
         }
-        return end;
+        if (col0 >= FILL_GROUP1_START && col0 <= FILL_GROUP1_END) {
+            return 1;
+        }
+        if (col0 >= FILL_GROUP2_START && col0 <= FILL_GROUP2_END) {
+            return 1;
+        }
+        int group3End = fillPrevMonthEndCol(cols);
+        if (col0 >= FILL_GROUP3_START && col0 <= group3End) {
+            return 1;
+        }
+        return 0;
     }
 
     /** 与厂别表同一套 A–S 字符宽。倍数与 PIC版本同宽。业务分类不参与左侧组合。 */
@@ -939,18 +1088,16 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
     }
 
     /**
-     * 按表月版本：锚点往前一年历史周列做成 Excel 大纲并默认折叠。
-     * 用 widths[] 写入 CTCol，避免 removeCols 后列宽回退默认值。
+     * 产销数据模板列组合（同级三组，组间空列隔开）：
+     * A–G、L–T、V–上一月（生成时按锚点月判定上一月四周末列）。
+     * 配置里标记隐藏的固定列仍隐藏。用 widths[] 写入 CTCol，避免列宽回退。
      */
     private static void applyHistoryWeekOutlineCollapsed(Sheet sheet, DateCols cols, int[] widths) {
-        boolean hideHistory = ModelProdSalesHeaderCatalog.fillHistoryHidden()
-                && cols.historyCount > 0;
         boolean[] fixedHidden = ModelProdSalesHeaderCatalog.fillHiddenFlags();
         if (!(sheet instanceof org.apache.poi.xssf.usermodel.XSSFSheet)) {
             for (int c = 0; c < cols.totalCols; c++) {
                 sheet.setColumnWidth(c, widths[c]);
-                boolean hide = (c < fixedHidden.length && fixedHidden[c])
-                        || (hideHistory && c >= cols.historyStart && c < cols.weekStart);
+                boolean hide = c < fixedHidden.length && fixedHidden[c];
                 sheet.setColumnHidden(c, hide);
             }
             return;
@@ -961,7 +1108,7 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
         if (ct.getSheetFormatPr() == null) {
             ct.addNewSheetFormatPr();
         }
-        ct.getSheetFormatPr().setOutlineLevelCol(hideHistory ? (short) 2 : (short) 1);
+        ct.getSheetFormatPr().setOutlineLevelCol((short) 1);
         if (ct.getSheetPr() == null) {
             ct.addNewSheetPr();
         }
@@ -984,22 +1131,12 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
             col.setCustomWidth(true);
             if (c < fixedHidden.length && fixedHidden[c]) {
                 col.setHidden(true);
+                continue;
             }
-            // 项目信息一组，级别 1。业务分类不进组，用来隔开后面的历史周。
-            int groupEnd = bizGroupEnd(cols);
-            if (groupEnd >= 0 && c <= groupEnd
-                    && !(c < fixedHidden.length && fixedHidden[c])) {
-                col.setOutlineLevel((short) 1);
+            int level = fillOutlineLevel(c, cols);
+            if (level > 0) {
+                col.setOutlineLevel((short) level);
                 col.setHidden(false);
-            }
-            // 历史周单独一组，级别 2。不要和项目信息同级，也不要再 setColumnHidden，
-            // 否则 CTCol 重叠，Excel 的 +/- 点了没反应。
-            if (hideHistory && c >= cols.historyStart && c < cols.weekStart) {
-                col.setOutlineLevel((short) 2);
-                col.setHidden(true);
-                if (c == cols.historyStart) {
-                    col.setCollapsed(true);
-                }
             }
         }
     }
@@ -1499,6 +1636,8 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
                 byte[] fill = MONTH_PERIOD_FILLS[Math.floorMod(key.intValue() - 1, MONTH_PERIOD_FILLS.length)];
                 XSSFCellStyle st = (XSSFCellStyle) solidRgb(workbook, fill[0], fill[1], fill[2], boldFont);
                 st.setWrapText(false);
+                // 周列表头是 27/1/1 这种文本。不锁成文本时，Excel 会当成日期，1 月跨年看起来乱。
+                st.setDataFormat(workbook.createDataFormat().getFormat("@"));
                 return st;
             });
         }

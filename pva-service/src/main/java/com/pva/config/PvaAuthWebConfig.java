@@ -26,6 +26,10 @@ public class PvaAuthWebConfig implements WebMvcConfigurer {
                         "/onlyoffice/*/download",
                         "/onlyoffice/*/callback",
                         "/onlyoffice/**/download",
-                        "/onlyoffice/**/callback");
+                        "/onlyoffice/**/callback",
+                        "/oo-excel/*/download",
+                        "/oo-excel/*/callback",
+                        "/oo-excel/**/download",
+                        "/oo-excel/**/callback");
     }
 }

@@ -106,6 +106,7 @@ public class ModelProdSalesIntegrateEngine {
             collectSourceSheets(wb, sourceSheets);
             integrateLog.info("源 Sheet 数：" + sourceSheets.size() + " → " + sourceSheets);
             removeGeneratedOutputSheets(wb);
+            ModelProdSalesLegacyConfigAlignSupport.align(wb, false, false);
 
             integrateLog.section("扫描源 Sheet 并构建数据集");
             integrateLog.beginStep("构建数据集");
@@ -209,6 +210,7 @@ public class ModelProdSalesIntegrateEngine {
             if (loaded instanceof XSSFWorkbook) {
                 wb = (XSSFWorkbook) loaded;
                 removeGeneratedOutputSheets(wb);
+                ModelProdSalesLegacyConfigAlignSupport.align(wb, false, false);
 
                 integrateLog.section("扫描源 Sheet 并构建数据集");
                 integrateLog.beginStep("构建数据集");

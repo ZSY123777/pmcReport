@@ -39,6 +39,7 @@ public final class PortalPageCatalog {
         // TOP7 到料（实现于 pva-service；此处同步登记，矩阵/报表在 PVA 未升级时仍能列页）
         add(list, "pvaArrivalPlanArchive", "TOP7瓶颈明细汇总", "瓶颈", "/pvaArrivalPlanArchive/");
         add(list, "pvaArrivalPlanMine", "TOP7瓶颈到料计划", "瓶颈", "/pvaArrivalPlanMine/");
+        add(list, "pvaOoExcel", "Excel 在线编辑", "瓶颈", "/pvaOoExcel/");
         add(list, "pvaArrivalPlanSheet", "TOP7到料计划（飞书版）", "瓶颈", "/pvaArrivalPlanSheet/");
         add(list, "bottleneck", "瓶颈集成", "脚本与工具", "/bottleneck");
         add(list, PAGE_MODEL_PROD_SALES, "产销汇总（普通）", "脚本与工具", "/modelProdSales");
@@ -101,6 +102,7 @@ public final class PortalPageCatalog {
                 "pvaArrivalPlanSheet",
                 "pvaArrivalPlanArchive",
                 "pvaArrivalPlanMine",
+                "pvaOoExcel",
                 "pvaDemandSummary",
                 "pvaProdDemandPlan",
                 "pvaProdDemandPlanPersonal",

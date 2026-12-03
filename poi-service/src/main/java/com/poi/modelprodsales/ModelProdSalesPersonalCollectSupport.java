@@ -694,7 +694,7 @@ final class ModelProdSalesPersonalCollectSupport {
                 continue;
             }
             for (Cell cell : row) {
-                if ("业务分类".equalsIgnoreCase(cellText(cell))) {
+                if (ModelProdSalesHeaderNames.isProjectBizHeader(cellText(cell))) {
                     return r;
                 }
             }

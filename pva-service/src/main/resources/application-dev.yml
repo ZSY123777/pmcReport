@@ -28,6 +28,10 @@ pva:
     # 默认 20 份 ≈ 150~180MB/存档；超出后删最旧的，不会无限增长。
     # ⚠️ 不要设成 0：那样就没有任何回退能力了，写坏了等于数据丢失。
     keep-versions: ${ARRIVAL_PLAN_ARCHIVE_KEEP_VERSIONS:20}
+  # Excel 在线编辑页（/pvaOoExcel/）：整本 xlsx，不走到料计划的按人裁行
+  oo-excel:
+    directory: ${OO_EXCEL_DIR:./data/oo-excel}
+    max-size-mb: ${OO_EXCEL_MAX_MB:120}
   # ─────────────────────────────────────────────────────────────
   # ONLYOFFICE 在线编辑  ——  【DEV / 本地开发】
   #

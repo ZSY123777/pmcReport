@@ -36,9 +36,14 @@
           <tr v-for="(row, rowIndex) in rows" :key="'mps-grid-' + rowIndex">
             <td class="is-index">{{ rowIndex + 1 }}</td>
             <td class="is-action">
-              <button type="button" class="mps-project-grid-del" :disabled="disabled" @click="removeRow(rowIndex)">
-                删除
-              </button>
+              <div class="mps-project-grid-ops">
+                <button type="button" class="mps-project-grid-add" :disabled="disabled" @click="insertRow(rowIndex)">
+                  新增
+                </button>
+                <button type="button" class="mps-project-grid-del" :disabled="disabled" @click="removeRow(rowIndex)">
+                  删除
+                </button>
+              </div>
             </td>
             <td
               v-for="(header, colIndex) in headers"
@@ -595,6 +600,17 @@ function clearSelection() {
   }
 }
 
+function insertRow(index) {
+  if (props.disabled) return
+  pushHistory()
+  const next = props.rows.slice()
+  next.splice(index + 1, 0, blankRow())
+  setRows(next)
+  nextTick(() => {
+    select(Math.min(index + 1, next.length - 1), selected.col, false)
+  })
+}
+
 function removeRow(index) {
   if (props.disabled) return
   pushHistory()
@@ -706,9 +722,27 @@ onBeforeUnmount(() => {
 }
 .mps-project-grid-table th.is-action,
 .mps-project-grid-table td.is-action {
-  width: 64px;
-  min-width: 64px;
+  width: 96px;
+  min-width: 96px;
   text-align: center;
+}
+.mps-project-grid-ops {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+.mps-project-grid-add {
+  border: 0;
+  background: transparent;
+  color: #2f6fb3;
+  cursor: pointer;
+  font-size: 12px;
+  padding: 0;
+}
+.mps-project-grid-add:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
 }
 .mps-project-grid-label {
   display: inline-flex;

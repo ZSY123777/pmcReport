@@ -30,9 +30,27 @@
         <div class="mps-layout">
           <aside class="paper-panel mps-flow" aria-label="产销配置与说明">
             <div class="mps-flow-track">
+              <div class="mps-chain-bar mps-chain-bar--side">
+                <span class="mps-chain-label">目标月</span>
+                <input
+                  v-model="collectPeriod"
+                  type="month"
+                  class="mps-chain-period-native"
+                  :disabled="!authenticated || backendOnline === false"
+                  @change="onCollectPeriodChange"
+                >
                 <button
                   type="button"
-                  class="mps-flow-config-btn"
+                  class="paper-btn paper-btn--ghost mps-head-btn mps-chain-refresh"
+                  :disabled="!authenticated || panelOutputRefreshing || backendOnline === false"
+                  @click="refreshPanelOutput"
+                >
+                  {{ panelOutputRefreshing ? '刷新中...' : '刷新' }}
+                </button>
+              </div>
+                <button
+                  type="button"
+                  class="mps-flow-config-btn mps-flow-config-btn--gap"
                 title="配置产销厂别名称"
                   @click="openPlantConfig"
                 >
@@ -47,24 +65,7 @@
               >
                 逻辑说明
                     </button>
-                    <button
-                v-if="authenticated"
-                      type="button"
-                class="mps-flow-config-btn"
-                :disabled="macroInjecting || backendOnline === false || feishuInAppUploadBlocked"
-                :title="feishuInAppUploadBlocked ? FEISHU_UPLOAD_BLOCK_TIP : '写入两个宏并加上「产销宏」页。打开后点按映射排序或生成汇总。不进终表'"
-                @click="pickMacroInjectFile"
-              >
-                {{ macroInjecting ? '注入中...' : '注入宏' }}
-                    </button>
-                <input
-                ref="macroInjectInputRef"
-                  type="file"
-                accept=".xlsx,.xlsm"
-                class="mps-hidden-input"
-                :disabled="!authenticated || macroInjecting || feishuInAppUploadBlocked"
-                @change="onMacroInjectUpload"
-              >
+                    <!-- 注入宏先去掉，需要时再恢复 -->
               <ul class="mps-color-legend mps-color-legend--side">
                 <li>
                   <span class="mps-swatch mps-swatch--yellow" aria-hidden="true"></span>
@@ -79,30 +80,6 @@
           </aside>
 
           <div ref="mpsContentRef" class="mps-content">
-            <div class="mps-chain-bar">
-              <span class="mps-chain-label">目标月</span>
-              <div class="mps-period-slot mps-chain-period paper-input">
-                <el-date-picker
-                  v-model="collectPeriod"
-                  type="month"
-                  value-format="YYYY-MM"
-                  format="YYYY年M月"
-                  placeholder="选择月版本"
-                  :clearable="false"
-                            :disabled="!authenticated || backendOnline === false"
-                  class="mps-period-picker"
-                  @change="onCollectPeriodChange"
-                />
-              </div>
-                          <button
-                            type="button"
-                class="paper-btn paper-btn--ghost mps-head-btn mps-chain-refresh"
-                :disabled="!authenticated || panelOutputRefreshing || backendOnline === false"
-                @click="refreshPanelOutput"
-              >
-                {{ panelOutputRefreshing ? '刷新中...' : '刷新' }}
-                          </button>
-                        </div>
             <div class="mps-modules" aria-label="产销步骤">
               <!-- 一、项目信息区 -->
               <section id="mps-mod-master" class="paper-panel mps-panel mps-module mps-module--full mps-panel--master">
@@ -118,6 +95,7 @@
                       <span class="mps-help-icon" aria-hidden="true">?</span>
                     </button>
                     <button
+                      v-if="false"
                       type="button"
                       class="paper-btn paper-btn--soft mps-title-side-btn"
                       :disabled="!authenticated || backendOnline === false"
@@ -128,12 +106,12 @@
                   </div>
                 </div>
                 <div class="mps-action-list mps-action-list--inline">
-                  <div class="mps-action-row mps-suite-tools">
+                  <div class="mps-action-row mps-suite-tools mps-suite-tools--clean">
                     <button
                       type="button"
                       class="paper-btn paper-btn--primary mps-head-btn"
-                      :disabled="!authenticated || backendOnline === false || !hasMasterFile"
-                      title="按当前项目信息生成填写模板"
+                      :disabled="!authenticated || backendOnline === false || !hasCurrentSuiteVersion"
+                      title="按项目信息区已定版的「当前」生成填写模板"
                       @click="openCurrentGenerateTemplate"
                     >
                       生成模板
@@ -141,65 +119,53 @@
                     <button
                       type="button"
                       class="paper-btn paper-btn--soft mps-head-btn"
-                      :disabled="!authenticated || backendOnline === false"
-                      @click="openMasterGrid"
+                      :disabled="!authenticated || backendOnline === false || suiteOoOpening"
+                      @click="openEmptySuiteSheet"
                     >
-                      填写信息
+                      {{ suiteOoOpening ? '打开中...' : '打开空表并填入' }}
                     </button>
-                    <el-select
-                      v-model="mySuiteVersionId"
-                      filterable
-                      placeholder="版本"
-                      class="mps-suite-select"
-                      popper-class="mps-suite-version-popper"
-                      :fit-input-width="false"
-                      :disabled="!authenticated || mySuiteBusy || !mySuiteVersions.length"
-                      @change="selectMySuiteVersion"
-                    >
-                      <el-option
-                        v-for="ver in mySuiteVersions"
-                        :key="'ver-' + ver.id"
-                        :label="versionOptionLabel(ver)"
-                        :value="ver.id"
-                      >
-                        <span class="mps-ver-opt">
-                          <span>{{ versionOptionLabel(ver) }}</span>
-                          <button type="button" class="mps-ver-del" @mousedown.stop.prevent @click.stop="deleteMySuiteVersion(ver)">删除</button>
-                        </span>
-                      </el-option>
-                    </el-select>
                   </div>
                 </div>
-                <div v-loading="mySuiteLoading" class="mps-own-suites">
+                <div v-loading="mySuiteLoading" class="mps-own-suites mps-suite-files">
                   <el-table
-                    :data="suiteDisplayRows"
+                    :data="suiteVersionRows"
                     border
                     size="small"
-                    height="112"
-                    class="paper-table mps-suite-table"
-                    empty-text=""
-                    :row-class-name="mySuiteRowClass"
+                    class="paper-table"
+                    empty-text="还没有版本，点「打开空表并填入」"
                   >
-                    <el-table-column label="序号" width="64" align="center">
-                      <template #default="{ $index }">{{ $index + 1 }}</template>
-                    </el-table-column>
-                    <el-table-column
-                      v-for="header in mySuiteHeaders"
-                      :key="header"
-                      :label="header"
-                      :min-width="header.length > 8 ? 140 : 108"
-                      :class-name="header === headerLabel('Total良率') ? 'mps-yield-locked' : ''"
-                      :label-class-name="header === headerLabel('Total良率') ? 'mps-yield-head' : ''"
-                      :show-overflow-tooltip="header !== headerLabel('Total良率')"
-                    >
-                      <template #header>
-                        <span class="mps-suite-head" :class="{ 'is-yield': header === headerLabel('Total良率') }">
-                          <span>{{ header }}</span>
-                          <span v-if="header === headerLabel('Total良率')" class="mps-suite-tip">当月取良率</span>
-                        </span>
-                      </template>
+                    <el-table-column label="选择" width="72" align="center">
                       <template #default="{ row }">
-                        <span>{{ row.fields?.[header] || '' }}</span>
+                        <el-button
+                          link
+                          type="primary"
+                          :disabled="mySuiteBusy || isSuiteVersionCurrent(row)"
+                          @click="finalizeSuiteVersion(row)"
+                        >当前</el-button>
+                      </template>
+                    </el-table-column>
+                    <el-table-column label="文件名" :width="suiteFileNameColWidth" show-overflow-tooltip>
+                      <template #default="{ row }">
+                        <span>{{ suiteFileName(row) }}</span>
+                        <span v-if="isSuiteVersionCurrent(row)" class="mps-version-current">当前</span>
+                      </template>
+                    </el-table-column>
+                    <el-table-column label="上传时间" width="168">
+                      <template #default="{ row }">{{ formatUploadTime(row.created_at || row.updated_at) || '—' }}</template>
+                    </el-table-column>
+                    <el-table-column label="上传人" width="100" show-overflow-tooltip>
+                      <template #default>{{ authUsername || '—' }}</template>
+                    </el-table-column>
+                    <el-table-column label="条数" width="88" align="right">
+                      <template #default="{ row }">{{ row.suite_count || 0 }} 条</template>
+                    </el-table-column>
+                    <el-table-column label="操作" width="200" align="center">
+                      <template #default="{ row }">
+                        <div class="mps-suite-file-ops">
+                          <el-button link type="primary" :disabled="suiteOoOpening" @click="openSuiteVersion(row, 'edit')">在线编辑</el-button>
+                          <el-button link type="primary" @click="downloadSuiteVersion(row)">下载</el-button>
+                          <el-button link type="danger" @click="deleteMySuiteVersion(row)">删除</el-button>
+                        </div>
                       </template>
                     </el-table-column>
                   </el-table>
@@ -941,10 +907,10 @@
               <button
                 type="button"
                 class="paper-btn paper-btn--soft"
-                :disabled="!authenticated || backendOnline === false"
-                @click="openMasterGrid"
+                :disabled="!authenticated || backendOnline === false || suiteOoOpening"
+                @click="openEmptySuiteSheet"
               >
-                填写信息
+                打开空表并填入
               </button>
             </div>
             <el-table
@@ -1163,58 +1129,7 @@
         </div>
       </el-drawer>
 
-      <el-drawer
-        v-model="masterHistoryVisible"
-        class="mps-flow-drawer"
-        modal-class="mps-flow-drawer-modal"
-        direction="rtl"
-        size="56%"
-        title="项目信息 · 记录"
-        append-to-body
-        destroy-on-close
-        :z-index="MPS_DRAWER_Z"
-      >
-        <div class="mps-drawer-body paper-input">
-          <el-table border
-            v-loading="masterUploading"
-            class="paper-table mps-drawer-table"
-            size="small"
-            :height="drawerTableHeight"
-            :data="masterRows"
-            empty-text="暂无项目信息记录"
-          >
-            <el-table-column label="操作" width="160" align="left">
-              <template #default="{ row }">
-                <div class="mps-row-ops">
-                  <button
-                    type="button"
-                    class="paper-btn mps-row-btn mps-row-btn--download"
-                    @click="downloadMetaFile(row)"
-                  >
-                    下载
-                  </button>
-                  <button
-                    type="button"
-                    class="paper-btn mps-row-btn mps-row-btn--danger"
-                    :disabled="!authenticated || backendOnline === false"
-                    @click="deleteUploadedMeta(row, 'master')"
-                  >
-                    删除
-                  </button>
-                </div>
-              </template>
-            </el-table-column>
-            <el-table-column prop="upload_time" label="时间" width="176" show-overflow-tooltip>
-              <template #default="{ row }">{{ formatUploadTime(row.upload_time) }}</template>
-            </el-table-column>
-            <el-table-column label="来源" width="100" align="center" show-overflow-tooltip>
-              <template #default="{ row }">{{ row.source_label || 'Excel上传' }}</template>
-            </el-table-column>
-            <el-table-column prop="uploader_username" label="操作人" width="110" show-overflow-tooltip />
-            <el-table-column prop="file_name" label="留档" min-width="220" show-overflow-tooltip />
-          </el-table>
-        </div>
-      </el-drawer>
+      <!-- 项目信息上传记录抽屉已按版本管理为主，不再列出文件 -->
 
       <el-drawer
         v-model="exportHistoryVisible"
@@ -1637,22 +1552,25 @@
         class="mps-gen-dialog mps-master-grid-dialog"
         modal-class="mps-gen-dialog-modal"
       >
-        <p v-if="!masterGridFileId" class="mps-dialog-lead">这里是你填写或保存的项目信息。创建人是当时操作的人。</p>
         <p v-if="masterGridFileId" class="mps-dialog-lead">
           改的是「{{ masterGridFileName || '这份 Excel' }}」里的项目表。「同步项目」读取这份文件里的项目，填进下面的表格，并记为项目区的新版本。也可以改选已有版本填进来。点保存才写回。保存会按表格重写项目表。分厂表保留，只删掉已经减少的项目；集团汇总里同一批项目一并去掉。
         </p>
         <div class="mps-master-grid-bar">
           <el-select
-            v-if="masterGridFileId"
             v-model="masterGridVersionPick"
             filterable
-            placeholder="选用项目区版本"
+            :placeholder="masterGridFileId ? '选用项目区版本' : '选择版本'"
             class="mps-suite-select mps-suite-select--file"
             popper-class="mps-suite-version-popper"
             :fit-input-width="false"
-            :disabled="masterGridSaving || masterGridLoading || !mySuiteVersions.length"
-            @change="loadSuiteVersionIntoFileGrid"
+            :disabled="masterGridSaving || masterGridLoading || (!!masterGridFileId && !mySuiteVersions.length)"
+            @change="onMasterGridVersionChange"
           >
+            <el-option
+              v-if="!masterGridFileId"
+              label="新空版本"
+              :value="MASTER_GRID_NEW_VERSION"
+            />
             <el-option
               v-for="ver in mySuiteVersions"
               :key="'file-ver-' + ver.id"
@@ -1670,7 +1588,7 @@
           >
             同步项目
           </button>
-          <button type="button" class="paper-btn paper-btn--ghost" :disabled="masterGridSaving" @click="addMasterGridRow">
+          <button v-if="false" type="button" class="paper-btn paper-btn--ghost" :disabled="masterGridSaving" @click="addMasterGridRow">
             新增一行
           </button>
           <button
@@ -2287,6 +2205,22 @@
                       </td>
                     </tr>
                     <tr v-if="table.scope_key === 'master'">
+                      <td class="mps-headers-row-label">必填</td>
+                      <td v-for="(cell, i) in table.cells" :key="'hrq' + i" class="mps-headers-required-cell">
+                        <el-select
+                          v-if="cell._edit && !cell.dynamic"
+                          :model-value="cell.is_required ? '必填' : '选填'"
+                          size="small"
+                          popper-class="mps-header-link-popper"
+                          @change="value => onStepHeaderRequired(cell, value)"
+                        >
+                          <el-option label="必填" value="必填" />
+                          <el-option label="选填" value="选填" />
+                        </el-select>
+                        <span v-else>{{ cell.is_required ? '必填' : '选填' }}</span>
+                      </td>
+                    </tr>
+                    <tr v-if="table.scope_key === 'master'">
                       <td class="mps-headers-row-label">关联</td>
                       <td v-for="(cell, i) in table.cells" :key="'hlk' + i" class="mps-headers-link-cell">
                         <div v-if="cell._edit" class="mps-header-link-edit">
@@ -2461,6 +2395,42 @@
         </div>
       </div>
     </Teleport>
+    <Teleport to="body">
+      <div v-if="suiteOoVisible" class="mps-oo-layer">
+        <div class="mps-oo-bar">
+          <span class="mps-oo-title">{{ suiteOoTitle }}</span>
+          <span v-if="suiteOoSaving" class="mps-oo-hint">{{ suiteOoHint }}</span>
+          <span class="mps-oo-spacer"></span>
+          <el-button
+            v-if="suiteOoMode === 'edit'"
+            type="success"
+            :loading="suiteOoSaving"
+            :disabled="suiteOoSaving || !suiteOoSrc"
+            @click="saveSuiteEditor"
+          >
+            保存
+          </el-button>
+          <el-button :disabled="suiteOoSaving" @click="closeSuiteEditor">关闭</el-button>
+        </div>
+        <iframe
+          v-if="suiteOoSrc"
+          :key="suiteOoSrc"
+          :src="suiteOoSrc"
+          class="mps-oo-frame"
+          frameborder="0"
+          allow="clipboard-read; clipboard-write"
+        ></iframe>
+        <div v-if="suiteOoAlertText" class="mps-oo-alert" role="alertdialog" aria-modal="true">
+          <div class="mps-oo-alert-card">
+            <h3 class="mps-oo-alert-title">{{ suiteOoAlertTitle }}</h3>
+            <p class="mps-oo-alert-text">{{ suiteOoAlertText }}</p>
+            <div class="mps-oo-alert-actions">
+              <el-button type="primary" @click="closeSuiteAlert">知道了</el-button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </Teleport>
   </FileVaultAuthShell>
 </template>
 
@@ -2509,6 +2479,8 @@ import {
   syncMyProjectSuites,
   restoreMyProjectSuites,
   deleteMyProjectSuites,
+  fetchMySuiteWorkbookBlob,
+  importMySuiteWorkbook,
   readMyProjectSuites,
   saveFileProjectSuites,
   downloadProjectInfoSheet,
@@ -2527,7 +2499,7 @@ import {
   integrateModelProdSalesPeriod,
   rollupModelProdSales,
   uploadFinalRollup,
-  injectModelProdSalesStandaloneMacros,
+  // 注入宏先去掉，需要时再恢复
   splitFinalRollup,
   uploadModelProdSalesRollupSource,
   uploadModelProdSalesMine,
@@ -2543,11 +2515,18 @@ import {
   applyCapacityVersion,
   compareCapacityVersion
 } from '../api/poi'
+import {
+  deleteFile as deleteOoFile,
+  getScope as getOoScope,
+  onlyOfficeFrameUrl,
+  uploadMpsWorkbook
+} from '../../pvaOoExcel/api/ooExcel'
 
 /** 抽屉默认层；弹窗/确认框必须更高，否则会被抽屉遮住 */
 const MPS_DRAWER_Z = 2000
 const MPS_DIALOG_Z = 3400
-const MPS_MSGBOX_Z = 3800
+const MPS_MSGBOX_Z = 9000
+
 /** tip 须高于弹窗(3400)/确认框(3800)/月份选择(4200)，否则会被挡住或看起来「层级乱」 */
 const MPS_TIP_Z = 4500
 
@@ -2957,6 +2936,13 @@ function onStepHeaderVisibility(cell, value) {
   markStepHeaderEdit(cell.config_id, { is_hidden: hidden })
 }
 
+function onStepHeaderRequired(cell, value) {
+  if (!cell || cell.config_id == null || cell.dynamic) return
+  const required = value === '必填'
+  patchStepHeaderCells(cell.config_id, { is_required: required })
+  markStepHeaderEdit(cell.config_id, { is_required: required })
+}
+
 function headerDefinitions(data) {
   const rows = Array.isArray(data?.editable_rows) ? data.editable_rows : []
   if (!rows.length) return data
@@ -2981,6 +2967,7 @@ function headerDefinitions(data) {
       link_key: row.link_key || '',
       row_mode: row.row_mode,
       is_hidden: !!row.is_hidden,
+      is_required: !!row.is_required,
       dynamic: !!row.dynamic,
       name_editable: !rule || rule === 'plant_total' || rule === 'plant_remark'
     })
@@ -3669,7 +3656,7 @@ const rollupSourceChoices = ref([])
 const rollupSelectedFileIds = ref([])
 const rollupUploading = ref(false)
 const finalRollupUploading = ref(false)
-const macroInjecting = ref(false)
+// 注入宏先去掉，需要时再恢复
 const splittingRollupId = ref(null)
 const splitElapsedSec = ref(0)
 let splitTimerId = null
@@ -3694,6 +3681,7 @@ const genTemplateAggregate = ref(false)
 /** 上传项目信息成功后强制选月并生成 */
 const genTemplateAfterUpload = ref(false)
 const pendingGenMasterFileId = ref(null)
+const pendingGenSuiteVersionId = ref(null)
 const masterHistoryVisible = ref(false)
 const exportHistoryVisible = ref(false)
 const genDialogInputRef = ref(null)
@@ -3730,7 +3718,7 @@ const rollupElapsedSec = ref(0)
 const publicInputRef = ref(null)
 const rollupEditedInputRef = ref(null)
 const finalRollupInputRef = ref(null)
-const macroInjectInputRef = ref(null)
+// 注入宏先去掉，需要时再恢复
 /** 飞书内置浏览器：DLP 不解密，禁止本页上传 */
 const feishuInAppUploadBlocked = ref(isFeishuInAppBrowser())
 const pendingPublicSheet = ref('')
@@ -4021,6 +4009,9 @@ const genTemplateDialogLead = computed(() => {
   }
   if (genTemplateMode.value === 'empty') {
     return '不依赖项目信息行，仅按所选月版本生成表头。'
+  }
+  if (pendingGenSuiteVersionId.value) {
+    return '请选择月版本，按项目信息区已定版的「当前」生成并下载产销数据模板。'
   }
   return '请选择月版本，基于该份项目信息生成并下载产销数据模板。'
 })
@@ -4827,6 +4818,7 @@ async function refreshMetas() {
     personalFiles.value = []
     mySuiteHeaders.value = []
     mySuiteRows.value = []
+    mySuiteRequiredHeaders.value = []
     mySuiteVersions.value = []
     mySuiteVersionId.value = null
     mySuiteCurrentVersionId.value = null
@@ -5009,36 +5001,7 @@ function pickFinalRollupFile() {
   finalRollupInputRef.value?.click()
 }
 
-function pickMacroInjectFile() {
-  if (blockUploadIfFeishuInApp()) return
-  macroInjectInputRef.value?.click()
-}
-
-async function onMacroInjectUpload(event) {
-  const input = event?.target
-  const file = input?.files?.[0]
-  resetInput(input)
-  if (!file) return
-  if (blockUploadIfFeishuInApp()) return
-  const lower = String(file.name || '').toLowerCase()
-  if (!(lower.endsWith('.xlsx') || lower.endsWith('.xlsm'))) {
-    mpsTip('error', '只接受 xlsx 或 xlsm')
-    return
-  }
-  if (!(await probeBackend())) {
-    mpsTip('error', 'POI 后端未连接')
-    return
-  }
-  macroInjecting.value = true
-  try {
-    const saved = await injectModelProdSalesStandaloneMacros(file)
-    mpsTip('success', `已下载 ${saved?.fileName || '注入宏的工作簿'}`)
-  } catch (error) {
-    mpsTip('error', error.message || '注入宏失败')
-  } finally {
-    macroInjecting.value = false
-  }
-}
+// 注入宏先去掉，需要时再恢复
 
 async function onFinalRollupUpload(event) {
   const input = event?.target
@@ -5484,6 +5447,9 @@ function takeMySuitePayload(data) {
   rememberHeaderLabels(data)
   mySuiteHeaders.value = mapped.headers
   mySuiteRows.value = mapped.rows
+  mySuiteRequiredHeaders.value = Array.isArray(data?.required_headers)
+    ? data.required_headers.map(name => String(name || '').trim()).filter(Boolean)
+    : []
   mySuiteVersions.value = (Array.isArray(data?.versions) ? data.versions : []).map(ver => ({
     ...ver,
     id: versionIdOf(ver?.id)
@@ -5503,6 +5469,266 @@ function versionOptionLabel(ver) {
   if (!Number.isFinite(n)) n = 0
   if (ver?.id != null && ver.id === mySuiteVersionId.value) n = suiteDisplayRows.value.length
   return time ? `${time} · ${n}条` : `${n}条`
+}
+
+const MY_SUITE_VERSION_LIMIT = 3
+
+async function trimMySuiteVersions() {
+  const list = mySuiteVersions.value || []
+  if (list.length <= MY_SUITE_VERSION_LIMIT) return
+  const overflow = list.slice(MY_SUITE_VERSION_LIMIT)
+  for (const ver of overflow) {
+    if (!ver?.id) continue
+    try {
+      const res = await deleteMyProjectSuites(ver.id)
+      takeMySuitePayload(res?.data)
+    } catch {
+      break
+    }
+  }
+  if (overflow.length) {
+    mpsTip('info', `版本最多保留 ${MY_SUITE_VERSION_LIMIT} 个，已删除最旧的`)
+  }
+}
+
+const suiteVersionRows = computed(() => (mySuiteVersions.value || []).slice(0, MY_SUITE_VERSION_LIMIT))
+const hasCurrentSuiteVersion = computed(() =>
+  suiteVersionRows.value.some(row => isSuiteVersionCurrent(row))
+)
+const suiteFileNameColWidth = computed(() => {
+  let maxChars = 4
+  for (const row of suiteVersionRows.value) {
+    let text = suiteFileName(row) || ''
+    if (isSuiteVersionCurrent(row)) text += ' 当前'
+    maxChars = Math.max(maxChars, text.length)
+  }
+  return Math.min(Math.max(maxChars * 8 + 28, 140), 360)
+})
+
+function isSuiteVersionCurrent(row) {
+  if (!row) return false
+  if (row.current) return true
+  const id = versionIdOf(row.id)
+  return id != null && id === mySuiteCurrentVersionId.value
+}
+
+async function finalizeSuiteVersion(row) {
+  if (mySuiteBusy.value) return
+  const id = versionIdOf(row?.id)
+  if (!id) {
+    mpsTip('warning', '请选择一版项目信息')
+    return
+  }
+  if (isSuiteVersionCurrent(row)) {
+    mpsTip('info', '这一版已经是「当前」')
+    return
+  }
+  mySuiteBusy.value = true
+  try {
+    const res = await restoreMyProjectSuites(id)
+    takeMySuitePayload(res?.data)
+    mpsTip('success', '已标成「当前」')
+  } catch (error) {
+    mpsTip('error', error.message || '选择当前失败')
+  } finally {
+    mySuiteBusy.value = false
+  }
+}
+
+const suiteOoOpening = ref(false)
+const suiteOoVisible = ref(false)
+const suiteOoSrc = ref('')
+const suiteOoTitle = ref('')
+const suiteOoMode = ref('edit')
+const suiteOoSaving = ref(false)
+const suiteOoHint = ref('')
+const suiteOoFile = ref(null)
+const suiteOoAlertTitle = ref('提示')
+const suiteOoAlertText = ref('')
+let suiteOoPoll = null
+let suiteOoSaveLock = false
+
+function showSuiteAlert(title, text) {
+  suiteOoAlertTitle.value = title || '提示'
+  suiteOoAlertText.value = text || ''
+}
+
+function closeSuiteAlert() {
+  suiteOoAlertText.value = ''
+  suiteOoAlertTitle.value = '提示'
+}
+
+function suiteFileName(ver) {
+  const time = formatUploadTime(ver?.created_at || ver?.updated_at)
+  const n = Number(ver?.suite_count)
+  const count = Number.isFinite(n) ? n : 0
+  return time ? `项目信息 ${time} ${count}条.xlsx` : `项目信息 ${count}条.xlsx`
+}
+
+function saveBlobAs(blob, name) {
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = name
+  a.style.display = 'none'
+  document.body.appendChild(a)
+  a.click()
+  setTimeout(() => {
+    try { a.remove() } catch { /* 忽略 */ }
+    try { URL.revokeObjectURL(url) } catch { /* 忽略 */ }
+  }, 1000)
+}
+
+async function downloadSuiteVersion(ver) {
+  try {
+    const blob = await fetchMySuiteWorkbookBlob({
+      versionId: ver?.id,
+      period: collectPeriod.value
+    })
+    saveBlobAs(blob, suiteFileName(ver))
+  } catch (error) {
+    mpsTip('error', error.message || '下载失败')
+  }
+}
+
+const suiteOoVersionId = ref(null)
+
+async function openSuiteWorkbook({ versionId, empty, title, mode }) {
+  if (suiteOoOpening.value) return
+  suiteOoOpening.value = true
+  try {
+    const scope = await getOoScope()
+    const enabled = !!(scope?.data?.data?.onlyoffice)
+    if (!enabled) {
+      mpsTip('error', 'ONLYOFFICE 未启用，在线打开暂时不可用')
+      return
+    }
+    const blob = await fetchMySuiteWorkbookBlob({
+      versionId,
+      empty,
+      period: collectPeriod.value
+    })
+    const name = title || (empty ? '项目信息-空表.xlsx' : '项目信息.xlsx')
+    const file = new File([blob], name, {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    })
+    const uploaded = await uploadMpsWorkbook(file)
+    const item = uploaded?.data?.data
+    if (!item?.id) throw new Error('在线表没有打开')
+    suiteOoFile.value = { id: item.id, fileName: item.fileName || name }
+    suiteOoTitle.value = item.fileName || name
+    suiteOoMode.value = mode === 'view' ? 'view' : 'edit'
+    suiteOoVersionId.value = empty ? null : versionIdOf(versionId)
+    suiteOoSrc.value = onlyOfficeFrameUrl(item.id, suiteOoMode.value)
+    suiteOoVisible.value = true
+  } catch (error) {
+    mpsTip('error', error.message || '打开失败')
+  } finally {
+    suiteOoOpening.value = false
+  }
+}
+
+function openEmptySuiteSheet() {
+  openSuiteWorkbook({ empty: true, title: '项目信息-空表.xlsx', mode: 'edit' })
+}
+
+function openSuiteVersion(ver, mode) {
+  openSuiteWorkbook({
+    versionId: ver?.id,
+    empty: false,
+    title: suiteFileName(ver),
+    mode
+  })
+}
+
+function suiteOoWindow() {
+  const host = document.querySelector('.mps-oo-layer')
+  const frame = host && host.querySelector('.mps-oo-frame')
+  try {
+    return frame && frame.contentWindow
+  } catch {
+    return null
+  }
+}
+
+async function closeSuiteEditor() {
+  if (suiteOoPoll) {
+    clearTimeout(suiteOoPoll)
+    suiteOoPoll = null
+  }
+  const id = suiteOoFile.value?.id
+  suiteOoVisible.value = false
+  suiteOoSrc.value = ''
+  suiteOoSaving.value = false
+  suiteOoHint.value = ''
+  suiteOoSaveLock = false
+  suiteOoFile.value = null
+  suiteOoVersionId.value = null
+  closeSuiteAlert()
+  if (id) {
+    try { await deleteOoFile(id) } catch { /* 临时表关掉即可 */ }
+  }
+}
+
+const mySuiteRequiredHeaders = ref([])
+
+async function saveSuiteEditor() {
+  if (suiteOoSaving.value || suiteOoSaveLock || !suiteOoFile.value?.id) return
+  closeSuiteAlert()
+  const win = suiteOoWindow()
+  suiteOoHint.value = '正在核对必填…'
+  try {
+    if (win && typeof win.pvaCheckSuiteRequired === 'function') {
+      const checked = await win.pvaCheckSuiteRequired(mySuiteRequiredHeaders.value || [])
+      if (checked && !checked.skip && checked.gap) {
+        suiteOoHint.value = ''
+        showSuiteAlert('必填还没填', checked.gap)
+        return
+      }
+    }
+  } catch { /* 核对不了就继续，导入时后端还会再查 */ }
+
+  if (!win || typeof win.pvaExportWorkbook !== 'function') {
+    suiteOoHint.value = ''
+    showSuiteAlert('保存失败', '编辑器还不能导出当前表，请关掉后重新打开再试')
+    return
+  }
+
+  suiteOoSaveLock = true
+  suiteOoSaving.value = true
+  suiteOoHint.value = '正在导出当前表…'
+  try {
+    const blob = await win.pvaExportWorkbook()
+    suiteOoHint.value = '正在核对必填…'
+    const file = new File([blob], suiteOoFile.value.fileName || '项目信息.xlsx', {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    })
+    const targetVersionId = suiteOoVersionId.value
+    const imported = await importMySuiteWorkbook(file, targetVersionId)
+    if (imported?.data) takeMySuitePayload(imported.data)
+    if (!targetVersionId) await trimMySuiteVersions()
+    suiteOoSaving.value = false
+    suiteOoHint.value = ''
+    suiteOoSaveLock = false
+    await closeSuiteEditor()
+    mpsTip('success', targetVersionId ? '已保存到这一版' : '已保存，并记为一个新版本')
+  } catch (error) {
+    suiteOoSaving.value = false
+    suiteOoHint.value = ''
+    suiteOoSaveLock = false
+    const text = suiteSaveErrorText(error)
+    const title = /还没填|必填/.test(text) ? '必填还没填' : '保存失败'
+    showSuiteAlert(title, text)
+  }
+}
+
+function suiteSaveErrorText(error) {
+  const raw = (error && error.message) ? String(error.message) : String(error || '')
+  if (!raw) return '保存失败'
+  if (/Failed to fetch|NetworkError|Load failed|network/i.test(raw)) {
+    return '本机页面保存时，编辑器导出地址在远端文档服务上，浏览器直连会被跨域拦住；现已改由本机 PVA 代拉。若仍出现这句话，请确认本机 pva-service（8082）和 poi 都在跑，然后关掉表重开再保存。'
+  }
+  return raw
 }
 
 async function deleteMySuiteVersion(ver) {
@@ -5705,6 +5931,7 @@ async function saveMySuites() {
   try {
     const res = await saveMyProjectSuites(mySuiteRows.value, mySuiteVersionId.value)
     takeMySuitePayload(res?.data)
+    await trimMySuiteVersions()
     mySuiteDraft.value = false
     showNameCheck(res?.data, '项目信息已保存，并记为一个新版本', 'list')
     return true
@@ -5752,6 +5979,7 @@ const masterGridFileId = ref(null)
 const masterGridFileName = ref('')
 const masterGridVersionPick = ref(null)
 const masterGridVersionGuard = ref(false)
+const MASTER_GRID_NEW_VERSION = '__new_empty__'
 
 function blankMasterGridRow() {
   const row = {}
@@ -5788,6 +6016,7 @@ function suitesFromMasterGrid(rows) {
 async function openMasterGrid() {
   masterGridFileId.value = null
   masterGridFileName.value = ''
+  masterGridVersionGuard.value = true
   masterGridVersionPick.value = null
   masterGridVisible.value = true
   masterGridLoading.value = true
@@ -5809,10 +6038,16 @@ async function openMasterGrid() {
         : [blankMasterGridRow()]
     }
     padMasterGridRows()
+    masterGridVersionPick.value = mySuiteVersionId.value != null
+      ? mySuiteVersionId.value
+      : MASTER_GRID_NEW_VERSION
   } catch (error) {
     mpsTip('error', error.message || '读取项目信息失败')
   } finally {
     masterGridLoading.value = false
+    nextTick(() => {
+      masterGridVersionGuard.value = false
+    })
   }
 }
 
@@ -5899,9 +6134,15 @@ async function syncProjectsFromOpenFile() {
 
 provide('openProjectEdit', openMasterGridFromFile)
 
-async function loadSuiteVersionIntoFileGrid(id) {
+async function onMasterGridVersionChange(id) {
   if (masterGridVersionGuard.value) return
-  if (!masterGridFileId.value || id == null || id === '') return
+  if (id === MASTER_GRID_NEW_VERSION) {
+    masterGridRows.value = [blankMasterGridRow()]
+    padMasterGridRows()
+    mpsTip('success', '已换成空表。填写后点保存，记为一个新版本')
+    return
+  }
+  if (id == null || id === '') return
   masterGridLoading.value = true
   try {
     const res = await getMyProjectSuites(id)
@@ -5911,12 +6152,16 @@ async function loadSuiteVersionIntoFileGrid(id) {
     const suites = Array.isArray(data.suites) ? data.suites : []
     const rows = suites.filter(item => !item?.deleted).map(item => ({
       ...blankMasterGridRow(),
-      ...(item.fields || {})
+      ...(item.fields || {}),
+      _uid: masterGridFileId.value ? '' : (item.uid || '')
     }))
     masterGridRows.value = rows.length ? rows : [blankMasterGridRow()]
     padMasterGridRows()
     const chosen = (mySuiteVersions.value || []).find(item => item.id === id)
-    mpsTip('success', `已填入「${versionOptionLabel(chosen)}」。点保存才写回这份 Excel`)
+    const label = versionOptionLabel(chosen)
+    mpsTip('success', masterGridFileId.value
+      ? `已填入「${label}」。点保存才写回这份 Excel`
+      : `已填入「${label}」。点保存才记为新版本`)
   } catch (error) {
     mpsTip('error', error.message || '读取版本失败')
   } finally {
@@ -5982,6 +6227,7 @@ async function saveMasterGrid(thenGenerate) {
     try {
       const suiteRes = await saveMyProjectSuites(suitesFromMasterGrid(masterGridRows.value), null)
       if (suiteRes?.data) takeMySuitePayload(suiteRes.data)
+      await trimMySuiteVersions()
       masterGridVisible.value = false
       showNameCheck(suiteRes?.data, '项目信息已保存，并记为一个新版本', 'grid')
     } catch (suiteError) {
@@ -6020,6 +6266,7 @@ async function openExportHistoryDrawer() {
 
 function openGenerateTemplateAfterUpload(meta) {
   pendingGenMasterFileId.value = meta?.file_id || null
+  pendingGenSuiteVersionId.value = null
   genTemplateAggregate.value = false
   genTemplateAfterUpload.value = true
   genTemplateMode.value = 'master'
@@ -6032,12 +6279,25 @@ function onGenTemplateDialogClosed() {
 }
 
 function openCurrentGenerateTemplate() {
-  downloadMasterDateTemplate(masterMeta.value)
+  const currentId = mySuiteCurrentVersionId.value
+    || versionIdOf(suiteVersionRows.value.find(row => isSuiteVersionCurrent(row))?.id)
+  if (!currentId) {
+    mpsTip('warning', '请先在项目信息区点「当前」定版一版')
+    return
+  }
+  pendingGenMasterFileId.value = null
+  pendingGenSuiteVersionId.value = currentId
+  genTemplateAggregate.value = false
+  genTemplateAfterUpload.value = false
+  genTemplatePeriod.value = collectPeriod.value || currentPeriodValue()
+  genTemplateMode.value = 'master'
+  genTemplateVisible.value = true
 }
 
 async function downloadMasterDateTemplate(row) {
   const fileId = row?.file_id || masterMeta.value?.file_id || null
   pendingGenMasterFileId.value = fileId
+  pendingGenSuiteVersionId.value = null
   genTemplateAggregate.value = false
   genTemplateAfterUpload.value = false
   genTemplatePeriod.value = collectPeriod.value || currentPeriodValue()
@@ -6051,6 +6311,7 @@ function openAggregateMasterDateTemplate() {
     return
   }
   pendingGenMasterFileId.value = null
+  pendingGenSuiteVersionId.value = null
   genTemplateAggregate.value = true
   genTemplateAfterUpload.value = false
   genTemplateMode.value = 'master'
@@ -6060,6 +6321,7 @@ function openAggregateMasterDateTemplate() {
 
 function openEmptyMasterDateTemplate() {
   pendingGenMasterFileId.value = null
+  pendingGenSuiteVersionId.value = null
   genTemplateAggregate.value = false
   genTemplateAfterUpload.value = false
   genTemplateMode.value = 'empty'
@@ -6814,11 +7076,14 @@ async function downloadMasterTemplate() {
 async function confirmGenerateTemplate() {
   const aggregateAll = !!genTemplateAggregate.value
   const headerOnly = !aggregateAll && genTemplateMode.value === 'empty'
-  const fileId = headerOnly || aggregateAll
+  const suiteVersionId = headerOnly || aggregateAll
+    ? null
+    : pendingGenSuiteVersionId.value
+  const fileId = headerOnly || aggregateAll || suiteVersionId
     ? null
     : (pendingGenMasterFileId.value || masterMeta.value?.file_id)
-  if (!headerOnly && !aggregateAll && !fileId) {
-    mpsTip('warning', '请先上传项目信息，或改选「空模板（仅表头）」')
+  if (!headerOnly && !aggregateAll && !suiteVersionId && !fileId) {
+    mpsTip('warning', '请先在项目信息区点「当前」定版，或改选「空模板（仅表头）」')
     return
   }
   if (aggregateAll && !masterRows.value.length) {
@@ -6836,7 +7101,8 @@ async function confirmGenerateTemplate() {
       fileId,
       genTemplatePeriod.value,
       headerOnly,
-      aggregateAll
+      aggregateAll,
+      suiteVersionId
     )
     collectPeriod.value = genTemplatePeriod.value
     onCollectPeriodChange()
@@ -6956,7 +7222,7 @@ async function confirmGenerateTemplate() {
   min-height: 0;
   display: flex;
   align-items: stretch;
-  gap: 6px;
+  gap: 24px;
 }
 
 /* 浮在内容区右上角，不单独占一行 */
@@ -6994,6 +7260,46 @@ async function confirmGenerateTemplate() {
   border: 1px solid #e4e7ec;
   border-radius: 8px;
   background: #fff;
+}
+
+.mps-chain-bar--side {
+  position: static;
+  z-index: auto;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px;
+  border: 1px solid #bfd7f2;
+  border-radius: 10px;
+  background: #eaf3fc;
+  overflow: hidden;
+}
+
+.mps-flow-config-btn--gap {
+  margin-top: 12px;
+}
+
+.mps-chain-bar--side .mps-chain-refresh {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.mps-chain-period-native {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid #d5d8de;
+  border-radius: 8px;
+  background: #fff;
+  font-size: 15px;
+  font-weight: 700;
+  color: #1c1915;
 }
 
 .mps-chain-label {
@@ -7495,6 +7801,13 @@ async function confirmGenerateTemplate() {
   margin-top: 2px;
 }
 
+.mps-suite-tools--clean {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
 .mps-own-suites {
   margin-top: 4px;
   width: 100%;
@@ -7560,6 +7873,124 @@ async function confirmGenerateTemplate() {
   margin-top: 4px;
   width: 100%;
   min-width: 0;
+}
+
+.mps-own-suites--summary {
+  padding: 2px 0;
+}
+
+.mps-suite-current {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px dashed #e4e7ec;
+  border-radius: 8px;
+  background: #fffdf8;
+  color: #3d3428;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.mps-suite-current--empty {
+  color: #8a8276;
+}
+
+.mps-suite-files {
+  margin-top: 8px;
+}
+
+.mps-suite-file-ops {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+}
+
+.mps-oo-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 8000;
+  display: flex;
+  flex-direction: column;
+  background: #fff;
+  overflow: hidden;
+  isolation: isolate;
+}
+
+.mps-oo-bar {
+  position: relative;
+  z-index: 2;
+  flex: 0 0 56px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 56px;
+  min-height: 56px;
+  padding: 0 16px;
+  background: #fff;
+  border-bottom: 1px solid #d9dee7;
+  box-shadow: 0 1px 4px rgba(28, 25, 21, 0.08);
+}
+
+.mps-oo-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: #1c1915;
+}
+
+.mps-oo-hint {
+  font-size: 13px;
+  color: #8a3b12;
+}
+
+.mps-oo-spacer {
+  flex: 1;
+}
+
+.mps-oo-frame {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  border: 0;
+}
+
+.mps-oo-alert {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(28, 25, 23, 0.45);
+}
+
+.mps-oo-alert-card {
+  width: min(420px, 100%);
+  padding: 18px 20px 16px;
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: 0 12px 32px rgba(28, 25, 23, 0.28);
+}
+
+.mps-oo-alert-title {
+  margin: 0 0 10px;
+  font-size: 16px;
+  font-weight: 700;
+  color: #b42318;
+}
+
+.mps-oo-alert-text {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.6;
+  color: #3d3428;
+  white-space: pre-wrap;
+}
+
+.mps-oo-alert-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 16px;
 }
 
 .mps-own-suites-empty {
@@ -8057,7 +8488,7 @@ label.paper-btn.is-disabled {
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 16px;
+  gap: 12px;
   width: 100%;
 }
 
@@ -9344,6 +9775,9 @@ label.paper-btn.is-disabled {
   margin: 4vh auto !important;
   display: flex;
   flex-direction: column;
+  border-radius: 12px;
+  overflow: hidden;
+  box-shadow: 0 12px 40px rgba(96, 74, 52, 0.14);
 }
 
 .mps-master-grid-dialog .el-dialog__body {
@@ -9353,6 +9787,24 @@ label.paper-btn.is-disabled {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+}
+
+.mps-master-grid-dialog .mps-dialog-lead {
+  padding: 8px 12px;
+  border-left: 3px solid #d9c7b0;
+  border-radius: 0 8px 8px 0;
+  background: #fbf7f1;
+  color: #7a6f62;
+}
+
+.mps-master-grid-dialog .mps-master-grid-bar {
+  gap: 10px;
+  margin: 0 0 12px;
+  padding: 2px 0;
+}
+
+.mps-master-grid-dialog .mps-suite-select--file {
+  min-width: 220px;
 }
 
 .mps-master-grid-dialog .mps-master-grid-body {

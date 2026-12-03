@@ -99,3 +99,4 @@ budget/dist-apa-v4/
 
 # 到料 ONLYOFFICE 本地存档样本（勿入库）
 /pva-service/data/arrival-plan-archive/
+/pva-service/data/oo-excel/

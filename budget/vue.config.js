@@ -303,6 +303,13 @@ const allPages = {
     title: 'TOP7瓶颈到料计划',
     chunks: ['chunk-vendors', 'chunk-common', 'pvaArrivalPlanMine']
   },
+  pvaOoExcel: {
+    entry: 'src/pages/pvaOoExcel/main.js',
+    template: 'public/index.html',
+    filename: 'pvaOoExcel/index.html',
+    title: 'Excel 在线编辑',
+    chunks: ['chunk-vendors', 'chunk-common', 'pvaOoExcel']
+  },
   pvaDemandSummary: {
     entry: 'src/pages/pvaDemandSummary/main.js',
     template: 'public/index.html',
@@ -512,6 +519,7 @@ module.exports = defineConfig({
         { from: /^\/talentReview/, to: '/talentReview/index.html' },
         { from: /^\/quarterlyReport/, to: '/quarterlyReport/index.html' },
         { from: /^\/pvaProdDemandPlanPersonal/, to: '/pvaProdDemandPlanPersonal/index.html' },
+        { from: /^\/pvaOoExcel/, to: '/pvaOoExcel/index.html' },
         { from: /^\/pvaProdDemandPlan/, to: '/pvaProdDemandPlan/index.html' }
       ]
     },
