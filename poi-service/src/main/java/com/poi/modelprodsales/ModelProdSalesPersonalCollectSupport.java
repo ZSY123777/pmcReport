@@ -1,5 +1,6 @@
 package com.poi.modelprodsales;
 
+import com.poi.modelprodsales.integrate.ModelProdSalesBundleAlignedLayout;
 import com.poi.modelprodsales.integrate.ModelProdSalesCapacityCaptureSupport;
 import com.poi.modelprodsales.integrate.ModelProdSalesCellReader;
 import com.poi.modelprodsales.integrate.ModelProdSalesFilledBundleValidateSupport;
@@ -570,19 +571,19 @@ final class ModelProdSalesPersonalCollectSupport {
     /**
      * 表头校验：只看期望标签是否在实际表头中出现，不绑定列序/列位。
      * 实际多出的列（含过期历史周）不报错。
+     * 改过名的列按各套 former_names 对照。周列表头认同一周，不要求文字完全一致（26/12/1 与 2026/12/1）。
      */
     static List<String> diffHeadersByPresence(List<String> expected, List<String> actual) {
         List<String> issues = new ArrayList<>();
         if (expected == null || expected.isEmpty()) {
             return issues;
         }
-        java.util.Set<String> actualSet = new java.util.HashSet<>();
+        List<String> actualLabels = new ArrayList<String>();
         if (actual != null) {
             for (String a : actual) {
                 String t = nullToEmpty(a).trim();
                 if (!t.isEmpty()) {
-                    actualSet.add(ModelProdSalesConstants.canonicalFixedHeader(t)
-                            .toLowerCase(java.util.Locale.ROOT));
+                    actualLabels.add(t);
                 }
             }
         }
@@ -591,8 +592,7 @@ final class ModelProdSalesPersonalCollectSupport {
             if (e.isEmpty()) {
                 continue;
             }
-            String want = ModelProdSalesConstants.canonicalFixedHeader(e).toLowerCase(java.util.Locale.ROOT);
-            if (!actualSet.contains(want)) {
+            if (!headerPresent(e, actualLabels)) {
                 issues.add("缺列「" + e + "」");
             }
         }
@@ -602,6 +602,25 @@ final class ModelProdSalesPersonalCollectSupport {
             issues.add("……另外还有 " + more + " 处表头也不对");
         }
         return issues;
+    }
+
+    /** 当前名、旧名，或同一周的不同写法，都算这一列在。 */
+    private static boolean headerPresent(String expected, List<String> actualLabels) {
+        int[] wantWeek = ModelProdSalesBundleAlignedLayout.parseWeekLabel(expected);
+        for (int i = 0; i < actualLabels.size(); i++) {
+            String actual = actualLabels.get(i);
+            if (ModelProdSalesHeaderNames.same(expected, actual)) {
+                return true;
+            }
+            if (wantWeek == null) {
+                continue;
+            }
+            int[] got = ModelProdSalesBundleAlignedLayout.parseWeekLabel(actual);
+            if (got != null && got[0] == wantWeek[0] && got[1] == wantWeek[1] && got[2] == wantWeek[2]) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static boolean isBlankHeader(List<String> actual) {
@@ -724,6 +743,18 @@ final class ModelProdSalesPersonalCollectSupport {
     private static String cellText(Cell cell) {
         if (cell == null) {
             return "";
+        }
+        try {
+            if (cell.getCellType() == org.apache.poi.ss.usermodel.CellType.NUMERIC
+                    && org.apache.poi.ss.usermodel.DateUtil.isCellDateFormatted(cell)) {
+                java.time.LocalDate date = cell.getLocalDateTimeCellValue().toLocalDate();
+                int day = date.getDayOfMonth();
+                if (day == 1 || day == 8 || day == 15 || day == 22) {
+                    return (date.getYear() % 100) + "/" + date.getMonthValue() + "/" + day;
+                }
+            }
+        } catch (RuntimeException ignored) {
+            // 不是周日期就按原文字读
         }
         return ModelProdSalesCellReader.read(
                 cell, cell.getSheet() == null ? null : cell.getSheet().getWorkbook());
