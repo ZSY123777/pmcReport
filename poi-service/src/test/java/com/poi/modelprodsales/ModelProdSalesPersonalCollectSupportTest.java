@@ -102,6 +102,24 @@ class ModelProdSalesPersonalCollectSupportTest {
     }
 
     @Test
+    void diffHeadersByPresence_acceptsFormerNameAndWeekSpelling() {
+        java.util.Map<String, java.util.Map<String, String>> scopes =
+                new java.util.LinkedHashMap<String, java.util.Map<String, String>>();
+        java.util.Map<String, String> fill = new java.util.LinkedHashMap<String, String>();
+        fill.put("大机种", "小机种");
+        scopes.put("fill", fill);
+        ModelProdSalesHeaderNames.installScopes(scopes);
+        try {
+            List<String> issues = ModelProdSalesPersonalCollectSupport.diffHeadersByPresence(
+                    List.of("小机种", "26/12/1"),
+                    List.of("大机种", "2026/12/1"));
+            assertTrue(issues.isEmpty(), () -> String.join("; ", issues));
+        } finally {
+            ModelProdSalesHeaderNames.installScopes(java.util.Collections.emptyMap());
+        }
+    }
+
+    @Test
     void stack_mapsByHeaderLabel_whenHistoryLayoutDiffers() throws Exception {
         YearMonth ym = YearMonth.of(2026, 7);
         ModelProdSalesPersonalDateTemplateSupport.DateCols newCols =
