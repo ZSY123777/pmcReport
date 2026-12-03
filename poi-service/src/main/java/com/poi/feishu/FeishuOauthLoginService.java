@@ -406,7 +406,7 @@ public class FeishuOauthLoginService {
         return StringUtils.hasText(left) && left.equalsIgnoreCase(right);
     }
 
-    /** 未匹配系统用户时的会话名：飞书姓名（去掉历史 #hex），没有姓名则用 open_id。不写入用户表。 */
+    /** 未匹配系统用户时的会话名：飞书姓名（去掉 ★ 等首尾装饰、去掉历史 #hex），没有姓名则用 open_id。不写入用户表。 */
     private static String unboundSessionName(FeishuOauthUser profile) {
         String canon = profile == null ? "" : FeishuVaultNameMatch.canonicalName(profile.getName());
         if (StringUtils.hasText(canon)) {

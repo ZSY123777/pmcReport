@@ -26,6 +26,28 @@ class FeishuVaultNameMatchTest {
     }
 
     @Test
+    void canonicalName_stripsLeadingStarMarkers() {
+        assertEquals("李敏", FeishuVaultNameMatch.canonicalName("★李敏"));
+        assertEquals("李敏", FeishuVaultNameMatch.canonicalName("☆李敏"));
+        assertEquals("李敏", FeishuVaultNameMatch.canonicalName("*李敏"));
+        assertEquals("李敏", FeishuVaultNameMatch.canonicalName("＊李敏"));
+        assertEquals("李敏", FeishuVaultNameMatch.canonicalName("  ★ 李敏 "));
+        assertEquals("李敏", FeishuVaultNameMatch.canonicalName("李敏★"));
+        assertEquals("李敏", FeishuVaultNameMatch.canonicalName("★李敏#95b9d8"));
+        // ⭐ 带变体选择符 U+FE0F
+        assertEquals("李敏", FeishuVaultNameMatch.canonicalName("\u2B50\uFE0F李敏"));
+    }
+
+    @Test
+    void canonicalName_keepsInnerAndPunctuationOfName() {
+        assertEquals("李敏", FeishuVaultNameMatch.canonicalName("李敏"));
+        assertEquals("李(敏)", FeishuVaultNameMatch.canonicalName("李(敏)"));
+        assertEquals("Tom-Lee", FeishuVaultNameMatch.canonicalName("Tom-Lee"));
+        // 全是符号时不抹成空
+        assertEquals("★", FeishuVaultNameMatch.canonicalName("★"));
+    }
+
+    @Test
     void pickBest_prefersCleanNameOverHashSuffix() {
         FileVaultUser hashed = user(2L, "赖金荣#95b9d8");
         FileVaultUser clean = user(9L, "赖金荣");

@@ -35,6 +35,7 @@ import com.poi.service.PortalAccessService;
 import com.poi.util.HttpRequestUtils;
 import lombok.extern.slf4j.Slf4j;
 import com.poi.feishu.FeishuLoginAlertService;
+import com.poi.feishu.FeishuVaultNameMatch;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
@@ -1050,7 +1051,9 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
         snap.remark = user.getRemark() == null ? "" : user.getRemark().trim();
       }
     } else {
-      snap.username = row.getUsername();
+      // 未绑定会话：飞书昵称可能带 ★ 等装饰（★李敏），这里对齐到系统本名，
+      // 否则按带星姓名查不到人，pageKeys 为空 → 主菜单全黑，只能等重新登录。
+      snap.username = resolveUnboundVaultUsername(row.getUsername());
     }
     if (!StringUtils.hasText(snap.username)) {
       snap.username = "";
@@ -1078,6 +1081,30 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
     snap.outTh = loadOutThFlags(snap.username, snap.enabled);
     snap.digest = sha256(canonicalAlign(snap));
     return snap;
+  }
+
+  /**
+   * 未绑定会话（token.user_id 为空）的姓名归一到系统账号。
+   * <p>飞书授权登录未对上系统用户时会按飞书昵称签发无角色会话；昵称可能带 ★ 等装饰
+   * （如 {@code ★李敏}）。这里按去掉装饰后的本名重新找人，找到就换成系统登录名，
+   * 让权限、菜单、外发泰国角色都按真实账号解析；找不到则保持原名（仍是无角色会话）。</p>
+   */
+  private String resolveUnboundVaultUsername(String rawUsername) {
+    if (!StringUtils.hasText(rawUsername)) {
+      return rawUsername;
+    }
+    String name = rawUsername.trim();
+    try {
+      FileVaultUser hit = FeishuVaultNameMatch.findVaultUserByFeishuName(userMapper, name);
+      if (hit != null && StringUtils.hasText(hit.getUsername())
+          && !hit.getUsername().trim().equals(name)) {
+        log.info("未绑定会话姓名归一：「{}」 → 系统账号「{}」", name, hit.getUsername());
+        return hit.getUsername().trim();
+      }
+    } catch (Exception e) {
+      log.warn("未绑定会话姓名归一失败 name={}: {}", name, e.getMessage());
+    }
+    return name;
   }
 
   private String loadOutThFlags(String username, boolean enabled) {

@@ -13,33 +13,83 @@ import java.util.regex.Pattern;
 /**
  * 飞书姓名 ↔ 系统用户（file_vault_user.username）对齐。
  * <p>
- * 规则：飞书姓名与系统登录名一致则视为同一人。比较前去掉姓名前的 {@code ★}，
- * 以及历史撞名后缀 {@code #十六进制}。
- * <b>绝不</b>因飞书登录新建孤立账号。
+ * 规则：飞书姓名与系统登录名一致（或去掉首尾装饰符号如 {@code ★}、去掉历史冲突后缀 {@code #十六进制}
+ * 后一致）则视为同一人；<b>绝不</b>因飞书登录新建孤立账号。
  * </p>
  */
 public final class FeishuVaultNameMatch {
 
     /** 历史撞名后缀：赖金荣#95b9d8 */
     private static final Pattern COLLISION_SUFFIX = Pattern.compile("#[0-9a-fA-F]{4,12}$");
-    /** 飞书通讯录姓名前的标记，如「★ 李敏」与系统账号「李敏」是同一人。 */
-    private static final Pattern LEADING_STAR = Pattern.compile("^[★☆]+[\\s\\u3000]*");
 
     private FeishuVaultNameMatch() {
     }
 
-    /** 去掉首尾空白、姓名前的 {@code ★}，以及末尾 {@code #hex} 冲突后缀。 */
+    /**
+     * 去掉首尾空白、首尾装饰符号（{@code ★ / ☆ / ✦ / ⭐ / *} 等飞书昵称标记），
+     * 并去掉末尾 {@code #hex} 冲突后缀。姓名中间的字符一律不动。
+     */
     public static String canonicalName(String raw) {
         if (!StringUtils.hasText(raw)) {
             return "";
         }
         String t = raw.trim().replace('\u3000', ' ').trim();
-        t = LEADING_STAR.matcher(t).replaceFirst("").trim();
+        t = stripEdgeDecorations(t);
         return COLLISION_SUFFIX.matcher(t).replaceFirst("").trim();
     }
 
     /**
-     * 按飞书姓名找系统用户：精确 → 忽略大小写 → 去掉 ★ 和 #hex 后的本名。
+     * 剪掉姓名两端的装饰符号。只剪「符号 / 空白 / 变体选择符」，不剪括号、破折号等
+     * 可能属于姓名本身的标点（避免把「李敏(PMC)」剪成「李敏(PMC」这类半截名字）。
+     */
+    static String stripEdgeDecorations(String text) {
+        if (!StringUtils.hasText(text)) {
+            return "";
+        }
+        int start = 0;
+        int end = text.length();
+        while (start < end) {
+            int cp = text.codePointAt(start);
+            if (!isEdgeDecoration(cp)) {
+                break;
+            }
+            start += Character.charCount(cp);
+        }
+        while (end > start) {
+            int cp = text.codePointBefore(end);
+            if (!isEdgeDecoration(cp)) {
+                break;
+            }
+            end -= Character.charCount(cp);
+        }
+        String out = text.substring(start, end).trim();
+        // 整体都是符号时保留原文，别把姓名抹空
+        return out.isEmpty() ? text.trim() : out;
+    }
+
+    /** 星号类标记 + 空白 + Unicode 符号/变体选择符（⭐ 这类带 FE0F 也能剪干净） */
+    private static boolean isEdgeDecoration(int cp) {
+        if (cp == '*' || cp == '＊' || cp == '٭' || cp == '﹡') {
+            return true;
+        }
+        if (Character.isWhitespace(cp) || Character.isSpaceChar(cp)) {
+            return true;
+        }
+        int type = Character.getType(cp);
+        return type == Character.MATH_SYMBOL
+                || type == Character.CURRENCY_SYMBOL
+                || type == Character.MODIFIER_SYMBOL
+                || type == Character.OTHER_SYMBOL
+                || type == Character.FORMAT
+                || type == Character.NON_SPACING_MARK
+                || type == Character.ENCLOSING_MARK;
+    }
+
+    /**
+     * 按飞书姓名找系统用户：精确 → 去掉首尾星号后的本名 → 忽略大小写 → 去掉 #hex 后的本名
+     * → 含本名的候选再精确判定。
+     * <p>飞书昵称常带 {@code ★} 前缀（如 {@code ★李敏}），系统账号是没有星的「李敏」；
+     * 带星的名字不再按原样优先，避免对上历史上误建的带星重复号。</p>
      * 多名命中时优先无后缀的本名、再按 id 升序。
      */
     public static FileVaultUser findVaultUserByFeishuName(FileVaultUserMapper mapper, String feishuName) {
@@ -47,21 +97,43 @@ public final class FeishuVaultNameMatch {
             return null;
         }
         String raw = feishuName.trim();
+        String decor = stripEdgeDecorations(raw);
         String canon = canonicalName(raw);
         if (!StringUtils.hasText(canon)) {
             return null;
         }
 
-        FileVaultUser hit = mapper.selectByUsername(raw);
-        if (hit != null) {
-            return hit;
+        if (decor.equals(raw)) {
+            // 没带装饰符号：沿用原顺序，飞书姓名与系统登录名完全一致优先
+            FileVaultUser hit = mapper.selectByUsername(raw);
+            if (hit != null) {
+                return hit;
+            }
+            hit = mapper.selectByUsernameIgnoreCase(raw);
+            if (hit != null) {
+                return hit;
+            }
+        } else {
+            // 带星昵称：先按去掉星的本名找人，再退回原样（库里确实存着带星账号时也不丢）
+            FileVaultUser hit = mapper.selectByUsername(decor);
+            if (hit != null) {
+                return hit;
+            }
+            hit = mapper.selectByUsernameIgnoreCase(decor);
+            if (hit != null) {
+                return hit;
+            }
+            hit = mapper.selectByUsername(raw);
+            if (hit != null) {
+                return hit;
+            }
+            hit = mapper.selectByUsernameIgnoreCase(raw);
+            if (hit != null) {
+                return hit;
+            }
         }
-        hit = mapper.selectByUsernameIgnoreCase(raw);
-        if (hit != null) {
-            return hit;
-        }
-        if (!canon.equals(raw)) {
-            hit = mapper.selectByUsername(canon);
+        if (!canon.equals(raw) && !canon.equals(decor)) {
+            FileVaultUser hit = mapper.selectByUsername(canon);
             if (hit != null) {
                 return hit;
             }
@@ -72,7 +144,12 @@ public final class FeishuVaultNameMatch {
         }
 
         List<FileVaultUser> cands = mapper.selectByUsernameOrCollisionSuffix(canon);
-        return pickBest(cands, canon);
+        FileVaultUser picked = pickBest(cands, canon);
+        if (picked != null) {
+            return picked;
+        }
+        // 系统里存的姓名本身带装饰符号（★李敏）时，等值查不到，按包含兜底再精确判定
+        return pickBest(mapper.selectByUsernameContaining(canon), canon);
     }
 
     static FileVaultUser pickBest(List<FileVaultUser> candidates, String canon) {
