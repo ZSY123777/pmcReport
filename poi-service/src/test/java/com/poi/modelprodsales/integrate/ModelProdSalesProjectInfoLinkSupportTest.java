@@ -77,7 +77,7 @@ class ModelProdSalesProjectInfoLinkSupportTest {
             Cell deptNext = project.getRow(start + 1).getCell(0);
             assertEquals(CellType.FORMULA, deptNext.getCellType());
             assertEquals("A" + (start + 1), deptNext.getCellFormula());
-            assertFalse(merged(project, start, start + 2, 0));
+            assertTrue(merged(project, start, start + 2, 0));
             assertEquals("RD", project.getRow(start).getCell(0).getStringCellValue());
 
             Cell yield = project.getRow(start).getCell(ModelProdSalesLayout.COL_TOTAL_YIELD);
@@ -102,7 +102,7 @@ class ModelProdSalesProjectInfoLinkSupportTest {
                 assertTrue(yieldFormula.contains(col + opticsExcel), yieldFormula);
                 assertTrue(yieldFormula.contains(col + moduleExcel), yieldFormula);
             }
-            assertTrue(yield.getCellStyle().getLocked());
+            assertFalse(yield.getCellStyle().getLocked());
             assertEquals("0%", yield.getCellStyle().getDataFormatString());
 
             Cell plantDept = plant.getRow(data).getCell(0);
@@ -188,6 +188,47 @@ class ModelProdSalesProjectInfoLinkSupportTest {
             assertTrue(next.contains("\"0%\""), next);
             assertTrue(next.endsWith(")"), next);
             assertFalse(next.contains("$"), next);
+        }
+    }
+
+    @Test
+    void refreshProjectYieldAndThirdGroup_usesTargetMonth() throws Exception {
+        // 当月=目标月：统一收尾把 Total良率改到 12 月四周，并把 11 月周折进第三组合
+        YearMonth target = YearMonth.of(2026, 12);
+        try (XSSFWorkbook wb = new XSSFWorkbook()) {
+            Sheet project = wb.createSheet(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME);
+            int header = ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW - 1;
+            Row head = project.createRow(header);
+            head.createCell(0).setCellValue("部门");
+            head.createCell(ModelProdSalesLayout.COL_TOTAL_YIELD).setCellValue("Total良率");
+            head.createCell(20).setCellValue("业务分类");
+            int novWeek = 21;
+            int decWeek = 25;
+            head.createCell(novWeek).setCellValue("26/11/1");
+            head.createCell(novWeek + 1).setCellValue("26/11/8");
+            head.createCell(novWeek + 2).setCellValue("26/11/15");
+            head.createCell(novWeek + 3).setCellValue("26/11/22");
+            head.createCell(decWeek).setCellValue("26/12/1");
+            head.createCell(decWeek + 1).setCellValue("26/12/8");
+            head.createCell(decWeek + 2).setCellValue("26/12/15");
+            head.createCell(decWeek + 3).setCellValue("26/12/22");
+            int start = header + 1;
+            project.createRow(start).createCell(20).setCellValue("销售预测（1000）");
+            project.createRow(start + 1).createCell(20).setCellValue("Optics良率");
+            project.createRow(start + 2).createCell(20).setCellValue("Module 良率");
+
+            ModelProdSalesProjectInfoLinkSupport.applyWorkbook(wb, YearMonth.of(2026, 11));
+            ModelProdSalesProjectInfoLinkSupport.refreshProjectYieldAndThirdGroup(wb, target);
+
+            int opticsExcel = start + 2;
+            String novCol = org.apache.poi.ss.util.CellReference.convertNumToColString(novWeek);
+            String decCol = org.apache.poi.ss.util.CellReference.convertNumToColString(decWeek);
+            String formula = ModelProdSalesExcelFormula.getCellFormulaPreservingNewlines(
+                    project.getRow(start).getCell(ModelProdSalesLayout.COL_TOTAL_YIELD));
+            assertTrue(formula.contains(decCol + opticsExcel), formula);
+            assertFalse(formula.contains(novCol + opticsExcel), formula);
+            assertTrue(project.isColumnHidden(novWeek));
+            assertFalse(project.isColumnHidden(decWeek));
         }
     }
 

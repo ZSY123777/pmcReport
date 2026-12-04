@@ -119,8 +119,58 @@ public final class ModelProdSalesHistoryWeekFoldSupport {
     }
 
     /**
+     * 生成下月·项目表专用：列组合与填写模板同一口径（A–G、L–T 两段展开；
+     * 锚点前周列收成历史组并默认折叠）。不改正文、不对账、不重写上部 Total。
+     * <p>旧的 {@link #shiftWeekGroupToAnchor} 会把业务分类前整段打成一块，打乱模板组合，滚月勿再用。
+     */
+    public static void applyProjectTemplateGroupsForRoll(Sheet sheet, int headerRow0) {
+        YearMonth anchor = ModelProdSalesLayout.periodAnchor();
+        if (sheet == null || anchor == null || headerRow0 < 0) {
+            return;
+        }
+        Row header = sheet.getRow(headerRow0);
+        if (header == null) {
+            return;
+        }
+        short last = header.getLastCellNum();
+        if (last <= 0) {
+            return;
+        }
+        Set<Integer> historyWeekCols = new LinkedHashSet<Integer>();
+        int firstHistory = -1;
+        int lastHistory = -1;
+        for (int c = 0; c < last; c++) {
+            String label = ModelProdSalesCellReader.read(sheet, headerRow0, c);
+            int[] week = ModelProdSalesBundleAlignedLayout.parseWeekLabel(label);
+            if (week == null) {
+                continue;
+            }
+            YearMonth ym = YearMonth.of(week[0], week[1]);
+            if (!ym.isBefore(anchor)) {
+                continue;
+            }
+            historyWeekCols.add(Integer.valueOf(c));
+            if (firstHistory < 0) {
+                firstHistory = c;
+            }
+            if (c > lastHistory) {
+                lastHistory = c;
+            }
+        }
+        if (!(sheet instanceof XSSFSheet)) {
+            for (Integer col0 : historyWeekCols) {
+                sheet.setColumnHidden(col0.intValue(), true);
+            }
+            return;
+        }
+        applyFillTemplateOutline((XSSFSheet) sheet, headerRow0, last, historyWeekCols,
+                firstHistory, lastHistory);
+    }
+
+    /**
      * 生成下月：列和格子不动，只把表头周标签早于当前锚点的周列收进历史组合并默认折叠。
      * 其它列的大纲、隐藏和列宽原样留下。不要再 {@code setColumnHidden}，否则 CTCol 重叠，+/- 失效。
+     * <p>项目表滚月请改用 {@link #applyProjectTemplateGroupsForRoll}。
      */
     public static void shiftWeekGroupToAnchor(Sheet sheet, int headerRow0) {
         YearMonth anchor = ModelProdSalesLayout.periodAnchor();
@@ -162,6 +212,103 @@ public final class ModelProdSalesHistoryWeekFoldSupport {
             return;
         }
         applyShiftKeepingOtherOutline((XSSFSheet) sheet, headerRow0, last, historyWeekCols, firstHistory);
+    }
+
+    /** 与 {@link com.poi.modelprodsales.ModelProdSalesPersonalDateTemplateSupport} 填写模板 FILL_GROUP 对齐。 */
+    private static final int FILL_GROUP1_START = 0;
+    private static final int FILL_GROUP1_END = 6;
+    private static final int FILL_GROUP2_START = 11;
+    private static final int FILL_GROUP2_END = 19;
+
+    /**
+     * 填写模板同款：A–G / L–T 同级展开；历史周同级默认折叠；业务分类与近窗周不进组。
+     */
+    private static void applyFillTemplateOutline(XSSFSheet xssf, int headerRow0, int totalCols,
+                                                 Set<Integer> historyWeekCols,
+                                                 int firstHistory, int lastHistory) {
+        xssf.setDisplayGuts(true);
+        CTWorksheet ct = xssf.getCTWorksheet();
+        if (ct.getSheetFormatPr() == null) {
+            ct.addNewSheetFormatPr();
+        }
+        if (ct.getSheetPr() == null) {
+            ct.addNewSheetPr();
+        }
+        if (ct.getSheetPr().getOutlinePr() == null) {
+            ct.getSheetPr().addNewOutlinePr();
+        }
+        ct.getSheetPr().getOutlinePr().setSummaryRight(true);
+        showOutlineSymbols(ct);
+        ct.getSheetFormatPr().setOutlineLevelCol((short) 1);
+
+        int bizCol = -1;
+        for (int c = 0; c < totalCols; c++) {
+            String label = ModelProdSalesCellReader.read(xssf, headerRow0, c);
+            if (ModelProdSalesHeaderNames.same("业务分类", label)) {
+                bizCol = c;
+                break;
+            }
+        }
+
+        int[] widths = new int[totalCols];
+        boolean[] wasHidden = new boolean[totalCols];
+        if (ct.sizeOfColsArray() > 0) {
+            for (CTCol col : ct.getColsArray(0).getColList()) {
+                int from = (int) col.getMin() - 1;
+                int to = (int) col.getMax() - 1;
+                if (to >= totalCols) {
+                    to = totalCols - 1;
+                }
+                for (int c = Math.max(0, from); c <= to; c++) {
+                    if (col.isSetWidth()) {
+                        widths[c] = (int) Math.round(col.getWidth() * 256);
+                    }
+                    wasHidden[c] = col.getHidden();
+                }
+            }
+        }
+
+        int group3Summary = lastHistory >= 0 && lastHistory + 1 < totalCols ? lastHistory + 1 : -1;
+
+        while (ct.sizeOfColsArray() > 0) {
+            ct.removeCols(0);
+        }
+        CTCols ctCols = ct.addNewCols();
+        for (int c = 0; c < totalCols; c++) {
+            CTCol col = ctCols.addNewCol();
+            long excelCol = c + 1L;
+            col.setMin(excelCol);
+            col.setMax(excelCol);
+            int width = widths[c] > 0 ? widths[c] : 10 * 256;
+            col.setWidth(width / 256.0);
+            col.setCustomWidth(true);
+
+            boolean inHistory = historyWeekCols.contains(Integer.valueOf(c));
+            boolean inFixed1 = c >= FILL_GROUP1_START && c <= FILL_GROUP1_END;
+            boolean inFixed2 = c >= FILL_GROUP2_START && c <= FILL_GROUP2_END;
+            if (bizCol >= 0 && c == bizCol) {
+                col.setHidden(false);
+                continue;
+            }
+            if (inHistory) {
+                col.setOutlineLevel((short) 1);
+                col.setHidden(true);
+                continue;
+            }
+            if (c == group3Summary && lastHistory >= FILL_GROUP2_END) {
+                col.setHidden(false);
+                col.setCollapsed(true);
+                continue;
+            }
+            if (inFixed1 || inFixed2) {
+                col.setOutlineLevel((short) 1);
+                col.setHidden(false);
+                continue;
+            }
+            if (wasHidden[c]) {
+                col.setHidden(true);
+            }
+        }
     }
 
     /**

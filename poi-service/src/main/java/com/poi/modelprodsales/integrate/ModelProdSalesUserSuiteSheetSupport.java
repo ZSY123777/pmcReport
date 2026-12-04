@@ -169,9 +169,9 @@ public final class ModelProdSalesUserSuiteSheetSupport {
     }
 
     /**
-     * 项目修改写回：读出每套的行范围，只改套首行里有变化的值。
-     * 公式格子原样留下。不重刷分厂、集团汇总的公式和合并。
-     * 减少的项目仍从分厂和集团汇总删掉对应套，表本身留下。
+     * 项目修改写回：只做修改，不做增删。
+     * 按行号或项目号对上已存在的套，只改套首行里有变化的值；
+     * 提交里没有的、或多出来的套，直接拦下提示，不动分厂/集团汇总。
      */
     public static ApplyCount editFile(Workbook wb, List<Suite> incoming, YearMonth anchor) {
         ApplyCount count = new ApplyCount();
@@ -202,14 +202,22 @@ public final class ModelProdSalesUserSuiteSheetSupport {
             }
         }
         List<Suite> before = extract(wb);
-        List<Integer> removed = removedProjectIndexes(before, rows);
-        int oldCount = before.size();
-        boolean patched = rewriteProjectSuites(sheet, header0, rows);
-        int kept = Math.min(oldCount, rows.size());
-        count.updated = kept;
-        count.deleted = Math.max(0, oldCount - rows.size());
-        count.appended = Math.max(0, rows.size() - oldCount);
-        removeOutputBlocks(wb, removed);
+        List<Suite> matched = matchOnlyForEdit(sheet, header0, before, rows);
+        int updated = 0;
+        for (int s = 0; s < before.size(); s++) {
+            Suite row = matched.get(s);
+            if (row == null) {
+                continue;
+            }
+            patchChangedValues(sheet, header0, before.get(s).sheetRow0, row.fields);
+            row.sheetRow0 = before.get(s).sheetRow0;
+            row.deleted = false;
+            updated++;
+        }
+        count.updated = updated;
+        count.deleted = 0;
+        count.appended = 0;
+        // 套键只改 uid/标记，不挪行
         int key = wb.getSheetIndex(KEY_SHEET);
         if (key >= 0) {
             wb.removeSheetAt(key);
@@ -222,17 +230,91 @@ public final class ModelProdSalesUserSuiteSheetSupport {
             suite.deleted = false;
         }
         writeKeySheet(wb, now);
-        if (patched) {
-            return count;
-        }
-        Sheet info = findInfoSheet(wb);
-        if (info != null) {
-            ModelProdSalesProjectInfoLinkSupport.applyFillTemplate(info, anchor);
-        }
-        ModelProdSalesProjectInfoLinkSupport.applyWorkbook(wb, anchor);
-        ModelProdSalesGroupCheckColumnSupport.apply(wb, anchor);
-        ModelProdSalesSheetBalanceSupport.applyWorkbook(wb);
         return count;
+    }
+
+    /**
+     * 只修改：把提交的套对上表内已有的套。任何一边对不上就报错（不做增删）。
+     */
+    private static List<Suite> matchOnlyForEdit(Sheet sheet, int header0, List<Suite> before, List<Suite> rows) {
+        int n = before == null ? 0 : before.size();
+        List<Suite> matched = new ArrayList<Suite>(n);
+        for (int i = 0; i < n; i++) {
+            matched.add(null);
+        }
+        if (rows == null) {
+            rows = new ArrayList<Suite>();
+        }
+        boolean byRow = false;
+        for (Suite row : rows) {
+            if (row != null && row.sheetRow0 >= 0) {
+                byRow = true;
+                break;
+            }
+        }
+        List<Suite> unmatchedIncoming = new ArrayList<Suite>();
+        if (byRow) {
+            for (Suite row : rows) {
+                if (row == null) {
+                    continue;
+                }
+                int hit = -1;
+                for (int i = 0; i < n; i++) {
+                    if (before.get(i) != null && before.get(i).sheetRow0 == row.sheetRow0
+                            && matched.get(i) == null) {
+                        hit = i;
+                        break;
+                    }
+                }
+                if (hit >= 0) {
+                    matched.set(hit, row);
+                } else {
+                    unmatchedIncoming.add(row);
+                }
+            }
+        } else {
+            Map<String, java.util.ArrayDeque<Integer>> slots =
+                    new LinkedHashMap<String, java.util.ArrayDeque<Integer>>();
+            for (int i = 0; i < n; i++) {
+                Suite old = before.get(i);
+                if (old == null) {
+                    continue;
+                }
+                Suite probe = new Suite();
+                probe.fields = old.fields;
+                String key = projectKey(probe);
+                java.util.ArrayDeque<Integer> queue = slots.get(key);
+                if (queue == null) {
+                    queue = new java.util.ArrayDeque<Integer>();
+                    slots.put(key, queue);
+                }
+                queue.add(Integer.valueOf(i));
+            }
+            for (Suite row : rows) {
+                if (row == null) {
+                    continue;
+                }
+                java.util.ArrayDeque<Integer> queue = slots.get(projectKey(row));
+                if (queue == null || queue.isEmpty()) {
+                    unmatchedIncoming.add(row);
+                    continue;
+                }
+                matched.set(queue.removeFirst().intValue(), row);
+            }
+        }
+        List<String> problems = new ArrayList<String>();
+        if (rows.size() != n) {
+            problems.add("表内 " + n + " 套，提交 " + rows.size() + " 套");
+        }
+        if (!unmatchedIncoming.isEmpty()) {
+            problems.add("有 " + unmatchedIncoming.size() + " 套在表里找不到");
+        }
+        if (!problems.isEmpty()) {
+            throw new IllegalArgumentException("项目修改只做修改，不做增删。"
+                    + String.join("；", problems)
+                    + "。要增删项目请走生成或项目信息区，不要在这里提交。");
+        }
+        return matched;
     }
 
     /**

@@ -33,7 +33,8 @@ class ModelProdSalesRollupDataModeTest {
                         dataWorkbook("Bob-Key", 20.0, "1000"))),
                 PERIOD, null, false);
 
-        assertTrue(result.getWarnings().stream().allMatch(w -> w.contains("集团汇总")),
+        // 最终汇总暂时关闭「集团汇总」（2026-12-03）：不再期待补建警告
+        assertTrue(result.getWarnings().stream().noneMatch(w -> w.contains("集团汇总")),
                 String.valueOf(result.getWarnings()));
         Integer projectSets = result.getSetCounts().get(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME);
         assertTrue(projectSets == null || projectSets == 0, String.valueOf(projectSets));

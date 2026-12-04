@@ -108,11 +108,12 @@ public final class ModelProdSalesHeaderLayoutMigrator {
         }
         boolean groupSheet = ModelProdSalesConstants.isGroupSummarySheetName(sheet.getSheetName());
         boolean plant = plantLayout(sheet.getSheetName(), oldNames);
+        // 项目表：fillTemplateHeaders（同 link 跟 master 现名，如大机种），勿用 fill 库原名（仍可能是小机种）
         String[] target = groupSheet
                 ? ModelProdSalesHeaderCatalog.groupFixedHeaders()
                 : plant
                 ? ModelProdSalesHeaderCatalog.plantFixedHeaders()
-                : ModelProdSalesHeaderCatalog.fillFixedHeaders();
+                : ModelProdSalesHeaderCatalog.fillTemplateHeaders();
         List<Integer> order = new ArrayList<Integer>();
         List<String> titles = new ArrayList<String>();
         boolean[] used = new boolean[width];

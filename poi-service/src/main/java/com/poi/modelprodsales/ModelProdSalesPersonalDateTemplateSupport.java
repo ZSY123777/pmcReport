@@ -315,7 +315,8 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
         // 匹配不到 PCS：仍写入套行，补全列留空，不收集、不提醒
 
         try (Workbook wb = new XSSFWorkbook(); ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
-            Sheet sheet = wb.createSheet(ModelProdSalesConstants.SHEET_PROD_SALES_DATA);
+            // 下载给用户填的模板页签用「项目」；上传入库后仍会收成中间态「产销数据」。
+            Sheet sheet = wb.createSheet(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME);
             Styles styles = Styles.create(wb);
 
             writeHeaderRows(sheet, styles, cols);
@@ -423,9 +424,10 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
         return buildStyledFromDataRows(periodYm, rows);
     }
 
-    /** 仅表头的产销数据模板（无主数据行） */
+    /** 仅表头的填写模板（无主数据行）；下载页签为「项目」。 */
     static byte[] buildHeaderOnlyDateTemplate(java.time.YearMonth periodYm) throws IOException {
-        return buildStyledFromDataRows(periodYm, java.util.Collections.emptyList());
+        return buildStyledFromDataRows(periodYm, java.util.Collections.emptyList(),
+                ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME);
     }
 
     /**
@@ -590,10 +592,19 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
     }
 
     /**
-     * 按与「生成产销数据模板」相同的样式写表头 + 数据行（月集成用）。
+     * 按与「生成产销数据模板」相同的样式写表头 + 数据行（月集成默认页签「产销数据」）。
      * 数据行按业务分类「销售预测」识别套起点。项目信息列不真实合并，公式由后续格式刷写上。
      */
     static byte[] buildStyledFromDataRows(java.time.YearMonth periodYm, List<String[]> dataRows)
+            throws IOException {
+        return buildStyledFromDataRows(periodYm, dataRows, ModelProdSalesConstants.SHEET_PROD_SALES_DATA);
+    }
+
+    /**
+     * @param sheetName 下载模板用「项目」；月集成/滚动中间态仍用「产销数据」
+     */
+    static byte[] buildStyledFromDataRows(java.time.YearMonth periodYm, List<String[]> dataRows,
+                                          String sheetName)
             throws IOException {
         DateCols cols = DateCols.of(periodYm != null ? periodYm : java.time.YearMonth.now());
         String[] fixed = ModelProdSalesHeaderCatalog.fillFixedHeaders();
@@ -606,9 +617,12 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
         }
         String firstBiz = ModelProdSalesConstants.activeDateTemplateBizCategories()[0];
         int bizPerSet = ModelProdSalesConstants.activeDateTemplateBizCategories().length;
+        String name = (sheetName == null || sheetName.isBlank())
+                ? ModelProdSalesConstants.SHEET_PROD_SALES_DATA
+                : sheetName.trim();
 
         try (Workbook wb = new XSSFWorkbook(); ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
-            Sheet sheet = wb.createSheet(ModelProdSalesConstants.SHEET_PROD_SALES_DATA);
+            Sheet sheet = wb.createSheet(name);
             Styles styles = Styles.create(wb);
             writeHeaderRows(sheet, styles, cols);
 
@@ -1090,6 +1104,7 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
     /**
      * 产销数据模板列组合（同级三组，组间空列隔开）：
      * A–G、L–T、V–上一月（生成时按锚点月判定上一月四周末列）。
+     * 前两组默认展开；最后一组（历史周）默认收缩，+/- 落在当前月第一周。
      * 配置里标记隐藏的固定列仍隐藏。用 widths[] 写入 CTCol，避免列宽回退。
      */
     private static void applyHistoryWeekOutlineCollapsed(Sheet sheet, DateCols cols, int[] widths) {
@@ -1098,6 +1113,11 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
             for (int c = 0; c < cols.totalCols; c++) {
                 sheet.setColumnWidth(c, widths[c]);
                 boolean hide = c < fixedHidden.length && fixedHidden[c];
+                if (!hide) {
+                    int level = fillOutlineLevel(c, cols);
+                    // 非 XSSF：最后一组直接藏列，模拟默认收缩
+                    hide = level > 0 && c >= FILL_GROUP3_START && c <= fillPrevMonthEndCol(cols);
+                }
                 sheet.setColumnHidden(c, hide);
             }
             return;
@@ -1117,6 +1137,9 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
         }
         ct.getSheetPr().getOutlinePr().setSummaryRight(true);
 
+        int group3End = fillPrevMonthEndCol(cols);
+        int group3Summary = group3End + 1; // 当前月第一周：summaryRight 的 +/-
+
         while (ct.sizeOfColsArray() > 0) {
             ct.removeCols(0);
         }
@@ -1134,9 +1157,18 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
                 continue;
             }
             int level = fillOutlineLevel(c, cols);
+            boolean inLastGroup = level > 0 && c >= FILL_GROUP3_START && c <= group3End;
             if (level > 0) {
                 col.setOutlineLevel((short) level);
+                // 最后一组默认收缩；前两组展开
+                col.setHidden(inLastGroup);
+                if (col.isSetCollapsed()) {
+                    col.unsetCollapsed();
+                }
+            } else if (c == group3Summary && group3End >= FILL_GROUP3_START) {
+                // summaryRight：收缩标记画在组右侧第一列
                 col.setHidden(false);
+                col.setCollapsed(true);
             }
         }
     }

@@ -158,8 +158,8 @@ public class ModelProdSalesIntegrateEngine {
                 integrateLog.info("警告：累计扫描行数 " + dataset.totalRowsScanned()
                         + " 较大，可能影响性能；请检查源 Sheet 是否含大量空行或冗余数据");
             }
-            renameMonthlyBundleSheet(wb, integrateLog);
-            bundleSheet = ModelProdSalesConstants.findProjectSummarySheet(wb);
+            // 页签已是「项目」则不再改名；旧「产销数据」也直接认
+            bundleSheet = resolveProjectBundleSheet(wb);
             if (bundleSheet != null) {
                 ModelProdSalesFilledBundleValidateSupport.validate(bundleSheet);
                 ModelProdSalesProjectSummaryNumericCoerce.apply(bundleSheet);
@@ -177,6 +177,11 @@ public class ModelProdSalesIntegrateEngine {
                     integrateLog.info("产销xxxx 按「项目」驱动：厂别 " + plantIds
                             + "，厂别套 " + records.size()
                             + "；产销汇总项目套 " + projectRecords.size());
+                } else if (plantIds != null && !plantIds.isEmpty()
+                        && records != null && !records.isEmpty()) {
+                    integrateLog.info("项目未解析出厂别套（套 " + projectRecords.size()
+                            + "），回退投产厂区驱动：厂别 " + plantIds
+                            + "，套 " + records.size());
                 } else {
                     integrateLog.info("项目无投产厂别有数行，不生成产销xxxx；项目套 "
                             + projectRecords.size());
@@ -262,9 +267,7 @@ public class ModelProdSalesIntegrateEngine {
                     integrateLog.info("警告：累计扫描行数 " + dataset.totalRowsScanned()
                             + " 较大，可能影响性能；请检查源 Sheet 是否含大量空行或冗余数据");
                 }
-                // 月集成「产销数据」提前更名为「项目汇总」，供产销xxxx 公式直链，并驱动厂别套数
-            renameMonthlyBundleSheet(wb, integrateLog);
-            bundleSheet = ModelProdSalesConstants.findProjectSummarySheet(wb);
+            bundleSheet = resolveProjectBundleSheet(wb);
             if (bundleSheet != null) {
                 ModelProdSalesFilledBundleValidateSupport.validate(bundleSheet);
                 ModelProdSalesProjectSummaryNumericCoerce.apply(bundleSheet);
@@ -282,6 +285,11 @@ public class ModelProdSalesIntegrateEngine {
                     integrateLog.info("产销xxxx 按「项目」驱动：厂别 " + plantIds
                             + "，厂别套 " + records.size()
                             + "；产销汇总项目套 " + projectRecords.size());
+                } else if (plantIds != null && !plantIds.isEmpty()
+                        && records != null && !records.isEmpty()) {
+                    integrateLog.info("项目未解析出厂别套（套 " + projectRecords.size()
+                            + "），回退投产厂区驱动：厂别 " + plantIds
+                            + "，套 " + records.size());
                 } else {
                     integrateLog.info("项目无投产厂别有数行，不生成产销xxxx；项目套 "
                             + projectRecords.size());
@@ -313,7 +321,7 @@ public class ModelProdSalesIntegrateEngine {
                     && (projectRecords == null || projectRecords.isEmpty());
             int totalBlocks = 0;
 
-            // 「汇总」不在这里写。打开表后运行宏「生成汇总」，按当时的分厂 Total 和项目现算。
+            // 「汇总」页不再由生成或宏写出；需要时另议。
             // DP 厂别加周：厂别同周判定依赖厂别套列表，写厂别表前 install
             boolean dpPlantContextInstalled = false;
             if (records != null && !records.isEmpty()
@@ -358,12 +366,14 @@ public class ModelProdSalesIntegrateEngine {
                     }
                 integrateLog.endStep("写入各厂别产销 Sheet");
                 if (projectRecords != null && !projectRecords.isEmpty()) {
-                    integrateLog.beginStep("生成集团汇总（独立生成，非克隆汇总）");
-                    ModelProdSalesGroupSummarySupport.buildFromPlants(
-                            wb, years, projectRecords, plantIds, sharedStyles, integrateLog);
-                    outputSheets.add(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME);
-                    totalBlocks += projectRecords.size();
-                    integrateLog.endStep("生成集团汇总（独立生成，非克隆汇总）");
+                    // 暂时不生成「集团汇总」（2026-12-03）。恢复时取消下面注释即可。
+                    // integrateLog.beginStep("生成集团汇总（独立生成，非克隆汇总）");
+                    // ModelProdSalesGroupSummarySupport.buildFromPlants(
+                    //         wb, years, projectRecords, plantIds, sharedStyles, integrateLog);
+                    // outputSheets.add(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME);
+                    // totalBlocks += projectRecords.size();
+                    // integrateLog.endStep("生成集团汇总（独立生成，非克隆汇总）");
+                    integrateLog.info("跳过生成「集团汇总」（模块暂时关闭）");
                 }
                 int plantSheetCount = 0;
                 for (String n : outputSheets) {
@@ -381,13 +391,15 @@ public class ModelProdSalesIntegrateEngine {
                 }
             } else if (plantIds == null || plantIds.isEmpty()) {
                 integrateLog.section("无厂别数据");
-                integrateLog.beginStep("生成集团汇总（仅项目套骨架）");
-                ModelProdSalesGroupSummarySupport.buildFromPlants(
-                        wb, years, projectRecords, java.util.Collections.<String>emptyList(),
-                        sharedStyles, integrateLog);
-                outputSheets.add(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME);
-                totalBlocks += projectRecords.size();
-                integrateLog.endStep("生成集团汇总（仅项目套骨架）");
+                // 暂时不生成「集团汇总」（2026-12-03）。恢复时取消下面注释即可。
+                // integrateLog.beginStep("生成集团汇总（仅项目套骨架）");
+                // ModelProdSalesGroupSummarySupport.buildFromPlants(
+                //         wb, years, projectRecords, java.util.Collections.<String>emptyList(),
+                //         sharedStyles, integrateLog);
+                // outputSheets.add(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME);
+                // totalBlocks += projectRecords.size();
+                // integrateLog.endStep("生成集团汇总（仅项目套骨架）");
+                integrateLog.info("无厂别数据：跳过生成「集团汇总」（模块暂时关闭）");
             }
             } finally {
                 if (dpPlantContextInstalled) {
@@ -432,11 +444,15 @@ public class ModelProdSalesIntegrateEngine {
             ModelProdSalesProjectSheetViewSupport.applyHideAndFreeze(wb);
             integrateLog.endStep("项目/集团汇总标签色 + 项目隐藏1-12行并冻结表头");
             integrateLog.beginStep("项目信息套内对齐");
-            ModelProdSalesProjectInfoLinkSupport.applyWorkbook(wb, ModelProdSalesLayout.periodAnchor());
+            java.time.YearMonth targetYm = ModelProdSalesLayout.periodAnchor();
+            ModelProdSalesProjectInfoLinkSupport.applyWorkbook(wb, targetYm);
+            ModelProdSalesProjectInfoLinkSupport.refreshProjectYieldAndThirdGroup(wb, targetYm);
             integrateLog.endStep("项目信息套内对齐");
-            integrateLog.beginStep("对账与月周差额");
-            ModelProdSalesSheetBalanceSupport.applyWorkbook(wb);
-            integrateLog.endStep("对账与月周差额");
+            // 暂时关闭：对账模块 + 计算周差异/月差异（2026-12-03）。恢复时取消下面注释即可。
+            // integrateLog.beginStep("对账与月周差额");
+            // ModelProdSalesSheetBalanceSupport.applyWorkbook(wb);
+            // integrateLog.endStep("对账与月周差额");
+            integrateLog.info("跳过对账与月周差额（模块暂时关闭）");
             integrateLog.stat("final_sheet_count", wb.getNumberOfSheets());
             // 结果名以裁剪后为准（含「项目」「汇总」「集团汇总」）
             outputSheets.clear();
@@ -455,18 +471,29 @@ public class ModelProdSalesIntegrateEngine {
                 integrateLog.endStep("数据版：厂别表公式算值并固化为数值（汇总与集团汇总保留公式）");
             }
 
-            // 无论公式版/数据版：厂别月=SUM(四周)、Total=SUM(各月)；5001 不动
-            integrateLog.beginStep("厂别月/Total 强制 SUM（跳过 5001）");
-            ModelProdSalesPlantMonthSumSupport.rewriteAllPlantSheets(wb, integrateLog);
-            integrateLog.endStep("厂别月/Total 强制 SUM（跳过 5001）");
+            // 旧路径（月+Total 双强制）保留不改、生成不再调用：
+            // integrateLog.beginStep("厂别月/Total 强制 SUM（跳过 5001）");
+            // ModelProdSalesPlantMonthSumSupport.rewriteAllPlantSheets(wb, integrateLog);
+            // integrateLog.endStep("厂别月/Total 强制 SUM（跳过 5001）");
+            // 新路径：只强制厂别月 SUM(四周)；Total 列保留位置但不改写
+            integrateLog.beginStep("厂别月强制 SUM（跳过 5001；不改 Total）");
+            ModelProdSalesPlantMonthForceSumSupport.rewriteMonthSumOnly(wb, integrateLog);
+            integrateLog.endStep("厂别月强制 SUM（跳过 5001；不改 Total）");
 
-            integrateLog.beginStep("检查厂别/汇总：瓶颈投产-物料 ≤ 投产计划-DP（超限标红）");
-            List<String> bnDpWarnings =
-                    ModelProdSalesPlantBottleneckDpValidateSupport.validateAfterEvaluate(wb, integrateLog);
-            if (bnDpWarnings != null && !bnDpWarnings.isEmpty()) {
-                warnings.addAll(bnDpWarnings);
-            }
-            integrateLog.endStep("检查厂别/汇总：瓶颈投产-物料 ≤ 投产计划-DP（超限标红）");
+            // 暂时关闭：检查厂别/汇总「瓶颈投产-物料 ≤ 投产计划-DP（超限标红）」（2026-12-03）。
+            // integrateLog.beginStep("检查厂别/汇总：瓶颈投产-物料 ≤ 投产计划-DP（超限标红）");
+            // List<String> bnDpWarnings =
+            //         ModelProdSalesPlantBottleneckDpValidateSupport.validateAfterEvaluate(wb, integrateLog);
+            // if (bnDpWarnings != null && !bnDpWarnings.isEmpty()) {
+            //     warnings.addAll(bnDpWarnings);
+            // }
+            // integrateLog.endStep("检查厂别/汇总：瓶颈投产-物料 ≤ 投产计划-DP（超限标红）");
+            integrateLog.info("跳过瓶颈投产-物料 ≤ 投产计划-DP 超限标红（模块暂时关闭）");
+
+            // 新功能（与旧求值标红独立）：分厂周列写条件格式，Excel 打开后物料>DP 实时浅红，无容差
+            integrateLog.beginStep("分厂瓶颈>DP 条件格式（Excel 实时，无容差）");
+            ModelProdSalesPlantBottleneckDpConditionalFormatSupport.applyWorkbook(wb, integrateLog);
+            integrateLog.endStep("分厂瓶颈>DP 条件格式（Excel 实时，无容差）");
 
             integrateLog.beginStep("输出 xlsx 文件");
             com.poi.modelprodsales.ModelProdSalesWorkbookFinish.write(wb, bos);
@@ -509,38 +536,16 @@ public class ModelProdSalesIntegrateEngine {
         }
     }
 
-    private static void renameMonthlyBundleSheet(XSSFWorkbook wb, ModelProdSalesIntegrateLog log) {
-        int prodIdx = wb.getSheetIndex(ModelProdSalesConstants.SHEET_PROD_SALES_DATA);
-        if (prodIdx < 0) {
-            // 已是「项目汇总」等旧名：统一为「项目」
-            int legacyIdx = wb.getSheetIndex(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME_LEGACY);
-            if (legacyIdx >= 0
-                    && wb.getSheetIndex(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME) < 0) {
-                wb.setSheetName(legacyIdx, ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME);
-                if (log != null) {
-                    log.info("月集成「"
-                            + ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME_LEGACY + "」→「"
-                            + ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME + "」（供公式直链）");
-                }
-            }
-            return;
+    /** 认「项目」/「项目汇总」/「产销数据」，不改页签名。 */
+    private static Sheet resolveProjectBundleSheet(Workbook wb) {
+        if (wb == null) {
+            return null;
         }
-        int projectIdx = ModelProdSalesConstants.findProjectSummarySheetIndex(wb);
-        if (projectIdx >= 0 && projectIdx != prodIdx) {
-            wb.removeSheetAt(projectIdx);
-            prodIdx = wb.getSheetIndex(ModelProdSalesConstants.SHEET_PROD_SALES_DATA);
-            if (prodIdx < 0) {
-                return;
-            }
+        Sheet project = ModelProdSalesConstants.findProjectSummarySheet(wb);
+        if (project != null) {
+            return project;
         }
-        String current = wb.getSheetName(prodIdx);
-        if (!ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME.equals(current)) {
-            wb.setSheetName(prodIdx, ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME);
-            if (log != null) {
-                log.info("月集成「" + current + "」→「"
-                        + ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME + "」（供公式直链）");
-            }
-        }
+        return wb.getSheet(ModelProdSalesConstants.SHEET_PROD_SALES_DATA);
     }
 
     private static Exception friendlyExcelError(Exception ex) {

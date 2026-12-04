@@ -13,7 +13,7 @@
         <thead>
           <tr>
             <th class="is-index">序号</th>
-            <th class="is-action">操作</th>
+            <th v-if="allowRowOps" class="is-action">操作</th>
             <th
               v-for="header in headers"
               :key="header"
@@ -35,7 +35,7 @@
         <tbody>
           <tr v-for="(row, rowIndex) in rows" :key="'mps-grid-' + rowIndex">
             <td class="is-index">{{ rowIndex + 1 }}</td>
-            <td class="is-action">
+            <td v-if="allowRowOps" class="is-action">
               <div class="mps-project-grid-ops">
                 <button type="button" class="mps-project-grid-add" :disabled="disabled" @click="insertRow(rowIndex)">
                   新增
@@ -91,7 +91,8 @@ const props = defineProps({
   rows: { type: Array, default: () => [] },
   lockedHeaders: { type: Array, default: () => [] },
   headerTips: { type: Object, default: () => ({}) },
-  disabled: { type: Boolean, default: false }
+  disabled: { type: Boolean, default: false },
+  allowRowOps: { type: Boolean, default: true }
 })
 const emit = defineEmits(['update:rows'])
 

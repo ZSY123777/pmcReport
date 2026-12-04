@@ -32,13 +32,18 @@
             <div class="mps-flow-track">
               <div class="mps-chain-bar mps-chain-bar--side">
                 <span class="mps-chain-label">目标月</span>
-                <input
+                <el-date-picker
                   v-model="collectPeriod"
                   type="month"
-                  class="mps-chain-period-native"
+                  value-format="YYYY-MM"
+                  format="YYYY年M月"
+                  placeholder="目标月"
+                  :clearable="false"
                   :disabled="!authenticated || backendOnline === false"
+                  class="mps-chain-period"
+                  teleported
                   @change="onCollectPeriodChange"
-                >
+                />
                 <button
                   type="button"
                   class="paper-btn paper-btn--ghost mps-head-btn mps-chain-refresh"
@@ -65,7 +70,6 @@
               >
                 逻辑说明
                     </button>
-                    <!-- 注入宏先去掉，需要时再恢复 -->
               <ul class="mps-color-legend mps-color-legend--side">
                 <li>
                   <span class="mps-swatch mps-swatch--yellow" aria-hidden="true"></span>
@@ -109,15 +113,6 @@
                   <div class="mps-action-row mps-suite-tools mps-suite-tools--clean">
                     <button
                       type="button"
-                      class="paper-btn paper-btn--primary mps-head-btn"
-                      :disabled="!authenticated || backendOnline === false || !hasCurrentSuiteVersion"
-                      title="按项目信息区已定版的「当前」生成填写模板"
-                      @click="openCurrentGenerateTemplate"
-                    >
-                      生成模板
-                    </button>
-                    <button
-                      type="button"
                       class="paper-btn paper-btn--soft mps-head-btn"
                       :disabled="!authenticated || backendOnline === false || suiteOoOpening"
                       @click="openEmptySuiteSheet"
@@ -134,14 +129,17 @@
                     class="paper-table"
                     empty-text="还没有版本，点「打开空表并填入」"
                   >
-                    <el-table-column label="选择" width="72" align="center">
+                    <el-table-column label="" width="92" align="center">
                       <template #default="{ row }">
-                        <el-button
-                          link
-                          type="primary"
-                          :disabled="mySuiteBusy || isSuiteVersionCurrent(row)"
-                          @click="finalizeSuiteVersion(row)"
-                        >当前</el-button>
+                        <button
+                          type="button"
+                          class="paper-btn paper-btn--primary mps-row-btn"
+                          :disabled="!authenticated || backendOnline === false"
+                          title="按本行版本生成填写模板"
+                          @click="openGenerateTemplateForVersion(row)"
+                        >
+                          生成模板
+                        </button>
                       </template>
                     </el-table-column>
                     <el-table-column label="文件名" :width="suiteFileNameColWidth" show-overflow-tooltip>
@@ -206,23 +204,39 @@
                       {{ exportBusyLabel('formula') }}
                     </button>
                   </div>
-                  <div class="mps-action-row">
-                    <button
-                      type="button"
-                      class="paper-btn paper-btn--ghost mps-head-btn"
-                      :disabled="!canExport"
-                      @click="exportFinal('data')"
-                    >
-                      {{ exportBusyLabel('data') }}
-                    </button>
-                  </div>
                 </div>
                 <div v-if="exporting || integratingPeriod" class="mps-progress">
-                  {{ exportStepText || exportProgressText }}
-                  <template v-if="exportStepText"> · 本步 {{ exportStepSec }} 秒</template>
-                  · 已用时
-                  <span class="mps-progress-sec">{{ exportElapsedSec }}</span>
-                  秒
+                  <template v-if="exportProgressRows.length">
+                    <table class="mps-progress-table">
+                      <tbody>
+                        <tr v-for="(row, i) in exportProgressRows" :key="i" :class="'is-' + row.status">
+                          <td class="mps-progress-ico-cell">
+                            <span v-if="row.status === 'done'" class="mps-progress-ico mps-progress-ico--done">✓</span>
+                            <span v-else-if="row.status === 'running'" class="mps-progress-ico mps-progress-ico--running"></span>
+                            <span v-else class="mps-progress-ico mps-progress-ico--pending"></span>
+                          </td>
+                          <td class="mps-progress-name">{{ row.name }}</td>
+                          <td class="mps-progress-sec-cell">
+                            <template v-if="row.status === 'running'">本步 {{ exportStepSec }} 秒</template>
+                            <template v-else-if="row.status === 'done'">{{ row.elapsed_sec }} 秒</template>
+                            <template v-else>待执行</template>
+                          </td>
+                        </tr>
+                      </tbody>
+                    </table>
+                    <div class="mps-progress-total">
+                      · 已用时
+                      <span class="mps-progress-sec">{{ exportElapsedSec }}</span>
+                      秒
+                    </div>
+                  </template>
+                  <template v-else>
+                    {{ exportStepText || exportProgressText }}
+                    <template v-if="exportStepText"> · 本步 {{ exportStepSec }} 秒</template>
+                    · 已用时
+                    <span class="mps-progress-sec">{{ exportElapsedSec }}</span>
+                    秒
+                  </template>
                 </div>
               </section>
 
@@ -621,20 +635,8 @@
                       :disabled="!canRollup"
                       @click="openRollupDialog('formula')"
                     >
-                      {{ rollupping && rollupDialogMode === 'formula' ? '汇总中...' : '汇总（带公式）' }}
+                      {{ rollupping ? '汇总中...' : '汇总' }}
                     </button>
-                  </div>
-                  <div class="mps-action-row">
-                    <button
-                      type="button"
-                      class="paper-btn paper-btn--soft mps-head-btn"
-                      :disabled="!canRollup"
-                      @click="openRollupDialog('data')"
-                    >
-                      {{ rollupping && rollupDialogMode === 'data' ? '汇总中...' : '汇总（纯数据）' }}
-                    </button>
-                  </div>
-                  <div class="mps-action-row">
                     <button
                       type="button"
                       class="paper-btn paper-btn--ghost mps-head-btn"
@@ -659,7 +661,7 @@
                 </p>
 
                 <div v-if="rollupping" class="mps-progress">
-                  正在{{ rollupDialogMode === 'data' ? '汇总（纯数据）' : '汇总（带公式）' }} · 已用时
+                  正在汇总 · 已用时
                   <span class="mps-progress-sec">{{ rollupElapsedSec }}</span>
                   秒
                 </div>
@@ -717,7 +719,7 @@
                                 type="button"
                                 class="paper-btn mps-row-btn mps-row-btn--edit"
                                 :disabled="isRunningHistoryRow(row) || !row.file_id || splittingRollupId === row.file_id"
-                                :title="`按 ${headerLabel('RD/智禾 PC', 'plant')} 拆开。删除别人的套并重修公式。拆出的表放入手改产销表，并标成拆分`"
+                                :title="`按 ${headerLabel('RD/智禾 PC', 'plant')} 拆开：删集团汇总，删分厂/项目别人的套，重写分厂上部 Total；非相关 sheet 原样保留。拆出的表放入手改区并标成拆分`"
                                 @click="splitRollupRow(row)"
                               >{{ splittingRollupId === row.file_id ? '拆分中...' : '拆分' }}</button>
                               <SyncProjectButton
@@ -1082,15 +1084,7 @@
                   :disabled="!canRollup"
                   @click="openRollupDialog('formula')"
                 >
-                  {{ rollupping && rollupDialogMode === 'formula' ? '汇总中...' : '汇总（带公式）' }}
-                </button>
-                <button
-                  type="button"
-                  class="paper-btn paper-btn--soft"
-                  :disabled="!canRollup"
-                  @click="openRollupDialog('data')"
-                >
-                  {{ rollupping && rollupDialogMode === 'data' ? '汇总中...' : '汇总（纯数据）' }}
+                  {{ rollupping ? '汇总中...' : '汇总' }}
                 </button>
                 <button
                   type="button"
@@ -1414,7 +1408,7 @@
 
       <el-dialog
         v-model="rollupDialogVisible"
-        :title="(rollupDialogMode === 'data' ? '汇总（纯数据）' : '汇总（带公式）') + ' · 选择产销表'"
+        title="汇总 · 选择产销表"
         width="980px"
         append-to-body
         destroy-on-close
@@ -1534,9 +1528,7 @@
               :disabled="!rollupSelectedFileIds.length || rollupping"
               @click="confirmRollup"
             >
-              {{ rollupping
-                ? '汇总中...'
-                : (rollupDialogMode === 'data' ? '开始汇总（纯数据）' : '开始汇总（带公式）') }}
+              {{ rollupping ? '汇总中...' : '开始汇总' }}
             </button>
           </div>
         </template>
@@ -1553,21 +1545,21 @@
         modal-class="mps-gen-dialog-modal"
       >
         <p v-if="masterGridFileId" class="mps-dialog-lead">
-          改的是「{{ masterGridFileName || '这份 Excel' }}」里的项目表。「同步项目」读取这份文件里的项目，填进下面的表格，并记为项目区的新版本。也可以改选已有版本填进来。点保存才写回。保存会按表格重写项目表。分厂表保留，只删掉已经减少的项目；集团汇总里同一批项目一并去掉。
+          改的是「{{ masterGridFileName || '这份 Excel' }}」里「项目」sheet 的项目信息，打开时已按每套第一行读进下面表格。只改值，不增删套；点保存写回这份 Excel，分厂表不动。
         </p>
         <div class="mps-master-grid-bar">
           <el-select
+            v-if="!masterGridFileId"
             v-model="masterGridVersionPick"
             filterable
-            :placeholder="masterGridFileId ? '选用项目区版本' : '选择版本'"
+            placeholder="选择版本"
             class="mps-suite-select mps-suite-select--file"
             popper-class="mps-suite-version-popper"
             :fit-input-width="false"
-            :disabled="masterGridSaving || masterGridLoading || (!!masterGridFileId && !mySuiteVersions.length)"
+            :disabled="masterGridSaving || masterGridLoading"
             @change="onMasterGridVersionChange"
           >
             <el-option
-              v-if="!masterGridFileId"
               label="新空版本"
               :value="MASTER_GRID_NEW_VERSION"
             />
@@ -1578,16 +1570,6 @@
               :value="ver.id"
             />
           </el-select>
-          <button
-            v-if="masterGridFileId"
-            type="button"
-            class="paper-btn paper-btn--primary"
-            :disabled="masterGridSaving || masterGridLoading"
-            title="读取这份 Excel 的项目表，填进下面的表格，并记为项目区的新版本"
-            @click="syncProjectsFromOpenFile"
-          >
-            同步项目
-          </button>
           <button v-if="false" type="button" class="paper-btn paper-btn--ghost" :disabled="masterGridSaving" @click="addMasterGridRow">
             新增一行
           </button>
@@ -1600,6 +1582,7 @@
             {{ masterGridSaving ? (masterGridFileId ? '修改中...' : '保存中...') : '保存' }}
           </button>
           <button
+            v-if="!masterGridFileId"
             type="button"
             class="paper-btn paper-btn--download"
             :disabled="masterGridLoading"
@@ -1618,6 +1601,7 @@
             :locked-headers="masterGridLockedHeaders"
             :header-tips="masterGridHeaderTips"
             :disabled="masterGridSaving"
+            :allow-row-ops="!masterGridFileId"
           />
         </div>
       </el-dialog>
@@ -1829,7 +1813,7 @@
             <div class="mps-config-module-head">
               <h3 class="mps-config-module-title">排序映射</h3>
             </div>
-            <p class="mps-config-module-note">上面的排在前面。部门和速率都要填。生成表里找不到的组合会排到最后，返修行不参与排序。</p>
+            <p class="mps-config-module-note">上面的排在前面。部门和速率都要填。生成表里找不到的组合会排到最后。</p>
             <div class="mps-config-list">
               <p v-if="!plantConfigSortRows.length" class="mps-config-empty">还没有映射。生成的表里会留下空的排序表。</p>
               <div
@@ -2386,7 +2370,7 @@
       >
         <div class="mps-split-mask-card">
           <p class="mps-split-mask-title">正在拆分终表</p>
-          <p class="mps-split-mask-desc">按「{{ headerLabel('RD/智禾 PC', 'plant') }}」删除别人的套并重修公式，请稍候</p>
+          <p class="mps-split-mask-desc">按「{{ headerLabel('RD/智禾 PC', 'plant') }}」各自拆分（失败不连带），请稍候</p>
           <p class="mps-split-mask-meta">
             已用时
             <span class="mps-split-mask-sec">{{ splitElapsedSec }}</span>
@@ -2499,7 +2483,6 @@ import {
   integrateModelProdSalesPeriod,
   rollupModelProdSales,
   uploadFinalRollup,
-  // 注入宏先去掉，需要时再恢复
   splitFinalRollup,
   uploadModelProdSalesRollupSource,
   uploadModelProdSalesMine,
@@ -3141,7 +3124,6 @@ const topSheetRows = computed(() => {
     }
     index = end
   }
-  rows.push({ n: preview.reconcile, dept: '', label: '对账', span: 1, kind: 'tail' })
   rows.push({ n: preview.reconcile + 1, dept: '', label: '周分组', span: 1, kind: 'tail' })
   rows.push({ n: preview.header, dept: '部门', label: '类别', span: 1, kind: 'head' })
   rows.push({ n: preview.dataStart, dept: '', label: '数据从这里起', span: 1, kind: 'data' })
@@ -3373,6 +3355,7 @@ async function deleteCapacity() {
       type: 'warning',
       confirmButtonText: '删除',
       cancelButtonText: '取消',
+      customClass: 'mps-notice-box',
       zIndex: MPS_MSGBOX_Z
     })
   } catch {
@@ -3656,7 +3639,6 @@ const rollupSourceChoices = ref([])
 const rollupSelectedFileIds = ref([])
 const rollupUploading = ref(false)
 const finalRollupUploading = ref(false)
-// 注入宏先去掉，需要时再恢复
 const splittingRollupId = ref(null)
 const splitElapsedSec = ref(0)
 let splitTimerId = null
@@ -3713,12 +3695,13 @@ const panelOutputRefreshing = ref(false)
 const exportElapsedSec = ref(0)
 const exportStepText = ref('')
 const exportStepSec = ref(0)
+/** 后端回报的执行步骤（含进行中），未执行到的主阶段由 exportProgressRows 补上 */
+const exportSteps = ref([])
 const rollupElapsedSec = ref(0)
 
 const publicInputRef = ref(null)
 const rollupEditedInputRef = ref(null)
 const finalRollupInputRef = ref(null)
-// 注入宏先去掉，需要时再恢复
 /** 飞书内置浏览器：DLP 不解密，禁止本页上传 */
 const feishuInAppUploadBlocked = ref(isFeishuInAppBrowser())
 const pendingPublicSheet = ref('')
@@ -3752,12 +3735,9 @@ const canConfirmGenExport = computed(() => {
 })
 
 function dpExportModeLabel(mode) {
-  if (mode === 'data') return '数据版'
   if (mode === 'formula-dp-test') return '投产-DP测试A'
   if (mode === 'formula-dp-test-b') return '投产-DP测试B'
-  if (mode === 'formula-dp-test-c') return '公式版·DP测试C'
-  if (mode === 'formula-dp-test-week') return '公式版'
-  return '公式版'
+  return '生成产销'
 }
 
 const genExportConfirmLabel = computed(() => {
@@ -3768,13 +3748,89 @@ const genExportConfirmLabel = computed(() => {
 
 const exportProgressText = computed(() => {
   if (integratingPeriod.value) return '正在准备本月数据…'
-  if (exporting.value && exportMode.value === 'data') return '正在生成数据版…'
   if (exporting.value && exportMode.value === 'formula-dp-test') return '正在生成投产-DP测试A…'
   if (exporting.value && exportMode.value === 'formula-dp-test-b') return '正在生成投产-DP测试B…'
-  if (exporting.value && exportMode.value === 'formula-dp-test-c') return '正在生成公式版·DP测试C…'
-  if (exporting.value && exportMode.value === 'formula-dp-test-week') return '正在生成公式版…'
-  if (exporting.value) return '正在生成公式版…'
+  if (exporting.value) return '正在生成产销…'
   return '处理中…'
+})
+
+/**
+ * 生成产销完整步骤预告（与后端 planExportFinalSteps 对齐）。
+ * 开跑时一次性罗列；执行中只改状态，不中途往表里插新行。
+ */
+const EXPORT_STEP_OUTLINE = [
+  '月集成适配',
+  '集成写表',
+  '构建数据集',
+  '写入各厂别产销 Sheet',
+  '补齐厂别表',
+  '项目瓶颈物料改为 SUM 分厂',
+  '裁剪最终工作簿 Sheet',
+  '项目/集团汇总标签色 + 项目隐藏1-12行并冻结表头',
+  '项目信息套内对齐',
+  '厂别月强制 SUM（跳过 5001；不改 Total）',
+  '分厂瓶颈>DP 条件格式（Excel 实时，无容差）',
+  '输出 xlsx 文件',
+  '按项目信息增量对齐',
+  '保存结果'
+]
+
+function exportStepOutlineKey(name) {
+  const n = String(name || '').trim()
+  if (n.startsWith('补齐厂别表')) return '补齐厂别表'
+  return n
+}
+
+const exportProgressRows = computed(() => {
+  const busy = exporting.value || integratingPeriod.value
+  const steps = Array.isArray(exportSteps.value) ? exportSteps.value : []
+  if (!busy && !steps.length) return []
+
+  const outline = EXPORT_STEP_OUTLINE.slice()
+
+  const byKey = new Map()
+  for (const name of outline) {
+    byKey.set(exportStepOutlineKey(name), {
+      name,
+      elapsed_sec: 0,
+      status: 'pending'
+    })
+  }
+  for (const s of steps) {
+    const name = String(s?.name || '').trim()
+    if (!name) continue
+    const key = exportStepOutlineKey(name)
+    const status = s?.status === 'running'
+      ? 'running'
+      : s?.status === 'pending'
+        ? 'pending'
+        : 'done'
+    byKey.set(key, {
+      name,
+      elapsed_sec: Number(s?.elapsed_sec) || 0,
+      status
+    })
+  }
+
+  const rows = outline.map((name) => byKey.get(exportStepOutlineKey(name))).filter(Boolean)
+  // 后端若带出预告外步骤，按出现顺序接在对应预告之后；无锚点则追加末尾
+  for (const s of steps) {
+    const name = String(s?.name || '').trim()
+    if (!name) continue
+    const key = exportStepOutlineKey(name)
+    if (outline.some((n) => exportStepOutlineKey(n) === key)) continue
+    const status = s?.status === 'running'
+      ? 'running'
+      : s?.status === 'pending'
+        ? 'pending'
+        : 'done'
+    rows.push({
+      name,
+      elapsed_sec: Number(s?.elapsed_sec) || 0,
+      status
+    })
+  }
+  return rows
 })
 
 function exportBusyLabel(mode) {
@@ -3784,12 +3840,9 @@ function exportBusyLabel(mode) {
   if (exporting.value && exportMode.value === mode) {
     return '生成中...'
   }
-  if (mode === 'data') return '数据版'
   if (mode === 'formula-dp-test') return '投产-DP测试A'
   if (mode === 'formula-dp-test-b') return '投产-DP测试B'
-  if (mode === 'formula-dp-test-c') return '公式版·DP测试C'
-  if (mode === 'formula-dp-test-week') return '公式版'
-  return '公式版'
+  return '生成产销'
 }
 
 function closeExportFileDialog(confirm, fileIdsOverride = null) {
@@ -4470,6 +4523,9 @@ function startExportTimer() {
   exportElapsedSec.value = 0
   exportStepText.value = ''
   exportStepSec.value = 0
+  // 开跑即整表罗列（pending）；后端 poll 只更新状态，不靠执行途中再插行
+  exportSteps.value = EXPORT_STEP_OUTLINE
+    .map((name) => ({ name, elapsed_sec: 0, status: 'pending' }))
   exportTimerId = setInterval(() => {
     exportElapsedSec.value += 1
     if (exportElapsedSec.value % 2 === 0) {
@@ -4489,6 +4545,7 @@ async function pollExportStep() {
       exportStepText.value = job.step
       exportStepSec.value = Number(job.step_elapsed_sec) || 0
     }
+    exportSteps.value = Array.isArray(job?.steps) ? job.steps : []
   } catch (error) {
     /* 轮询失败不影响生成 */
   }
@@ -4502,6 +4559,7 @@ function stopExportTimer() {
   exportElapsedSec.value = 0
   exportStepText.value = ''
   exportStepSec.value = 0
+  exportSteps.value = []
 }
 
 function startRollupTimer() {
@@ -5001,8 +5059,6 @@ function pickFinalRollupFile() {
   finalRollupInputRef.value?.click()
 }
 
-// 注入宏先去掉，需要时再恢复
-
 async function onFinalRollupUpload(event) {
   const input = event?.target
   const file = input?.files?.[0]
@@ -5029,12 +5085,13 @@ async function splitRollupRow(row) {
   if (!row?.file_id) return
   try {
     await ElMessageBox.confirm(
-      `按「${headerLabel('RD/智禾 PC', 'plant')}」拆开。删除别人的套并重修公式后，拆出的表放入手改产销表，并标成「拆分」。`,
+      `按「${headerLabel('RD/智禾 PC', 'plant')}」拆开：删除「集团汇总」，先删分厂再删项目中别人的套，重写分厂上部 Total；不对账/不返修；非相关 sheet 原样保留。成功的放入手改区并标成「拆分」，某一 PC 失败不影响其它。`,
       '拆分终表',
       {
         type: 'warning',
         confirmButtonText: '拆分',
         cancelButtonText: '取消',
+        customClass: 'mps-notice-box',
         zIndex: MPS_MSGBOX_Z
       }
     )
@@ -5231,7 +5288,7 @@ async function rollPersonalNextMonth(row) {
         confirmButtonText: '生成并下载',
         cancelButtonText: '取消',
         type: 'info',
-        customClass: 'mps-header-confirm-box',
+        customClass: 'mps-notice-box mps-notice-box--wide',
         zIndex: MPS_MSGBOX_Z
       }
     )
@@ -5276,15 +5333,13 @@ async function rollFinalNextMonth(row) {
   const destHint = isEdited ? '手改区' : '直接生成区'
   try {
     await ElMessageBox.confirm(
-      `将根据「${sourceLabel}」这份${kind}，生成「${nextLabel}」并写入${destHint}。\n\n`
-        + '只改列组合：早于目标月的周默认折叠。\n\n'
-        + '是否继续？',
+      `根据「${sourceLabel}」生成「${nextLabel}」，写入${destHint}。`,
       '生成下月产销表',
       {
         confirmButtonText: '生成',
         cancelButtonText: '取消',
-        type: 'info',
-        customClass: 'mps-header-confirm-box',
+        type: 'warning',
+        customClass: 'mps-notice-box',
         zIndex: MPS_MSGBOX_Z
       }
     )
@@ -5317,16 +5372,14 @@ async function rollFinalNextMonth(row) {
         {
           type: 'error',
           dangerouslyUseHTMLString: true,
-          confirmButtonText: '知道了',
-          confirmButtonClass: 'mps-bn-dp-confirm-ok',
-          customClass: 'mps-bn-dp-confirm-box',
+          confirmButtonText: '确定',
+          customClass: 'mps-notice-box mps-notice-box--wide',
           zIndex: MPS_MSGBOX_Z
         }
       )
     } else {
       mpsTip('success', meta.message || `已生成「${savedLabel}」并写入${destHint}`)
     }
-    await showPcsMatchWarningsIfAny(meta.pcs_match_warnings)
   } catch (error) {
     const msg = String(error?.message || '')
     const aborted = error?.code === 'ECONNABORTED'
@@ -5367,7 +5420,8 @@ async function onPublicFilePicked(event) {
       try {
         await ElMessageBox.alert(msg, '缺少必需 Sheet：PCS_DP_DETAIL', {
           type: 'error',
-          confirmButtonText: '知道了',
+          confirmButtonText: '确定',
+          customClass: 'mps-notice-box',
           dangerouslyUseHTMLString: false
         })
       } catch (_) {
@@ -5740,6 +5794,7 @@ async function deleteMySuiteVersion(ver) {
       type: 'warning',
       confirmButtonText: '删除',
       cancelButtonText: '取消',
+      customClass: 'mps-notice-box',
       zIndex: MPS_MSGBOX_Z
     })
   } catch {
@@ -5988,6 +6043,7 @@ function blankMasterGridRow() {
 }
 
 function padMasterGridRows() {
+  if (masterGridFileId.value) return
   if (!masterGridHeaders.value.length || masterGridRows.value.length >= SUITE_MIN_ROWS) return
   const rows = masterGridRows.value.slice()
   while (rows.length < SUITE_MIN_ROWS) rows.push(blankMasterGridRow())
@@ -6085,7 +6141,7 @@ function applyFileReadToGrid(data) {
     ...(item.fields || {}),
     _sheetRow: item.sheet_row
   }))
-  masterGridRows.value = rows.length ? rows : [blankMasterGridRow()]
+  masterGridRows.value = rows
   padMasterGridRows()
   return suites.filter(item => !item?.deleted).length
 }
@@ -6195,7 +6251,7 @@ async function saveMasterGrid(thenGenerate) {
       const updated = Number(data.updated) || 0
       const appended = Number(data.appended) || 0
       const deleted = Number(data.deleted) || 0
-      const savedText = `修改完成，文件已开始下载。项目表改 ${updated} 套，新增 ${appended} 套，去掉 ${deleted} 套。分厂表保留，已去掉减少的项目`
+      const savedText = `修改完成，文件已开始下载。项目表改 ${updated} 套，分厂表不动`
       closeEditingTip()
       masterGridVisible.value = false
       const opened = showNameCheck(data, savedText, 'file')
@@ -6294,6 +6350,21 @@ function openCurrentGenerateTemplate() {
   genTemplateVisible.value = true
 }
 
+function openGenerateTemplateForVersion(row) {
+  const id = versionIdOf(row?.id)
+  if (!id) {
+    mpsTip('warning', '该版本缺少版本号')
+    return
+  }
+  pendingGenMasterFileId.value = null
+  pendingGenSuiteVersionId.value = id
+  genTemplateAggregate.value = false
+  genTemplateAfterUpload.value = false
+  genTemplatePeriod.value = collectPeriod.value || currentPeriodValue()
+  genTemplateMode.value = 'master'
+  genTemplateVisible.value = true
+}
+
 async function downloadMasterDateTemplate(row) {
   const fileId = row?.file_id || masterMeta.value?.file_id || null
   pendingGenMasterFileId.value = fileId
@@ -6354,7 +6425,7 @@ async function ensurePeriodBundle({ download = false, fileIds = [] } = {}) {
             type: 'warning',
             confirmButtonText: '按标准表头集成',
             cancelButtonText: '取消',
-            customClass: 'mps-header-confirm-box',
+            customClass: 'mps-notice-box mps-notice-box--wide',
             zIndex: MPS_MSGBOX_Z
           }
         )
@@ -6454,41 +6525,37 @@ async function exportFinal(mode) {
     await refreshPanelOutput().catch(() => {})
     const modeLabel = dpExportModeLabel(mode)
     const periodLabel = periodLabelOf(lastResult.value?.period || collectPeriod.value)
-    const fileName = lastResult.value?.file_name
-    const detail = fileName
-      ? `文件「${fileName}」已开始下载，也可在第三步「直接生成区」再次下载。`
-      : '生成完成，请到第三步「直接生成区」查看。'
-    const warnings = Array.isArray(lastResult.value?.warnings) ? lastResult.value.warnings : []
+    // 暂时关闭：生成后「瓶颈超限 / 项目信息比对」告警弹窗（2026-12-03）
+    // const warnings = Array.isArray(lastResult.value?.warnings) ? lastResult.value.warnings : []
     // 先停表、关进度条，再弹成功框（避免弹窗期间计时仍在走）
     stopExportTimer()
     exporting.value = false
     exportMode.value = ''
-    if (warnings.length > 0) {
-      await ElMessageBox.alert(
-        buildBnDpAlertHtml(warnings, { lead: '请核对' }),
-        '存在[瓶颈投产-物料 > 投产计划-DP]',
-        {
-          type: 'error',
-          dangerouslyUseHTMLString: true,
-          confirmButtonText: '知道了',
-          confirmButtonClass: 'mps-bn-dp-confirm-ok',
-          customClass: 'mps-bn-dp-confirm-box',
-          zIndex: MPS_MSGBOX_Z
-        }
-      )
-    } else {
-      await ElMessageBox.alert(
-        `「${periodLabel}」${modeLabel}已生成成功。\n${detail}`,
-        '生成成功',
-        {
-          type: 'success',
-          confirmButtonText: '知道了',
-          customClass: 'mps-export-success-box',
-          zIndex: MPS_MSGBOX_Z
-        }
-      )
-    }
-    await showPcsMatchWarningsIfAny(lastResult.value?.pcs_match_warnings)
+    // if (warnings.length > 0) {
+    //   await ElMessageBox.alert(
+    //     buildBnDpAlertHtml(warnings, { lead: '请核对' }),
+    //     '存在[瓶颈投产-物料 > 投产计划-DP]',
+    //     {
+    //       type: 'error',
+    //       dangerouslyUseHTMLString: true,
+    //       confirmButtonText: '知道了',
+    //       confirmButtonClass: 'mps-bn-dp-confirm-ok',
+    //       customClass: 'mps-bn-dp-confirm-box',
+    //       zIndex: MPS_MSGBOX_Z
+    //     }
+    //   )
+    // } else {
+    await ElMessageBox.alert(
+      `「${periodLabel}」${modeLabel}已生成成功。`,
+      '生成成功',
+      {
+        type: 'success',
+        confirmButtonText: '确定',
+        customClass: 'mps-notice-box',
+        zIndex: MPS_MSGBOX_Z
+      }
+    )
+    // }
   } catch (error) {
     mpsTip('error', error.message || '导出失败')
   } finally {
@@ -6728,34 +6795,6 @@ function buildBnDpAlertHtml(warnings, opts = {}) {
   )
 }
 
-function buildBnDpConfirmHtml(warnings) {
-  return buildBnDpAlertHtml(warnings, { lead: '请核对' })
-}
-
-async function confirmBnDpUploadOrCancel(meta) {
-  const warnings = Array.isArray(meta?.warnings) ? meta.warnings : []
-  try {
-    await ElMessageBox.confirm(
-      buildBnDpConfirmHtml(warnings),
-      '存在[瓶颈投产-物料 > 投产计划-DP]',
-      {
-        type: 'error',
-        dangerouslyUseHTMLString: true,
-        distinguishCancelAndClose: true,
-        confirmButtonText: '仍要上传',
-        cancelButtonText: '取消上传',
-        confirmButtonClass: 'mps-bn-dp-confirm-ok',
-        cancelButtonClass: 'mps-bn-dp-confirm-cancel',
-        customClass: 'mps-bn-dp-confirm-box',
-        zIndex: MPS_MSGBOX_Z
-      }
-    )
-    return true
-  } catch {
-    return false
-  }
-}
-
 async function finishRollupEditedUpload(meta) {
   setActiveDialogTip('success', meta?.message || '手改产销表已上传')
   const refreshed = await getModelProdSalesRollupSources(collectPeriod.value)
@@ -6764,73 +6803,28 @@ async function finishRollupEditedUpload(meta) {
     rollupSelectedFileIds.value = [...rollupSelectedFileIds.value, meta.file_id]
   }
   await patchPageRevisionBaseline(['rollup'])
-  await showFormulaWarningsIfAny(meta?.formula_warnings)
-  await showPcsMatchWarningsIfAny(meta?.pcs_match_warnings)
 }
 
-/** 月格/Total 未用公式：仅提示，不阻断 */
-async function showFormulaWarningsIfAny(warnings) {
-  const list = Array.isArray(warnings) ? warnings.filter(Boolean) : []
-  if (!list.length) return
-  const maxShow = 12
-  const items = list.slice(0, maxShow).map((w, i) =>
-    `<li><span class="mps-bn-dp-idx">${i + 1}</span>${escapeMpsHtml(w)}</li>`
-  ).join('')
-  const more = list.length > maxShow
-    ? `<p class="mps-bn-dp-more">另有 ${list.length - maxShow} 处未列出</p>`
-    : ''
-  const html =
-    `<div class="mps-bn-dp-confirm-body">` +
-      `<div class="mps-bn-dp-banner">` +
-        `<div class="mps-bn-dp-banner-title">月格 / Total 建议用公式 · ${list.length} 处</div>` +
-      `</div>` +
-      `<p class="mps-bn-dp-lead">不影响上传。生成时月=SUM(四周)、Total=SUM(各月)；手改可写常数，但汇总列更建议保留公式。</p>` +
-      `<ol class="mps-bn-dp-list">${items}</ol>` +
-      more +
-    `</div>`
+/** 表头反推的推荐月：弹「上传到*年*月去」，确定后改传到该月 */
+async function confirmUploadToSuggestedPeriod(meta) {
+  const suggested = String(meta?.suggested_period || '').trim()
+  if (!suggested) return null
+  const plain = String(meta?.message || '').trim()
+    || (() => {
+      const m = suggested.match(/^(\d{4})-(\d{1,2})$/)
+      return m ? `上传到${Number(m[1])}年${Number(m[2])}月去` : `上传到${suggested}去`
+    })()
   try {
-    await ElMessageBox.alert(html, '月格/Total 公式提示', {
+    await ElMessageBox.confirm(plain, '目标月不一致', {
       type: 'warning',
-      dangerouslyUseHTMLString: true,
-      confirmButtonText: '知道了',
-      customClass: 'mps-bn-dp-confirm-box',
+      confirmButtonText: '确定',
+      cancelButtonText: '取消',
+      customClass: 'mps-notice-box',
       zIndex: MPS_MSGBOX_Z
     })
+    return suggested
   } catch {
-    /* ignore */
-  }
-}
-
-/** 项目号那一行的机种-DP/MRP 对不上 PCS 的项目号或机种：只提示，不拦生成 */
-async function showPcsMatchWarningsIfAny(warnings) {
-  const list = Array.isArray(warnings) ? warnings.filter(Boolean) : []
-  if (!list.length) return
-  const maxShow = 12
-  const items = list.slice(0, maxShow).map((w, i) =>
-    `<li><span class="mps-bn-dp-idx">${i + 1}</span>${escapeMpsHtml(w)}</li>`
-  ).join('')
-  const more = list.length > maxShow
-    ? `<p class="mps-bn-dp-more">另有 ${list.length - maxShow} 处未列出</p>`
-    : ''
-  const html =
-    `<div class="mps-bn-dp-confirm-body">` +
-      `<div class="mps-bn-dp-banner">` +
-        `<div class="mps-bn-dp-banner-title">机种对照 · ${list.length} 条</div>` +
-      `</div>` +
-      `<p class="mps-bn-dp-lead">文件已经生成。用项目表「${headerLabel('项目号')}」定位，看同行「${headerLabel('机种-DP/MRP')}」是否出现在公共坑位 PCS_DP_DETAIL 的「项目号」或「机种」。对上任一列就算通过，对不上只作参考。</p>` +
-      `<ol class="mps-bn-dp-list">${items}</ol>` +
-      more +
-    `</div>`
-  try {
-    await ElMessageBox.alert(html, '机种对照', {
-      type: 'warning',
-      dangerouslyUseHTMLString: true,
-      confirmButtonText: '知道了',
-      customClass: 'mps-bn-dp-confirm-box',
-      zIndex: MPS_MSGBOX_Z
-    })
-  } catch {
-    /* ignore */
+    return null
   }
 }
 
@@ -6847,18 +6841,23 @@ async function onRollupEditedUpload(event) {
   rollupUploading.value = true
   rollupDialogTip.value = ''
   try {
-    let res = await uploadModelProdSalesRollupSource(file, collectPeriod.value, false)
+    let res = await uploadModelProdSalesRollupSource(file, collectPeriod.value)
     let meta = res?.data
-    if (meta?.need_bn_dp_confirm) {
+    if (meta?.need_period_confirm) {
       rollupUploading.value = false
-      const ok = await confirmBnDpUploadOrCancel(meta)
-      if (!ok) {
-        setActiveDialogTip('warning', '已取消上传（存在瓶颈投产超限）')
+      const suggested = await confirmUploadToSuggestedPeriod(meta)
+      if (!suggested) {
+        setActiveDialogTip('warning', '已取消上传')
         return
       }
+      collectPeriod.value = suggested
       rollupUploading.value = true
-      res = await uploadModelProdSalesRollupSource(file, collectPeriod.value, true)
+      res = await uploadModelProdSalesRollupSource(file, suggested)
       meta = res?.data
+      if (meta?.need_period_confirm) {
+        setActiveDialogTip('error', meta.message || '目标月仍不一致，请核对文件表头')
+        return
+      }
     }
     await finishRollupEditedUpload(meta)
   } catch (error) {
@@ -6890,8 +6889,6 @@ async function confirmRollup() {
       await downloadMetaFile(lastRollupResult.value, { silent: true })
     }
     mpsTip('success', res?.message || '汇总完成')
-    await showFormulaWarningsIfAny(lastRollupResult.value?.formula_warnings)
-    await showPcsMatchWarningsIfAny(lastRollupResult.value?.pcs_match_warnings)
   } catch (error) {
     await showRollupHeaderOrError(error, '汇总失败')
   } finally {
@@ -6960,7 +6957,7 @@ async function downloadMetaFile(meta, options = {}) {
 
 /** 行内 Excel 预览和校验先不放出来。填充产能写出瓶颈投产-产能和模块-产能。 */
 const showExcelPreview = false
-const showCapacityFill = true
+const showCapacityFill = false
 const showSheetChecks = false
 
 function openExcelPreview(meta, options = {}) {
@@ -7008,7 +7005,7 @@ async function deleteUploadedMeta(meta, scope = '') {
     await ElMessageBox.confirm(
       `确认删除${scopeLabel}「${name}」？删除后不可恢复。`,
       '删除确认',
-      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消', zIndex: MPS_MSGBOX_Z }
+      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消', customClass: 'mps-notice-box', zIndex: MPS_MSGBOX_Z }
     )
   } catch {
     return
@@ -7119,8 +7116,8 @@ async function confirmGenerateTemplate() {
       '已生成成功',
       {
         type: 'success',
-        confirmButtonText: '知道了',
-        customClass: 'mps-export-success-box',
+        confirmButtonText: '确定',
+        customClass: 'mps-notice-box',
         zIndex: MPS_MSGBOX_Z
       }
     )
@@ -7286,20 +7283,20 @@ async function confirmGenerateTemplate() {
   box-sizing: border-box;
 }
 
-.mps-chain-period-native {
-  display: block;
+.mps-chain-bar--side .mps-chain-period {
   width: 100%;
   max-width: 100%;
   min-width: 0;
   box-sizing: border-box;
-  height: 36px;
-  padding: 0 10px;
-  border: 1px solid #d5d8de;
-  border-radius: 8px;
-  background: #fff;
-  font-size: 15px;
-  font-weight: 700;
-  color: #1c1915;
+}
+
+.mps-chain-bar--side .mps-chain-period :deep(.el-input__wrapper) {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.mps-chain-bar--side .mps-chain-period :deep(.el-input__inner) {
+  font-size: 14px;
 }
 
 .mps-chain-label {
@@ -7329,7 +7326,7 @@ async function confirmGenerateTemplate() {
 
 .mps-chain-bar :deep(.el-input__inner) {
   height: 36px;
-  font-size: 18px;
+  font-size: 15px;
   font-weight: 700;
   color: #1c1915;
 }
@@ -7904,6 +7901,7 @@ async function confirmGenerateTemplate() {
   justify-content: center;
   gap: 2px;
 }
+
 
 .mps-oo-layer {
   position: fixed;
@@ -9495,17 +9493,18 @@ label.paper-btn.is-disabled {
 
 .mps-header-confirm-box {
   --el-color-primary: #b8956a;
-  max-width: min(720px, 92vw);
+  width: min(420px, 92vw);
+  max-width: 92vw;
 }
 
 .mps-header-confirm-box .el-message-box__title {
-  color: #b42318;
   font-weight: 700;
 }
 
 .mps-header-confirm-box .el-message-box__message {
   white-space: pre-line;
-  line-height: 1.65;
+  line-height: 1.6;
+  font-size: 14px;
 }
 
 .mps-bn-dp-confirm-box {
@@ -9618,13 +9617,74 @@ label.paper-btn.is-disabled {
   border-color: #e57373;
 }
 
-.mps-export-success-box {
+.mps-notice-box {
   --el-color-primary: #b8956a;
+  width: 400px;
+  max-width: 92vw;
+  border-radius: 14px;
+  padding: 26px 28px 20px;
+  box-shadow: 0 14px 44px rgba(96, 68, 38, 0.16);
 }
 
-.mps-export-success-box .el-message-box__message {
+.mps-notice-box .el-message-box__header {
+  text-align: center;
+}
+
+.mps-notice-box .el-message-box__title {
+  font-size: 17px;
+  font-weight: 700;
+  color: #3d2f22;
+}
+
+.mps-notice-box .el-message-box__container {
+  flex-direction: column;
+  align-items: center;
+}
+
+.mps-notice-box .el-message-box__status {
+  position: static;
+  transform: none;
+  font-size: 46px !important;
+}
+
+.mps-notice-box .el-message-box__message {
+  margin-top: 12px;
+  font-size: 14px;
+  line-height: 1.7;
+  text-align: center;
+  color: #5a4a36;
   white-space: pre-line;
-  line-height: 1.6;
+}
+
+.mps-notice-box .el-message-box__btns {
+  padding-top: 20px;
+  justify-content: center;
+  text-align: center;
+}
+
+.mps-notice-box .el-message-box__btns .el-button {
+  min-width: 104px;
+  border-radius: 999px;
+  font-weight: 600;
+}
+
+.mps-notice-box .el-message-box__btns .el-button--primary {
+  min-width: 132px;
+  border-radius: 999px;
+  font-weight: 600;
+  letter-spacing: 2px;
+}
+
+/* 带明细列表的提示：加宽、正文左对齐、超高可滚动 */
+.mps-notice-box--wide {
+  width: min(640px, 94vw);
+}
+
+.mps-notice-box--wide .el-message-box__message {
+  width: 100%;
+  text-align: left;
+  max-height: min(52vh, 420px);
+  overflow: auto;
 }
 
 .mps-header-error-box {
@@ -10248,6 +10308,104 @@ label.paper-btn.is-disabled {
   line-height: 1;
   color: #e11d48;
   font-variant-numeric: tabular-nums;
+}
+
+.mps-progress-table {
+  border-collapse: collapse;
+  width: 100%;
+  max-width: 520px;
+  margin-top: 6px;
+  font-size: 13px;
+  line-height: 1.35;
+  background: #fffdf8;
+  border: 1px solid rgba(120, 90, 50, 0.18);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.mps-progress-table td {
+  padding: 6px 10px;
+  border-bottom: 1px solid rgba(120, 90, 50, 0.1);
+}
+
+.mps-progress-table tr:last-child td {
+  border-bottom: 0;
+}
+
+.mps-progress-ico-cell {
+  width: 28px;
+  text-align: center;
+}
+
+.mps-progress-ico {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  line-height: 14px;
+  text-align: center;
+  border-radius: 50%;
+}
+
+.mps-progress-ico--done {
+  color: #fff;
+  background: #67c23a;
+  font-size: 11px;
+}
+
+.mps-progress-ico--running {
+  border: 2px solid #e0cfb2;
+  border-top-color: #b8956a;
+  animation: mpsProgressSpin 0.8s linear infinite;
+}
+
+.mps-progress-ico--pending {
+  border: 2px solid #ddd5c8;
+}
+
+@keyframes mpsProgressSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.mps-progress-table .is-running td {
+  background: #faf3e6;
+}
+
+.mps-progress-table .is-done td {
+  background: #f0f7e8;
+}
+
+.mps-progress-table .is-done .mps-progress-name {
+  color: #3e8e1f;
+  font-weight: 700;
+}
+
+.mps-progress-table .is-running .mps-progress-name {
+  color: #8a6a3a;
+  font-weight: 700;
+}
+
+.mps-progress-table .is-pending .mps-progress-name,
+.mps-progress-table .is-pending .mps-progress-sec-cell {
+  color: #b3a898;
+}
+
+.mps-progress-sec-cell {
+  width: 110px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: #6b5d4d;
+  white-space: nowrap;
+}
+
+.mps-progress-table .is-running .mps-progress-sec-cell {
+  color: #b8956a;
+  font-weight: 700;
+}
+
+.mps-progress-total {
+  margin-top: 6px;
 }
 
 .mps-split-mask {

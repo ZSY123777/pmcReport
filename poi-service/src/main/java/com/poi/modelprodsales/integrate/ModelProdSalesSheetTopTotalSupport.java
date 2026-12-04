@@ -92,12 +92,21 @@ public final class ModelProdSalesSheetTopTotalSupport {
                         dataFirst, dataLast, start0 + 1, true);
             }
         }
+        // 月/周边框与数据区同款：套缘外黑、内灰（写完公式后再刷，避免被公式写入冲掉）
+        paintTopPeriodBorders(sheet, cols, styles, groupSheet,
+                groupLabels.length, deptNames.length, deptLabels.length, deptStart0);
     }
 
-    /** 一块 Total：部门名和 Total 文案写到块内每一行，不合并。 */
+    /**
+     * 一块 Total：A 列部门名写在块首并纵向合并；
+     * Total 文案写在块首，并合并到类别前。
+     */
     private static void writeIdentityBlock(Sheet sheet, int start0, int rows, int deptCol,
                                            int totalMergeStart, int fixedEnd, String dept,
                                            String totalText, CellStyle style) {
+        if (rows <= 0) {
+            return;
+        }
         int end0 = start0 + rows - 1;
         for (int r = start0; r <= end0; r++) {
             Row row = getOrCreateRow(sheet, r);
@@ -105,12 +114,58 @@ public final class ModelProdSalesSheetTopTotalSupport {
             for (int c = 0; c <= fixedEnd; c++) {
                 Cell cell = getOrCreateCell(row, c);
                 cell.setCellStyle(style);
-                if (c == deptCol) {
+                if (c == deptCol && r == start0) {
                     cell.setCellValue(dept);
-                } else if (c == totalMergeStart) {
+                } else if (c == totalMergeStart && r == start0) {
                     cell.setCellValue(totalText);
                 }
             }
+        }
+        if (end0 > start0 && deptCol >= 0) {
+            ModelProdSalesSheetBuilder.addMergeUnchecked(
+                    sheet, start0, end0, deptCol, deptCol);
+        }
+        if (totalMergeStart <= fixedEnd && (end0 > start0 || fixedEnd > totalMergeStart)
+                && totalMergeStart != deptCol) {
+            ModelProdSalesSheetBuilder.addMergeUnchecked(
+                    sheet, start0, end0, totalMergeStart, fixedEnd);
+        }
+    }
+
+    /** 上部四块的月/周列边框，与数据区 PeriodBorderPainter 同口径。 */
+    private static void paintTopPeriodBorders(Sheet sheet, ModelProdSalesColumnMap cols,
+                                              ModelProdSalesStyles styles, boolean groupSheet,
+                                              int groupLen, int deptCount, int deptLabelLen,
+                                              int deptStart0) {
+        if (sheet == null || cols == null || styles == null) {
+            return;
+        }
+        if (groupLen > 0) {
+            paintOneTopBlockBorders(sheet, cols, styles, groupSheet, 1, 1 + groupLen - 1);
+        }
+        for (int d = 0; d < deptCount; d++) {
+            int start0 = deptStart0 + d * deptLabelLen;
+            if (deptLabelLen <= 0) {
+                continue;
+            }
+            paintOneTopBlockBorders(sheet, cols, styles, groupSheet,
+                    start0, start0 + deptLabelLen - 1);
+        }
+    }
+
+    private static void paintOneTopBlockBorders(Sheet sheet, ModelProdSalesColumnMap cols,
+                                                ModelProdSalesStyles styles, boolean groupSheet,
+                                                int blockStart0, int blockEnd0) {
+        if (blockEnd0 < blockStart0) {
+            return;
+        }
+        if (cols.monthCount() > 0) {
+            ModelProdSalesPeriodBorderPainter.paint(sheet, styles, blockStart0, blockEnd0,
+                    cols.monthStart(), cols.monthEnd());
+        }
+        if (!groupSheet && cols.weekCount() > 0) {
+            ModelProdSalesPeriodBorderPainter.paint(sheet, styles, blockStart0, blockEnd0,
+                    cols.weekStart(), cols.weekEnd());
         }
     }
 

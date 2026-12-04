@@ -4,7 +4,6 @@ import com.poi.modelprodsales.ModelProdSalesConstants;
 import com.poi.modelprodsales.ModelProdSalesExcelUtils;
 import com.poi.modelprodsales.ModelProdSalesProdSalesDataSupport;
 import org.apache.poi.ss.usermodel.Cell;
-import org.apache.poi.ss.usermodel.CellStyle;
 import org.apache.poi.ss.usermodel.ComparisonOperator;
 import org.apache.poi.ss.usermodel.ConditionalFormattingRule;
 import org.apache.poi.ss.usermodel.IndexedColors;
@@ -14,12 +13,10 @@ import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.SheetConditionalFormatting;
 import org.apache.poi.ss.usermodel.Workbook;
 import org.apache.poi.ss.util.CellRangeAddress;
-import org.apache.poi.xssf.usermodel.XSSFCellStyle;
 import org.apache.poi.xssf.usermodel.XSSFSheet;
 
 import java.time.YearMonth;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -29,7 +26,7 @@ import java.util.Map;
  * 三列都写在对账行，直接减分厂对账行上同一表头的那一格。
  * 月差异、周差异都用当月月列的对账格（集团汇总没有周格）。Total差异用 Total 列的对账格。
  * 右边是每一张分厂表的对账格，不能只留一个厂。
- * 0 绿，非 0 红。整表锁定，不置灰。
+ * 0 绿，非 0 红。不再整表锁定、不置灰（2026-12-03 起置灰+保护路径停用）。
  */
 public final class ModelProdSalesGroupCheckColumnSupport {
 
@@ -101,7 +98,6 @@ public final class ModelProdSalesGroupCheckColumnSupport {
         putReconcileDiff(group, reconcile0, totalDiffCol, groupTotalCol, reconcileExcel, totalCells);
         paint(group, reconcile0, reconcile0, monthDiffCol, totalDiffCol);
         int last = group.getLastRowNum();
-        lockWholeSheet(group, monthDiffCol, totalDiffCol);
         expandDimension(group, totalDiffCol, Math.max(last, header0));
     }
 
@@ -384,58 +380,6 @@ public final class ModelProdSalesGroupCheckColumnSupport {
                 new CellRangeAddress(firstRow, Math.max(firstRow, lastRow), col1, col2)
         };
         cf.addConditionalFormatting(region, zero, other);
-    }
-
-    /** 整表锁定，不改成灰底。校验列只补 0.00 格式。 */
-    private static void lockWholeSheet(XSSFSheet sheet, int checkStart, int checkEnd) {
-        Workbook wb = sheet.getWorkbook();
-        Map<Integer, CellStyle> lockedBy = new HashMap<Integer, CellStyle>();
-        short format = wb.createDataFormat().getFormat("0.00");
-        int lastRow = sheet.getLastRowNum();
-        int maxCol = Math.max(checkEnd, 0);
-        for (int r = 0; r <= lastRow; r++) {
-            Row row = sheet.getRow(r);
-            if (row == null) {
-                continue;
-            }
-            short last = row.getLastCellNum();
-            if (last > maxCol) {
-                maxCol = last;
-            }
-            for (int c = 0; c < last; c++) {
-                Cell cell = row.getCell(c);
-                if (cell == null) {
-                    continue;
-                }
-                boolean check = checkStart >= 0 && c >= checkStart && c <= checkEnd;
-                cell.setCellStyle(lockedCopy(wb, cell.getCellStyle(), check ? format : -1, lockedBy));
-            }
-        }
-        XSSFCellStyle lockedDefault = (XSSFCellStyle) wb.createCellStyle();
-        lockedDefault.setLocked(true);
-        lockedDefault.getCoreXf().setApplyProtection(true);
-        for (int c = 0; c <= maxCol; c++) {
-            sheet.setDefaultColumnStyle(c, lockedDefault);
-        }
-    }
-
-    private static CellStyle lockedCopy(Workbook wb, CellStyle src, short format, Map<Integer, CellStyle> cache) {
-        int key = (src == null ? -1 : src.getIndex()) + format * 100000;
-        CellStyle hit = cache.get(Integer.valueOf(key));
-        if (hit != null) {
-            return hit;
-        }
-        XSSFCellStyle copy = (XSSFCellStyle) wb.createCellStyle();
-        if (src != null) {
-            copy.cloneStyleFrom(src);
-        }
-        copy.setLocked(true);
-        copy.getCoreXf().setApplyProtection(true);
-        if (format >= 0) {
-            copy.setDataFormat(format);
-        }
-        cache.put(Integer.valueOf(key), copy);
-        return copy;
     }
 
     private static void expandDimension(XSSFSheet sheet, int lastCol0, int lastRow0) {

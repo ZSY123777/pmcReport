@@ -24,8 +24,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import com.poi.modelprodsales.integrate.ModelProdSalesExcelFormula;
-
 /**
  * 将月集成「产销数据」展开为产销表引擎可读的旧三 Sheet（取数用数据表）：
  * 销售预测 / 投产厂区 / 良率+生产周期（最终表结构不变，只改取数源）。
@@ -71,12 +69,13 @@ public final class ModelProdSalesBundleSourceAdapter {
         try (Workbook src = ModelProdSalesPoiBootstrap.openWorkbook(bundleBytes, "月集成适配")) {
             Sheet prod = ModelProdSalesProdSalesDataSupport.findProdSalesSheet(src);
             if (prod == null) {
-                throw new IllegalArgumentException("月集成中未找到 Sheet「产销数据」");
+                throw new IllegalArgumentException("月集成中未找到 Sheet「项目」或「产销数据」");
             }
             XSSFWorkbook dest = new XSSFWorkbook();
             try {
-                // 保留月集成样式/合并区/列宽，最终「产销汇总」由此 Sheet 重命名而来
-                copySheetWithStyles(prod, dest.createSheet(ModelProdSalesConstants.SHEET_PROD_SALES_DATA), dest);
+                // 直接落成「项目」，与填写模板一致；已是此名则后续不再改页签
+                copySheetWithStyles(prod,
+                        dest.createSheet(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME), dest);
 
                 ParsedSource parsed = parseProdSales(prod);
                 List<String> monthLabels = buildMonthLabels(yearList);
@@ -487,19 +486,23 @@ public final class ModelProdSalesBundleSourceAdapter {
     }
 
     private static ParsedSource parseProdSales(Sheet sheet) {
-        int headerRow0 = ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW - 1;
-        Row header = sheet.getRow(headerRow0);
-        if (header == null) {
-            throw new IllegalArgumentException("表头不对：产销数据里找不到表头，请用该月模板核对后再试");
+        int headerRow0 = findHeaderRow(sheet);
+        if (headerRow0 < 0) {
+            if (sheet == null || sheet.getRow(ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW - 1) == null) {
+                throw new IllegalArgumentException("表头不对：产销数据里找不到表头，请用该月模板核对后再试");
+            }
+            throw new IllegalArgumentException(
+                    "表头不对：产销数据缺少「机种-DP/MRP / 客户 / 配置 / 业务分类」等必要列");
         }
-        int modelCol = indexOf(header, "机种-DP/MRP");
-        int majorCol = indexOf(header, "大机种");
+        Row header = sheet.getRow(headerRow0);
+        int modelCol = columnOf(sheet, headerRow0, "机种-DP/MRP");
+        int majorCol = columnOf(sheet, headerRow0, "大机种");
         if (majorCol < 0) {
             majorCol = modelCol;
         }
-        int customerCol = indexOf(header, "客户");
-        int configCol = indexOf(header, "配置");
-        int bizCol = indexOf(header, "业务分类");
+        int customerCol = columnOf(sheet, headerRow0, "客户");
+        int configCol = columnOf(sheet, headerRow0, "配置");
+        int bizCol = columnOf(sheet, headerRow0, "业务分类");
         if (modelCol < 0 || customerCol < 0 || configCol < 0 || bizCol < 0) {
             throw new IllegalArgumentException(
                     "表头不对：产销数据缺少「机种-DP/MRP / 客户 / 配置 / 业务分类」等必要列");
@@ -549,18 +552,45 @@ public final class ModelProdSalesBundleSourceAdapter {
         return parsed;
     }
 
-    private static int indexOf(Row header, String name) {
-        if (header == null || name == null) {
+    /**
+     * 先判断表头：配置行（第 14 行）四列都齐就用它；否则取前 40 行里最后一行
+     * 「机种-DP/MRP / 客户 / 配置 / 业务分类」都齐的行（第 1 行可能只是表头副本）。
+     */
+    private static int findHeaderRow(Sheet sheet) {
+        if (sheet == null) {
             return -1;
         }
-        short last = header.getLastCellNum();
-        for (int c = 0; c < last; c++) {
-            Cell cell = header.getCell(c);
-            if (cell == null) {
-                continue;
+        int last = Math.min(sheet.getLastRowNum(), 40);
+        int found = -1;
+        for (int r = 0; r <= last; r++) {
+            if (isHeaderRow(sheet, r)) {
+                found = r;
             }
-            String text = cell.getCellType() == CellType.STRING ? cell.getStringCellValue() : null;
-            if (name.equals(text != null ? text.trim() : null)) {
+        }
+        int configured = ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW - 1;
+        if (isHeaderRow(sheet, configured)) {
+            return configured;
+        }
+        return found;
+    }
+
+    private static boolean isHeaderRow(Sheet sheet, int row0) {
+        return columnOf(sheet, row0, "机种-DP/MRP") >= 0
+                && columnOf(sheet, row0, "客户") >= 0
+                && columnOf(sheet, row0, "配置") >= 0
+                && columnOf(sheet, row0, "业务分类") >= 0;
+    }
+
+    /** 按表头名（含旧名、配置改名）找列，不按固定列号。 */
+    private static int columnOf(Sheet sheet, int row0, String name) {
+        Row row = sheet == null || row0 < 0 || name == null ? null : sheet.getRow(row0);
+        if (row == null) {
+            return -1;
+        }
+        short last = row.getLastCellNum();
+        for (int c = 0; c < last; c++) {
+            String text = ModelProdSalesCellReader.read(sheet, row0, c);
+            if (text != null && ModelProdSalesHeaderNames.same(name, text)) {
                 return c;
             }
         }
@@ -619,7 +649,9 @@ public final class ModelProdSalesBundleSourceAdapter {
     private static void copyCell(Cell src, Cell dest) {
         CellType type = src.getCellType();
         if (type == CellType.FORMULA) {
-            ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(dest, ModelProdSalesExcelFormula.getCellFormulaPreservingNewlines(src));
+            // 跨簿复制：公式缓存的共享字符串索引对新簿无效，且直写公式会清掉缓存，
+            // 套识别读空键 → 分厂空表。按源格计算结果落成值。
+            copyFormulaAsCachedValue(src, dest);
             return;
         }
         switch (type) {
@@ -643,6 +675,33 @@ public final class ModelProdSalesBundleSourceAdapter {
                 }
                 break;
             }
+        }
+    }
+
+    private static void copyFormulaAsCachedValue(Cell src, Cell dest) {
+        try {
+            switch (src.getCachedFormulaResultType()) {
+                case NUMERIC:
+                    dest.setCellValue(src.getNumericCellValue());
+                    return;
+                case STRING:
+                    dest.setCellValue(src.getStringCellValue());
+                    return;
+                case BOOLEAN:
+                    dest.setCellValue(src.getBooleanCellValue());
+                    return;
+                default:
+                    break;
+            }
+        } catch (RuntimeException ignored) {
+            // 缓存读不出时再按显示文本
+        }
+        String shown = ModelProdSalesCellReader.read(
+                src.getSheet(), src.getRowIndex(), src.getColumnIndex());
+        if (shown != null && !shown.isEmpty()) {
+            dest.setCellValue(shown);
+        } else {
+            dest.setBlank();
         }
     }
 

@@ -20,26 +20,38 @@ import org.openxmlformats.schemas.spreadsheetml.x2006.main.CTWorksheet;
  * 固定区默认全部可见。不用 POI {@code groupColumn}（重叠 CTCol 会导致 Excel +/- 失效），改为重建干净大纲。
  * <p>左上角层级按钮（与 Excel 大纲一致）：</p>
  * <ul>
- *   <li>列 1：仅常显固定列（按表头绑定，非写死字母）</li>
- *   <li>列 2：+ 项目信息列 A–R（一组，默认可 +/-）。S「类别」不进组</li>
- *   <li>列 3：+ 近窗周（锚点月及之后，默认显示）</li>
- *   <li>列 4：+ 月+桥接与历史</li>
- *   <li>行 1 / 2：折叠或展开第 1～9 行顶汇总</li>
+ *   <li>列固定区：与「项目」同款两组 A–G、L–(类别前)；分厂无「倍数」，第二组少一列。类别不进组</li>
+ *   <li>列近窗周 / 月+桥接与历史：见 rebuildColumnOutlines</li>
+ *   <li>行：上部 Total 折叠</li>
  * </ul>
- * 固定列组合按 {@link #fixedOutlineGroups()} 绑定，勿写死 Excel 列号。
+ * 固定列组合按 {@link #fixedOutlineGroups()} 绑定，勿写死整段 0～类别前。
  */
 public final class ModelProdSalesColumnGrouping {
 
+    /** 与项目/填写模板 FILL_GROUP1 对齐：A–G */
+    private static final int FIXED_GROUP1_END = 6;
+    /** 与项目/填写模板 FILL_GROUP2 对齐：从 L 起 */
+    private static final int FIXED_GROUP2_START = 11;
+
     /**
-     * 项目信息列合成一组（类别 / 业务分类左侧，不含类别列）。
-     * 摘要在右侧，折叠后 +/- 落在类别列，类别列本身不隐藏。
+     * 固定列组合：与「项目」相同两段（A–G、L–类别前）。
+     * 分厂没有「倍数」，第二组比项目的 L–T 少一列，止于类别前一列（通常 L–S）。
+     * H–K、类别列不进组；摘要在右，折叠后 +/- 落在组右侧第一列。
      */
     static int[][] fixedOutlineGroups() {
         int categoryCol = ModelProdSalesHeaderCatalog.plantCategoryColIndex();
         if (categoryCol <= 0) {
             return new int[0][];
         }
-        return new int[][]{new int[]{0, categoryCol - 1}};
+        int group1End = Math.min(FIXED_GROUP1_END, categoryCol - 1);
+        int group2End = categoryCol - 1;
+        if (group2End < FIXED_GROUP2_START) {
+            return new int[][]{new int[]{0, group1End}};
+        }
+        return new int[][]{
+                new int[]{0, group1End},
+                new int[]{FIXED_GROUP2_START, group2End}
+        };
     }
 
     public static final String[] COMBO1_FIXED_HEADERS = {
@@ -73,6 +85,33 @@ public final class ModelProdSalesColumnGrouping {
     /** 默认导出：组合3 看周（月+桥接可折叠） */
     public static void apply(Sheet sheet, ModelProdSalesColumnMap cols) {
         applyView(sheet, cols, ViewMode.WEEK_FOCUS);
+    }
+
+    /**
+     * 生成下月·分厂/汇总：只按新锚点重算<strong>列</strong>大纲（历史周折叠），
+     * 不动行高、冻结、上部行布局。生成产销已做好的表头冻结与上方隐藏应原样保留。
+     */
+    public static void applyColumnOutlinesForRollNext(Sheet sheet, ModelProdSalesColumnMap cols) {
+        if (!(sheet instanceof XSSFSheet) || cols == null) {
+            return;
+        }
+        XSSFSheet xssf = (XSSFSheet) sheet;
+        xssf.setDisplayGuts(true);
+        ensureOutlinePr(xssf);
+        rebuildColumnOutlines(xssf, cols, ViewMode.WEEK_FOCUS);
+    }
+
+    /**
+     * 生成下月·集团汇总：只重算列大纲，不改建行大纲/冻结。
+     */
+    public static void applyGroupSummaryColumnOutlinesForRollNext(Sheet sheet, ModelProdSalesColumnMap cols) {
+        if (!(sheet instanceof XSSFSheet) || cols == null) {
+            return;
+        }
+        XSSFSheet xssf = (XSSFSheet) sheet;
+        xssf.setDisplayGuts(true);
+        ensureOutlinePr(xssf);
+        rebuildGroupSummaryOutlines(xssf, cols);
     }
 
     /**
@@ -350,7 +389,7 @@ public final class ModelProdSalesColumnGrouping {
 
         /*
          * 列大纲层级（左上角 1～4）：
-         *   L1 项目信息 A–R 一组（默认可 +/-，不隐藏）。S 不进组
+         *   L1 固定区两组（A–G、L–类别前，与项目同款；分厂无倍数）
          *   L2 近窗周（锚点月及之后，默认看周时显示）
          *   L3 月+桥接、历史周/月（默认看周时折叠）
          * 固定组合不可与周同级，否则点「1」会把 ABC 当成隐藏。

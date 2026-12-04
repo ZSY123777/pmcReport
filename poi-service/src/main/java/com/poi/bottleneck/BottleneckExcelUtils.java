@@ -546,6 +546,25 @@ public final class BottleneckExcelUtils {
                 }
                 continue;
             }
+            // 跳过 'Sheet名'!…，避免 LET 变量「良率」误伤「'良率+生产周期'!」
+            if (ch == '\'') {
+                out.append('\'');
+                i++;
+                while (i < expr.length()) {
+                    char c2 = expr.charAt(i);
+                    out.append(c2);
+                    i++;
+                    if (c2 == '\'') {
+                        if (i < expr.length() && expr.charAt(i) == '\'') {
+                            out.append('\'');
+                            i++;
+                            continue;
+                        }
+                        break;
+                    }
+                }
+                continue;
+            }
             boolean matched = false;
             for (String n : sorted) {
                 if (n == null || n.isEmpty() || i + n.length() > expr.length()) {

@@ -181,6 +181,57 @@ public final class ModelProdSalesPlantSheetRenameSupport {
     }
 
     /**
+     * 安全改页签名：只改 CT 名，并按原文替换公式里的页签引用。
+     * 不要用 {@link Workbook#setSheetName}——POI 会整本 FormulaParser，
+     * 碰到 LET 局部名 {@code _xlpm.*} 会直接失败。
+     */
+    public static void renameSheetKeepingFormulas(Workbook wb, String oldName, String newName) {
+        if (wb == null || oldName == null || newName == null) {
+            return;
+        }
+        String from = oldName.trim();
+        String to = newName.trim();
+        if (from.isEmpty() || to.isEmpty() || from.equals(to)) {
+            return;
+        }
+        if (wb.getSheet(from) == null) {
+            return;
+        }
+        if (wb.getSheet(to) != null && wb.getSheetIndex(from) != wb.getSheetIndex(to)) {
+            return;
+        }
+        List<String[]> pairs = new ArrayList<String[]>();
+        pairs.add(new String[] { from, to });
+        renameSheet(wb, from, to);
+        for (int i = 0; i < wb.getNumberOfSheets(); i++) {
+            rewriteSheet(wb.getSheetAt(i), pairs);
+        }
+        List<? extends Name> names = wb.getAllNames();
+        if (names == null) {
+            return;
+        }
+        for (Name name : names) {
+            if (name == null) {
+                continue;
+            }
+            String refers;
+            try {
+                refers = name.getRefersToFormula();
+            } catch (Exception ex) {
+                continue;
+            }
+            String next = replaceSheetRefs(refers, pairs);
+            if (next != null && !next.equals(refers)) {
+                try {
+                    name.setRefersToFormula(next);
+                } catch (Exception ex) {
+                    // 名称公式写不回去时保留原文
+                }
+            }
+        }
+    }
+
+    /**
      * 不用 {@link Workbook#setSheetName}。那一步会用 POI 重写全部公式，
      * 中文 LET 的 {@code _xlpm.销} 会被当成命名区域，填充产能时直接失败。
      */

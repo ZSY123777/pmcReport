@@ -1103,7 +1103,35 @@ public final class ModelProdSalesSheetBuilder {
     private static void applyColumnWidths(Sheet sheet, ModelProdSalesColumnMap cols) {
         ModelProdSalesColumnGrouping.apply(sheet, cols);
         applyConfigFixedHidden(sheet);
-        // 最终表不冻结前置列；仅保留筛选、列宽与大纲。
+        // 不冻结左侧列；表头行固定，表头以上隐藏
+        applyPlantHeaderFreeze(sheet);
+    }
+
+    /**
+     * 分厂/汇总表：Excel 主表头行冻结；其上方行（含对账行、周分组行）全部隐藏。
+     * 不冻结左侧列。生成下月重刷列组合后须再调一次，否则 38/39 行会被大纲重建展开。
+     */
+    public static void applyPlantHeaderFreeze(Sheet sheet) {
+        if (!(sheet instanceof org.apache.poi.xssf.usermodel.XSSFSheet)) {
+            return;
+        }
+        org.apache.poi.xssf.usermodel.XSSFSheet xssf =
+                (org.apache.poi.xssf.usermodel.XSSFSheet) sheet;
+        int headerExcel = ModelProdSalesLayout.rowHeader();
+        int header0 = headerExcel - 1;
+        for (int r = 0; r < header0; r++) {
+            org.apache.poi.xssf.usermodel.XSSFRow row = xssf.getRow(r);
+            if (row == null) {
+                row = xssf.createRow(r);
+            }
+            row.setZeroHeight(true);
+        }
+        org.apache.poi.xssf.usermodel.XSSFRow header = xssf.getRow(header0);
+        if (header == null) {
+            header = xssf.createRow(header0);
+        }
+        header.setZeroHeight(false);
+        xssf.createFreezePane(0, headerExcel);
     }
 
     /** 按库配置隐藏固定列；连续隐藏列打成同一大纲组合 */
@@ -1184,21 +1212,19 @@ public final class ModelProdSalesSheetBuilder {
         ModelProdSalesLayout.setPeriodAnchor(anchor);
         try {
             List<Integer> years = ModelProdSalesProdSalesDataSupport.yearsCoveringRollingWindow(anchor);
-            String plantName = "1000";
-            Sheet sheet = wb.createSheet(plantName);
+            Sheet sheet = wb.createSheet(layoutName);
             ModelProdSalesStyles styles = new ModelProdSalesStyles(wb);
             ModelProdSalesColumnMap cols = new ModelProdSalesColumnMap(years, anchor);
             writeHeaders(sheet, years, cols, styles);
             paintWeekGroupFixedBand(sheet, styles);
             int blockStart = ModelProdSalesLayout.rowDataStart() - 1;
             int blockEnd = writeExampleQuantityBlock(sheet, cols, styles, blockStart);
-            ModelProdSalesSheetTopTotalSupport.writeTopTotal(sheet, cols, styles, blockEnd, plantName);
+            ModelProdSalesSheetTopTotalSupport.writeTopTotal(sheet, cols, styles, blockEnd, layoutName);
             ModelProdSalesColumnGrouping.applyCombo1AllExpanded(sheet, cols);
             ModelProdSalesColumnGrouping.rebuildTopBlankRowOutline((XSSFSheet) sheet, false);
             applyConfigFixedHidden(sheet);
             applyAutoFilter(sheet, blockEnd, cols.totalCols() - 1);
             ModelProdSalesColumnWidths.applyDefaultFreezePane(sheet);
-            wb.setSheetName(wb.getSheetIndex(sheet), layoutName);
         } finally {
             if (saved != null) {
                 ModelProdSalesLayout.setPeriodAnchor(saved);

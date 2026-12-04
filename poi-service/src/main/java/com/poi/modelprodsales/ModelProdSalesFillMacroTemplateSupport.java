@@ -67,7 +67,8 @@ public final class ModelProdSalesFillMacroTemplateSupport {
         int nCols = cols.totalCols;
 
         try (XSSFWorkbook wb = new XSSFWorkbook(); ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
-            Sheet visible = wb.createSheet(ModelProdSalesConstants.SHEET_PROD_SALES_DATA);
+            // 下载给用户看的可见页用「项目」；宏填完后用户再上传仍取第一个 Sheet。
+            Sheet visible = wb.createSheet(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME);
             Row note = visible.createRow(0);
             note.createCell(0).setCellValue("请启用宏。启用后，本表会按计算结果整片填上表头、列宽和文字。");
             visible.createRow(1).createCell(0).setCellValue("若已启用仍是空白，请关闭本文件再打开一次。");
@@ -139,10 +140,15 @@ public final class ModelProdSalesFillMacroTemplateSupport {
         Row width = sheet.createRow(0);
         Row hidden = sheet.createRow(1);
         Row level = sheet.createRow(2);
+        int group3End = ModelProdSalesPersonalDateTemplateSupport.fillPrevMonthEndCol(cols);
         for (int c = 0; c < cols.totalCols; c++) {
             width.createCell(c).setCellValue(widthChars(c, bizCol, shown, cols));
             boolean hide = c < fixedHidden.length && fixedHidden[c];
             int outline = hide ? 0 : ModelProdSalesPersonalDateTemplateSupport.fillOutlineLevel(c, cols);
+            // 最后一组（历史周）默认收缩
+            if (!hide && outline > 0 && c >= 21 && c <= group3End) {
+                hide = true;
+            }
             hidden.createCell(c).setCellValue(hide ? 1 : 0);
             level.createCell(c).setCellValue(outline);
         }
@@ -231,7 +237,7 @@ public final class ModelProdSalesFillMacroTemplateSupport {
 
     private static String[] headerLabels(ModelProdSalesPersonalDateTemplateSupport.DateCols cols) {
         String[] shown = ModelProdSalesHeaderCatalog.fillTemplateHeaders();
-        String[] keys = ModelProdSalesHeaderCatalog.fillFixedHeaders();
+        String[] keys = ModelProdSalesHeaderCatalog.fillStoredHeaders();
         if (shown == null || keys == null || shown.length != cols.fixedCount) {
             return keys == null ? new String[0] : keys;
         }

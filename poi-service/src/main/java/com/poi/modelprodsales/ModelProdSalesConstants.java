@@ -605,8 +605,9 @@ public final class ModelProdSalesConstants {
     }
 
     /**
-     * 个人数据区 / 产销数据模板的业务 Sheet 名。
-     * 上传时只认此 Sheet（文件名随意）；按月版本存在 excel_files.sheet_name = yyyy-MM。
+     * 历史中间态业务 Sheet 名「产销数据」。
+     * 新模板 / 上传 / 公式版统一用 {@link #PROJECT_SUMMARY_SHEET_NAME}「项目」；
+     * 读旧文件时仍认此名，已是「项目」则不再改名。
      */
     public static final String SHEET_PROD_SALES_DATA = "产销数据";
 

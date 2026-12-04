@@ -16,7 +16,7 @@ import java.util.Set;
  * 最终导出工作簿裁剪与命名。
  * <ul>
  *   <li>公共数据区 Sheet → 保留</li>
- *   <li>月集成 →「项目」（写公式前已重命名；此处兜底；兼容旧名「项目汇总」）</li>
+ *   <li>月集成「项目」（兼容读旧名「项目汇总」「产销数据」，不再改名）</li>
  *   <li>「集团汇总」→ 保留（独立生成，非克隆汇总）</li>
  *   <li>最终「1000」「2000」… → 保留；公式直链「项目」</li>
    *   <li>已有的「汇总」留下，不隐藏、不置灰；代码不再新建。「PCS_DP_DETAIL」、适配器临时三表、误用的合并 Sheet → 删除</li>
@@ -49,7 +49,6 @@ public final class ModelProdSalesFinalWorkbookTrimSupport {
             }
         }
         dropEmpty5001(wb);
-        renameMonthlyBundleToProjectSummary(wb, log);
         // 项目源自个人产销数据：表头/组合同填写模板（含当月前历史周 + 大纲）
         alignProjectSheetToFillTemplate(wb, log);
         orderFinalSheets(wb);
@@ -156,6 +155,9 @@ public final class ModelProdSalesFinalWorkbookTrimSupport {
     private static void alignProjectSheetToFillTemplate(Workbook wb, ModelProdSalesIntegrateLog log) {
         org.apache.poi.ss.usermodel.Sheet project = ModelProdSalesConstants.findProjectSummarySheet(wb);
         if (project == null) {
+            project = wb.getSheet(ModelProdSalesConstants.SHEET_PROD_SALES_DATA);
+        }
+        if (project == null) {
             return;
         }
         YearMonth anchor = ModelProdSalesLayout.periodAnchor();
@@ -182,75 +184,6 @@ public final class ModelProdSalesFinalWorkbookTrimSupport {
             }
         }
         return false;
-    }
-
-    private static void renameMonthlyBundleToProjectSummary(Workbook wb, ModelProdSalesIntegrateLog log) {
-        int prodIdx = wb.getSheetIndex(ModelProdSalesConstants.SHEET_PROD_SALES_DATA);
-        // 兼容旧文件已命名为「产销汇总」的月集成
-        if (prodIdx < 0) {
-            int legacySummary = wb.getSheetIndex(ModelProdSalesConstants.SUMMARY_SHEET_NAME_LEGACY);
-            // 仅当还没有厂别加总表、且存在名为产销汇总、结构像月集成时——无法可靠区分。
-            // 写公式前 IntegrateEngine 已改成「项目」；此处只处理仍叫「产销数据」的。
-            if (legacySummary >= 0
-                    && ModelProdSalesConstants.findProjectSummarySheetIndex(wb) < 0) {
-                // 若已有产销xxxx，则「产销汇总」多半是加总表，勿改名
-                boolean hasPlant = false;
-                for (int i = 0; i < wb.getNumberOfSheets(); i++) {
-                    if (ModelProdSalesConstants.isPlantOutputSheetName(wb.getSheetName(i))) {
-                        hasPlant = true;
-                        break;
-                    }
-                }
-                if (!hasPlant) {
-                    wb.setSheetName(legacySummary, ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME);
-                    if (log != null) {
-                        log.info("月集成「产销汇总」→「"
-                                + ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME + "」");
-                    }
-                }
-            }
-            // 旧名「项目汇总」→「项目」
-            renameLegacyProjectSheet(wb, log);
-            return;
-        }
-        int projectIdx = ModelProdSalesConstants.findProjectSummarySheetIndex(wb);
-        if (projectIdx >= 0 && projectIdx != prodIdx) {
-            wb.removeSheetAt(projectIdx);
-            prodIdx = wb.getSheetIndex(ModelProdSalesConstants.SHEET_PROD_SALES_DATA);
-            if (prodIdx < 0) {
-                return;
-            }
-        }
-        String current = wb.getSheetName(prodIdx);
-        if (!ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME.equals(current)) {
-            wb.setSheetName(prodIdx, ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME);
-            if (log != null) {
-                log.info("月集成 Sheet「" + current + "」→「"
-                        + ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME + "」");
-            }
-        }
-        renameLegacyProjectSheet(wb, log);
-    }
-
-    /** 若仍存在历史名「项目汇总」且无「项目」，改名为「项目」。 */
-    private static void renameLegacyProjectSheet(Workbook wb, ModelProdSalesIntegrateLog log) {
-        int legacyIdx = wb.getSheetIndex(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME_LEGACY);
-        if (legacyIdx < 0) {
-            return;
-        }
-        int modernIdx = wb.getSheetIndex(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME);
-        if (modernIdx >= 0 && modernIdx != legacyIdx) {
-            wb.removeSheetAt(legacyIdx);
-            return;
-        }
-        if (modernIdx < 0) {
-            wb.setSheetName(legacyIdx, ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME);
-            if (log != null) {
-                log.info("Sheet「"
-                        + ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME_LEGACY + "」→「"
-                        + ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME + "」");
-            }
-        }
     }
 
     /**

@@ -494,29 +494,6 @@ export function uploadFinalRollup(file, period) {
   })
 }
 
-/** 把独立的排序、汇总宏写进上传的 xlsx/xlsm，下载回去。不入库。 */
-export async function injectModelProdSalesStandaloneMacros(file) {
-  const form = new FormData()
-  form.append('file', file)
-  const response = await axios.post(`${POI_BASE_URL.replace(/\/$/, '')}/model-prod-sales/macro/inject`, form, {
-    responseType: 'blob',
-    timeout: POI_INTEGRATE_TIMEOUT_MS,
-    withCredentials: true,
-    headers: { ...authHeaders(), 'Content-Type': 'multipart/form-data' },
-    validateStatus: () => true
-  })
-  rejectUnauthorized(response)
-  if (response.status < 200 || response.status >= 300) {
-    throw new Error(await readBlobError(response.data, `注入宏失败(${response.status})`))
-  }
-  const ct = String(response.headers?.['content-type'] || '')
-  if (ct.includes('application/json')) {
-    throw new Error(await readBlobError(response.data, '注入宏失败'))
-  }
-  const raw = (file?.name || '产销').replace(/\.(xlsx|xlsm)$/i, '')
-  return triggerBlobDownload(response.data, `${raw}.xlsm`, response.headers)
-}
-
 export function splitFinalRollup(fileId) {
   return poiRequest.post('/model-prod-sales/rollup/split', { fileId }, {
     timeout: POI_INTEGRATE_TIMEOUT_MS
@@ -548,8 +525,8 @@ export function getModelProdSalesRollupHistory(period) {
 }
 
 export function modelProdSalesModeLabel(category) {
-  if (category === MPS_CATEGORY_DATA) return '数据版'
-  if (category === MPS_CATEGORY_FORMULA) return '公式版'
+  if (category === MPS_CATEGORY_DATA) return '生成产销'
+  if (category === MPS_CATEGORY_FORMULA) return '生成产销'
   if (category === MPS_CATEGORY_EDITED) return '手改上传'
   if (category === MPS_CATEGORY_ROLLUP) return '产销汇总'
   if (category === MPS_CATEGORY_PUBLIC) return '公共区'

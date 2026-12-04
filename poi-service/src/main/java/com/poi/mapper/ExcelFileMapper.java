@@ -17,6 +17,25 @@ import java.util.Map;
 @Mapper
 public interface ExcelFileMapper extends BaseMapper<ExcelFile> {
 
+    /**
+     * 写入主表元数据并取回 id。用 OUTPUT INSERTED.id，不走 getGeneratedKeys / SCOPE_IDENTITY
+     *（SQL Server 上二者都会出问题）。调用方取回 id 后再 {@link #upsertFileData}。
+     */
+    @Select("INSERT INTO excel_files (file_name, content_type, upload_time, file_category, elapsed_ms, "
+            + "uploader_username, sheet_name, delete_status) "
+            + "OUTPUT INSERTED.id VALUES ("
+            + "#{fileName}, #{contentType}, #{uploadTime}, #{fileCategory}, "
+            + "#{elapsedMs,jdbcType=INTEGER}, #{uploaderUsername,jdbcType=NVARCHAR}, "
+            + "#{sheetName,jdbcType=NVARCHAR}, #{deleteStatus,jdbcType=NVARCHAR})")
+    Integer insertMeta(ExcelFile row);
+
+    /** 按主表 id 写入/覆盖 excel_file_data。 */
+    @Update("MERGE dbo.excel_file_data AS t "
+            + "USING (SELECT #{fileId} AS file_id) AS s ON t.file_id = s.file_id "
+            + "WHEN MATCHED THEN UPDATE SET file_data = #{fileData} "
+            + "WHEN NOT MATCHED THEN INSERT (file_id, file_data) VALUES (#{fileId}, #{fileData});")
+    int upsertFileData(@Param("fileId") int fileId, @Param("fileData") byte[] fileData);
+
     /** 未软删：delete_status 为空或不为「被删除」 */
     String NOT_DELETED = " ISNULL(delete_status, N'') <> N'被删除' ";
 

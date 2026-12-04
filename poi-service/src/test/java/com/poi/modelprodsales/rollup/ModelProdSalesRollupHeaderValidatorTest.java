@@ -75,25 +75,51 @@ class ModelProdSalesRollupHeaderValidatorTest {
     }
 
     @Test
-    void inferPeriodFromHeaders_allWeekWindow_lastMonthMinus23() {
+    void inferPeriodFromHeaders_allWeekSheet_returnsNull() {
+        // 全周表没有远月列，不能从周窗反推目标月
         List<String> headers = new java.util.ArrayList<>();
         headers.add("部门");
-        for (int m = 1; m <= 6; m++) {
-            headers.add(com.poi.modelprodsales.integrate.ModelProdSalesLayout.weekHeaderText(2026, m, 0));
-        }
-        YearMonth cursor = YearMonth.of(2026, 8);
+        YearMonth cursor = YearMonth.of(2027, 2);
         for (int i = 0; i < 24; i++) {
             YearMonth ym = cursor.plusMonths(i);
             headers.add(com.poi.modelprodsales.integrate.ModelProdSalesLayout.weekHeaderText(
                     ym.getYear(), ym.getMonthValue(), 0));
         }
-        YearMonth inferred = ModelProdSalesRollupHeaderValidator.inferPeriodFromHeaders(headers);
-        assertEquals(YearMonth.of(2026, 8), inferred);
+        assertEquals(null, ModelProdSalesRollupHeaderValidator.inferPeriodFromHeaders(headers));
     }
 
     @Test
-    void wrongMonthMessage_suggestsInferredPeriod() throws Exception {
+    void parseMonthHeader_rejectsDateLikeStrings() {
+        assertEquals(null, ModelProdSalesRollupHeaderValidator.parseMonthHeader("2027-01-01"));
+        assertEquals(YearMonth.of(2027, 2), ModelProdSalesRollupHeaderValidator.parseMonthHeader("2027-02"));
+    }
+
+    @Test
+    void sameVersionYear_fixedHeadersPassAcrossMonths() throws Exception {
+        // 年窗固定：同年 10 月与 12 月项目标准表头相同，不再因「月滚动」互斥
         YearMonth selected = YearMonth.of(2026, 12);
+        YearMonth filePeriod = YearMonth.of(2026, 10);
+        try (XSSFWorkbook wb = new XSSFWorkbook()) {
+            Sheet project = wb.createSheet(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME);
+            int headerRow = ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW - 1;
+            java.util.ArrayList<String> headers = new java.util.ArrayList<>();
+            headers.addAll(java.util.Arrays.asList(
+                    com.poi.modelprodsales.ModelProdSalesHeaderCatalog.fillFixedHeaders()));
+            headers.addAll(ModelProdSalesRollupHeaderValidator.expectedProjectHistoryWeekLabels(filePeriod));
+            headers.addAll(ModelProdSalesRollupHeaderValidator.expectedProjectActiveHeaders(filePeriod)
+                    .subList(com.poi.modelprodsales.ModelProdSalesHeaderCatalog.fillFixedHeaders().length,
+                            ModelProdSalesRollupHeaderValidator.expectedProjectActiveHeaders(filePeriod).size()));
+            writeHeaders(project, headerRow, headers);
+            ModelProdSalesRollupHeaderValidator.ValidateResult vr =
+                    ModelProdSalesRollupHeaderValidator.validateDetailed(wb, "产销_自动.xlsx", selected);
+            assertTrue(vr.issues.isEmpty(), () -> "unexpected: " + vr.issues);
+            assertEquals(null, vr.suggestedPeriod, "全周表不再反推目标月");
+        }
+    }
+
+    @Test
+    void wrongVersionYear_allWeekSheet_noGuessedPeriod() throws Exception {
+        YearMonth selected = YearMonth.of(2027, 2);
         YearMonth filePeriod = YearMonth.of(2026, 10);
         try (XSSFWorkbook wb = new XSSFWorkbook()) {
             Sheet project = wb.createSheet(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME);
@@ -103,13 +129,37 @@ class ModelProdSalesRollupHeaderValidatorTest {
             ModelProdSalesRollupHeaderValidator.ValidateResult vr =
                     ModelProdSalesRollupHeaderValidator.validateDetailed(wb, "产销_自动.xlsx", selected);
             assertTrue(!vr.issues.isEmpty());
-            assertEquals(filePeriod, vr.suggestedPeriod);
+            assertEquals(null, vr.suggestedPeriod, "全周表不再反推目标月");
             String msg = new ModelProdSalesRollupHeaderException(
-                    vr.issues, selected, vr.suggestedPeriod).getMessage();
-            assertTrue(msg.contains("目标月选错了"), msg);
-            assertTrue(msg.contains("2026年12月版本"), msg);
-            assertTrue(msg.contains("2026年10月版本"), msg);
+                    vr.issues, selected, null).getMessage();
+            assertTrue(msg.contains("该文件的表头不对"), msg);
+            assertTrue(msg.contains("2027年2月版本"), msg);
+            assertTrue(!msg.contains("目标月选错了"), msg);
             assertTrue(!msg.contains("缺了这些表头列"), msg);
+        }
+    }
+
+    @Test
+    void febAllWeekFile_doesNotSuggestPeriodAgainstJan() throws Exception {
+        YearMonth jan = YearMonth.of(2027, 1);
+        YearMonth feb = YearMonth.of(2027, 2);
+        try (XSSFWorkbook wb = new XSSFWorkbook()) {
+            Sheet project = wb.createSheet(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME);
+            int headerRow = ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW - 1;
+            java.util.ArrayList<String> headers = new java.util.ArrayList<>();
+            headers.addAll(java.util.Arrays.asList(
+                    com.poi.modelprodsales.ModelProdSalesHeaderCatalog.fillFixedHeaders()));
+            for (int w = 0; w < 4; w++) {
+                headers.add(ModelProdSalesLayout.weekHeaderText(2027, 1, w));
+            }
+            headers.addAll(ModelProdSalesRollupHeaderValidator.expectedProjectActiveHeaders(feb)
+                    .subList(com.poi.modelprodsales.ModelProdSalesHeaderCatalog.fillFixedHeaders().length,
+                            ModelProdSalesRollupHeaderValidator.expectedProjectActiveHeaders(feb).size()));
+            writeHeaders(project, headerRow, headers);
+
+            ModelProdSalesRollupHeaderValidator.ValidateResult vr =
+                    ModelProdSalesRollupHeaderValidator.validateDetailed(wb, "产销_公式_2月.xlsx", jan);
+            assertEquals(null, vr.suggestedPeriod, "全周表不反推，由用户所选目标月为准");
         }
     }
 
@@ -141,6 +191,68 @@ class ModelProdSalesRollupHeaderValidatorTest {
 
             List<ModelProdSalesRollupHeaderIssues> issues =
                     ModelProdSalesRollupHeaderValidator.validate(wb, "产销_确认_旧远月.xlsx", period);
+            assertTrue(issues.isEmpty(), () -> "unexpected: " + issues);
+        }
+    }
+
+    @Test
+    void sourcesAligned_sameHeadersPass_differentFail() throws Exception {
+        YearMonth jan = YearMonth.of(2027, 1);
+        try (XSSFWorkbook a = new XSSFWorkbook(); XSSFWorkbook b = new XSSFWorkbook();
+             XSSFWorkbook c = new XSSFWorkbook()) {
+            writeHeaders(a.createSheet(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME),
+                    ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW - 1,
+                    ModelProdSalesRollupHeaderValidator.expectedProjectActiveHeaders(jan));
+            writeHeaders(b.createSheet(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME),
+                    ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW - 1,
+                    ModelProdSalesRollupHeaderValidator.expectedProjectActiveHeaders(jan));
+            java.util.ArrayList<String> drifted = new java.util.ArrayList<>(
+                    ModelProdSalesRollupHeaderValidator.expectedProjectActiveHeaders(jan));
+            drifted.add("乱改列");
+            writeHeaders(c.createSheet(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME),
+                    ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW - 1, drifted);
+
+            assertTrue(ModelProdSalesRollupHeaderValidator.validateSourcesAligned(
+                    java.util.Arrays.asList("a.xlsx", "b.xlsx"),
+                    java.util.Arrays.asList(a, b)).isEmpty());
+            List<ModelProdSalesRollupHeaderIssues> bad =
+                    ModelProdSalesRollupHeaderValidator.validateSourcesAligned(
+                            java.util.Arrays.asList("a.xlsx", "c.xlsx"),
+                            java.util.Arrays.asList(a, c));
+            assertTrue(!bad.isEmpty());
+            assertTrue(bad.get(0).getNote().contains("表头不一致"), bad.get(0).getNote());
+        }
+    }
+
+    @Test
+    void fixedYearWindow_februaryAcceptsPlant2026_2027_andProjectThrough2028() throws Exception {
+        YearMonth feb = YearMonth.of(2027, 2);
+        assertEquals(YearMonth.of(2027, 1),
+                ModelProdSalesRollupHeaderValidator.fixedProjectHeaderAnchor(feb));
+        assertEquals(java.util.List.of(2026, 2027),
+                com.poi.modelprodsales.ModelProdSalesProdSalesDataSupport.yearsCoveringRollingWindow(feb));
+        try (XSSFWorkbook wb = new XSSFWorkbook()) {
+            Sheet project = wb.createSheet(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME);
+            int projectHeader = ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW - 1;
+            java.util.ArrayList<String> projectHeaders = new java.util.ArrayList<>();
+            projectHeaders.addAll(java.util.Arrays.asList(
+                    com.poi.modelprodsales.ModelProdSalesHeaderCatalog.fillFixedHeaders()));
+            projectHeaders.addAll(
+                    ModelProdSalesRollupHeaderValidator.expectedProjectHistoryWeekLabels(feb));
+            projectHeaders.addAll(
+                    ModelProdSalesRollupHeaderValidator.expectedProjectActiveHeaders(feb).subList(
+                            com.poi.modelprodsales.ModelProdSalesHeaderCatalog.fillFixedHeaders().length,
+                            ModelProdSalesRollupHeaderValidator.expectedProjectActiveHeaders(feb).size()));
+            writeHeaders(project, projectHeader, projectHeaders);
+            assertTrue(projectHeaders.contains(
+                    ModelProdSalesLayout.weekHeaderText(2028, 12, 3)));
+
+            Sheet plant = wb.createSheet("1000");
+            writeHeaders(plant, ModelProdSalesLayout.rowHeader() - 1,
+                    ModelProdSalesRollupHeaderValidator.expectedPlantHeaders(feb));
+
+            List<ModelProdSalesRollupHeaderIssues> issues =
+                    ModelProdSalesRollupHeaderValidator.validate(wb, "产销_公式_2月.xlsx", feb);
             assertTrue(issues.isEmpty(), () -> "unexpected: " + issues);
         }
     }

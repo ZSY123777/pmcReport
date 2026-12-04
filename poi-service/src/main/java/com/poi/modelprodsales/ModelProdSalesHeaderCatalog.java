@@ -123,7 +123,17 @@ public class ModelProdSalesHeaderCatalog {
         }
     }
 
+    /**
+     * 填写/项目表上的固定列现名。
+     * 列位仍按 fill；与产销配置「项目」(master) 同 link_key 的列用项目现名。
+     * 调用方写表头、对齐、校验、找列都应走这里，不要直接读 fill 库原名。
+     */
     public static String[] fillFixedHeaders() {
+        return fillTemplateHeaders();
+    }
+
+    /** fill 库里存的原名（未盖项目现名）。仅宏键位等需要稳定 fill 身份时用。 */
+    public static String[] fillStoredHeaders() {
         String[] stored = storedFixed("fill");
         if (stored != null) {
             return stored;
@@ -147,7 +157,7 @@ public class ModelProdSalesHeaderCatalog {
                 // 库不可用时仍用填写套自己的表头
             }
         }
-        return fillFixedHeaders();
+        return fillStoredHeaders();
     }
 
     public static int fillFixedCount() {

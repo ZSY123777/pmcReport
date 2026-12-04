@@ -300,13 +300,22 @@ public class ModelProdSalesHeaderMetaSupport {
         try {
             List<ModelProdSalesHeaderCol> rows = colMapper.selectEnabled();
             Map<String, Map<String, String>> scopes = new LinkedHashMap<String, Map<String, String>>();
+            Map<String, String> masterByLink = new LinkedHashMap<String, String>();
+            Map<String, String> crossLink = new LinkedHashMap<String, String>();
             if (rows != null) {
                 for (ModelProdSalesHeaderCol row : rows) {
                     if (row == null || !StringUtils.hasText(row.getHeaderName())) {
                         continue;
                     }
+                    if (row.getExpandRule() != null && !row.getExpandRule().isBlank()) {
+                        continue;
+                    }
                     String current = row.getHeaderName().trim();
                     String scope = row.getScopeKey() == null ? "" : row.getScopeKey();
+                    String link = row.getLinkKey() == null ? "" : row.getLinkKey().trim();
+                    if ("master".equals(scope) && !link.isEmpty() && !masterByLink.containsKey(link)) {
+                        masterByLink.put(link, current);
+                    }
                     Map<String, String> map = scopes.get(scope);
                     if (map == null) {
                         map = new LinkedHashMap<String, String>();
@@ -318,9 +327,35 @@ public class ModelProdSalesHeaderMetaSupport {
                         }
                     }
                 }
+                // fill/plant/group 与 master 同 link 但现名不同时（如 fill=小机种、master=大机种），
+                // 旧表按 fill 原名也能对上项目现名，对齐不会丢列。
+                for (ModelProdSalesHeaderCol row : rows) {
+                    if (row == null || !StringUtils.hasText(row.getHeaderName())) {
+                        continue;
+                    }
+                    if (row.getExpandRule() != null && !row.getExpandRule().isBlank()) {
+                        continue;
+                    }
+                    String scope = row.getScopeKey() == null ? "" : row.getScopeKey();
+                    if ("master".equals(scope) || "public".equals(scope)) {
+                        continue;
+                    }
+                    String link = row.getLinkKey() == null ? "" : row.getLinkKey().trim();
+                    if (link.isEmpty()) {
+                        continue;
+                    }
+                    String masterName = masterByLink.get(link);
+                    if (masterName == null || masterName.isEmpty()) {
+                        continue;
+                    }
+                    String other = row.getHeaderName().trim();
+                    if (!other.isEmpty() && !other.equals(masterName) && !crossLink.containsKey(other)) {
+                        crossLink.put(other, masterName);
+                    }
+                }
             }
             ModelProdSalesHeaderNames.installScopes(scopes);
-            ModelProdSalesHeaderNames.install(Collections.<String, String>emptyMap());
+            ModelProdSalesHeaderNames.install(crossLink);
         } catch (RuntimeException ex) {
             ModelProdSalesHeaderNames.installScopes(Collections.<String, Map<String, String>>emptyMap());
             ModelProdSalesHeaderNames.install(Collections.<String, String>emptyMap());
