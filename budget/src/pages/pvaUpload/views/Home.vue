@@ -272,7 +272,7 @@ export default {
           key: 'bomCatalog',
           label: 'BOM清册',
           tableName: 'PVA_BomCatalog',
-          hint: 'RD需求汇总.xlsx，Sheet「物料需求(RD)」：A~U 列原样；BOM料号匹配；6个月总需求=第1行精准分配+预分配各列动态求和（遇DP止，列数随月份变），求和后四舍五入取整。版本号按上传月份 YYYYMM，只替换当月',
+          hint: 'RD需求汇总.xlsx，Sheet「物料需求(RD)」：A~U 列原样；BOM料号匹配；6个月总需求=第1行精准分配+预分配各列动态求和（预分配段截止，遇DP止，列数随月份变），求和后四舍五入取整。版本号按上传月份 YYYYMM，只替换当月',
           file: null,
           loading: false,
           templateLoading: false,

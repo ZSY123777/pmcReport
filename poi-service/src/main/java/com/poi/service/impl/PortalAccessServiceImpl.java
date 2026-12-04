@@ -12,9 +12,12 @@ import com.poi.mapper.PortalRoleGroupMapper;
 import com.poi.mapper.PortalRoleMapper;
 import com.poi.mapper.PortalRolePageMapper;
 import com.poi.mapper.PortalUserRoleMapper;
+import com.poi.menu.MenuConfigPageKeyExtractor;
 import com.poi.portal.PortalPageCatalog;
 import com.poi.schema.SysBizAuditService;
 import com.poi.service.FileVaultAuthService;
+import com.poi.entity.MenuConfig;
+import com.poi.mapper.MenuConfigMapper;
 import com.poi.service.PortalAccessService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -53,6 +56,9 @@ public class PortalAccessServiceImpl implements PortalAccessService {
 
     @Autowired(required = false)
     private SysBizAuditService bizAuditService;
+
+    @Autowired(required = false)
+    private MenuConfigMapper menuConfigMapper;
 
     private void requireManager(String actor) {
         if (!StringUtils.hasText(actor)) {
@@ -346,8 +352,27 @@ public class PortalAccessServiceImpl implements PortalAccessService {
                 pageKeys);
     }
 
+    /** 代码目录 + 菜单配置库里出现的 pageKey（菜单挂上后即可在权限矩阵落库）。 */
+    private Set<String> assignablePageKeys() {
+        LinkedHashSet<String> allowed = new LinkedHashSet<>(PortalPageCatalog.allAssignablePageKeys());
+        if (menuConfigMapper != null) {
+            try {
+                MenuConfig row = menuConfigMapper.selectOne(new LambdaQueryWrapper<MenuConfig>()
+                        .eq(MenuConfig::getConfigKey, "main")
+                        .orderByAsc(MenuConfig::getId)
+                        .last("OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY"));
+                if (row != null && StringUtils.hasText(row.getConfigJson())) {
+                    allowed.addAll(MenuConfigPageKeyExtractor.fromConfigJson(row.getConfigJson()));
+                }
+            } catch (Exception e) {
+                log.warn("读取菜单配置 pageKey 失败，仅用代码目录白名单: {}", e.getMessage());
+            }
+        }
+        return allowed;
+    }
+
     private void saveRolePagesInternal(Long roleId, List<String> pageKeys) {
-        Set<String> allowed = PortalPageCatalog.allAssignablePageKeys();
+        Set<String> allowed = assignablePageKeys();
         rolePageMapper.delete(new LambdaQueryWrapper<PortalRolePage>().eq(PortalRolePage::getRoleId, roleId));
         if (pageKeys == null) {
             log.info("saveRolePages roleId={} cleared all pages", roleId);

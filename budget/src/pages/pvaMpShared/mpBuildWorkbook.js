@@ -273,7 +273,9 @@ export function buildSingleSheetWorkbook(opts) {
     groupBy = null,
     autofitRows = null,
     monthSummary = false,
-    groupSize: rawGroupSize = 0
+    groupSize: rawGroupSize = 0,
+    /** 第二张表（BOM维护）：无周列，单行表头 */
+    secondSheet = null
   } = opts || {}
 
   // 列宽参考的行：优先用全量数据，避免筛选后列宽忽宽忽窄
@@ -439,16 +441,92 @@ export function buildSingleSheetWorkbook(opts) {
   }
   if (mergeData.length) sheet.mergeData = mergeData
 
+  const sheets = { [sheetId]: sheet }
+  const sheetOrder = [sheetId]
+
+  // 第二张表：BOM维护（单行表头，无周列），按机种分组画粗线
+  if (secondSheet && secondSheet.columns && secondSheet.columns.length) {
+    const b = buildPlainSheet(secondSheet)
+    sheets[b.sheet.id] = b.sheet
+    sheetOrder.push(b.sheet.id)
+  }
+
   return {
     workbook: {
       id: workbookId,
       name: workbookName,
       appVersion: '3.0.0-alpha',
       styles: mpStyles(),
-      sheets: { [sheetId]: sheet },
-      sheetOrder: [sheetId],
+      sheets,
+      sheetOrder,
       calculationSettings: { iterativeCalculation: false }
     },
     meta: { sheetId, columns, periods, dataFirstRow0, headerRows, monthCount, monthStartCol0, weekStartCol0 }
   }
+}
+
+/**
+ * 单行表头的普通表（BOM维护）。
+ * @param {{sheetId:string, sheetName:string, columns:Array, rows:Array, groupBy?:Array, autofitRows?:Array}} o
+ */
+export function buildPlainSheet(o) {
+  const {
+    sheetId = 'mp-plain',
+    sheetName = 'Sheet',
+    columns = [],
+    rows = [],
+    groupBy = null,
+    autofitRows = null
+  } = o || {}
+  const widthRows = Array.isArray(autofitRows) && autofitRows.length ? autofitRows : rows
+  const useKeyGroups = Array.isArray(groupBy) && groupBy.length > 0
+  const bounds = useKeyGroups ? groupBoundaries(rows, groupBy) : null
+  const dataFirstRow0 = 1
+
+  const cellData = {}
+  const columnData = {}
+  const rowData = { 0: { h: 30 } }
+
+  columns.forEach((col, c) => {
+    setCell(cellData, 0, c, { v: col.label, s: MP_STYLE.hdr, t: 1 })
+    columnData[c] = { w: widthOf(col.label, widthRows, col.key) }
+  })
+
+  rows.forEach((row, ri) => {
+    const r = dataFirstRow0 + ri
+    const topGroup = bounds ? bounds.starts.has(ri) && ri > 0 : false
+    const bottomGroup = bounds ? bounds.ends.has(ri) : false
+    let textStyle = groupStyleId(MP_STYLE.textGroup, topGroup, bottomGroup)
+    let versionStyle = groupStyleId(MP_STYLE.versionGroup, topGroup, bottomGroup)
+    if (!topGroup && !bottomGroup) {
+      textStyle = MP_STYLE.text
+      versionStyle = MP_STYLE.version
+    }
+    columns.forEach((col, c) => {
+      const v = row?.[col.key]
+      const s = col.key === 'versionNo' ? versionStyle : textStyle
+      setCell(cellData, r, c, { v: v == null ? '' : String(v), s, t: 1 })
+    })
+  })
+
+  const lastCol = Math.max(columns.length - 1, 0)
+  const sheet = {
+    id: sheetId,
+    name: sheetName,
+    cellData,
+    columnData,
+    rowData,
+    rowCount: Math.max(rows.length + 60, 200),
+    columnCount: Math.max(columns.length + 2, 12),
+    freeze: { xSplit: 1, ySplit: 1, startRow: 1, startColumn: 1 },
+    autoFilter: {
+      ref: {
+        startRow: 0,
+        endRow: Math.max(rows.length, 1),
+        startColumn: 0,
+        endColumn: lastCol
+      }
+    }
+  }
+  return { sheet, meta: { sheetId, columns, dataFirstRow0, headerRows: 1 } }
 }

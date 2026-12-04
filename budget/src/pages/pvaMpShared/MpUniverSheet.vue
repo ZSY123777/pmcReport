@@ -106,7 +106,8 @@ export default {
         this._disposables.push(
           univerAPI.addEvent(evt, () => {
             if (this._ignore || this.readonly) return
-            this.$emit('change')
+            // 带上是哪张表改的：多 Sheet 页面只提交真正改过的那张
+            this.$emit('change', this.activeSheetId())
           })
         )
       }
@@ -115,7 +116,7 @@ export default {
       if (el) {
         const mark = () => {
           if (this._ignore || this.readonly) return
-          this.$emit('change')
+          this.$emit('change', this.activeSheetId())
         }
         el.addEventListener('input', mark, true)
         el.addEventListener('paste', mark, true)
@@ -230,6 +231,58 @@ export default {
       const monthCount = Number(this.model?.monthCount) || 0
       return (columns || []).length + monthCount + (periods || []).length
     },
+    /** 当前活动的表 id（多 Sheet 时用来判断改的是哪张表） */
+    activeSheetId() {
+      try {
+        return this._univerAPI?.getActiveSheet?.()?.getSheetId?.() || ''
+      } catch (e) {
+        return ''
+      }
+    },
+    /** 第二张表（BOM维护）的读取：单行表头 */
+    readSecondRows() {
+      const second = this.model?.secondSheet
+      if (!second || !second.columns?.length) return []
+      const wb = this._univerAPI?.getActiveWorkbook?.()
+      const sheet = wb?.getSheetBySheetId?.(second.sheetId)
+      if (!sheet?.getRange) return []
+      const columns = second.columns
+      const knownRows = (second.rows || []).length
+      const maxRows = this.sheetMaxRows(sheet, knownRows + 1 + 200)
+      const scanRows = Math.max(maxRows - 1, knownRows + 200, 1)
+      const matrix = this.readMatrix(sheet, 1, scanRows, columns.length)
+      const rows = []
+      for (const values of matrix) {
+        const item = {}
+        let hasValue = false
+        columns.forEach((col, c) => {
+          const v = this.normalize((values || [])[c])
+          item[col.key] = v
+          if (v !== '') hasValue = true
+        })
+        if (!hasValue) continue
+        rows.push(item)
+      }
+      return rows
+    },
+    /** 第二张表的行数（不含表头），用于按位置回读 */
+    readSecondRowsAt(count) {
+      const second = this.model?.secondSheet
+      if (!second || !second.columns?.length) return []
+      const wb = this._univerAPI?.getActiveWorkbook?.()
+      const sheet = wb?.getSheetBySheetId?.(second.sheetId)
+      if (!sheet?.getRange) return []
+      const need = Math.max(Number(count) || 0, 0)
+      if (need <= 0) return []
+      const matrix = this.readMatrix(sheet, 1, need, second.columns.length)
+      return matrix.map((values) => {
+        const item = {}
+        second.columns.forEach((col, c) => {
+          item[col.key] = this.normalize((values || [])[c])
+        })
+        return item
+      })
+    },
     /** 周列在矩阵里的起始下标（跳过月汇总块） */
     weekOffset0(columns) {
       return (columns || []).length + (Number(this.model?.monthCount) || 0)
@@ -258,6 +311,7 @@ export default {
     readRows() {
       const wb = this._univerAPI?.getActiveWorkbook?.()
       const model = this.model || {}
+      // 有第二张表时，按 sheetId 取不到「当前活动表」，这里强制用第一张表的 id
       const sheet = wb?.getSheetBySheetId?.(model.sheetId)
       if (!sheet?.getRange) return []
       const columns = model.columns || []

@@ -281,7 +281,9 @@ import { buildStatusBoardCards, emptyStatusBoardCounts } from '../../outTH/const
 import { getOutThHomeBoard, getOutThPageAdminMe } from '../../outTH/api/poi.js'
 import {
   buildMenu,
-  groupIconSvg as menuGroupIconSvg
+  groupIconSvg as menuGroupIconSvg,
+  locateMenuEmbedByPath,
+  menuTabTitle
 } from '@/shared/menuConfig'
 import { loadMenuConfigForView, clearMenuDraft, MENU_DRAFT_MSG, MENU_APPLIED_MSG } from '@/shared/menuConfigDraft'
 import '../styles/mrp-reference.css'
@@ -870,11 +872,21 @@ export default {
       const idx = list.findIndex((t) => t.id === tab.id)
       if (idx >= 0) {
         const prev = list[idx]
+        const pathChanged =
+          tab.kind === 'embed' &&
+          tab.path &&
+          prev.path &&
+          String(tab.path).trim() !== String(prev.path).trim()
         const merged = {
           ...prev,
           ...tab,
           pinned: prev.pinned || tab.pinned,
-          embedSrc: tab.kind === 'embed' ? (prev.embedSrc || tab.embedSrc) : tab.embedSrc
+          embedSrc:
+            tab.kind === 'embed'
+              ? pathChanged
+                ? tab.embedSrc
+                : tab.embedSrc || prev.embedSrc
+              : tab.embedSrc
         }
         this.openedTabs.splice(idx, 1, merged)
         this.activateTab(tab.id)
@@ -1040,6 +1052,7 @@ export default {
       void this.loadHomeProjects()
       if (!this.noPortalPages) {
         const restored = this.restoreOpenedTabs()
+        this.syncEmbedTabsMenuMeta()
         const deep = this.consumeOutThEntry()
         if (!restored && !deep) this.restoreLastPage()
       }
@@ -1146,7 +1159,7 @@ export default {
       const embedSrc = this.buildEmbedPath(found.item.path)
       this.openOrActivateTab({
         id: this.embedTabId(found.item.path),
-        title: found.item.desc || found.item.label || '外发泰国',
+        title: menuTabTitle(found.item) || '外发泰国',
         path: found.item.path,
         embedSrc,
         kind: 'embed',
@@ -1403,6 +1416,7 @@ export default {
         this.activeSectionIndex = -1
         this.activeItemIndex = -1
         this.sideMenuKey += 1
+        this.syncEmbedTabsMenuMeta()
       } catch {
         // 拉不到配置时保持空侧栏（不回退 MENU_DEFAULT，避免出现配置外一级分组）
         this.moduleGroups = []
@@ -1417,6 +1431,7 @@ export default {
         if (!config) return
         this.moduleGroups = buildMenu(config)
         this.sideMenuKey += 1
+        this.syncEmbedTabsMenuMeta()
         return
       }
       if (type === MENU_APPLIED_MSG) {
@@ -1504,7 +1519,7 @@ export default {
       }
       this.openOrActivateTab({
         id: this.embedTabId(item.path),
-        title: item.desc || item.label || '模块',
+        title: menuTabTitle(item),
         path: item.path,
         embedSrc: this.buildEmbedPath(item.path),
         kind: 'embed',
@@ -1512,6 +1527,31 @@ export default {
         si,
         ii
       })
+    },
+    /** 已打开页签的标题 / 侧栏高亮与当前菜单配置对齐（避免 path 对了但仍高亮 TOP7） */
+    syncEmbedTabsMenuMeta() {
+      const groups = this.filteredGroups || []
+      if (!groups.length) return
+      let activeSynced = false
+      for (const tab of this.openedTabs || []) {
+        if (tab.kind !== 'embed' || !tab.path) continue
+        const hit = locateMenuEmbedByPath(groups, tab.path)
+        if (!hit?.item) continue
+        tab.title = menuTabTitle(hit.item)
+        tab.gi = hit.gi
+        tab.si = hit.si
+        tab.ii = hit.ii
+        if (tab.id === this.activeTabId) activeSynced = true
+      }
+      if (activeSynced) {
+        const tab = (this.openedTabs || []).find((t) => t.id === this.activeTabId)
+        if (tab && tab.kind !== 'home') {
+          this.activeGroupIndex = tab.gi != null ? tab.gi : -1
+          this.activeSectionIndex = tab.si != null ? tab.si : -1
+          this.activeItemIndex = tab.ii != null ? tab.ii : -1
+        }
+        this.persistTabs()
+      }
     },
     goHome() {
       this.pendingOutThOpen = null
@@ -1627,35 +1667,9 @@ export default {
       this.homeQuickMoreOpen = false
     },
     findMenuItem(path) {
-      const want = String(path || '').trim()
-      if (!want) return null
-      const groups = this.filteredGroups || []
-      let fallback = null
-      const scan = (list) => {
-        for (const item of list || []) {
-          const p = String(item?.path || '')
-          if (p === want) {
-            return { gi: item._gi, si: item._si ?? -1, ii: item._ii }
-          }
-          if (
-            !fallback &&
-            p &&
-            (want.startsWith(p) || p.startsWith(want.split('?')[0]))
-          ) {
-            fallback = { gi: item._gi, si: item._si ?? -1, ii: item._ii }
-          }
-        }
-        return null
-      }
-      for (const group of groups) {
-        const hit = scan(group.items)
-        if (hit) return hit
-        for (const sec of group.sections || []) {
-          const secHit = scan(sec.items)
-          if (secHit) return secHit
-        }
-      }
-      return fallback
+      const hit = locateMenuEmbedByPath(this.filteredGroups || [], path)
+      if (!hit) return null
+      return { gi: hit.gi, si: hit.si ?? -1, ii: hit.ii }
     },
     restoreLastPage() {
       if (this.noPortalPages) return

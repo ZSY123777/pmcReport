@@ -168,6 +168,34 @@ public final class ScheduledTaskDefinitions {
                 true,
                 false));
 
+        list.add(ScheduledTaskDefinition.cron(
+                "ArrivalPlanBitableSyncScheduler#syncAtEight",
+                "到料计划飞书同步（早）",
+                "每日 08:00 全量拉取飞书多维表格到料明细（跑在 pva-service）",
+                "pva-service",
+                "com.pva.arrivalplanbitable.ArrivalPlanBitableSyncScheduler",
+                "syncAtEight",
+                "到料",
+                "pva.arrival-plan-bitable.cron-morning",
+                "0 0 8 * * ?",
+                "pva.arrival-plan-bitable.enabled",
+                true,
+                false));
+
+        list.add(ScheduledTaskDefinition.cron(
+                "ArrivalPlanBitableSyncScheduler#syncAtNoon",
+                "到料计划飞书同步（午）",
+                "每日 12:00 全量拉取飞书多维表格到料明细（跑在 pva-service）",
+                "pva-service",
+                "com.pva.arrivalplanbitable.ArrivalPlanBitableSyncScheduler",
+                "syncAtNoon",
+                "到料",
+                "pva.arrival-plan-bitable.cron-noon",
+                "0 0 12 * * ?",
+                "pva.arrival-plan-bitable.enabled",
+                true,
+                false));
+
         return Collections.unmodifiableList(list);
     }
 

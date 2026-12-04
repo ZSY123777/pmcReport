@@ -63,14 +63,6 @@
         >
           {{ exporting ? '导出中…' : (viewMode === 'all' ? '导出全部' : '导出我的') }}
         </el-button>
-        <!-- 整包导出：一个 Excel 内铺多张 Sheet（对齐 RD物料总需求 模板） -->
-        <el-button
-          :loading="exportingFull"
-          :title="'整包导出：光学投产汇总 + PCBA投产汇总 + 库存 + PIC需求 + 透视数据 + BOM清单&需求 + 大替代组 + 大制程'"
-          @click="exportFull"
-        >
-          {{ exportingFull ? '生成中…' : '整包导出（多 Sheet）' }}
-        </el-button>
         <!-- 导入：只在个人视图（可编辑）出现 -->
         <el-button v-if="canEditHere" :loading="importing" @click="pickImportFile">
           {{ importing ? '导入中…' : '导入 Excel' }}
@@ -144,14 +136,17 @@
         :model="model"
         :data-epoch="dataEpoch"
         :readonly="!canEditHere"
-        @change="dirty = true"
+        @change="onSheetChange"
         @error="onSheetError"
       />
 
       <p class="mp-foot">
         周区间按执行时间生成：今天所在那一周起，铺到第 13 个月最后一周；第 1 行年份、第 2 行区间、第 3 行起数据。
         同一个「机种 + 项目号」的行是一组，组末用双横线分隔（每组行数不固定，后续从 3 行变 4 行也不影响）。
-        已经过去的周区间不再显示，提交时也会一并清掉这些过期记录。
+        已经过去的周区间不再显示，提交时也会一并清掉这些过期记录。版本号每周只有一个（如 202611W49），
+        提交后旧周的版本自动清掉，两张表都只留当周版本。
+        第二个页签「BOM维护」与光学投产一起提交：光学投产有的机种 BOM 可以没有；
+        BOM 里出现光学投产没有的机种会被拒绝（新增机种请先在光学投产汇总页签里加）。
       </p>
     </div>
   </div>
@@ -164,15 +159,16 @@ import MpUniverSheet from '../../pvaMpShared/MpUniverSheet.vue'
 import {
   getMpPeriods,
   loadMpDemand,
+  loadMpBom,
   readMpError,
-  saveMpDemand,
-  exportMpDemandFull
+  saveMpAll
 } from '../../pvaMpShared/mpApi'
 import { loadMcScope } from '../../pvaShared/mc'
 import { groupPeriodsByYear, normalizePeriods } from '../../pvaMpShared/mpPeriods'
 import { exportDemandExcel, parseDemandExcel, validateImportOwnership } from '../../pvaMpShared/mpDemandExcel'
 
 const SHEET_ID = 'mp-demand'
+const BOM_SHEET_ID = 'mp-bom'
 
 export default {
   name: 'MpDemandSummaryHome',
@@ -187,7 +183,6 @@ export default {
       loading: false,
       saving: false,
       exporting: false,
-      exportingFull: false,
       importing: false,
       dirty: false,
       ready: false,
@@ -200,6 +195,10 @@ export default {
       allRows: [],
       /** 当前展示（已按筛选条过滤）的行 */
       rows: [],
+      /** BOM维护（第二个 Sheet） */
+      bomColumns: [],
+      bomAllRows: [],
+      bomRows: [],
       /** rows[i] 在 allRows 里的下标，用于筛选切换时把编辑写回 */
       rowIndexes: [],
       readonly: true,
@@ -208,6 +207,8 @@ export default {
       /** self=个人视图（可提交）| all=全部视图（只读，含版本号）。默认进个人 */
       viewMode: 'self',
       viewSwitching: false,
+      /** 本次改过哪些表（sheetId 列表）；空数组 = 未知，按光学投产处理 */
+      editedSheets: [],
       keyword: '',
       filters: {
         modelName: [],
@@ -271,12 +272,21 @@ export default {
     submitCandidateCount() {
       return this.rows.filter((r) => this.hasBusinessKey(r)).length
     },
+    /** 光学投产里的机种（BOM 只允许用这些机种） */
+    demandModels() {
+      const set = new Set()
+      for (const row of this.allRows || []) {
+        const m = String(row?.modelName == null ? '' : row.modelName).trim()
+        if (m) set.add(m)
+      }
+      return Array.from(set).sort((a, b) => a.localeCompare(b, 'zh-CN'))
+    },
     model() {
       return {
         sheetId: SHEET_ID,
         sheetName: '光学投产汇总',
         workbookId: 'mp-demand-wb',
-        workbookName: '光学投产汇总',
+        workbookName: '光学投产汇总 + BOM维护',
         columns: this.columns,
         rows: this.rows,
         periods: this.periods,
@@ -291,7 +301,22 @@ export default {
         // 含多个 MC 时（全部视图 / 白名单账号的个人视图）先按 MC 分组，避免同名机种跨 MC 混组
         groupBy: this.showMcDimension
           ? ['mc', 'modelName', 'projectCode']
-          : ['modelName', 'projectCode']
+          : ['modelName', 'projectCode'],
+        // 第二张表：BOM维护（按机种分组）
+        secondSheet: this.bomModel
+      }
+    },
+    /** 第二个 Sheet：BOM维护（机种列限制为光学投产里已有的机种） */
+    bomModel() {
+      const cols = this.bomColumns || []
+      if (!cols.length) return null
+      return {
+        sheetId: BOM_SHEET_ID,
+        sheetName: 'BOM维护',
+        columns: cols,
+        rows: this.bomRows,
+        autofitRows: this.bomAllRows,
+        groupBy: ['modelName']
       }
     },
     periodHint() {
@@ -355,6 +380,13 @@ export default {
     /** 渲染层报错：把真实原因显示出来，避免只剩白板 */
     onSheetError(msg) {
       this.lastError = `表格渲染失败：${msg}（详见浏览器控制台）`
+    },
+    /** 记录改过哪些表（多 Sheet 时只提交真正改过的那张） */
+    onSheetChange(sheetId) {
+      this.dirty = true
+      if (sheetId && !this.editedSheets.includes(sheetId)) {
+        this.editedSheets = [...this.editedSheets, sheetId]
+      }
     },
     optionsOf(key) {
       const set = new Set()
@@ -477,6 +509,8 @@ export default {
           periods = normalizePeriods(await getMpPeriods())
         }
         this.periods = periods
+        // BOM 维护作为第二个 Sheet 一起加载：光学投产里没有的机种 BOM 不允许存在
+        await this.reloadBom()
         this.resetFilterState()
         this.ready = true
         this.dirty = false
@@ -494,6 +528,35 @@ export default {
         this.ready = false
       } finally {
         this.loading = false
+      }
+    },
+    /** 读 BOM维护（第二个 Sheet）：个人视图只取本人机种的行 */
+    async reloadBom() {
+      try {
+        const bom = await loadMpBom()
+        this.bomColumns = bom?.columns || []
+        const all = bom?.rows || []
+        if (this.viewMode === 'all' || this.canEditAll) {
+          this.bomAllRows = all
+          this.bomRows = all
+          return
+        }
+        const allowed = new Set(
+          (this.allRows || [])
+            .map((r) => String(r?.modelName == null ? '' : r.modelName).trim())
+            .filter(Boolean)
+        )
+        const mine = all.filter((r) =>
+          allowed.has(String(r?.modelName == null ? '' : r.modelName).trim())
+        )
+        this.bomAllRows = mine
+        this.bomRows = mine
+      } catch (e) {
+        // BOM 读不到不影响光学投产主表，只在控制台记一笔
+        console.warn('[mp] BOM 读取失败', e)
+        this.bomColumns = []
+        this.bomAllRows = []
+        this.bomRows = []
       }
     },
     /**
@@ -539,24 +602,6 @@ export default {
         this.lastError = `导出失败：${e?.message || e}`
       } finally {
         this.exporting = false
-      }
-    },
-    /**
-     * 整包导出：一个 Excel 里按参考文件顺序铺多张 Sheet。
-     * 与「导出我的 / 导出全部」的区别：这里带 PCBA投产汇总、BOM清单&需求、大替代组、大制程等。
-     */
-    async exportFull() {
-      if (this.exportingFull || this.loading) return
-      this.exportingFull = true
-      this.lastError = ''
-      try {
-        ElMessage.info('正在生成多 Sheet 工作簿，数据量大时约需 10~60 秒…')
-        const res = await exportMpDemandFull(this.viewMode || 'self')
-        ElMessage.success(`已生成 ${res.fileName}（${Math.round((res.size || 0) / 1024)} KB，9 张 Sheet）`)
-      } catch (e) {
-        this.lastError = `整包导出失败：${e?.message || e}`
-      } finally {
-        this.exportingFull = false
       }
     },
     /**
@@ -643,11 +688,12 @@ export default {
         if (!confirm) return
 
         this.saving = true
-        const res = await saveMpDemand(parsed.rows, this.periods)
-        if (res?.versionNo) this.versionNo = res.versionNo
-        const parts = [`已导入并提交 ${res?.rows ?? parsed.rows.length} 行`]
-        if (res?.duplicated) parts.push(`合并重复主键 ${res.duplicated} 行`)
-        if (res?.purged) parts.push(`清理过期区间 ${res.purged} 条`)
+        const res = await saveMpAll({ demandRows: parsed.rows, periods: this.periods })
+        const demandRes = res?.demand || {}
+        if (demandRes.versionNo) this.versionNo = demandRes.versionNo
+        const parts = [`已导入并提交 ${demandRes.rows ?? parsed.rows.length} 行`]
+        if (demandRes.duplicated) parts.push(`合并重复主键 ${demandRes.duplicated} 行`)
+        if (demandRes.purged) parts.push(`清理过期区间 ${demandRes.purged} 条`)
         ElMessage.success(parts.join('，'))
         this.dirty = false
         await this.reload()
@@ -733,23 +779,49 @@ export default {
       } catch (e) {
         return
       }
+      // 只提交实际改过的表：
+      // - 改过 BOM 页签 → 提交 BOM（后端按机种覆盖）
+      // - 改过光学投产页签，或无法判断 → 提交光学投产
+      // - 两张都改过 → 一起提交（后端先落光学投产，新增的机种才能被 BOM 引用）
+      // 光学投产里有的机种，BOM 可以没有；但 BOM 多出的机种后端会拒绝。
+      const touched = this.editedSheets || []
+      const submitBom = touched.includes(BOM_SHEET_ID)
+      const submitDemand = touched.length === 0 || touched.includes(SHEET_ID)
+      const bomPayload = submitBom
+        ? (this.$refs.sheet?.readSecondRows?.() || [])
+        : null
+
       this.saving = true
       this.lastError = ''
       try {
-        const res = await saveMpDemand(payload, this.periods)
-        if (res?.versionNo) this.versionNo = res.versionNo
-        const parts = [`已提交 ${res?.rows ?? payload.length} 行`]
-        if (res?.duplicated) parts.push(`合并重复主键 ${res.duplicated} 行`)
-        if (res?.purged) parts.push(`清理过期区间 ${res.purged} 条`)
-        if (this.showVersion && res?.versionNo) parts.push(`版本号 ${res.versionNo}`)
+        const res = await saveMpAll({
+          demandRows: submitDemand ? payload : null,
+          periods: submitDemand ? this.periods : null,
+          bomRows: bomPayload
+        })
+        const demandRes = res?.demand || {}
+        const bomRes = res?.bom || {}
+        if (demandRes.versionNo || bomRes.versionNo) {
+          this.versionNo = demandRes.versionNo || bomRes.versionNo
+        }
+        const parts = []
+        if (submitDemand) {
+          parts.push(`已提交光学投产 ${demandRes.rows ?? payload.length} 行`)
+          if (demandRes.duplicated) parts.push(`合并重复主键 ${demandRes.duplicated} 行`)
+          if (demandRes.purged) parts.push(`清理过期区间 ${demandRes.purged} 条`)
+        }
+        if (submitBom) parts.push(`已提交 BOM ${bomRes.rows ?? bomPayload.length} 行`)
+        const ver = demandRes.versionNo || bomRes.versionNo
+        if (ver) parts.push(`版本 ${ver}`)
         ElMessage.success(parts.join('，'))
         this.dirty = false
+        this.editedSheets = []
         await this.reload()
       } catch (e) {
         const msg = readMpError(e)
         this.lastError = msg
-        // 后端会逐行报「哪些行的 MC 不是你本人」，多行时用弹窗完整展示
-        if (/不是\s*你本人|不能提交[\s\S]*第\s*\d+\s*行|含其他 MC/.test(msg)) {
+        // 后端会逐行报「哪些行的 MC 不是你本人」/「BOM 机种不存在」，多行时用弹窗完整展示
+        if (/不是\s*你本人|不能提交[\s\S]*第\s*\d+\s*行|含其他 MC|机种在「光学投产汇总」里不存在/.test(msg)) {
           await ElMessageBox.alert(msg, '提交被拒绝', {
             type: 'error',
             confirmButtonText: '我知道了',

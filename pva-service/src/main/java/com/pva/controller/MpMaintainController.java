@@ -1,6 +1,7 @@
 package com.pva.controller;
 
 import com.pva.common.Result;
+import com.pva.materialplan.MpBomExcelImportService;
 import com.pva.materialplan.MpDemandFullExportService;
 import com.pva.materialplan.MpMaintainService;
 import org.springframework.http.HttpHeaders;
@@ -12,6 +13,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -31,12 +33,16 @@ public class MpMaintainController {
 
     private final MpDemandFullExportService fullExportService;
 
+    private final MpBomExcelImportService bomImportService;
+
     public MpMaintainController(MpMaintainService service,
                                 com.pva.service.PvaViewAllService viewAllService,
-                                MpDemandFullExportService fullExportService) {
+                                MpDemandFullExportService fullExportService,
+                                MpBomExcelImportService bomImportService) {
         this.service = service;
         this.viewAllService = viewAllService;
         this.fullExportService = fullExportService;
+        this.bomImportService = bomImportService;
     }
 
     /** 本次动态周区间（按服务器执行时间生成），前端可用于预览。 */
@@ -64,7 +70,54 @@ public class MpMaintainController {
                                                @RequestBody Map<String, Object> body) {
         Object rows = body == null ? null : body.get("rows");
         return Result.success("已提交",
-                service.saveBom(mc, rows instanceof List ? (List<Map<String, Object>>) rows : null));
+                service.saveBom(mc, rows instanceof List ? (List<Map<String, Object>>) rows : null,
+                        viewAllService));
+    }
+
+    /**
+     * 两张表一起提交：先校验并保存 BOM，再保存光学投产汇总。
+     * <p>BOM 机种必须在光学投产汇总中存在，所以同一请求里新增的机种也能被 BOM 使用：
+     * 这里先落光学投产，再落 BOM。</p>
+     */
+    @PostMapping("/all/save")
+    @SuppressWarnings("unchecked")
+    public Result<Map<String, Object>> saveAll(@RequestParam(value = "mc", required = false) String mc,
+                                               @RequestBody Map<String, Object> body) {
+        Object demandRows = body == null ? null : body.get("demandRows");
+        Object demandPeriods = body == null ? null : body.get("periods");
+        Object bomRows = body == null ? null : body.get("bomRows");
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        if (demandRows instanceof List) {
+            out.put("demand", service.saveDemand(mc,
+                    (List<Map<String, Object>>) demandRows,
+                    demandPeriods instanceof List ? (List<Map<String, Object>>) demandPeriods : null,
+                    viewAllService));
+        }
+        if (bomRows instanceof List) {
+            out.put("bom", service.saveBom(mc, (List<Map<String, Object>>) bomRows, viewAllService));
+        }
+        Object demand = out.get("demand");
+        Object bom = out.get("bom");
+        if (demand instanceof Map) {
+            out.put("versionNo", ((Map<String, Object>) demand).get("versionNo"));
+        } else if (bom instanceof Map) {
+            out.put("versionNo", ((Map<String, Object>) bom).get("versionNo"));
+        }
+        return Result.success("已提交", out);
+    }
+
+    /**
+     * BOM维护 · Excel 导入（支持整包 RD「BOM清单&amp;需求-DP」一万多行）。
+     *
+     * @param preview {@code true} 只返回解析统计，不入库（用于确认弹窗）
+     */
+    @PostMapping("/bom/import-excel")
+    public Result<Map<String, Object>> importBomExcel(
+            @RequestParam(value = "mc", required = false) String mc,
+            @RequestParam("file") MultipartFile file,
+            @RequestParam(value = "preview", defaultValue = "false") boolean preview) {
+        return Result.success(preview ? "解析完成" : "已导入并提交",
+                bomImportService.importExcel(file, mc, preview, viewAllService));
     }
 
     /**

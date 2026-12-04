@@ -81,8 +81,10 @@ public class MpMaintainService {
     // ------------------------------------------------------------ 版本号（年月WK）
 
     /**
-     * 按当前日期生成版本号：{@code 2026-11-WK3}。
-     * 每周（自然周，周一为起始）内提交都得到同一个版本号，实现「这周更新的都是这个版本号」。
+     * 按当前日期生成版本号：{@code 202611W49}（年年年年 + 两位月 + W + 两位周）。
+     *
+     * <p>每周（自然周，周一为起始）只有一个版本：这一周内所有提交都写同一个版本号，
+     * 下周自然变成 {@code 202611W50}，不再产生 {@code .2/.3} 之类修订号。</p>
      */
     public static String currentVersionNo() {
         return versionNoOf(LocalDate.now());
@@ -98,8 +100,33 @@ public class MpMaintainService {
         // 月份取该周周一所在月，跨月周归到周一所属月
         LocalDate monday = d.with(java.time.DayOfWeek.MONDAY);
         int month = monday.getMonthValue();
-        return weekYear + "-" + (month < 10 ? "0" + month : String.valueOf(month))
-                + "-WK" + (week < 10 ? "0" + week : String.valueOf(week));
+        return String.valueOf(weekYear)
+                + (month < 10 ? "0" + month : String.valueOf(month))
+                + "W" + (week < 10 ? "0" + week : String.valueOf(week));
+    }
+
+    /**
+     * 是否「本周版本」：新版 {@code 202611W49} 与旧版 {@code 2026-11-WK49} / {@code 2026-11-WK49.3} 都算。
+     * 旧数据仍能按周归档，但新提交一律只写当前周版本号。
+     */
+    static boolean isSameWeekVersion(String stored, String current) {
+        if (stored == null || current == null) {
+            return false;
+        }
+        String a = stored.trim();
+        String b = current.trim();
+        if (a.isEmpty() || b.isEmpty()) {
+            return false;
+        }
+        if (a.equals(b)) {
+            return true;
+        }
+        // 旧格式 2026-11-WK49(.n) ↔ 新格式 202611W49
+        String legacyBase = b.substring(0, 4) + "-" + b.substring(4, 6) + "-WK" + b.substring(7);
+        if (a.equals(legacyBase)) {
+            return true;
+        }
+        return a.startsWith(legacyBase + ".");
     }
 
     /** 一周内所有提交共用同一个版本号；返回本周版本号。 */
@@ -108,18 +135,27 @@ public class MpMaintainService {
     }
 
     /**
-     * 本次提交要写入的版本号。
-     * <p>同一自然周内首次提交 = {@code 2026-11-WK49}；同一周再次提交（例如导入 Excel 改完再提交）
-     * 自动进位到 {@code 2026-11-WK49.2}、{@code .3}…，保证版本号确实跟着变更。</p>
-     * <p>按「已有最大修订号 + 1」递增：旧数据被覆盖删除后也不会退回 WK49，
-     * 只会一路 WK49.3、WK49.4… 往上走。</p>
+     * 本次提交要写入的版本号：本周唯一，形如 {@code 202611W49}。
+     * <p>同一周内重复提交仍然写同一个版本号（不再有 .2/.3 修订号），
+     * 这样「两张表都只留一个版本，每周只更新当周版本」。</p>
      */
     private String nextVersionNoFor(String table, java.util.Collection<String> owners) {
-        String base = weeklyVersionNo();
-        if (owners == null || owners.isEmpty() || !tableExists(table)) {
-            return base;
+        return weeklyVersionNo();
+    }
+
+    /**
+     * 把同一个人（或几个人）名下所有行的版本号统一改成当周版本。
+     *
+     * <p>为什么不直接删旧版本：光学投产/BOM 都支持「只提交筛选后的行」，
+     * 直接按版本删会把这次没提交的机种一起删掉。改成统一改写版本号后，
+     * 表里每个提交人只保留 {@code 202611W49} 这一个版本，且不会丢数据。</p>
+     *
+     * @return 被改写的行数
+     */
+    private int stampOtherVersions(String table, String keepVersion, java.util.Collection<String> owners) {
+        if (!tableExists(table) || owners == null || owners.isEmpty()) {
+            return 0;
         }
-        java.util.LinkedHashSet<String> used = new java.util.LinkedHashSet<String>();
         StringBuilder in = new StringBuilder();
         List<Object> args = new ArrayList<Object>();
         for (String owner : owners) {
@@ -133,41 +169,14 @@ public class MpMaintainService {
             args.add(owner.trim());
         }
         if (in.length() == 0) {
-            return base;
+            return 0;
         }
-        for (Map<String, Object> row : jdbc.queryForList(
-                "SELECT DISTINCT VersionNo FROM dbo." + table + " WHERE UploadUser IN (" + in
-                        + ") AND VersionNo IS NOT NULL", args.toArray())) {
-            String v = stringOrEmpty(row.get("VersionNo"));
-            if (!v.isEmpty()) {
-                used.add(v);
-            }
-        }
-        // 本周已有版本里取最大修订号（base 本身算第 1 版）
-        int maxRevision = 0;
-        for (String v : used) {
-            if (!v.startsWith(base)) {
-                continue;
-            }
-            String tail = v.substring(base.length());
-            int revision = 1;
-            if (tail.startsWith(".")) {
-                try {
-                    revision = Integer.parseInt(tail.substring(1).trim());
-                } catch (NumberFormatException ex) {
-                    revision = 1;
-                }
-            } else if (!tail.isEmpty()) {
-                continue; // 不是本周的版本号（例如 base 是别的前缀），跳过
-            }
-            if (revision > maxRevision) {
-                maxRevision = revision;
-            }
-        }
-        if (maxRevision == 0) {
-            return base;
-        }
-        return base + "." + (maxRevision + 1);
+        List<Object> updateArgs = new ArrayList<Object>();
+        updateArgs.add(keepVersion);
+        updateArgs.addAll(args);
+        updateArgs.add(keepVersion);
+        return jdbc.update("UPDATE dbo." + table + " SET VersionNo=? WHERE UploadUser IN (" + in
+                + ") AND (VersionNo IS NULL OR VersionNo <> ?)", updateArgs.toArray());
     }
 
     // ------------------------------------------------------------------ 期间列
@@ -479,10 +488,18 @@ public class MpMaintainService {
      */
     @Transactional
     public Map<String, Object> saveBom(String user, List<Map<String, Object>> rows) {
-        String uid = requireUser(user);
+        return saveBom(user, rows, null);
+    }
+
+    /**
+     * @param viewAllService 可为 null；非 null 时全量账号可跨 MC 校验机种
+     */
+    @Transactional
+    public Map<String, Object> saveBom(String user, List<Map<String, Object>> rows,
+                                       PvaViewAllService viewAllService) {        String uid = requireUser(user);
         requireTable("BN_BomMaintain");
         Timestamp now = Timestamp.valueOf(LocalDateTime.now());
-        // 版本号由后端按「年-月-WK」自动生成，同一周内提交共用同一版本号
+        // 版本号由后端按「年年年年月月W周」自动生成，每周只有一个版本
         String versionNo = weeklyVersionNo();
 
         // 1) 先收集本次提交涉及哪些机种（去重、保序）
@@ -502,6 +519,10 @@ public class MpMaintainService {
         if (submittedModels.isEmpty() && !hasBlankModel) {
             throw new IllegalArgumentException("没有可提交的数据行");
         }
+
+        // 1.5) 机种校验：BOM 的机种必须来自本人「光学投产汇总」，不允许只新增 BOM 不新增机种
+        boolean canEditAll = viewAllService == null || viewAllService.isInventoryFullSubmitUser(uid);
+        enforceBomModelsExist(uid, submittedModels, canEditAll);
 
         // 2) 行号：按机种分别从 1 开始（同机种连续，便于分组显示）
         Map<String, Integer> rowNoByModel = new LinkedHashMap<String, Integer>();
@@ -559,10 +580,75 @@ public class MpMaintainService {
         }
 
         Map<String, Object> out = result("BN_BomMaintain", saved);
+        // 只保留本周版本：本人其余行统一改写成当周版本号（不删数据）
+        int purgedVersions = stampOtherVersions("BN_BomMaintain", versionNo,
+                java.util.Collections.singletonList(uid));
         out.put("versionNo", versionNo);
         out.put("models", Integer.valueOf(submittedModels.size()));
         out.put("deleted", Integer.valueOf(deleted));
+        out.put("stampedVersions", Integer.valueOf(purgedVersions));
         out.put("mode", "byModel");
+        return out;
+    }
+
+    /**
+     * BOM 机种必须已存在于「光学投产汇总」：
+     * <ul>
+     *   <li>光学投产里有、BOM 没有 → 允许（并非每个机种都要维护 BOM）；</li>
+     *   <li>光学投产里没有、BOM 有 → 拒绝（不允许只加 BOM 不加机种，也不允许改机种名）；</li>
+     *   <li>想新增机种 → 先在光学投产汇总里新增并提交，再来维护 BOM。</li>
+     * </ul>
+     */
+    private void enforceBomModelsExist(String uid, java.util.Collection<String> models, boolean canEditAll) {
+        if (models == null || models.isEmpty()) {
+            return;
+        }
+        java.util.Set<String> allowed = demandModelsOf(uid, canEditAll);
+        if (allowed.isEmpty()) {
+            throw new IllegalArgumentException(
+                    "你的「光学投产汇总」里还没有任何机种，不能提交 BOM。"
+                            + "请先在「光学投产汇总」页签新增机种并提交，再来维护 BOM。");
+        }
+        List<String> missing = new ArrayList<String>();
+        for (String model : models) {
+            String m = stringOrEmpty(model);
+            if (!m.isEmpty() && !allowed.contains(m)) {
+                missing.add(m);
+            }
+        }
+        if (missing.isEmpty()) {
+            return;
+        }
+        StringBuilder msg = new StringBuilder();
+        msg.append("BOM 里的 ").append(missing.size())
+                .append(" 个机种在「光学投产汇总」里不存在，不能提交（也不允许改已有 BOM 机种名）：");
+        for (int i = 0; i < missing.size() && i < 10; i++) {
+            msg.append("\n· ").append(missing.get(i));
+        }
+        if (missing.size() > 10) {
+            msg.append("\n…还有 ").append(missing.size() - 10).append(" 个");
+        }
+        msg.append("\n请先在「光学投产汇总」页签新增这些机种并提交，再来维护 BOM。");
+        throw new IllegalArgumentException(msg.toString());
+    }
+
+    /** 本人可见的机种集合（全量账号看全表，普通 MC 只看自己）。 */
+    private java.util.Set<String> demandModelsOf(String uid, boolean canEditAll) {
+        java.util.Set<String> out = new java.util.LinkedHashSet<String>();
+        if (!tableExists("BN_DemandMaintain")) {
+            return out;
+        }
+        List<Map<String, Object>> rows = canEditAll
+                ? jdbc.queryForList("SELECT DISTINCT LTRIM(RTRIM(ModelName)) AS ModelName"
+                        + " FROM dbo.BN_DemandMaintain WHERE ModelName IS NOT NULL")
+                : jdbc.queryForList("SELECT DISTINCT LTRIM(RTRIM(ModelName)) AS ModelName"
+                        + " FROM dbo.BN_DemandMaintain WHERE UploadUser=? AND ModelName IS NOT NULL", uid);
+        for (Map<String, Object> row : rows) {
+            String m = stringOrEmpty(row.get("ModelName"));
+            if (!m.isEmpty()) {
+                out.add(m);
+            }
+        }
         return out;
     }
 
@@ -718,6 +804,9 @@ public class MpMaintainService {
         }
         Map<String, Object> out = result("BN_DemandMaintain", saved);
         out.put("versionNo", versionNo);
+        // 只保留本周版本：这些提交人名下其余行统一改写成当周版本号（不删数据）
+        int stampedVersions = stampOtherVersions("BN_DemandMaintain", versionNo, owners);
+        out.put("stampedVersions", Integer.valueOf(stampedVersions));
         out.put("duplicated", Integer.valueOf(duplicated));
         out.put("purged", Integer.valueOf(purged));
         out.put("periods", Integer.valueOf(cols.size()));

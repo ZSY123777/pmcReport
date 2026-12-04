@@ -2,6 +2,8 @@ package com.pva.feishu;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -30,7 +32,11 @@ import java.util.Map;
 @Service
 public class FeishuSheetClient {
 
+    private static final Logger log = LoggerFactory.getLogger(FeishuSheetClient.class);
     private static final String BASE = "https://open.feishu.cn/open-apis";
+    /** 大表公式重算、导出中等场景飞书会短暂返回 Data not ready */
+    private static final int RETRY_DATA_NOT_READY = 90235;
+    private static final int GET_RETRY_MAX = 8;
 
     private final ObjectMapper mapper = new ObjectMapper();
     private final HttpClient http = HttpClient.newBuilder()
@@ -457,21 +463,48 @@ public class FeishuSheetClient {
 
     private JsonNode getJson(String path, String query) throws Exception {
         String url = BASE + path + (query == null || query.isEmpty() ? "" : "?" + query);
-        HttpRequest req = HttpRequest.newBuilder()
-                .uri(URI.create(url))
-                .header("Authorization", "Bearer " + tenantToken())
-                .timeout(Duration.ofSeconds(90))
-                .GET()
-                .build();
-        HttpResponse<String> resp = http.send(req,
-                HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-        JsonNode n = mapper.readTree(resp.body());
-        int code = n.path("code").asInt(-1);
-        if (code != 0) {
-            throw new IllegalStateException("飞书 GET " + path + " 失败：code=" + code
-                    + " msg=" + n.path("msg").asText());
+        IllegalStateException last = null;
+        for (int attempt = 1; attempt <= GET_RETRY_MAX; attempt++) {
+            HttpRequest req = HttpRequest.newBuilder()
+                    .uri(URI.create(url))
+                    .header("Authorization", "Bearer " + tenantToken())
+                    .timeout(Duration.ofSeconds(90))
+                    .GET()
+                    .build();
+            HttpResponse<String> resp = http.send(req,
+                    HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            JsonNode n = mapper.readTree(resp.body());
+            int code = n.path("code").asInt(-1);
+            if (code == 0) {
+                return n;
+            }
+            String msg = n.path("msg").asText("");
+            if (shouldRetryGet(code) && attempt < GET_RETRY_MAX) {
+                long waitMs = Math.min(10_000L, 600L * attempt);
+                log.info("飞书 GET 暂不可用，{}ms 后重试 ({}/{}): code={} msg={} path={}",
+                        waitMs, attempt, GET_RETRY_MAX, code, msg, path);
+                Thread.sleep(waitMs);
+                continue;
+            }
+            last = new IllegalStateException(formatGetError(path, code, msg));
+            break;
         }
-        return n;
+        if (last != null) {
+            throw last;
+        }
+        throw new IllegalStateException("飞书 GET " + path + " 失败");
+    }
+
+    private static boolean shouldRetryGet(int code) {
+        return code == RETRY_DATA_NOT_READY || code == 1254290 || code == 1254291;
+    }
+
+    private static String formatGetError(String path, int code, String msg) {
+        if (code == RETRY_DATA_NOT_READY) {
+            return "飞书表格数据尚未就绪（90235），常见于大表公式重算或同步中，请稍等几秒后刷新。"
+                    + " GET " + path + " msg=" + msg;
+        }
+        return "飞书 GET " + path + " 失败：code=" + code + " msg=" + msg;
     }
 
     private JsonNode send(String path, String method, byte[] payload) throws Exception {

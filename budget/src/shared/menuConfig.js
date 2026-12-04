@@ -174,6 +174,15 @@ export const MENU_DEFAULT = [
         id: 'mpOrderTrack',
         title: '下单与交期跟踪',
         items: [
+          {
+            id: 'pvaArrivalPlanBitable',
+            pageKey: 'pvaArrivalPlanBitable',
+            label: '到料计划',
+            desc: '到料计划',
+            path: '/pvaArrivalPlanBitable/',
+            type: 'primary',
+            hint: '飞书多维表格全量同步；料号×每月四周矩阵，支持导出 Excel（每日 8:00 / 12:00 自动拉取）'
+          },
           pendingMenuItem('mpOrderDelivery', '下单与交期跟踪（待开发）', '下单与交期跟踪：缺料计算后生成下单明细，人工审核后提交（功能待开发）')
         ]
       },
@@ -463,6 +472,79 @@ const ITEM_CATALOG = new Map()
 })()
 
 /** 目录里全部菜单项（用于「未分组」列表），顺序保持菜单默认顺序。 */
+/** 侧栏短名 / 页签标题：与页面内 H1 一致，优先 desc */
+export function menuTabTitle(item) {
+  const desc = String(item?.desc || '').trim()
+  const label = String(item?.label || '').trim()
+  return desc || label || '模块'
+}
+
+/** 目录项侧栏短名（页面内标题与之对齐） */
+export function catalogItemDisplay(catalogId) {
+  const def = ITEM_CATALOG.get(String(catalogId || ''))
+  if (!def) return ''
+  return menuTabTitle(def)
+}
+
+/** 菜单 path 归一化，避免 /foo 与 /foo/ 或前缀误匹配 */
+export function normalizeMenuPath(path) {
+  let p = String(path || '').trim().split('?')[0].split('#')[0]
+  if (!p) return ''
+  if (!p.startsWith('/')) p = `/${p}`
+  if (!p.endsWith('/')) p = `${p}/`
+  return p
+}
+
+/**
+ * 按嵌入 path 定位菜单项（精确优先，否则最长前缀）。
+ * items 可带 _gi/_si/_ii；未带时由调用方在遍历时填入 gi/si/ii。
+ */
+export function locateMenuEmbedByPath(groups, path) {
+  const want = normalizeMenuPath(path)
+  if (!want) return null
+  let exact = null
+  let best = null
+  let bestLen = 0
+
+  const consider = (item, gi, si, ii) => {
+    if (!item?.path) return false
+    const p = normalizeMenuPath(item.path)
+    if (!p) return false
+    const loc = {
+      gi: item._gi != null ? item._gi : gi,
+      si: item._si != null ? item._si : si,
+      ii: item._ii != null ? item._ii : ii,
+      item
+    }
+    if (p === want) {
+      exact = loc
+      return true
+    }
+    if (want.startsWith(p) && p.length > bestLen) {
+      best = loc
+      bestLen = p.length
+    }
+    return false
+  }
+
+  for (let gi = 0; gi < (groups || []).length; gi++) {
+    const group = groups[gi]
+    if (group?.sections?.length) {
+      for (let si = 0; si < group.sections.length; si++) {
+        const sec = group.sections[si]
+        for (let ii = 0; ii < (sec.items || []).length; ii++) {
+          if (consider(sec.items[ii], gi, si, ii) && exact) return exact
+        }
+      }
+    } else {
+      for (let ii = 0; ii < (group.items || []).length; ii++) {
+        if (consider(group.items[ii], gi, -1, ii) && exact) return exact
+      }
+    }
+  }
+  return exact || best
+}
+
 export const CATALOG_ITEMS = [...ITEM_CATALOG.values()].map((i) => ({
   id: i.id,
   label: i.label,

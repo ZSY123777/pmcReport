@@ -515,14 +515,31 @@ async function saveRoleMenu() {
   )
   if (!dirtyRoles.length) return
   savingRoleMenu.value = true
+  const wantedByRole = new Map()
   try {
     for (const role of dirtyRoles) {
+      wantedByRole.set(roleIdKey(role.id), new Set(role.pageKeys || []))
       await savePortalRolePages(role.id, [...(role.pageKeys || [])])
     }
     // 以服务端回读为准，避免未知 pageKey 被后台静默丢弃后前端仍显示已勾选
     const roleList = await listPortalRoles()
     roles.value = Array.isArray(roleList) ? roleList : roles.value
+    const droppedKeys = []
+    for (const role of roles.value) {
+      const want = wantedByRole.get(roleIdKey(role.id))
+      if (!want?.size) continue
+      const got = new Set(role.pageKeys || [])
+      for (const k of want) {
+        if (!got.has(k)) droppedKeys.push(k)
+      }
+    }
     captureBaselines()
+    if (droppedKeys.length) {
+      ElMessage.warning(
+        `部分页面未落库（pageKey 未在 poi-api 白名单）：${[...new Set(droppedKeys)].join('、')}。请升级并重启 poi-service 后重试。`
+      )
+      return
+    }
     if (roleMenuDirty.value) {
       ElMessage.warning('已请求保存，但仍有未同步项，请再点保存或查看是否有失败提示')
       return

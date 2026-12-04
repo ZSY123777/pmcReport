@@ -1,0 +1,253 @@
+package com.pva.arrivalplanbitable;
+
+import org.apache.poi.ss.usermodel.BorderStyle;
+import org.apache.poi.ss.usermodel.Cell;
+import org.apache.poi.ss.usermodel.DataFormat;
+import org.apache.poi.ss.usermodel.FillPatternType;
+import org.apache.poi.ss.usermodel.HorizontalAlignment;
+import org.apache.poi.ss.usermodel.IndexedColors;
+import org.apache.poi.ss.usermodel.Row;
+import org.apache.poi.ss.usermodel.Sheet;
+import org.apache.poi.ss.usermodel.VerticalAlignment;
+import org.apache.poi.ss.util.CellRangeAddress;
+import org.apache.poi.xssf.usermodel.XSSFCellStyle;
+import org.apache.poi.xssf.usermodel.XSSFColor;
+import org.apache.poi.xssf.usermodel.XSSFFont;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import org.springframework.stereotype.Service;
+
+import java.io.ByteArrayOutputStream;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+
+@Service
+public class ArrivalPlanBitableMatrixService {
+
+    private final ArrivalPlanBitableStore store;
+
+    public ArrivalPlanBitableMatrixService(ArrivalPlanBitableStore store) {
+        this.store = store;
+    }
+
+    public Map<String, Object> buildMatrix() {
+        List<ArrivalPlanBitableStore.ArrivalPlanBitableRow> rows = store.loadAll();
+        LocalDate today = LocalDate.now(ZoneId.of("Asia/Shanghai"));
+        List<ArrivalPlanBitablePeriods.DataColumn> columns =
+                ArrivalPlanBitablePeriods.buildFixedTwelveMonthColumns(today);
+        Set<String> fixedKeys = new LinkedHashSet<>();
+        for (ArrivalPlanBitablePeriods.DataColumn col : columns) {
+            fixedKeys.add(col.key);
+        }
+
+        Map<String, Map<String, BigDecimal>> pivot = new TreeMap<>();
+        for (ArrivalPlanBitableStore.ArrivalPlanBitableRow r : rows) {
+            String key = ArrivalPlanBitablePeriods.columnKeyForStoredRow(r);
+            if (key.isEmpty() || !fixedKeys.contains(key)) {
+                continue;
+            }
+            Map<String, BigDecimal> line = pivot.computeIfAbsent(r.partNo, k -> new LinkedHashMap<>());
+            line.merge(key, r.quantity, BigDecimal::add);
+        }
+
+        List<Map<String, Object>> matrixRows = new ArrayList<>();
+        for (Map.Entry<String, Map<String, BigDecimal>> e : pivot.entrySet()) {
+            Map<String, Object> line = new LinkedHashMap<>();
+            String pn = e.getKey();
+            line.put("aux", "到料计划 - " + pn);
+            line.put("partNo", pn);
+            Map<String, Object> values = new LinkedHashMap<>();
+            for (ArrivalPlanBitablePeriods.DataColumn col : columns) {
+                BigDecimal v = e.getValue().getOrDefault(col.key, BigDecimal.ZERO);
+                values.put(col.key, v);
+            }
+            line.put("values", values);
+            matrixRows.add(line);
+        }
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("periods", ArrivalPlanBitablePeriods.toJsonPeriods(columns));
+        out.put("rows", matrixRows);
+        out.put("rowCount", matrixRows.size());
+        out.put("rawRowCount", rows.size());
+        out.put("lastSync", store.lastSync());
+        return out;
+    }
+
+    public String exportXlsxFileName() {
+        int seq = store.successfulSyncCountToday() + 1;
+        return ArrivalPlanBitableExportNames.xlsxName(LocalDate.now(ZoneId.of("Asia/Shanghai")), seq);
+    }
+
+    public String exportXlsxFileNameForNotify(int sequenceOfDay) {
+        return ArrivalPlanBitableExportNames.xlsxName(
+                LocalDate.now(ZoneId.of("Asia/Shanghai")), sequenceOfDay);
+    }
+
+    public byte[] exportXlsx() throws Exception {
+        Map<String, Object> matrix = buildMatrix();
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> periods = (List<Map<String, Object>>) matrix.get("periods");
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> rows = (List<Map<String, Object>>) matrix.get("rows");
+
+        try (XSSFWorkbook wb = new XSSFWorkbook();
+             ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+            Sheet sheet = wb.createSheet("到料计划");
+            XSSFCellStyle header = headerStyle(wb);
+            XSSFCellStyle textBody = bodyTextStyle(wb);
+            XSSFCellStyle numBody = bodyNumStyle(wb);
+
+            int periodStartCol = 2;
+            int lastCol = periodStartCol + Math.max(periods.size(), 1) - 1;
+
+            Row rowYear = sheet.createRow(0);
+            Row rowWeek = sheet.createRow(1);
+            setHeaderCell(rowYear, 0, "辅助列", header);
+            setHeaderCell(rowWeek, 0, "辅助列", header);
+            setHeaderCell(rowYear, 1, "料号", header);
+            setHeaderCell(rowWeek, 1, "料号", header);
+            sheet.addMergedRegion(new CellRangeAddress(0, 1, 0, 0));
+            sheet.addMergedRegion(new CellRangeAddress(0, 1, 1, 1));
+
+            int col = periodStartCol;
+            String lastYear = null;
+            int yearMergeStart = col;
+            for (Map<String, Object> p : periods) {
+                String year = String.valueOf(p.get("year"));
+                String label = String.valueOf(p.get("displayLabel"));
+                setHeaderCell(rowWeek, col, label, header);
+                setHeaderCell(rowYear, col, "", header);
+                if (!year.equals(lastYear)) {
+                    if (lastYear != null && col - 1 >= yearMergeStart) {
+                        setHeaderCell(rowYear, yearMergeStart, lastYear, header);
+                        if (col - 1 > yearMergeStart) {
+                            sheet.addMergedRegion(new CellRangeAddress(0, 0, yearMergeStart, col - 1));
+                        }
+                    }
+                    yearMergeStart = col;
+                    lastYear = year;
+                }
+                col++;
+            }
+            if (lastYear != null && col - 1 >= yearMergeStart) {
+                setHeaderCell(rowYear, yearMergeStart, lastYear, header);
+                if (col - 1 > yearMergeStart) {
+                    sheet.addMergedRegion(new CellRangeAddress(0, 0, yearMergeStart, col - 1));
+                }
+            }
+
+            int r = 2;
+            for (Map<String, Object> line : rows) {
+                Row data = sheet.createRow(r++);
+                setTextCell(data, 0, String.valueOf(line.get("aux")), textBody);
+                setTextCell(data, 1, String.valueOf(line.get("partNo")), textBody);
+                @SuppressWarnings("unchecked")
+                Map<String, Object> values = (Map<String, Object>) line.get("values");
+                int c = periodStartCol;
+                for (Map<String, Object> p : periods) {
+                    String pk = String.valueOf(p.get("key"));
+                    Object raw = values == null ? null : values.get(pk);
+                    BigDecimal v = raw instanceof BigDecimal ? (BigDecimal) raw : parseBD(raw);
+                    Cell cell = data.createCell(c++);
+                    cell.setCellStyle(v == null || v.compareTo(BigDecimal.ZERO) == 0 ? textBody : numBody);
+                    if (v != null && v.compareTo(BigDecimal.ZERO) != 0) {
+                        cell.setCellValue(qtyAsLong(v));
+                    }
+                }
+            }
+            sheet.createFreezePane(periodStartCol, 2);
+            sheet.setColumnWidth(0, 6000);
+            sheet.setColumnWidth(1, 4000);
+            for (int ci = periodStartCol; ci <= lastCol; ci++) {
+                sheet.setColumnWidth(ci, 3200);
+            }
+            wb.write(bos);
+            return bos.toByteArray();
+        }
+    }
+
+    private static long qtyAsLong(BigDecimal v) {
+        return v.setScale(0, RoundingMode.HALF_UP).longValue();
+    }
+
+    private static void setHeaderCell(Row row, int col, String text, XSSFCellStyle style) {
+        Cell cell = row.createCell(col);
+        cell.setCellStyle(style);
+        if (text != null && !text.isEmpty()) {
+            cell.setCellValue(text);
+        }
+    }
+
+    private static void setTextCell(Row row, int col, String text, XSSFCellStyle style) {
+        Cell cell = row.createCell(col);
+        cell.setCellStyle(style);
+        if (text != null && !text.isEmpty()) {
+            cell.setCellValue(text);
+        }
+    }
+
+    private static XSSFCellStyle headerStyle(XSSFWorkbook wb) {
+        XSSFCellStyle s = wb.createCellStyle();
+        XSSFFont f = wb.createFont();
+        f.setBold(true);
+        f.setColor(IndexedColors.WHITE.getIndex());
+        s.setFont(f);
+        s.setFillForegroundColor(new XSSFColor(new byte[]{(byte) 0x5B, (byte) 0x9B, (byte) 0xD5}, null));
+        s.setFillPattern(FillPatternType.SOLID_FOREGROUND);
+        s.setAlignment(HorizontalAlignment.CENTER);
+        s.setVerticalAlignment(VerticalAlignment.CENTER);
+        thinBorder(s);
+        return s;
+    }
+
+    private static XSSFCellStyle bodyTextStyle(XSSFWorkbook wb) {
+        XSSFCellStyle s = wb.createCellStyle();
+        s.setVerticalAlignment(VerticalAlignment.CENTER);
+        thinBorder(s);
+        return s;
+    }
+
+    private static XSSFCellStyle bodyNumStyle(XSSFWorkbook wb) {
+        XSSFCellStyle s = wb.createCellStyle();
+        DataFormat df = wb.createDataFormat();
+        s.setDataFormat(df.getFormat("#,##0"));
+        s.setAlignment(HorizontalAlignment.RIGHT);
+        s.setVerticalAlignment(VerticalAlignment.CENTER);
+        thinBorder(s);
+        return s;
+    }
+
+    private static void thinBorder(XSSFCellStyle s) {
+        s.setBorderTop(BorderStyle.THIN);
+        s.setBorderBottom(BorderStyle.THIN);
+        s.setBorderLeft(BorderStyle.THIN);
+        s.setBorderRight(BorderStyle.THIN);
+        s.setTopBorderColor(IndexedColors.GREY_50_PERCENT.getIndex());
+        s.setBottomBorderColor(IndexedColors.GREY_50_PERCENT.getIndex());
+        s.setLeftBorderColor(IndexedColors.GREY_50_PERCENT.getIndex());
+        s.setRightBorderColor(IndexedColors.GREY_50_PERCENT.getIndex());
+    }
+
+    private static BigDecimal parseBD(Object raw) {
+        if (raw == null) {
+            return BigDecimal.ZERO;
+        }
+        if (raw instanceof BigDecimal) {
+            return (BigDecimal) raw;
+        }
+        try {
+            return new BigDecimal(String.valueOf(raw));
+        } catch (Exception e) {
+            return BigDecimal.ZERO;
+        }
+    }
+}
