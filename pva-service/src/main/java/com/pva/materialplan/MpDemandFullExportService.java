@@ -283,7 +283,8 @@ public class MpDemandFullExportService {
         String pcbaNo = str(bom.get("ProcessOrPcba"));
         String pcbaVer = str(bom.get("PcbaEvbVer"));
         Map<String, Object> stock = stockOf(ctx, pcbaNo);
-        String pcbNo = str(bom.get("ParentPn"));
+        // PCB 料号：优先取 BOM 里 280- 开头的 ParentPn/TopPn；504- 是 PCBA 本身不是 PCB
+        String pcbNo = pcbNoOf(bom);
         Map<String, Object> pcbStock = stockOf(ctx, pcbNo);
 
         return new String[]{
@@ -362,6 +363,8 @@ public class MpDemandFullExportService {
                     continue;
                 }
                 Map<String, Object> proj = projectOf(ctx, model, projectCode);
+                // PIC 料号/PIC 用量：BOM 里同机种的 PIC 行才有，取第一行
+                Map<String, Object> picBom = picBomOf(ctx, model, pic);
                 rows.add(new String[]{
                         proj == null ? "" : str(proj.get("ProjectName")),          // B 项目
                         model,                                                     // C 机种
@@ -370,9 +373,9 @@ public class MpDemandFullExportService {
                         proj == null ? str(src.get("mc")) : str(proj.get("Mc")),    // F
                         pic,                                                       // G PIC
                         str(src.get("factory")),                                   // H 工厂
-                        "1",                                                       // I PIC 用量
-                        "",                                                        // J PIC料号（待主数据）
-                        "",                                                        // K 制程端
+                        picBom == null ? "1" : str(picBom.get("QtyBom")),           // I PIC 用量
+                        picBom == null ? "" : str(picBom.get("BomMaterialNo")),     // J PIC料号
+                        picBom == null ? "" : str(picBom.get("ProcessOrPcba")),     // K 制程端
                         ctx.versionNo,                                             // L 版本号
                         type                                                       // M 类型
                 });
@@ -494,7 +497,8 @@ public class MpDemandFullExportService {
         for (int m = 0; m < MpDemandExportSheets.DEMAND_MONTH_COLS; m++) {
             BigDecimal val = BigDecimal.ZERO;
             if (isPcbaOrEvb(materialType, process)) {
-                List<BigDecimal> pcba = pcbaByKey.get(pcbaKey(process, ver, model, TYPE_OPTICAL_DP));
+                // 公式 1：PCBA 投产 × Qty-BOM（投产表口径是「机种 + 类型」）
+                List<BigDecimal> pcba = pcbaByKey.get(model + "\t" + TYPE_OPTICAL_DP);
                 BigDecimal v = pcba != null && m < pcba.size() ? pcba.get(m) : BigDecimal.ZERO;
                 val = v.multiply(ab);
             } else if ("原材料".equals(materialType)) {
@@ -663,14 +667,10 @@ public class MpDemandFullExportService {
                 acc.put("prIcord", BigDecimal.ZERO);
                 map.put(pn, acc);
             }
-            // MaterialField=100 视为 MFG（厂内），其他视为 RD（研发）
-            String field = str(row.get("MaterialField"));
-            BigDecimal qty = decOrZero(row.get("StockQty"));
-            if ("100".equals(field)) {
-                acc.put("mfgStock", decOrZero(acc.get("mfgStock")).add(qty));
-            } else {
-                acc.put("rdStock", decOrZero(acc.get("rdStock")).add(qty));
-            }
+            // PVA_RdInventory 是「研发库存明细」，整表都属于 RD（库位全是研发仓，Rd 字段为空、
+            // MaterialField 是物料评估类而非部门）。因此库存全部累加到 RD 侧，
+            // MFG 侧需要 MES/SAP 厂内数据源才能填（当前库内没有）。
+            acc.put("rdStock", decOrZero(acc.get("rdStock")).add(decOrZero(row.get("StockQty"))));
         }
         ctx.snapshotDate = LocalDate.now().toString();
         return map;
@@ -815,9 +815,10 @@ public class MpDemandFullExportService {
         for (Map<String, Object> row : ctx.demandRows) {
             String type = str(row.get("materialType"));
             String model = str(row.get("modelName"));
-            String key = pcba
-                    ? pcbaKey(str(row.get("processOrPcba")), str(row.get("pcbaEvbVer")), model, type)
-                    : model + "\t" + type;
+            // BN_DemandMaintain 只有「机种 + 项目号 + 类型」，没有 PCBA 料号/版本列。
+            // 所以光学和 PCBA 的月度合计都按「机种 + 类型」聚合；
+            // PCBA 侧再按 BOM 的 PCBA 用量换算（见 bomMonthValues）。
+            String key = model + "\t" + type;
             List<BigDecimal> sums = monthSums(row, ctx.periods);
             List<BigDecimal> acc = map.get(key);
             if (acc == null) {
@@ -839,7 +840,13 @@ public class MpDemandFullExportService {
         return pcbaNo + "\t" + ver + "\t" + model + "\t" + type;
     }
 
-    /** BOM 维护里某机种的 PCBA/EVB 行（按 料号+版本 去重）。 */
+    /**
+     * BOM 维护里某机种的 PCBA/EVB 行。
+     *
+     * <p>PCBA 的物料类型是 PCBA/EVB，BOM 料号（BomMaterialNo）是挂在 PCBA 半成品下的子件，
+     * 而「PCBA/EVB料号」列（ProcessOrPcba）是 504-xxxx 制程端。所以这里取 ProcessOrPcba
+     * 作为 PCBA 料号，并按「料号 + 版本」去重（同一 PCBA 只出一行）。</p>
+     */
     private static List<Map<String, Object>> pcbaBomOf(ExportContext ctx, String model) {
         List<Map<String, Object>> out = new ArrayList<Map<String, Object>>();
         Set<String> seen = new LinkedHashSet<String>();
@@ -850,6 +857,9 @@ public class MpDemandFullExportService {
             String type = str(bom.get("MaterialType"));
             String process = str(bom.get("ProcessOrPcba"));
             if (!isPcbaOrEvb(type, process)) {
+                continue;
+            }
+            if (process.isEmpty()) {
                 continue;
             }
             if (seen.add(process + "\t" + str(bom.get("PcbaEvbVer")))) {
@@ -881,6 +891,43 @@ public class MpDemandFullExportService {
             return "0";
         }
         return numStr(decOrZero(stock.get(a)).add(decOrZero(stock.get(b))));
+    }
+
+    /**
+     * PIC 料号：BOM 里该机种下「制程端 = PIC 名」或 PartType 含 PIC 的第一行。
+     * <p>没匹配到返回 null（调用方回退默认值）。</p>
+     */
+    private static Map<String, Object> picBomOf(ExportContext ctx, String model, String pic) {
+        Map<String, Object> fallback = null;
+        for (Map<String, Object> bom : ctx.bomRows) {
+            if (!model.equals(str(bom.get("ModelName")))) {
+                continue;
+            }
+            String process = str(bom.get("ProcessOrPcba"));
+            String partType = str(bom.get("PartType"));
+            if (!pic.isEmpty() && pic.equalsIgnoreCase(process)) {
+                return bom;
+            }
+            if (fallback == null
+                    && partType.toUpperCase(Locale.ROOT).contains("PIC")) {
+                fallback = bom;
+            }
+        }
+        return fallback;
+    }
+
+    /**
+     * PCB 料号：BOM 行里 280- 开头的 ParentPn/TopPn（PCB 是 280- 前缀）。
+     * <p>504- 是 PCBA 半成品本身，不能当 PCB。</p>
+     */
+    private static String pcbNoOf(Map<String, Object> bom) {
+        for (String key : new String[]{"ParentPn", "TopPn"}) {
+            String v = str(bom.get(key));
+            if (v.startsWith("280-")) {
+                return v;
+            }
+        }
+        return "";
     }
 
     /** 该机种在 BOM 里是否有料号。 */

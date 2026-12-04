@@ -41,6 +41,34 @@ public final class MpPeriodGenerator {
         }
     }
 
+    /** 指定起止日的区间（与 {@link #build} 文案格式一致）。 */
+    public static Period periodForRange(LocalDate start, LocalDate end) {
+        if (start == null || end == null) {
+            throw new IllegalArgumentException("start/end required");
+        }
+        return new Period(start.getYear(),
+                start.getMonthValue() + "/" + start.getDayOfMonth() + "`"
+                        + end.getMonthValue() + "/" + end.getDayOfMonth(),
+                0, start, end);
+    }
+
+    /** 列出某月起止月之间每个月的 4 个自然周区间。 */
+    public static List<Period> allMonthSegments(YearMonth from, YearMonth to) {
+        List<Period> out = new ArrayList<>();
+        if (from == null || to == null || from.isAfter(to)) {
+            return out;
+        }
+        for (YearMonth ym = from; !ym.isAfter(to); ym = ym.plusMonths(1)) {
+            int lastDay = ym.lengthOfMonth();
+            for (int seg = 0; seg < 4; seg++) {
+                int s = SEG_START_DAY[seg];
+                int e = seg == 3 ? lastDay : SEG_START_DAY[seg + 1] - 1;
+                out.add(periodForRange(ym.atDay(s), ym.atDay(e)));
+            }
+        }
+        return out;
+    }
+
     /** 今天所在月是第几段（0~3）。 */
     public static int segmentIndex(LocalDate date) {
         int day = date.getDayOfMonth();

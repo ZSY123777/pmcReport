@@ -112,6 +112,11 @@ public class PvaFeishuNotifyClient {
         return sendFile(appId, appSecret, "open_id", openId, fileKey);
     }
 
+    /** 向群发送文件消息（receive_id 为 chat_id）。 */
+    public boolean sendFileToChat(String appId, String appSecret, String chatId, String fileKey) {
+        return sendFile(appId, appSecret, "chat_id", chatId, fileKey);
+    }
+
     /** 上传 PNG/JPEG，返回 image_key（需 im:image 权限）。 */
     public String uploadImImage(String appId, String appSecret, byte[] imageBytes, String filename) {
         if (imageBytes == null || imageBytes.length == 0 || isBlank(appId) || isBlank(appSecret)) {

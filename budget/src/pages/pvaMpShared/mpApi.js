@@ -47,6 +47,29 @@ export async function saveMpBom(rows) {
   return unwrap(await request.post('/mp-maintain/bom/save', { rows }, { params: withMc() }))
 }
 
+/**
+ * 两张表一起提交（先光学投产、后 BOM，保证同一请求里新增的机种能被 BOM 使用）。
+ * @param {{demandRows?: Array, periods?: Array, bomRows?: Array}} payload
+ */
+export async function saveMpAll(payload) {
+  return unwrap(await request.post('/mp-maintain/all/save', payload, { params: withMc() }))
+}
+
+/**
+ * BOM Excel 导入（后端 POI 解析，支持 RD 整包大文件）。
+ * @param {File|Blob} file
+ * @param {{ preview?: boolean }} [opts]
+ */
+export async function importMpBomExcel(file, opts = {}) {
+  const fd = new FormData()
+  fd.append('file', file)
+  const preview = opts.preview === true
+  return unwrap(await request.post('/mp-maintain/bom/import-excel', fd, {
+    params: { ...withMc(), preview },
+    headers: { 'Content-Type': 'multipart/form-data' }
+  }))
+}
+
 // -------------------------------------------------------- 表2 光学投产汇总
 /**
  * 读表2。

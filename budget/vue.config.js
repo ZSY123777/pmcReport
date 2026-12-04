@@ -286,7 +286,7 @@ const allPages = {
     entry: 'src/pages/pvaArrivalPlanSheet/main.js',
     template: 'public/index.html',
     filename: 'pvaArrivalPlanSheet/index.html',
-    title: '到料计划',
+    title: 'TOP7到料计划（飞书版）',
     chunks: ['chunk-vendors', 'chunk-common', 'pvaArrivalPlanSheet']
   },
   pvaArrivalPlanArchive: {
@@ -302,6 +302,13 @@ const allPages = {
     filename: 'pvaArrivalPlanMine/index.html',
     title: 'TOP7瓶颈到料计划',
     chunks: ['chunk-vendors', 'chunk-common', 'pvaArrivalPlanMine']
+  },
+  pvaArrivalPlanBitable: {
+    entry: 'src/pages/pvaArrivalPlanBitable/main.js',
+    template: 'public/index.html',
+    filename: 'pvaArrivalPlanBitable/index.html',
+    title: '到料计划',
+    chunks: ['chunk-vendors', 'chunk-common', 'pvaArrivalPlanBitable']
   },
   pvaDemandSummary: {
     entry: 'src/pages/pvaDemandSummary/main.js',
@@ -512,7 +519,15 @@ module.exports = defineConfig({
         { from: /^\/talentReview/, to: '/talentReview/index.html' },
         { from: /^\/quarterlyReport/, to: '/quarterlyReport/index.html' },
         { from: /^\/pvaProdDemandPlanPersonal/, to: '/pvaProdDemandPlanPersonal/index.html' },
-        { from: /^\/pvaProdDemandPlan/, to: '/pvaProdDemandPlan/index.html' }
+        { from: /^\/pvaProdDemandPlan/, to: '/pvaProdDemandPlan/index.html' },
+        { from: /^\/pvaArrivalPlanBitable/, to: '/pvaArrivalPlanBitable/index.html' },
+        { from: /^\/pvaArrivalPlanSheet/, to: '/pvaArrivalPlanSheet/index.html' },
+        { from: /^\/pvaArrivalPlanArchive/, to: '/pvaArrivalPlanArchive/index.html' },
+        { from: /^\/pvaArrivalPlanMine/, to: '/pvaArrivalPlanMine/index.html' },
+        { from: /^\/pvaMpAltGroupLarge/, to: '/pvaMpAltGroupLarge/index.html' },
+        { from: /^\/pvaMpDemandSummary/, to: '/pvaMpDemandSummary/index.html' },
+        { from: /^\/pvaMpBomMaintain/, to: '/pvaMpBomMaintain/index.html' },
+        { from: /^\/arrivePlanFill/, to: '/arrivePlanFill/index.html' }
       ]
     },
     proxy: {

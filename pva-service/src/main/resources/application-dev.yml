@@ -88,6 +88,26 @@ pva:
     sheet-web-base: ${ARRIVAL_PLAN_FEISHU_WEB_BASE:https://zj-innolight.feishu.cn}
     # 关闭全表 xlsx 导出拉样式（否则每次加载可等 1～2 分钟）；缺口色等由后端启发式 + 前端 paintRow
     style-export-enabled: ${ARRIVAL_PLAN_STYLE_EXPORT:false}
+  # 到料计划：飞书多维表格全量同步 → 按周矩阵展示（独立页「到料计划」，不改 TOP7 飞书 Sheet）
+  arrival-plan-bitable:
+    enabled: ${ARRIVAL_PLAN_BITABLE_ENABLED:true}
+    scheduler-enabled: ${ARRIVAL_PLAN_BITABLE_SCHEDULER_ENABLED:true}
+    app-id: ${ARRIVAL_PLAN_BITABLE_APP_ID:cli_ab890c0744f8dd2e}
+    app-secret: ${ARRIVAL_PLAN_BITABLE_APP_SECRET:${ARRIVAL_PLAN_FEISHU_APP_SECRET:4qGjqdT0AZJAF2p6WyYVabeeKizl7XcR}}
+    app-token: ${ARRIVAL_PLAN_BITABLE_APP_TOKEN:C7qxbz8ndazlvIsVpjEc7vW3nug}
+    bitable-web-base: ${ARRIVAL_PLAN_FEISHU_WEB_BASE:https://zj-innolight.feishu.cn}
+    table-id: ${ARRIVAL_PLAN_BITABLE_TABLE_ID:}
+    table-name: ${ARRIVAL_PLAN_BITABLE_TABLE_NAME:数据表}
+    field-part-no: 料号
+    field-year: 年份
+    field-period: 归属时间
+    field-arrival-date: 到料日期
+    field-quantity: 到料数量
+    cron-morning: "0 0 8 * * ?"
+    cron-noon: "0 0 12 * * ?"
+    notify:
+      enabled: ${ARRIVAL_PLAN_BITABLE_NOTIFY_ENABLED:true}
+      chat-id: ${ARRIVAL_PLAN_BITABLE_NOTIFY_CHAT_ID:oc_be30771fd4a63d9fbf5c3ad2abbafe96}
   # 组织人才盘点 PPT：上传后落盘，前端用 @vue-office/pptx 直接渲染预览
   talent-ppt:
     directory: ./data/talent-ppt

@@ -29,12 +29,16 @@ import java.util.Map;
 
 /**
  * RD需求汇总 / BOM清册：第 1 行分配类型（精准分配、预分配、DP），第 2 行 A~U 表头，数据从第 3 行起。
- * 物料号取「BOM料号」列；6个月总需求 = 第 1 行精准分配+预分配各列之和（遇 DP 止），求和后四舍五入取整。
+ * 物料号取「BOM料号」列；6个月总需求 = 第 1 行精准分配+预分配各列之和（预分配段截止，遇 DP 止；合并格向左填充），求和后四舍五入取整。
  */
 public final class PvaBomCatalogSheetParser {
 
     private static final Logger log = LoggerFactory.getLogger(PvaBomCatalogSheetParser.class);
     private static final int EMPTY_ROW_STOP = 20;
+    /** 分配行合并单元格向右填充的最远列数（流式读入无 merge 元数据） */
+    private static final int ALLOC_TAG_FILL_MAX = 120;
+    /** 时间轴扫描上界：需求用量右侧再加缓冲，防止无限扩展 */
+    private static final int DEMAND_SCAN_PADDING = 8;
     /** B~U 列（0-based 1~20），表头识别失败时按固定列位回退 */
     private static final int POS_FIRST = 1;
     private static final int POS_LAST = 20;
@@ -52,6 +56,11 @@ public final class PvaBomCatalogSheetParser {
                 }
             } catch (Exception ex) {
                 log.warn("BOM xlsx stream parse failed, fallback to workbook: {}", ex.getMessage());
+            }
+            if (file.length() > 4L * 1024 * 1024) {
+                throw new IllegalArgumentException(
+                        "BOM清册流式解析未读到有效行（请确认表头含 BOM料号、分配行含精准分配/预分配）；"
+                                + "文件较大无法降级全量加载，请检查 Sheet「物料需求」结构");
             }
         }
         try (Workbook workbook = WorkbookFactory.create(file)) {
@@ -71,6 +80,11 @@ public final class PvaBomCatalogSheetParser {
             }
         } catch (Exception ex) {
             log.warn("BOM xlsx stream parse failed (bytes), fallback to workbook: {}", ex.getMessage());
+        }
+        if (data.length > 4 * 1024 * 1024) {
+            throw new IllegalArgumentException(
+                    "BOM清册流式解析未读到有效行（请确认表头含 BOM料号、分配行含精准分配/预分配）；"
+                            + "文件较大无法降级全量加载，请检查 Sheet「物料需求」结构");
         }
         try (Workbook workbook = WorkbookFactory.create(new ByteArrayInputStream(data))) {
             return parseWorkbook(workbook, spec, versionNo);
@@ -278,8 +292,8 @@ public final class PvaBomCatalogSheetParser {
     }
 
     /**
-     * 按第 1 行分配类型动态识别需求列：从「需求用量」右侧起，合并单元格向后填充，
-     * 只纳入精准分配/预分配，遇到 DP 即停止（不含 DP 及之后列）。
+     * 按第 1 行分配类型动态识别需求列：从「需求用量」右侧起，合并格向左值向右填充，
+     * 只纳入精准分配/预分配；预分配段结束或遇到 DP 即停止（不含 DP 及之后列）。
      */
     static List<Integer> resolveDemandCols(Map<Integer, String> allocationCells,
                                            Map<Integer, String> headerCells) {
@@ -287,45 +301,93 @@ public final class PvaBomCatalogSheetParser {
         if (startCol < 0) {
             return new ArrayList<Integer>();
         }
-        int bound = maxIndexedCol(allocationCells, headerCells, startCol) + 32;
+        int maxAllocCol = maxIndexedCol(allocationCells, headerCells, startCol);
+        int maxHeaderCol = maxIndexedCol(headerCells, startCol);
+        int maxCol = Math.max(maxAllocCol, maxHeaderCol);
+        int bound = Math.min(maxCol + DEMAND_SCAN_PADDING, startCol + ALLOC_TAG_FILL_MAX);
+        Map<Integer, String> effectiveTags = forwardFillAllocationTags(allocationCells, startCol, bound);
         List<Integer> demandCols = new ArrayList<Integer>();
-        String currentTag = "";
         boolean seenDemand = false;
-        int trailingEmpty = 0;
         for (int c = startCol; c <= bound; c++) {
-            String raw = allocationCells.get(c);
-            if (raw != null && !raw.trim().isEmpty()) {
-                String tag = normalizeAllocationTag(raw);
-                if (isDemandAllocationTag(tag)) {
-                    currentTag = tag;
-                } else if (isDpAllocationTag(tag)) {
+            String tag = effectiveTags.get(c);
+            if (tag == null) {
+                tag = "";
+            } else {
+                tag = normalizeAllocationTag(tag);
+            }
+            if (!tag.isEmpty()) {
+                if (isDpAllocationTag(tag)) {
                     break;
-                } else if (!tag.isEmpty()) {
-                    currentTag = tag;
                 }
-            }
-            if (isDemandAllocationTag(currentTag)) {
-                demandCols.add(c);
-                seenDemand = true;
-                trailingEmpty = 0;
-                bound = Math.max(bound, c + 32);
-                continue;
-            }
-            if (!seenDemand) {
+                if (!isDemandAllocationTag(tag)) {
+                    if (seenDemand) {
+                        break;
+                    }
+                    continue;
+                }
+            } else if (seenDemand) {
+                break;
+            } else {
                 continue;
             }
             String header = CellValues.normalizeHeader(headerCells.get(c));
-            if (!header.isEmpty() && !isFixedBomHeader(header)) {
-                trailingEmpty = 0;
-                bound = Math.max(bound, c + 16);
+            if ("预分配".equals(header) && isFixedBomHeaderAdjacent(headerCells, c)) {
                 continue;
             }
-            trailingEmpty++;
-            if (trailingEmpty >= 12) {
-                break;
+            if (isFixedBomHeader(header)) {
+                continue;
             }
+            if (header.isEmpty()) {
+                if (c > maxHeaderCol) {
+                    if (seenDemand) {
+                        break;
+                    }
+                    continue;
+                }
+                if (!isDemandAllocationTag(tag)) {
+                    if (seenDemand) {
+                        break;
+                    }
+                    continue;
+                }
+            }
+            demandCols.add(c);
+            seenDemand = true;
         }
         return demandCols;
+    }
+
+    /**
+     * 合并格在流式解析里只有左上角有字：用上一段标签向右填充，但限制最大跨度。
+     */
+    static Map<Integer, String> forwardFillAllocationTags(Map<Integer, String> allocationCells,
+                                                          int startCol, int endCol) {
+        Map<Integer, String> out = new HashMap<Integer, String>();
+        String carried = "";
+        int fillRemain = 0;
+        for (int c = startCol; c <= endCol; c++) {
+            String raw = allocationCells.get(c);
+            if (raw != null && !raw.trim().isEmpty()) {
+                carried = raw.trim();
+                fillRemain = ALLOC_TAG_FILL_MAX;
+                out.put(c, carried);
+                continue;
+            }
+            if (!carried.isEmpty() && fillRemain > 0) {
+                out.put(c, carried);
+                fillRemain--;
+            }
+        }
+        return out;
+    }
+
+    /** U 列旁的「预分配」汇总列（非周/月时间轴）。 */
+    private static boolean isFixedBomHeaderAdjacent(Map<Integer, String> headerCells, int col) {
+        if (col <= 0) {
+            return true;
+        }
+        String prev = CellValues.normalizeHeader(headerCells.get(col - 1));
+        return "需求用量".equals(prev);
     }
 
     private static int demandStartCol(Map<Integer, String> headerCells) {
@@ -342,26 +404,30 @@ public final class PvaBomCatalogSheetParser {
             }
         }
         if (demandQtyCol >= 0) {
-            return demandQtyCol + 1;
+            int start = demandQtyCol + 1;
+            String next = CellValues.normalizeHeader(headerCells.get(start));
+            if ("预分配".equals(next)) {
+                start++;
+            }
+            return start;
         }
         return lastHeaderCol >= 0 ? lastHeaderCol + 1 : -1;
     }
 
-    private static int maxIndexedCol(Map<Integer, String> allocationCells,
-                                     Map<Integer, String> headerCells,
-                                     int atLeast) {
+    private static int maxIndexedCol(Map<Integer, String> cells, int atLeast) {
         int maxCol = atLeast;
-        for (Integer col : allocationCells.keySet()) {
-            if (col.intValue() >= atLeast) {
-                maxCol = Math.max(maxCol, col.intValue());
-            }
-        }
-        for (Integer col : headerCells.keySet()) {
+        for (Integer col : cells.keySet()) {
             if (col.intValue() >= atLeast) {
                 maxCol = Math.max(maxCol, col.intValue());
             }
         }
         return maxCol;
+    }
+
+    private static int maxIndexedCol(Map<Integer, String> allocationCells,
+                                     Map<Integer, String> headerCells,
+                                     int atLeast) {
+        return Math.max(maxIndexedCol(allocationCells, atLeast), maxIndexedCol(headerCells, atLeast));
     }
 
     private static String normalizeAllocationTag(String raw) {
