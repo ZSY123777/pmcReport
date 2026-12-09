@@ -62,6 +62,19 @@ public class ModelProdSalesTopLayoutSupport {
         out.put("topGroupLabels", layout.groupLabels());
         out.put("topDeptLabels", layout.deptLabels());
         out.put("topDeptNames", layout.deptNames());
+        List<List<String>> sets = new ArrayList<List<String>>();
+        List<String> own = new ArrayList<String>();
+        for (int i = 0; i < layout.deptNames().length; i++) {
+            List<String> one = new ArrayList<String>();
+            String[] labels = layout.labelsForDept(i);
+            for (int n = 0; n < labels.length; n++) {
+                one.add(labels[n]);
+                own.add(i + "|" + labels[n]);
+            }
+            sets.add(one);
+        }
+        out.put("topDeptLabelSets", sets);
+        out.put("topDeptOwn", own);
         out.put("topDeptBlockRows", layout.deptBlockRows());
         out.put("topReconcileRow", layout.reconcileExcel());
         out.put("topHeaderRow", layout.headerExcel());
@@ -106,6 +119,31 @@ public class ModelProdSalesTopLayoutSupport {
         }
     }
 
+    @Transactional(rollbackFor = Exception.class)
+    public void replaceEach(List<String> groupLabels, List<String> deptNames, List<List<String>> deptLabelSets,
+                            String username) {
+        ModelProdSalesTopLayout layout = ModelProdSalesTopLayout.normalizeEach(groupLabels, deptNames, deptLabelSets);
+        mapper.deleteAll();
+        LocalDateTime now = LocalDateTime.now();
+        String actor = StringUtils.hasText(username) ? username.trim() : null;
+        String[] groups = layout.groupLabels();
+        for (int i = 0; i < groups.length; i++) {
+            insert("group", groups[i], i + 1, actor, now);
+        }
+        String[] depts = layout.deptNames();
+        for (int i = 0; i < depts.length; i++) {
+            insert("dept", depts[i], i + 1, actor, now);
+            String[] labels = layout.labelsForDept(i);
+            for (int n = 0; n < labels.length; n++) {
+                insert("dcat", i + "|" + labels[n], n + 1, actor, now);
+            }
+        }
+        synchronized (this) {
+            cached = layout;
+            loaded = true;
+        }
+    }
+
     private void insert(String kind, String label, int sortNo, String actor, LocalDateTime now) {
         ModelProdSalesTopLayoutRow row = new ModelProdSalesTopLayoutRow();
         row.setKind(kind);
@@ -124,6 +162,7 @@ public class ModelProdSalesTopLayoutSupport {
         List<String> groups = new ArrayList<String>();
         List<String> depts = new ArrayList<String>();
         List<String> deptLabels = new ArrayList<String>();
+        List<String> own = new ArrayList<String>();
         boolean sawDeptLabels = false;
         for (ModelProdSalesTopLayoutRow row : rows) {
             if (row == null || row.getLabel() == null) {
@@ -131,6 +170,8 @@ public class ModelProdSalesTopLayoutSupport {
             }
             if ("dept".equals(row.getKind())) {
                 depts.add(row.getLabel());
+            } else if ("dcat".equals(row.getKind())) {
+                own.add(row.getLabel());
             } else if ("deptcat".equals(row.getKind())) {
                 sawDeptLabels = true;
                 deptLabels.add(row.getLabel());
@@ -140,6 +181,29 @@ public class ModelProdSalesTopLayoutSupport {
         }
         if (groups.isEmpty() || depts.isEmpty()) {
             return ModelProdSalesTopLayout.defaults();
+        }
+        if (!own.isEmpty()) {
+            List<List<String>> sets = new ArrayList<List<String>>();
+            for (int i = 0; i < depts.size(); i++) {
+                sets.add(new ArrayList<String>());
+            }
+            for (String line : own) {
+                int bar = line.indexOf('|');
+                if (bar <= 0) {
+                    continue;
+                }
+                int index;
+                try {
+                    index = Integer.parseInt(line.substring(0, bar).trim());
+                } catch (NumberFormatException ex) {
+                    continue;
+                }
+                if (index < 0 || index >= sets.size()) {
+                    continue;
+                }
+                sets.get(index).add(line.substring(bar + 1));
+            }
+            return ModelProdSalesTopLayout.normalizeEach(groups, depts, sets);
         }
         return ModelProdSalesTopLayout.normalize(groups, depts, sawDeptLabels ? deptLabels : null);
     }

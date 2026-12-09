@@ -82,9 +82,18 @@ public final class ModelProdSalesColumnGrouping {
         applyView(sheet, cols, ViewMode.ALL_EXPANDED);
     }
 
-    /** 默认导出：组合3 看周（月+桥接可折叠） */
+    /** 默认导出：组合3 看周（月+桥接可折叠）。周分组按表的月版本。 */
     public static void apply(Sheet sheet, ModelProdSalesColumnMap cols) {
-        applyView(sheet, cols, ViewMode.WEEK_FOCUS);
+        applyView(sheet, cols, ViewMode.WEEK_FOCUS, null);
+    }
+
+    /**
+     * 生成产销的分厂表：第三个列组合收到 {@code weekFoldMonth} 的前一周。
+     * 该月及以后的周留在组外。
+     */
+    public static void applyFoldingWeeksBefore(Sheet sheet, ModelProdSalesColumnMap cols,
+                                               java.time.YearMonth weekFoldMonth) {
+        applyView(sheet, cols, ViewMode.WEEK_FOCUS, weekFoldMonth);
     }
 
     /**
@@ -98,7 +107,7 @@ public final class ModelProdSalesColumnGrouping {
         XSSFSheet xssf = (XSSFSheet) sheet;
         xssf.setDisplayGuts(true);
         ensureOutlinePr(xssf);
-        rebuildColumnOutlines(xssf, cols, ViewMode.WEEK_FOCUS);
+        rebuildColumnOutlines(xssf, cols, ViewMode.WEEK_FOCUS, cols.periodAnchor());
     }
 
     /**
@@ -256,13 +265,18 @@ public final class ModelProdSalesColumnGrouping {
     }
 
     public static void applyView(Sheet sheet, ModelProdSalesColumnMap cols, ViewMode mode) {
+        applyView(sheet, cols, mode, null);
+    }
+
+    private static void applyView(Sheet sheet, ModelProdSalesColumnMap cols, ViewMode mode,
+                                  java.time.YearMonth weekFoldMonth) {
         if (!(sheet instanceof XSSFSheet)) {
             return;
         }
         XSSFSheet xssf = (XSSFSheet) sheet;
         xssf.setDisplayGuts(true);
         ensureOutlinePr(xssf);
-        rebuildColumnOutlines(xssf, cols, mode);
+        rebuildColumnOutlines(xssf, cols, mode, weekFoldMonth);
         rebuildTopBlankRowOutline(xssf, true);
     }
 
@@ -375,7 +389,7 @@ public final class ModelProdSalesColumnGrouping {
     }
 
     private static void rebuildColumnOutlines(XSSFSheet sheet, ModelProdSalesColumnMap cols,
-                                              ViewMode mode) {
+                                              ViewMode mode, java.time.YearMonth weekFoldMonth) {
         CTWorksheet ct = sheet.getCTWorksheet();
         while (ct.sizeOfColsArray() > 0) {
             ct.removeCols(0);
@@ -383,9 +397,9 @@ public final class ModelProdSalesColumnGrouping {
         CTCols ctCols = ct.addNewCols();
         int last = cols.totalCols() - 1;
         int firstVisibleMonthCol = firstMonthColOnOrAfterAnchor(cols);
-        int firstHistoryWeekCol = firstHistoryWeekCol(cols);
+        int firstHistoryWeekCol = firstHistoryWeekCol(cols, weekFoldMonth);
         int firstHistoryMonthCol = firstHistoryMonthCol(cols);
-        int firstNearWeekCol = firstNearWeekCol(cols);
+        int firstNearWeekCol = firstNearWeekCol(cols, weekFoldMonth);
 
         /*
          * 列大纲层级（左上角 1～4）：
@@ -409,8 +423,8 @@ public final class ModelProdSalesColumnGrouping {
             }
 
             boolean historyMonth = cols.isMonthCol(c) && cols.isHistoryBeforeAnchor(c);
-            boolean historyWeek = cols.isWeekCol(c) && cols.isHistoryBeforeAnchor(c);
-            boolean nearWeek = cols.isWeekCol(c) && !cols.isHistoryBeforeAnchor(c);
+            boolean historyWeek = isWeekBeforeFold(cols, c, weekFoldMonth);
+            boolean nearWeek = cols.isWeekCol(c) && !historyWeek;
             boolean monthBridge = cols.isMonthBridgeBlockCol(c) && !historyMonth;
             int fixedGroup = fixedOutlineGroupIndex(c);
 
@@ -490,9 +504,25 @@ public final class ModelProdSalesColumnGrouping {
         return -1;
     }
 
-    private static int firstNearWeekCol(ModelProdSalesColumnMap cols) {
+    /**
+     * 有折叠月时，该月之前的周进第三个组合；该月第一周留在组外。
+     * 没有折叠月时仍按表的月版本。
+     */
+    private static boolean isWeekBeforeFold(ModelProdSalesColumnMap cols, int col0,
+                                            java.time.YearMonth weekFoldMonth) {
+        if (!cols.isWeekCol(col0)) {
+            return false;
+        }
+        if (weekFoldMonth == null) {
+            return cols.isHistoryBeforeAnchor(col0);
+        }
+        java.time.YearMonth ym = cols.yearMonthOfWeekCol(col0);
+        return ym != null && ym.isBefore(weekFoldMonth);
+    }
+
+    private static int firstNearWeekCol(ModelProdSalesColumnMap cols, java.time.YearMonth weekFoldMonth) {
         for (int c = cols.weekStart(); c <= cols.weekEnd(); c++) {
-            if (!cols.isHistoryBeforeAnchor(c)) {
+            if (!isWeekBeforeFold(cols, c, weekFoldMonth)) {
                 return c;
             }
         }
@@ -508,9 +538,9 @@ public final class ModelProdSalesColumnGrouping {
         return cols.monthBridgeBlockStart();
     }
 
-    private static int firstHistoryWeekCol(ModelProdSalesColumnMap cols) {
+    private static int firstHistoryWeekCol(ModelProdSalesColumnMap cols, java.time.YearMonth weekFoldMonth) {
         for (int c = cols.weekStart(); c <= cols.weekEnd(); c++) {
-            if (cols.isHistoryBeforeAnchor(c)) {
+            if (isWeekBeforeFold(cols, c, weekFoldMonth)) {
                 return c;
             }
         }

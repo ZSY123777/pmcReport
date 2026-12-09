@@ -57,17 +57,39 @@ class ModelProdSalesDownloadFileNamesTest {
 
     @Test
     void forStoredFile_generatedCategories() {
-        assertEquals("产销_数据_7月.xlsm", ModelProdSalesDownloadFileNames.forStoredFile(
+        assertEquals("产销_数据_7月.xlsx", ModelProdSalesDownloadFileNames.forStoredFile(
                 ModelProdSalesService.FILE_CATEGORY_DATA, "u", "2026-07", "x.xlsx"));
-        assertEquals("产销_公式_7月.xlsm", ModelProdSalesDownloadFileNames.forStoredFile(
+        assertEquals("产销_数据_7月.xlsm", ModelProdSalesDownloadFileNames.forStoredFile(
+                ModelProdSalesService.FILE_CATEGORY_DATA, "u", "2026-07", "x.xlsm"));
+        assertEquals("产销_公式_7月.xlsx", ModelProdSalesDownloadFileNames.forStoredFile(
                 ModelProdSalesService.FILE_CATEGORY_FORMULA, "u", "2026-07", "x.xlsx"));
-        assertEquals("月集成_7月.xlsm", ModelProdSalesDownloadFileNames.forStoredFile(
+        assertEquals("产销_公式_7月.xlsm", ModelProdSalesDownloadFileNames.forStoredFile(
+                ModelProdSalesService.FILE_CATEGORY_FORMULA, "u", "2026-07", "x.xlsm"));
+        assertEquals("月集成_7月.xlsx", ModelProdSalesDownloadFileNames.forStoredFile(
                 ModelProdSalesService.FILE_CATEGORY_PERSONAL_BUNDLE, "u", "2026-07", "x.xlsx"));
-        assertEquals("产销汇总_7月.xlsm", ModelProdSalesDownloadFileNames.forStoredFile(
+        assertEquals("月集成_7月.xlsm", ModelProdSalesDownloadFileNames.forStoredFile(
+                ModelProdSalesService.FILE_CATEGORY_PERSONAL_BUNDLE, "u", "2026-07", "x.xlsm"));
+        assertEquals("产销汇总_7月.xlsx", ModelProdSalesDownloadFileNames.forStoredFile(
                 ModelProdSalesService.FILE_CATEGORY_ROLLUP, "u", "2026-07", "x.xlsx"));
+        assertEquals("产销汇总_7月.xlsm", ModelProdSalesDownloadFileNames.forStoredFile(
+                ModelProdSalesService.FILE_CATEGORY_ROLLUP, "u", "2026-07", "RD.xlsm"));
         assertEquals("产销_公式_8月.xlsx", ModelProdSalesDownloadFileNames.forStoredFile(
                 ModelProdSalesService.FILE_CATEGORY_CONFIRMED, "u", "2026-08",
                 "产销_公式_8月.xlsx"));
+    }
+
+    @Test
+    void alignToWorkbook_followsMacroBytes() {
+        byte[] plain = new byte[] {'P', 'K', 3, 4, 0, 0};
+        byte[] macro = "PKvbaProject.bin".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        assertEquals("产销汇总_12月.xlsx",
+                ModelProdSalesDownloadFileNames.alignToWorkbook("产销汇总_12月.xlsx", plain));
+        assertEquals("产销汇总_12月.xlsm",
+                ModelProdSalesDownloadFileNames.alignToWorkbook("产销汇总_12月.xlsx", macro));
+        assertEquals("拆分_马敏.xlsm",
+                ModelProdSalesDownloadFileNames.alignToWorkbook("拆分_马敏.xlsm", macro));
+        assertEquals("手改回传.xlsx",
+                ModelProdSalesDownloadFileNames.alignToWorkbook("手改回传.xlsm", plain));
     }
 
     @Test

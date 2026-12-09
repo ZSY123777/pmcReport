@@ -70,6 +70,9 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
     private ModelProdSalesTopLayoutSupport topLayoutSupport;
 
     @Autowired
+    private ModelProdSalesMacroConfigSupport macroConfigSupport;
+
+    @Autowired
     private FileVaultAuthService fileVaultAuthService;
 
     @Autowired
@@ -122,6 +125,30 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
             topLayoutSupport.replace(topGroupLabels, topDeptNames, topDeptLabels, actor);
         }
         return getPlantConfig();
+    }
+
+    @Override
+    public Map<String, Object> savePlantConfigEach(List<String> plantCodes,
+                                                   List<List<String>> formerCodes,
+                                                   List<Map<String, String>> sortRows,
+                                                   List<String> topGroupLabels,
+                                                   List<String> topDeptNames,
+                                                   List<List<String>> topDeptLabelSets,
+                                                   String username) {
+        String actor = requireManager(username, "仅管理用户可保存产销配置");
+        plantConfigSupport.savePlantCodes(plantCodes, formerCodes, actor);
+        if (sortRows != null) {
+            sortMapSupport.replaceAll(sortRows, actor);
+        }
+        if (topDeptLabelSets != null) {
+            topLayoutSupport.replaceEach(topGroupLabels, topDeptNames, topDeptLabelSets, actor);
+        }
+        return getPlantConfig();
+    }
+
+    @Override
+    public Map<String, Object> getMacroConfig() {
+        return macroConfigSupport.view();
     }
 
     @Override
@@ -951,7 +978,7 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
             if (headerOnly) {
                 byte[] bytes = ModelProdSalesPersonalDateTemplateSupport.buildHeaderOnlyDateTemplate(ym);
                 String fileName = ModelProdSalesDownloadFileNames.forProdFillTemplate(ym);
-                return new ExcelFileWithAccess(bytes, fileName, resolveContentType(fileName));
+                return withRefreshMacros(bytes, fileName, null);
             }
             byte[] pcsBytes = loadPublicPcsDpDetailBytes();
             if (suiteVersionId != null) {
@@ -962,8 +989,7 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
                 ModelProdSalesPersonalDateTemplateSupport.DateTemplateBuildResult built = ModelProdSalesPersonalDateTemplateSupport
                         .buildDateTemplateFromMasterRows(rows, pcsBytes, years, ym);
                 String fileName = ModelProdSalesDownloadFileNames.forProdFillTemplate(ym);
-                return new ExcelFileWithAccess(built.getBytes(), fileName, resolveContentType(fileName),
-                        built.getWarningMessage());
+                return withRefreshMacros(built.getBytes(), fileName, built.getWarningMessage());
             }
             if (aggregateAll) {
                 List<Map<String, String>> merged = loadAggregatedMasterRows();
@@ -974,8 +1000,7 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
                         .buildDateTemplateFromMasterRows(
                                 merged, pcsBytes, years, ym);
                 String fileName = ModelProdSalesDownloadFileNames.forProdFillTemplate(ym);
-                return new ExcelFileWithAccess(built.getBytes(), fileName, resolveContentType(fileName),
-                        built.getWarningMessage());
+                return withRefreshMacros(built.getBytes(), fileName, built.getWarningMessage());
             }
             ExcelFile master;
             if (fileId != null) {
@@ -996,13 +1021,20 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
                     .buildDateTemplate(
                             master.getFileData(), pcsBytes, years, ym);
             String fileName = ModelProdSalesDownloadFileNames.forProdFillTemplate(ym);
-            return new ExcelFileWithAccess(built.getBytes(), fileName, resolveContentType(fileName),
-                    built.getWarningMessage());
+            return withRefreshMacros(built.getBytes(), fileName, built.getWarningMessage());
         } catch (IllegalArgumentException e) {
             throw e;
         } catch (Exception e) {
             throw new IllegalStateException("生成产销数据模板失败：" + e.getMessage(), e);
         }
+    }
+
+    /** 项目模板生成的结果表带上同一套宏，文件名改为 xlsm。不改填写副本那一套宏。 */
+    private ExcelFileWithAccess withRefreshMacros(byte[] bytes, String fileName, String warning)
+            throws Exception {
+        byte[] stored = ModelProdSalesRefreshMacroInject.inject(bytes);
+        String name = ModelProdSalesRefreshMacroInject.xlsmName(fileName);
+        return new ExcelFileWithAccess(stored, name, resolveContentType(name), warning);
     }
 
     @Override
@@ -1440,6 +1472,11 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
             // 拆开：先 stamp，再挂公共（传出前最后改簿），再入库——不往 saveResult 塞公共参数
             stampIntegrateResult(result, actor, periodKey);
             attachPublicTailBeforePersist(result, publicBytes);
+            if (!namedDpTest && result != null && result.getWorkbookBytes() != null) {
+                result.setWorkbookBytes(ModelProdSalesRefreshMacroInject.inject(result.getWorkbookBytes()));
+                outNameOverride = ModelProdSalesRefreshMacroInject.xlsmName(
+                        ModelProdSalesDownloadFileNames.forFormulaOrData(ym, formulaMode));
+            }
             Map<String, Object> meta = persistIntegrateResult(result, outBase, formulaMode, yearList,
                     false, actor, periodKey, outNameOverride, modeLabelOverride);
             log.info("[机种产销][耗时] 保存结果 {} ms", System.currentTimeMillis() - saveStart);
@@ -1616,6 +1653,10 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
 
         boolean formulaMode = !FILE_CATEGORY_DATA.equals(source.getFileCategory());
         String outName = ModelProdSalesDownloadFileNames.forFormulaOrData(ym, formulaMode);
+        String sourceName = source.getFileName() == null ? "" : source.getFileName().toLowerCase(java.util.Locale.ROOT);
+        if (sourceName.endsWith(".xlsm")) {
+            outName = ModelProdSalesRefreshMacroInject.xlsmName(outName);
+        }
         ExcelFile saved = new ExcelFile();
         saved.setFileName(outName);
         saved.setContentType(resolveContentType(outName));
@@ -1732,9 +1773,39 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
     public Map<String, Object> uploadRollupEditedWorkbook(MultipartFile file, String username, String period,
             boolean acceptBnDpWarning)
             throws Exception {
+        return uploadRollupEditedWorkbook(file, username, period, acceptBnDpWarning, null);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> uploadRollupEditedWorkbook(MultipartFile file, String username, String period,
+            boolean acceptBnDpWarning, String preferredName)
+            throws Exception {
         validateUpload(file);
-        return storeEditedWorkbookBytes(file.getOriginalFilename(), file.getBytes(), username, period,
-                acceptBnDpWarning);
+        String name = preferredUploadName(preferredName);
+        if (!StringUtils.hasText(name)) {
+            name = file.getOriginalFilename();
+        }
+        return storeEditedWorkbookBytes(name, file.getBytes(), username, period, acceptBnDpWarning);
+    }
+
+    /** 宏上传单独带的显示名：去掉路径，过长则截断。空则仍用上传件原名。 */
+    private static String preferredUploadName(String preferredName) {
+        if (!StringUtils.hasText(preferredName)) {
+            return null;
+        }
+        String t = preferredName.trim().replace('\\', '/');
+        int slash = t.lastIndexOf('/');
+        if (slash >= 0 && slash < t.length() - 1) {
+            t = t.substring(slash + 1);
+        }
+        if (!StringUtils.hasText(t) || ".".equals(t) || "..".equals(t)) {
+            return null;
+        }
+        if (t.length() > 180) {
+            t = t.substring(t.length() - 180);
+        }
+        return t;
     }
 
     @Override
@@ -1991,11 +2062,13 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
                 ModelProdSalesLayout.clearPeriodAnchor();
             }
 
-            String outName = ModelProdSalesDownloadFileNames.forRollup(ym);
+            byte[] rollupBytes = ModelProdSalesRefreshMacroInject.inject(result.getBytes());
+            String outName = ModelProdSalesRefreshMacroInject.xlsmName(
+                    ModelProdSalesDownloadFileNames.forRollup(ym));
             ExcelFile excelFile = new ExcelFile();
             excelFile.setFileName(outName);
             excelFile.setContentType(resolveContentType(outName));
-            excelFile.setFileData(result.getBytes());
+            excelFile.setFileData(rollupBytes);
             excelFile.setUploadTime(LocalDateTime.now());
             excelFile.setFileCategory(FILE_CATEGORY_ROLLUP);
             excelFile.setUploaderUsername(normalizeUsername(actor));
@@ -2423,12 +2496,18 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
             com.poi.modelprodsales.integrate.ModelProdSalesFinalPcSplitEngine.Piece piece,
             String periodKey, List<ExcelFile> edited) {
         String pc = piece.pc == null ? "" : piece.pc.trim();
-        String outName = "拆分_" + safeFilePart(pc) + ".xlsx";
+        byte[] stored;
+        try {
+            stored = ModelProdSalesRefreshMacroInject.inject(piece.bytes);
+        } catch (java.io.IOException ex) {
+            throw new IllegalStateException("写入刷新宏失败", ex);
+        }
+        String outName = "拆分_" + safeFilePart(pc) + ".xlsm";
         ExcelFile existing = findSplitCopy(edited, pc, rollup.getId());
         if (existing != null && existing.getId() != null) {
             existing.setFileName(outName);
             existing.setContentType(resolveContentType(outName));
-            existing.setFileData(piece.bytes);
+            existing.setFileData(stored);
             existing.setUploadTime(LocalDateTime.now());
             existing.setSheetName(periodKey);
             existing.setUploaderUsername(pc);
@@ -2438,7 +2517,7 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
             ExcelFile row = new ExcelFile();
             row.setFileName(outName);
             row.setContentType(resolveContentType(outName));
-            row.setFileData(piece.bytes);
+            row.setFileData(stored);
             row.setUploadTime(LocalDateTime.now());
             row.setFileCategory(FILE_CATEGORY_EDITED);
             row.setUploaderUsername(pc);

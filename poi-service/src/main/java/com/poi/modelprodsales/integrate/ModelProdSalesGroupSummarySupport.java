@@ -5,6 +5,7 @@ import com.poi.modelprodsales.ModelProdSalesExcelUtils;
 import com.poi.modelprodsales.ModelProdSalesHeaderCatalog;
 import com.poi.modelprodsales.ModelProdSalesHeaderNames;
 import com.poi.modelprodsales.ModelProdSalesProdSalesDataSupport;
+import com.poi.modelprodsales.ModelProdSalesTopLayout;
 import com.poi.modelprodsales.ModelProdSalesBorderSupport;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellStyle;
@@ -659,8 +660,12 @@ public final class ModelProdSalesGroupSummarySupport {
         int groupTotalRows = ModelProdSalesLayout.activeGroupLabels().length;
         paintOneBlockBorders(sheet, styles, cols, row, row + groupTotalRows - 1, catCol);
         row += groupTotalRows;
-        int deptRows = ModelProdSalesLayout.activeDeptLabels().length;
-        for (int i = 0; i < ModelProdSalesLayout.activeDeptNames().length; i++) {
+        ModelProdSalesTopLayout layout = ModelProdSalesTopLayout.current();
+        for (int i = 0; i < layout.deptNames().length; i++) {
+            int deptRows = layout.rowsForDept(i);
+            if (deptRows <= 0) {
+                continue;
+            }
             paintOneBlockBorders(sheet, styles, cols, row, row + deptRows - 1, catCol);
             row += deptRows;
         }
@@ -992,8 +997,9 @@ public final class ModelProdSalesGroupSummarySupport {
         ModelProdSalesSheetBuilder.removeOverlappingMerges(sheet, first, last, 0, fixedEnd);
         int[] lengths = new int[1 + ModelProdSalesLayout.activeDeptNames().length];
         lengths[0] = ModelProdSalesLayout.activeGroupLabels().length;
+        ModelProdSalesTopLayout layout = ModelProdSalesTopLayout.current();
         for (int i = 1; i < lengths.length; i++) {
-            lengths[i] = ModelProdSalesLayout.activeDeptLabels().length;
+            lengths[i] = layout.rowsForDept(i - 1);
         }
         int start = first;
         for (int i = 0; i < lengths.length; i++) {

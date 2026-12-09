@@ -39,7 +39,7 @@ final class ModelProdSalesRollupPlantFinishSupport {
     }
 
     /**
-     * 分厂/汇总：主表头行冻结，其上各行 zeroHeight 隐藏；不冻左侧列。
+     * 分厂/汇总：上部 Total 收起。空行和两行表头保持可见。不冻左侧列。
      * 与 {@code ModelProdSalesSheetBuilder.applyPlantHeaderFreeze} 行为一致，代码独立。
      */
     static void applyPlantHeaderFreezeForRollup(Sheet sheet) {
@@ -49,18 +49,21 @@ final class ModelProdSalesRollupPlantFinishSupport {
         XSSFSheet xssf = (XSSFSheet) sheet;
         int headerExcel = ModelProdSalesLayout.rowHeader();
         int header0 = headerExcel - 1;
-        for (int r = 0; r < header0; r++) {
+        int hideUntil0 = header0 - 3;
+        for (int r = 0; r <= hideUntil0; r++) {
             XSSFRow row = xssf.getRow(r);
             if (row == null) {
                 row = xssf.createRow(r);
             }
             row.setZeroHeight(true);
         }
-        XSSFRow header = xssf.getRow(header0);
-        if (header == null) {
-            header = xssf.createRow(header0);
+        for (int r = Math.max(0, header0 - 2); r <= header0; r++) {
+            XSSFRow row = xssf.getRow(r);
+            if (row == null) {
+                row = xssf.createRow(r);
+            }
+            row.setZeroHeight(false);
         }
-        header.setZeroHeight(false);
         xssf.createFreezePane(0, headerExcel);
     }
 }

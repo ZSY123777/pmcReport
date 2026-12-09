@@ -1433,7 +1433,7 @@
             clearable
             type="textarea"
             :autosize="{ minRows: 1, maxRows: 3 }"
-            placeholder="查询料号：每行一个，或逗号 / 分号 / Tab 分隔"
+            placeholder="模糊查询料号：每行一个，或逗号 / 分号 / Tab 分隔"
             class="config-toolbar-search"
             @keydown.enter.exact.prevent="flushBlockedModelKeyword()"
             @clear="flushBlockedModelKeyword('')" />
@@ -1574,7 +1574,7 @@
             clearable
             type="textarea"
             :autosize="{ minRows: 1, maxRows: 3 }"
-            placeholder="查询料号：每行一个，或逗号 / 分号 / Tab 分隔"
+            placeholder="模糊查询料号：每行一个，或逗号 / 分号 / Tab 分隔"
             class="config-toolbar-search"
             @keydown.enter.exact.prevent="flushCustomsModelKeyword()"
             @clear="flushCustomsModelKeyword('')" />
@@ -1750,7 +1750,7 @@
             clearable
             type="textarea"
             :autosize="{ minRows: 1, maxRows: 3 }"
-            placeholder="查询：工厂 / 仓库名称 / SAP 库存地点；每行一个或逗号分隔"
+            placeholder="模糊查询：工厂 / 仓库名称 / SAP 库存地点；每行一个或逗号分隔"
             class="config-toolbar-search"
             @keydown.enter.exact.prevent="flushWarehouseLocationKeyword()"
             @clear="flushWarehouseLocationKeyword('')" />
@@ -3223,11 +3223,7 @@ const blockedModelPage = reactive({ pageNum: 1, pageSize: 50 })
 const blockedModelFilteredRows = computed(() => {
   const tokens = parseModelKeywordTokens(blockedModelKeyword.value)
   if (!tokens.length) return blockedModelRows.value
-  const set = new Set(tokens.map(t => t.toLowerCase()))
-  return blockedModelRows.value.filter(row => {
-    const model = String(row?.model || '').trim().toLowerCase()
-    return model && set.has(model)
-  })
+  return blockedModelRows.value.filter(row => rowMatchesConfigKeyword(tokens, [row?.model]))
 })
 const blockedModelPagedRows = computed(() => {
   const start = (blockedModelPage.pageNum - 1) * blockedModelPage.pageSize
@@ -3258,11 +3254,7 @@ const customsDeletableSelectedRows = computed(() =>
 const customsModelFilteredRows = computed(() => {
   const tokens = parseModelKeywordTokens(customsModelKeyword.value)
   if (!tokens.length) return customsModelRows.value
-  const set = new Set(tokens.map(t => t.toLowerCase()))
-  return customsModelRows.value.filter(row => {
-    const model = String(row?.model || '').trim().toLowerCase()
-    return model && set.has(model)
-  })
+  return customsModelRows.value.filter(row => rowMatchesConfigKeyword(tokens, [row?.model]))
 })
 const customsModelPagedRows = computed(() => {
   const start = (customsModelPage.pageNum - 1) * customsModelPage.pageSize
@@ -3307,15 +3299,11 @@ const warehouseLocationFilteredRows = computed(() => {
   const tokens = parseModelKeywordTokens(warehouseLocationKeyword.value)
   const rows = warehouseLocationSortedRows.value
   if (!tokens.length) return rows
-  const set = new Set(tokens.map(t => t.toLowerCase()))
-  return rows.filter(row => {
-    const keys = [
-      row.factoryCode,
-      row.warehouseName,
-      row.sapLocation
-    ].map(v => String(v ?? '').trim().toLowerCase()).filter(Boolean)
-    return keys.some(k => set.has(k))
-  })
+  return rows.filter(row => rowMatchesConfigKeyword(tokens, [
+    row.factoryCode,
+    row.warehouseName,
+    row.sapLocation
+  ]))
 })
 const warehouseLocationPagedRows = computed(() => {
   const start = (warehouseLocationPage.pageNum - 1) * warehouseLocationPage.pageSize
@@ -3615,6 +3603,16 @@ function matchFormNoKeyword(row) {
   const q = String(formNoKeyword.value || '').trim().toLowerCase()
   if (!q) return true
   return String(row?.formNo ?? '').toLowerCase().includes(q)
+}
+
+/** 配置列表查询：每个词只要被任一字段包含即命中（忽略大小写）；多词为或 */
+function rowMatchesConfigKeyword(tokens, values) {
+  const keys = (values || []).map(v => String(v ?? '').trim().toLowerCase()).filter(Boolean)
+  if (!keys.length) return false
+  return tokens.some(token => {
+    const q = String(token || '').trim().toLowerCase()
+    return q && keys.some(k => k.includes(q))
+  })
 }
 
 /** 解析侧栏料号筛选：换行 / 逗号 / 分号 / Tab（支持从 Excel 批量粘贴） */

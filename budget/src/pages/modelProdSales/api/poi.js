@@ -206,15 +206,17 @@ export function getModelProdSalesPlantConfig() {
 }
 
 /** 保存产销厂别和排序映射（管理用户） */
-export function saveModelProdSalesPlantConfig(plantCodes, sortRows, plantRows, topGroupLabels, topDeptNames, topDeptLabels) {
-  return poiRequest.post('/model-prod-sales/plant-config/save', {
+export function saveModelProdSalesPlantConfig(plantCodes, sortRows, plantRows, topGroupLabels, topDeptNames, topDeptLabels, topDeptLabelSets) {
+  const body = {
     plantCodes: plantCodes || [],
     plantRows: plantRows || [],
     sortRows: sortRows || [],
     topGroupLabels: topGroupLabels || [],
     topDeptNames: topDeptNames || [],
     topDeptLabels: topDeptLabels || []
-  })
+  }
+  if (topDeptLabelSets) body.topDeptLabelSets = topDeptLabelSets
+  return poiRequest.post('/model-prod-sales/plant-config/save', body)
 }
 
 export function getModelProdSalesMasterLatest() {

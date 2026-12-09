@@ -37,8 +37,8 @@ import java.util.Map;
  * 匹配不上的项目号仍写入模板，补全列留空，不弹提醒。
  * <b>日期模板</b>动态列（与产销表不同，无桥接 Total/差异/备注）：
  * <ul>
- *   <li>历史周（过期区，默认折叠）：本年锚点之前；不足 {@link #MIN_HISTORY_MONTHS} 时补上年。1 月则留上一年整年，和当年、下一年凑满三个自然年</li>
- *   <li>向前滚动 {@link #ROLLING_MONTHS} 个月（可跨年）：近 3 月出周列，其后出月列</li>
+ *   <li>历史周（过期区，默认折叠）：项目三年里、锚点之前的月</li>
+ *   <li>从锚点月排到项目第三年的 12 月。厂别是 2026、2027 时，项目周列是 2026、2027、2028 的全部周</li>
  *   <li>物理顺序：历史周列 → 近窗周列 → 远月列</li>
  * </ul>
  * 产销表仍是：月列 → 空 → Total/差异/备注 → 空 → 周列（见 {@link ModelProdSalesLayout}）。
@@ -891,48 +891,36 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
     }
 
     /**
-     * 向前滚动：锚点起连续 {@link #ROLLING_MONTHS} 个月（可跨年）。
-     * 过期历史不在此列，见 {@link #resolveHistoryMonths}。
+     * 锚点月到项目第三年的 12 月，含两端。2026 年 12 月、2027 年 1 月都排到 2028 年 12 月。
+     * 锚点之前的月见 {@link #resolveHistoryMonths}。
      */
     static List<java.time.YearMonth> resolveRollingMonths(java.time.YearMonth anchor) {
         java.time.YearMonth start = anchor == null ? java.time.YearMonth.now() : anchor;
-        List<java.time.YearMonth> out = new ArrayList<>(ROLLING_MONTHS);
-        for (int i = 0; i < ROLLING_MONTHS; i++) {
-            out.add(start.plusMonths(i));
+        java.util.List<Integer> years = ModelProdSalesProdSalesDataSupport.projectWeekYears(start);
+        int endYear = years.get(years.size() - 1);
+        java.time.YearMonth windowEnd = java.time.YearMonth.of(endYear, 12);
+        if (start.isAfter(windowEnd)) {
+            start = windowEnd;
+        }
+        List<java.time.YearMonth> out = new ArrayList<>();
+        for (java.time.YearMonth ym = start; !ym.isAfter(windowEnd); ym = ym.plusMonths(1)) {
+            out.add(ym);
         }
         return out;
     }
 
     /**
-     * 历史周（不含锚点当月）：优先本年 1 月～锚点前一月；
-     * 不足 {@link #MIN_HISTORY_MONTHS} 时从上年补齐（2 月 → 上年 11/12 + 当年 1 月）。
-     * 1 月改为上一年整年，和当年、下一年凑满三个自然年。
+     * 历史周（不含锚点当月）：项目三年的 1 月起到锚点前一月。不再往这三年外面补。
      */
     public static List<java.time.YearMonth> resolveHistoryMonths(java.time.YearMonth anchor) {
         java.time.YearMonth start = anchor == null ? java.time.YearMonth.now() : anchor;
-        if (start.getMonthValue() == 1) {
-            List<java.time.YearMonth> year = new ArrayList<>(12);
-            int prev = start.getYear() - 1;
-            for (int m = 1; m <= 12; m++) {
-                year.add(java.time.YearMonth.of(prev, m));
-            }
-            return year;
-        }
+        java.util.List<Integer> years = ModelProdSalesProdSalesDataSupport.projectWeekYears(start);
+        java.time.YearMonth windowStart = java.time.YearMonth.of(years.get(0), 1);
         List<java.time.YearMonth> out = new ArrayList<>();
-        for (int m = 1; m < start.getMonthValue(); m++) {
-            out.add(java.time.YearMonth.of(start.getYear(), m));
+        for (java.time.YearMonth ym = windowStart; ym.isBefore(start); ym = ym.plusMonths(1)) {
+            out.add(ym);
         }
-        if (out.size() >= MIN_HISTORY_MONTHS) {
-            return out;
-        }
-        int need = MIN_HISTORY_MONTHS - out.size();
-        List<java.time.YearMonth> prefix = new ArrayList<>(need);
-        java.time.YearMonth prevDec = java.time.YearMonth.of(start.getYear() - 1, 12);
-        for (int i = need; i >= 1; i--) {
-            prefix.add(prevDec.minusMonths(i - 1L));
-        }
-        prefix.addAll(out);
-        return prefix;
+        return out;
     }
 
     private static void writeHeaderRows(Sheet sheet, Styles styles, DateCols cols) {

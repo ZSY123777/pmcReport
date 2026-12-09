@@ -26,27 +26,27 @@ class ModelProdSalesPersonalDateTemplateSupportTest {
     void rollingWindow_julyAnchor() {
         YearMonth anchor = YearMonth.of(2026, 7);
         List<YearMonth> rolling = ModelProdSalesPersonalDateTemplateSupport.resolveRollingMonths(anchor);
-        assertEquals(24, rolling.size());
+        assertEquals(30, rolling.size());
         assertEquals(YearMonth.of(2026, 7), rolling.get(0));
-        assertEquals(YearMonth.of(2028, 6), rolling.get(23));
+        assertEquals(YearMonth.of(2028, 12), rolling.get(rolling.size() - 1));
 
         ModelProdSalesPersonalDateTemplateSupport.DateCols cols =
                 ModelProdSalesPersonalDateTemplateSupport.DateCols.of(anchor);
-        assertEquals(24, cols.weekOnly.size());
+        assertEquals(30, cols.weekOnly.size());
         assertEquals(YearMonth.of(2026, 7), cols.weekOnly.get(0));
-        assertEquals(YearMonth.of(2028, 6), cols.weekOnly.get(23));
+        assertEquals(YearMonth.of(2028, 12), cols.weekOnly.get(cols.weekOnly.size() - 1));
         assertEquals(0, cols.monthOnly.size());
         // 时间序：历史周（折叠）→ 滚动周，无月列、无桥接
         assertEquals(cols.fixedCount, cols.historyStart);
         assertEquals(6, cols.historyWeeks.size());
         assertEquals(24, cols.historyCount);
         assertEquals(cols.historyStart + 24, cols.weekStart);
-        assertEquals(96, cols.weekCount);
-        assertEquals(cols.weekStart + 96, cols.monthStart);
+        assertEquals(120, cols.weekCount);
+        assertEquals(cols.weekStart + 120, cols.monthStart);
         assertEquals(0, cols.monthCount);
         assertEquals(YearMonth.of(2026, 1), cols.historyWeeks.get(0));
         assertEquals(YearMonth.of(2026, 6), cols.historyWeeks.get(5));
-        assertEquals(cols.fixedCount + 24 + 96, cols.totalCols);
+        assertEquals(cols.fixedCount + 24 + 120, cols.totalCols);
     }
 
     @Test
@@ -68,7 +68,7 @@ class ModelProdSalesPersonalDateTemplateSupportTest {
         assertEquals("28/12/22", ModelProdSalesLayout.weekHeaderText(2028, 12, 3));
         byte[] bytes = ModelProdSalesPersonalDateTemplateSupport.buildHeaderOnlyDateTemplate(anchor);
         try (Workbook wb = new XSSFWorkbook(new java.io.ByteArrayInputStream(bytes))) {
-            Sheet sheet = wb.getSheet(ModelProdSalesConstants.SHEET_PROD_SALES_DATA);
+            Sheet sheet = wb.getSheet(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME);
             int headerIdx = ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW - 1;
             Row header = sheet.getRow(headerIdx);
             assertEquals("26/1/1", header.getCell(cols.historyStart).getStringCellValue());
@@ -78,13 +78,29 @@ class ModelProdSalesPersonalDateTemplateSupportTest {
     }
 
     @Test
-    void historyWindow_februaryPadsPrevYearNovDec() {
+    void rollingWindow_decemberProjectRunsThrough2028() {
+        YearMonth anchor = YearMonth.of(2026, 12);
+        List<YearMonth> rolling = ModelProdSalesPersonalDateTemplateSupport.resolveRollingMonths(anchor);
+        assertEquals(YearMonth.of(2026, 12), rolling.get(0));
+        assertEquals(YearMonth.of(2028, 12), rolling.get(rolling.size() - 1));
+        ModelProdSalesPersonalDateTemplateSupport.DateCols cols =
+                ModelProdSalesPersonalDateTemplateSupport.DateCols.of(anchor);
+        assertEquals(YearMonth.of(2026, 1), cols.historyWeeks.get(0));
+        assertEquals(YearMonth.of(2026, 11), cols.historyWeeks.get(cols.historyWeeks.size() - 1));
+        assertEquals(YearMonth.of(2028, 12), cols.weekOnly.get(cols.weekOnly.size() - 1));
+        for (YearMonth ym : cols.historyWeeks) {
+            assertTrue(ym.getYear() >= 2026 && ym.getYear() <= 2028, ym.toString());
+        }
+        for (YearMonth ym : cols.weekOnly) {
+            assertTrue(ym.getYear() >= 2026 && ym.getYear() <= 2028, ym.toString());
+        }
+    }
+
+    @Test
+    void historyWindow_februaryStaysInsideProjectYears() {
         List<YearMonth> hist = ModelProdSalesPersonalDateTemplateSupport.resolveHistoryMonths(
                 YearMonth.of(2026, 2));
-        assertEquals(List.of(
-                YearMonth.of(2025, 11),
-                YearMonth.of(2025, 12),
-                YearMonth.of(2026, 1)), hist);
+        assertEquals(List.of(YearMonth.of(2026, 1)), hist);
     }
 
     @Test

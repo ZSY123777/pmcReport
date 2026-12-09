@@ -67,7 +67,62 @@ public final class ModelProdSalesRollupHeaderException extends IllegalArgumentEx
                     + suggestedLabel + "」后再上传。";
         }
         return "该文件的表头不对。当前选择的是「" + selectedLabel
-                + "」，文件「" + fileLabel + "」的表头与该月不一致。";
+                + "」，文件「" + fileLabel + "」的表头与该月不一致。"
+                + formatDiffLines(issues);
+    }
+
+    /** 按表列出缺的列和多的列。单侧最多 8 个，表最多 6 张，避免提示被撑爆。 */
+    private static String formatDiffLines(List<ModelProdSalesRollupHeaderIssues> issues) {
+        StringBuilder sb = new StringBuilder();
+        int sheets = 0;
+        int hiddenSheets = 0;
+        for (ModelProdSalesRollupHeaderIssues issue : issues) {
+            if (issue == null) {
+                continue;
+            }
+            if (issue.getMissingHeaders().isEmpty() && issue.getUnexpectedHeaders().isEmpty()) {
+                continue;
+            }
+            if (sheets >= 6) {
+                hiddenSheets++;
+                continue;
+            }
+            sheets++;
+            sb.append('\n');
+            if (issue.getSheetName() != null && !issue.getSheetName().isEmpty()) {
+                sb.append(issue.getSheetName()).append("：");
+            }
+            boolean wrote = false;
+            if (!issue.getMissingHeaders().isEmpty()) {
+                sb.append("缺了这些表头列：").append(joinCap(issue.getMissingHeaders(), 8));
+                wrote = true;
+            }
+            if (!issue.getUnexpectedHeaders().isEmpty()) {
+                if (wrote) {
+                    sb.append("；");
+                }
+                sb.append("多了不该有的列：").append(joinCap(issue.getUnexpectedHeaders(), 8));
+            }
+        }
+        if (hiddenSheets > 0) {
+            sb.append("\n还有 ").append(hiddenSheets).append(" 张表的表头也对不上，未逐条列出。");
+        }
+        return sb.toString();
+    }
+
+    private static String joinCap(List<String> items, int cap) {
+        int n = Math.min(cap, items.size());
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < n; i++) {
+            if (i > 0) {
+                sb.append("、");
+            }
+            sb.append(items.get(i));
+        }
+        if (items.size() > cap) {
+            sb.append("，还有 ").append(items.size() - cap).append(" 个");
+        }
+        return sb.toString();
     }
 
     private static String periodVersionLabel(YearMonth ym) {

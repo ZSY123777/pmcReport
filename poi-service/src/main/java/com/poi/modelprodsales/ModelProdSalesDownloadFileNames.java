@@ -1,9 +1,11 @@
 package com.poi.modelprodsales;
 
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
+import java.util.Locale;
 
 /**
  * 机种产销下载/落库文件名。
@@ -210,7 +212,7 @@ public final class ModelProdSalesDownloadFileNames {
             return keepOriginalUploadName(originalFileName);
         }
         if (ModelProdSalesService.FILE_CATEGORY_ROLLUP.equals(category)) {
-            return forRollup(period);
+            return withStoredExtension(forRollup(period), originalFileName);
         }
         if (ModelProdSalesService.FILE_CATEGORY_CONFIRMED.equals(category)) {
             // 确认表与四步同名：优先沿用已落库名（已是 产销_公式/数据_月）
@@ -218,7 +220,7 @@ public final class ModelProdSalesDownloadFileNames {
                     && (originalFileName.contains("产销_公式_") || originalFileName.contains("产销_数据_"))) {
                 return keepOriginalUploadName(originalFileName);
             }
-            return forFormula(period);
+            return withStoredExtension(forFormula(period), originalFileName);
         }
         if (ModelProdSalesService.FILE_CATEGORY_PERSONAL_BUNDLE.equals(category)) {
             return forBundle(period);
@@ -235,6 +237,51 @@ public final class ModelProdSalesDownloadFileNames {
     /** 兼容旧三参调用 */
     public static String forStoredFile(String category, String uploaderUsername, String sheetName) {
         return forStoredFile(category, uploaderUsername, sheetName, null);
+    }
+
+    /** 库里已是带宏的 xlsm 时，下载名也用 xlsm。旧的 xlsx 仍按 xlsx 下载。 */
+    static String withStoredExtension(String standardName, String originalFileName) {
+        if (originalFileName != null && originalFileName.toLowerCase(Locale.ROOT).endsWith(".xlsm")) {
+            return ModelProdSalesRefreshMacroInject.xlsmName(standardName);
+        }
+        return standardName;
+    }
+
+    /**
+     * 按文件内容决定扩展名。带宏的工作簿用 xlsm，没有宏却叫 xlsm 的改回 xlsx。
+     * 页面上每一类下载都走这里。
+     */
+    public static String alignToWorkbook(String fileName, byte[] data) {
+        String name = fileName == null || fileName.isBlank() ? "download.xlsx" : fileName.trim();
+        if (hasVbaProject(data)) {
+            return ModelProdSalesRefreshMacroInject.xlsmName(name);
+        }
+        if (name.toLowerCase(Locale.ROOT).endsWith(".xlsm")) {
+            int dot = name.lastIndexOf('.');
+            return name.substring(0, dot) + ".xlsx";
+        }
+        return name;
+    }
+
+    public static boolean hasVbaProject(byte[] data) {
+        if (data == null || data.length < 16 || data[0] != 'P' || data[1] != 'K') {
+            return false;
+        }
+        byte[] needle = "vbaProject.bin".getBytes(StandardCharsets.US_ASCII);
+        int last = data.length - needle.length;
+        for (int i = 0; i <= last; i++) {
+            boolean hit = true;
+            for (int j = 0; j < needle.length; j++) {
+                if (data[i + j] != needle[j]) {
+                    hit = false;
+                    break;
+                }
+            }
+            if (hit) {
+                return true;
+            }
+        }
+        return false;
     }
 
     static String keepOriginalUploadName(String originalFileName) {

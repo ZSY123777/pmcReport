@@ -297,7 +297,9 @@ public final class ModelProdSalesSheetBuilder {
         applyAutoFilter(sheet, lastDataRow0, cols.totalCols() - 1);
         ModelProdSalesSheetTopTotalSupport.writeTopTotal(
                 sheet, cols, styles, lastDataRow0, sheetName);
-        applyColumnWidths(sheet, cols);
+        java.time.YearMonth weekFold = ModelProdSalesConstants.isSummarySheetName(sheetName)
+                ? null : java.time.YearMonth.now();
+        applyColumnWidths(sheet, cols, weekFold);
         long tailMs = System.currentTimeMillis() - tailStart;
         String split = "Sheet「" + sheetName + "」表头 " + headerMs + " ms，项目块 "
                 + blockMs + " ms，筛选/顶部/列宽 " + tailMs + " ms";
@@ -566,6 +568,7 @@ public final class ModelProdSalesSheetBuilder {
             Cell cell = getOrCreateCell(headerRow, c);
             cell.setCellValue(fixedHeaders[c]);
             cell.setCellStyle(styles.fixedHeader());
+            getOrCreateCell(groupRow, c).setCellStyle(styles.fixedHeader());
         }
 
         int col = cols.monthStart();
@@ -1101,15 +1104,25 @@ public final class ModelProdSalesSheetBuilder {
     }
 
     private static void applyColumnWidths(Sheet sheet, ModelProdSalesColumnMap cols) {
-        ModelProdSalesColumnGrouping.apply(sheet, cols);
+        applyColumnWidths(sheet, cols, null);
+    }
+
+    /** weekFoldMonth 有值时，分厂第三个列组合收到该月的前一周。 */
+    private static void applyColumnWidths(Sheet sheet, ModelProdSalesColumnMap cols,
+                                          java.time.YearMonth weekFoldMonth) {
+        if (weekFoldMonth == null) {
+            ModelProdSalesColumnGrouping.apply(sheet, cols);
+        } else {
+            ModelProdSalesColumnGrouping.applyFoldingWeeksBefore(sheet, cols, weekFoldMonth);
+        }
         applyConfigFixedHidden(sheet);
         // 不冻结左侧列；表头行固定，表头以上隐藏
         applyPlantHeaderFreeze(sheet);
     }
 
     /**
-     * 分厂/汇总表：Excel 主表头行冻结；其上方行（含对账行、周分组行）全部隐藏。
-     * 不冻结左侧列。生成下月重刷列组合后须再调一次，否则 38/39 行会被大纲重建展开。
+     * 分厂表：上部 Total 占前 N 行并收起。N+1 留空，N+2 与 N+3 两行表头保持可见。
+     * 冻结到正式表头下沿。不冻结左侧列。
      */
     public static void applyPlantHeaderFreeze(Sheet sheet) {
         if (!(sheet instanceof org.apache.poi.xssf.usermodel.XSSFSheet)) {
@@ -1119,18 +1132,21 @@ public final class ModelProdSalesSheetBuilder {
                 (org.apache.poi.xssf.usermodel.XSSFSheet) sheet;
         int headerExcel = ModelProdSalesLayout.rowHeader();
         int header0 = headerExcel - 1;
-        for (int r = 0; r < header0; r++) {
+        int hideUntil0 = header0 - 3;
+        for (int r = 0; r <= hideUntil0; r++) {
             org.apache.poi.xssf.usermodel.XSSFRow row = xssf.getRow(r);
             if (row == null) {
                 row = xssf.createRow(r);
             }
             row.setZeroHeight(true);
         }
-        org.apache.poi.xssf.usermodel.XSSFRow header = xssf.getRow(header0);
-        if (header == null) {
-            header = xssf.createRow(header0);
+        for (int r = Math.max(0, header0 - 2); r <= header0; r++) {
+            org.apache.poi.xssf.usermodel.XSSFRow row = xssf.getRow(r);
+            if (row == null) {
+                row = xssf.createRow(r);
+            }
+            row.setZeroHeight(false);
         }
-        header.setZeroHeight(false);
         xssf.createFreezePane(0, headerExcel);
     }
 

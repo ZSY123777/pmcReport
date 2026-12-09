@@ -1883,7 +1883,7 @@
           </section>
         </div>
         <div v-else-if="plantConfigPane === 'top'" class="mps-top">
-          <p class="mps-top-lead">集团用左边这一套。每个部门共用中间这一套。右边是生成后每一行写什么。</p>
+          <p class="mps-top-lead">集团用左边这一套。每个部门在中间自己勾选。右边是生成后每一行写什么。</p>
           <div class="mps-top-board">
             <section class="mps-top-card">
               <header class="mps-top-card-head">
@@ -1917,20 +1917,39 @@
               <div
                 v-for="(name, idx) in topDeptNames"
                 :key="'top-dept-' + idx"
-                class="mps-top-dept"
+                class="mps-top-dept-block"
               >
-                <span class="mps-top-dept-no">{{ idx + 1 }}</span>
-                <input
-                  class="paper-input"
-                  :value="name"
-                  placeholder="部门，如 量产"
-                  :disabled="!mpsIsPageManager || plantConfigSaving"
-                  @input="setTopDept(idx, $event.target.value)"
-                >
-                <span class="mps-top-dept-range">{{ topDeptRange(idx) }}</span>
-                <button type="button" class="paper-btn paper-btn--ghost mps-plant-config-move" :disabled="plantConfigSaving || idx === 0" @click="moveTopDept(idx, -1)">上移</button>
-                <button type="button" class="paper-btn paper-btn--ghost mps-plant-config-move" :disabled="plantConfigSaving || idx >= topDeptNames.length - 1" @click="moveTopDept(idx, 1)">下移</button>
-                <button type="button" class="paper-btn paper-btn--ghost mps-plant-config-del" :disabled="plantConfigSaving || topDeptNames.length <= 1" @click="removeTopDept(idx)">删除</button>
+                <div class="mps-top-dept">
+                  <span class="mps-top-dept-no">{{ idx + 1 }}</span>
+                  <input
+                    class="paper-input"
+                    :value="name"
+                    placeholder="部门，如 量产"
+                    :disabled="!mpsIsPageManager || plantConfigSaving"
+                    @input="setTopDept(idx, $event.target.value)"
+                  >
+                  <span class="mps-top-dept-range">{{ topDeptRange(idx) }}</span>
+                  <button type="button" class="paper-btn paper-btn--ghost mps-plant-config-move" :disabled="plantConfigSaving || idx === 0" @click="moveTopDept(idx, -1)">上移</button>
+                  <button type="button" class="paper-btn paper-btn--ghost mps-plant-config-move" :disabled="plantConfigSaving || idx >= topDeptNames.length - 1" @click="moveTopDept(idx, 1)">下移</button>
+                  <button type="button" class="paper-btn paper-btn--ghost mps-plant-config-del" :disabled="plantConfigSaving || topDeptNames.length <= 1" @click="removeTopDept(idx)">删除</button>
+                </div>
+                <div class="mps-top-checks">
+                  <label
+                    v-for="label in topGroupCatalog"
+                    :key="'d-' + idx + '-' + label"
+                    class="mps-top-check"
+                    :class="{ 'is-on': deptHasLabel(idx, label) }"
+                  >
+                    <input
+                      type="checkbox"
+                      :checked="deptHasLabel(idx, label)"
+                      :disabled="!mpsIsPageManager || plantConfigSaving"
+                      @change="toggleTopDeptLabel(idx, label, $event.target.checked)"
+                    >
+                    <span>{{ label }}</span>
+                    <em v-if="deptHasLabel(idx, label)">块内 {{ topDeptOrder(idx, label) }}</em>
+                  </label>
+                </div>
               </div>
               <button
                 v-if="mpsIsPageManager"
@@ -1941,24 +1960,6 @@
               >
                 添加部门
               </button>
-              <p class="mps-top-sub">这些部门共用下面的类别</p>
-              <div class="mps-top-checks">
-                <label
-                  v-for="label in topGroupCatalog"
-                  :key="'d-' + label"
-                  class="mps-top-check"
-                  :class="{ 'is-on': topDeptLabels.includes(label) }"
-                >
-                  <input
-                    type="checkbox"
-                    :checked="topDeptLabels.includes(label)"
-                    :disabled="!mpsIsPageManager || plantConfigSaving"
-                    @change="toggleTopDeptLabel(label, $event.target.checked)"
-                  >
-                  <span>{{ label }}</span>
-                  <em v-if="topDeptLabels.includes(label)">块内 {{ topDeptOrder(label) }}</em>
-                </label>
-              </div>
             </section>
             <section class="mps-top-map" aria-label="行位对应">
               <header class="mps-top-card-head">
@@ -3051,10 +3052,16 @@ const TOP_GROUP_DEFAULT = ['销售预测', 'PMC回复出货', '投产计划-DP',
 const topGroupCatalog = ref(TOP_GROUP_FALLBACK.slice())
 const topGroupLabels = ref(TOP_GROUP_DEFAULT.slice())
 const topDeptLabels = ref(TOP_GROUP_FALLBACK.slice())
+const topDeptLabelSets = ref([TOP_GROUP_FALLBACK.slice(), TOP_GROUP_FALLBACK.slice(), TOP_GROUP_FALLBACK.slice()])
 const topDeptNames = ref(['量产', 'RD', '智禾'])
+
+function orderTopLabels(raw) {
+  const picked = Array.isArray(raw) ? raw.map((item) => String(item)) : []
+  return topGroupCatalog.value.filter((label) => picked.includes(label))
+}
+
 const topLayoutPreview = computed(() => {
   const picked = topGroupCatalog.value.filter((label) => topGroupLabels.value.includes(label))
-  const deptPicked = topGroupCatalog.value.filter((label) => topDeptLabels.value.includes(label))
   const depts = topDeptNames.value.map((name) => String(name || '').trim() || '未填写')
   const lines = []
   let row = 2
@@ -3064,22 +3071,25 @@ const topLayoutPreview = computed(() => {
     row += 1
   })
   const groupEnd = Math.max(groupStart, row - 1)
-  const deptBlocks = depts.map((name) => {
+  const deptBlocks = depts.map((name, idx) => {
+    const deptPicked = orderTopLabels(topDeptLabelSets.value[idx])
     const startRow = row
+    const blockLines = []
     deptPicked.forEach((label) => {
       lines.push({ dept: name, row, label })
+      blockLines.push(label)
       row += 1
     })
     return {
       name,
       startRow,
-      endRow: deptPicked.length ? row - 1 : startRow
+      endRow: blockLines.length ? row - 1 : startRow,
+      lines: blockLines
     }
   })
   return {
     group: { startRow: groupStart, endRow: groupEnd, lines: picked },
     deptBlocks,
-    deptLineCount: deptPicked.length,
     lines,
     reconcile: row,
     header: row + 2,
@@ -3092,15 +3102,19 @@ function topGroupRow(label) {
   return line ? `第 ${line.row} 行` : ''
 }
 
-function topDeptOrder(label) {
-  const picked = topGroupCatalog.value.filter((item) => topDeptLabels.value.includes(item))
+function topDeptOrder(idx, label) {
+  const picked = orderTopLabels(topDeptLabelSets.value[idx])
   const index = picked.indexOf(label)
   return index < 0 ? '' : index + 1
 }
 
+function deptHasLabel(idx, label) {
+  return orderTopLabels(topDeptLabelSets.value[idx]).includes(label)
+}
+
 function topDeptRange(idx) {
   const block = topLayoutPreview.value.deptBlocks[idx]
-  if (!block || !topLayoutPreview.value.deptLineCount) return '没有类别'
+  if (!block || !block.lines.length) return '没有类别'
   if (block.startRow === block.endRow) return `第 ${block.startRow} 行`
   return `第 ${block.startRow}–${block.endRow} 行`
 }
@@ -3128,7 +3142,8 @@ const topSheetRows = computed(() => {
     }
     index = end
   }
-  rows.push({ n: preview.reconcile + 1, dept: '', label: '周分组', span: 1, kind: 'tail' })
+  rows.push({ n: preview.reconcile, dept: '', label: '空白', span: 1, kind: 'tail' })
+  rows.push({ n: preview.reconcile + 1, dept: '', label: '表头', span: 1, kind: 'head' })
   rows.push({ n: preview.header, dept: '部门', label: '类别', span: 1, kind: 'head' })
   rows.push({ n: preview.dataStart, dept: '', label: '数据从这里起', span: 1, kind: 'data' })
   return rows
@@ -3194,12 +3209,17 @@ async function openPlantConfig() {
       topGroupLabels.value = catalog.filter((label) => TOP_GROUP_DEFAULT.includes(label))
     }
     const deptPicked = Array.isArray(data?.topDeptLabels) ? data.topDeptLabels.map((item) => String(item)) : []
-    topDeptLabels.value = catalog.filter((label) => deptPicked.includes(label))
-    if (!topDeptLabels.value.length) {
-      topDeptLabels.value = catalog.slice()
-    }
+    const shared = orderTopLabels(deptPicked)
+    const sharedLabels = shared.length ? shared : catalog.slice()
+    topDeptLabels.value = sharedLabels
     const depts = Array.isArray(data?.topDeptNames) ? data.topDeptNames.map((item) => String(item)) : []
     topDeptNames.value = depts.length ? depts : ['量产', 'RD', '智禾']
+    const sets = Array.isArray(data?.topDeptLabelSets) ? data.topDeptLabelSets : null
+    topDeptLabelSets.value = topDeptNames.value.map((_, idx) => {
+      const raw = sets && Array.isArray(sets[idx]) ? sets[idx] : sharedLabels
+      const ordered = orderTopLabels(raw)
+      return ordered.length ? ordered : sharedLabels.slice()
+    })
   } catch (e) {
     ElMessage.error(e?.message || String(e))
     plantConfigRows.value = [blankPlantRow('', [])]
@@ -3207,6 +3227,7 @@ async function openPlantConfig() {
     topGroupLabels.value = TOP_GROUP_DEFAULT.slice()
     topDeptLabels.value = TOP_GROUP_FALLBACK.slice()
     topDeptNames.value = ['量产', 'RD', '智禾']
+    topDeptLabelSets.value = topDeptNames.value.map(() => TOP_GROUP_FALLBACK.slice())
   } finally {
     plantConfigLoading.value = false
   }
@@ -3508,11 +3529,13 @@ function toggleTopGroup(label, on) {
   })
 }
 
-function toggleTopDeptLabel(label, on) {
-  topDeptLabels.value = topGroupCatalog.value.filter((item) => {
-    if (item === label) return on
-    return topDeptLabels.value.includes(item)
-  })
+function toggleTopDeptLabel(idx, label, on) {
+  const sets = topDeptLabelSets.value.map((row) => (Array.isArray(row) ? row.slice() : []))
+  const current = new Set(sets[idx] || [])
+  if (on) current.add(label)
+  else current.delete(label)
+  sets[idx] = topGroupCatalog.value.filter((item) => current.has(item))
+  topDeptLabelSets.value = sets
 }
 
 function setTopDept(idx, value) {
@@ -3522,24 +3545,35 @@ function setTopDept(idx, value) {
 }
 
 function addTopDept() {
+  const last = topDeptLabelSets.value[topDeptLabelSets.value.length - 1]
+  const copy = Array.isArray(last) && last.length ? last.slice() : topGroupCatalog.value.slice()
   topDeptNames.value = [...topDeptNames.value, '']
+  topDeptLabelSets.value = [...topDeptLabelSets.value, copy]
 }
 
 function removeTopDept(idx) {
   if (topDeptNames.value.length <= 1) return
   const next = topDeptNames.value.slice()
+  const sets = topDeptLabelSets.value.slice()
   next.splice(idx, 1)
+  sets.splice(idx, 1)
   topDeptNames.value = next
+  topDeptLabelSets.value = sets
 }
 
 function moveTopDept(idx, delta) {
   const next = topDeptNames.value.slice()
+  const sets = topDeptLabelSets.value.map((row) => (Array.isArray(row) ? row.slice() : []))
   const to = idx + delta
   if (to < 0 || to >= next.length) return
   const tmp = next[idx]
   next[idx] = next[to]
   next[to] = tmp
+  const tmpSet = sets[idx]
+  sets[idx] = sets[to]
+  sets[to] = tmpSet
   topDeptNames.value = next
+  topDeptLabelSets.value = sets
 }
 
 async function savePlantConfig() {
@@ -3575,18 +3609,23 @@ async function savePlantConfig() {
     }))
     .filter((row) => row.dept || row.speed)
   const groupLabels = topGroupCatalog.value.filter((label) => topGroupLabels.value.includes(label))
-  const deptLabels = topGroupCatalog.value.filter((label) => topDeptLabels.value.includes(label))
-  const deptNames = topDeptNames.value.map((name) => String(name || '').trim()).filter(Boolean)
+  const pairs = topDeptNames.value.map((name, idx) => ({
+    name: String(name || '').trim(),
+    labels: orderTopLabels(topDeptLabelSets.value[idx])
+  })).filter((item) => item.name)
+  const deptNames = pairs.map((item) => item.name)
+  const deptLabelSets = pairs.map((item) => item.labels)
+  const deptLabels = deptLabelSets[0] || []
   if (!groupLabels.length) {
     ElMessage.warning('集团至少勾选一个类别')
     return
   }
-  if (!deptLabels.length) {
-    ElMessage.warning('部门至少勾选一个类别')
-    return
-  }
   if (!deptNames.length) {
     ElMessage.warning('至少配置一个上部部门')
+    return
+  }
+  if (deptLabelSets.some((labels) => !labels.length)) {
+    ElMessage.warning('每个部门至少勾选一个类别')
     return
   }
   plantConfigSaving.value = true
@@ -3597,7 +3636,8 @@ async function savePlantConfig() {
       plantRows,
       groupLabels,
       deptNames,
-      deptLabels
+      deptLabels,
+      deptLabelSets
     )
     const code = res?.code
     const ok = code === undefined || code === 0 || code === 200 || code === '0' || code === '200'
@@ -8952,7 +8992,16 @@ label.paper-btn.is-disabled {
   grid-template-columns: 22px minmax(88px, 1fr) auto auto auto auto;
   align-items: center;
   gap: 6px;
-  margin-top: 8px;
+}
+
+.mps-top-dept-block {
+  margin-top: 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid #eadfce;
+}
+
+.mps-top-dept-block .mps-top-checks {
+  margin: 6px 0 0 28px;
 }
 
 .mps-top-sub {

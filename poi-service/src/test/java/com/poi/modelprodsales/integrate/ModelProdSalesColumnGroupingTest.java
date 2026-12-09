@@ -365,6 +365,22 @@ class ModelProdSalesColumnGroupingTest {
 
 
 
+    @Test
+    void plantThirdGroupEndsAtWeekBeforeGivenMonth() throws Exception {
+        java.time.YearMonth current = java.time.YearMonth.of(2026, 12);
+        ModelProdSalesColumnMap cols = ModelProdSalesLayout.columnMap(java.util.Arrays.asList(2026, 2027));
+        try (XSSFWorkbook wb = new XSSFWorkbook()) {
+            XSSFSheet sheet = wb.createSheet("1000");
+            ModelProdSalesColumnGrouping.applyFoldingWeeksBefore(sheet, cols, current);
+            int novLastWeek = cols.weekCol(0, 11, 3);
+            int decFirstWeek = cols.weekCol(0, 12, 0);
+            assertTrue(sheet.isColumnHidden(novLastWeek), "当前月前一周应在第三个组合里");
+            assertFalse(sheet.isColumnHidden(decFirstWeek), "当前月第一周应留在组外");
+            assertTrue(sheet.isColumnHidden(cols.monthStart()), "月份仍在这一组里");
+            assertFalse(sheet.isColumnHidden(cols.weekCol(1, 1, 0)), "下一年的周不进这一组");
+        }
+    }
+
     private static XSSFWorkbook buildTemplate() {
 
         XSSFWorkbook wb = new XSSFWorkbook();
