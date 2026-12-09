@@ -14,13 +14,27 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 class ArrivalPlanBitablePeriodsTest {
 
     @Test
-    void fixedTwelveMonthsFortyEightWeekColumns() {
+    void fixedTwelveMonthsFortyEightWeekColumnsPlusTwelveMonthSummaries() {
         List<ArrivalPlanBitablePeriods.DataColumn> cols = ArrivalPlanBitablePeriods.buildFixedTwelveMonthColumns(
                 LocalDate.of(2026, 12, 4));
-        assertEquals(48, cols.size());
+        assertEquals(60, cols.size());
         assertEquals("12/22`12/31", cols.get(3).displayLabel);
         assertEquals(2027, cols.get(4).year);
         assertEquals("1/1`1/7", cols.get(4).displayLabel);
+
+        // 周列之后追加 12 个月汇总列
+        assertEquals("Dec-26", cols.get(48).displayLabel);
+        assertEquals("2026|M12", cols.get(48).key);
+        assertEquals(4, cols.get(48).sourceKeys.size());
+        assertEquals("Jan-27", cols.get(49).displayLabel);
+        assertEquals("Nov-27", cols.get(59).displayLabel);
+    }
+
+    @Test
+    void monthSummaryLabelFormat() {
+        assertEquals("Dec-26", ArrivalPlanBitablePeriods.monthSummaryLabel(2026, 12));
+        assertEquals("Jan-27", ArrivalPlanBitablePeriods.monthSummaryLabel(2027, 1));
+        assertEquals("May-27", ArrivalPlanBitablePeriods.monthSummaryLabel(2027, 5));
     }
 
     @Test

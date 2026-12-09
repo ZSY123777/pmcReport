@@ -59,14 +59,12 @@ public final class FileVaultCategoryPermission {
             return p;
         }
         p.put("canAccess", true);
-        p.put("canUpload", bool(acl.getCanUpload()));
-        p.put("canDownload", bool(acl.getCanDownload()));
-        boolean canMove = bool(acl.getCanMove());
-        boolean canReplace = bool(acl.getCanReplace());
-        p.put("canMove", canMove);
-        p.put("canReplace", canReplace);
-        p.put("canDelete", bool(acl.getCanDelete()));
-        p.put("canCopy", bool(acl.getCanCopy()));
+        p.put("canUpload", false);
+        p.put("canDownload", true);
+        p.put("canMove", false);
+        p.put("canReplace", false);
+        p.put("canDelete", false);
+        p.put("canCopy", false);
         p.put("canManageAcl", false);
         p.put("isOwner", false);
         p.put("isManager", false);
@@ -105,7 +103,9 @@ public final class FileVaultCategoryPermission {
             return managerPermissions(isCategoryOwner(actorUsername, category));
         }
         if (category != null && isCategoryOwner(actorUsername, category)) {
-            return fullPermissions(true);
+            Map<String, Boolean> p = fullPermissions(true);
+            applyItemDeleteRule(actorUsername, actorIsManager, item, p);
+            return p;
         }
         Map<String, Boolean> cat = resolveCategoryPermissions(actorUsername, actorIsManager, category, acl);
         if (!Boolean.TRUE.equals(cat.get("canAccess"))) {
@@ -119,7 +119,17 @@ public final class FileVaultCategoryPermission {
             p.put("canDelete", canManage);
             p.put("canCopy", canManage);
         }
+        applyItemDeleteRule(actorUsername, actorIsManager, item, p);
         return p;
+    }
+
+    /** 删除仅上传者本人或超级管理员；目录 ACL 的 canDelete 不参与文件删除 */
+    private static void applyItemDeleteRule(String actorUsername, boolean actorIsManager,
+                                            FileVaultItem item, Map<String, Boolean> p) {
+        if (p == null || item == null) {
+            return;
+        }
+        p.put("canDelete", FileVaultItemPermission.canManage(actorUsername, actorIsManager, item));
     }
 
     public static void requireAccess(Map<String, Boolean> perms) {

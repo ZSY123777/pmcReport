@@ -133,12 +133,20 @@
       </el-table>
     </section>
   </div>
+  <div v-else class="page">
+    <el-alert
+      type="warning"
+      :closable="false"
+      show-icon
+      title="没有「基础表数据维护」权限"
+      description="原始表自动抓取与基础表上传同口径。请在 系统与权限 → 权限矩阵 给该账号勾选「基础表数据维护」后重新进入。"
+    />
+  </div>
 </template>
 
 <script>
 import { ElMessage } from 'element-plus'
-import { goMainHome } from '@/shared/mainHome'
-import { currentMc } from '../../pvaShared/mc'
+import { fetchPvaUploadAccess } from '../../../modules/userManage/pvaViewAllApi'
 import { getAutoFetchHistory, getAutoFetchStatus, runAutoFetch } from '../api/autoFetch'
 import { formatBeijingDateTime } from '../../pvaShared/dateTime'
 
@@ -156,31 +164,41 @@ export default {
         sources: []
       },
       historySourceKey: '',
-      historyRows: []
+      historyRows: [],
+      uploadAllowed: false,
+      accessChecked: false
     }
   },
   computed: {
-    currentUser() {
-      return currentMc()
-    },
     canUpload() {
-      const name = String(this.currentUser || '').trim().toLowerCase()
-      return name === '赵永晓'.toLowerCase() || name === 'admin'
+      return this.uploadAllowed
     },
     sources() {
       return Array.isArray(this.status.sources) ? this.status.sources : []
     }
   },
-  created() {
-    if (!this.canUpload) {
-      goMainHome()
-    }
+  async created() {
+    await this.resolveUploadAccess()
   },
-  mounted() {
+  async mounted() {
+    if (!this.accessChecked) {
+      await this.resolveUploadAccess()
+    }
     if (!this.canUpload) return
     this.refreshAll()
   },
   methods: {
+    async resolveUploadAccess() {
+      if (this.accessChecked) return this.uploadAllowed
+      try {
+        this.uploadAllowed = await fetchPvaUploadAccess()
+      } catch (e) {
+        this.uploadAllowed = false
+      } finally {
+        this.accessChecked = true
+      }
+      return this.uploadAllowed
+    },
     watchDirHint(source) {
       if (!source || !Array.isArray(source.watchDirCandidates) || source.watchDirCandidates.length < 2) {
         return ''

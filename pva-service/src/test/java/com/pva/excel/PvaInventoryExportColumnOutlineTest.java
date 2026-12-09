@@ -50,7 +50,7 @@ class PvaInventoryExportColumnOutlineTest {
         String[] hidden = {
                 "工厂",
                 "物料描述",
-                "数量", "30天内", "541天以上", "价值",
+                "30天内", "541天以上", "价值",
                 "单价", ">1年金额",
                 "物料分类2", "物料分类描述", "物料组编号"
         };
@@ -60,6 +60,7 @@ class PvaInventoryExportColumnOutlineTest {
         String[] shown = {
                 "周别", "物料分类", "归属", "类", "物料号",
                 "仓库", "描述",
+                "数量",
                 "价值-本月", "项目组", "项目",
                 "物料组描述", "品类", "TOP1机种描述"
         };
@@ -70,7 +71,8 @@ class PvaInventoryExportColumnOutlineTest {
         assertFalse(flag(sheet, index(headers, "物料号"), true), "物料号不应带折叠");
         assertTrue(collapsedOnly(sheet, index(headers, "仓库")), "仓库可见并作为物料描述的折叠按钮");
         assertFalse(flag(sheet, index(headers, "描述"), true), "描述不应带折叠");
-        assertFalse(flag(sheet, index(headers, "数量"), true), "数量在组内，按钮在价值-本月");
+        // 数量是核对库存的主列：不折叠、也不当折叠按钮
+        assertFalse(flag(sheet, index(headers, "数量"), true), "数量不应带折叠按钮");
         assertTrue(collapsedOnly(sheet, index(headers, "价值-本月")), "价值-本月应保持可见");
         assertTrue(collapsedOnly(sheet, index(headers, "项目组")), "项目组应保持可见");
         assertFalse(flag(sheet, index(headers, "项目"), true), "项目不应带折叠");

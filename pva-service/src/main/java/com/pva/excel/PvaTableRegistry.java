@@ -558,7 +558,7 @@ public final class PvaTableRegistry {
     }
 
     private static TableSpec rdConsume() {
-        return TableSpec.of("rdConsume", "PVA_RdConsume", "研发物料消耗", true,
+        return TableSpec.ofSheetNamePrefix("rdConsume", "PVA_RdConsume", "研发物料消耗", "base", true,
                 col("工厂", "Plant", STRING),
                 col("期间", "PeriodMonth", STRING),
                 col("物料号", "MaterialNo", STRING),

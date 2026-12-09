@@ -1961,7 +1961,7 @@ public class PvaImportService {
 
     private ParseOutcome parseWorkbook(Workbook workbook, TableSpec spec) {
         ParseOutcome named = parseWorkbookSheets(workbook, spec, true);
-        if (!named.rows.isEmpty() || !spec.hasSheetName()) {
+        if (!named.rows.isEmpty() || !spec.hasSheetName() || spec.isSheetNamePrefixPattern()) {
             return named;
         }
         log.warn("{} sheet={} not found, fallback to first header-matching sheet",
@@ -1983,9 +1983,12 @@ public class PvaImportService {
                         spec.getTableName(), sheet.getSheetName());
                 continue;
             }
-            if (enforceSheetName && spec.hasSheetName() && sheetTotal > 1
-                    && !spec.matchesSheet(sheet.getSheetName())) {
-                continue;
+            if (enforceSheetName && spec.hasSheetName() && !spec.matchesSheet(sheet.getSheetName())) {
+                if (sheetTotal > 1 || spec.isSheetNamePrefixPattern()) {
+                    log.info("{} sheet={} skipped (name filter {})",
+                            spec.getTableName(), sheet.getSheetName(), spec.getSheetName());
+                    continue;
+                }
             }
             int headerRowIdx = findHeaderRow(sheet, spec);
             if (headerRowIdx < 0) {
@@ -4357,7 +4360,7 @@ public class PvaImportService {
      */
     private byte[] writeExport(TableSpec spec, List<ColumnDef> cols, String versionNo, boolean withData,
                                int blankLeadingRows) throws Exception {
-        String sheetName = spec.hasSheetName() ? spec.getSheetName() : spec.getLabel();
+        String sheetName = spec.workbookSheetTitle();
         if (sheetName.length() > 31) {
             sheetName = sheetName.substring(0, 31);
         }
@@ -4417,7 +4420,7 @@ public class PvaImportService {
 
     private byte[] writeExportRows(TableSpec spec, List<ColumnDef> cols, List<Map<String, Object>> rows)
             throws Exception {
-        String sheetName = spec.hasSheetName() ? spec.getSheetName() : spec.getLabel();
+        String sheetName = spec.workbookSheetTitle();
         if (sheetName.length() > 31) {
             sheetName = sheetName.substring(0, 31);
         }

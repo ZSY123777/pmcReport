@@ -1,6 +1,7 @@
 package com.pva.service;
 
 import com.pva.PvaMcScope;
+import com.pva.excel.PvaInventoryEditableOptions;
 import com.pva.excel.PvaInventoryImportExcelParser;
 import com.pva.excel.PvaStockKind;
 import com.pva.feishu.PvaFeishuNotifyClient;
@@ -183,6 +184,10 @@ public class PvaInventoryEditService {
             throw new IllegalArgumentException("没有可更新的字段");
         }
         assertEditableEnumValues(editable);
+        // 防呆：继续使用 + 无法消耗 冲突。改单个字段时要用库内另一字段补齐再判断
+        if (editable.containsKey("Advice") || editable.containsKey("ConsumeRule")) {
+            assertAdviceRuleNotConflict(editable, loadDisplayValuesForIdentity(version, id));
+        }
         assertSubmitProjectName(editable);
 
         String projectName = editable.get("ProjectName");
@@ -1414,6 +1419,10 @@ public class PvaInventoryEditService {
         if (projectErr != null) {
             return rowLabel + "：" + projectErr;
         }
+        String conflictErr = validateAdviceRuleNotConflict(parsed, dbValues, rowLabel);
+        if (conflictErr != null) {
+            return conflictErr;
+        }
         return validateEditableEnumValues(parsed, rowLabel);
     }
 
@@ -1523,6 +1532,65 @@ public class PvaInventoryEditService {
                 throw new IllegalArgumentException("消耗规则只能填「正常消耗」「缓慢消耗」或「无法消耗」");
             }
         }
+    }
+
+    /**
+     * 防呆：处理建议=继续使用 时消耗规则不能=无法消耗。
+     * <p>只传了部分字段时，用库内已有值补齐后再判断「最终状态」，否则单改一个字段会被漏掉。
+     * <p><b>只拦「本次改出来的」冲突</b>：库里已经存在这种组合的历史行放行，
+     * 否则一次「提交全部」会被存量数据卡死（202611 就有上百行）。
+     */
+    private static void assertAdviceRuleNotConflict(Map<String, String> editable, Map<String, String> dbValues) {
+        String newAdvice = editable.containsKey("Advice")
+                ? text(editable.get("Advice"))
+                : text(dbValues == null ? null : dbValues.get("Advice"));
+        String newRule = editable.containsKey("ConsumeRule")
+                ? text(editable.get("ConsumeRule"))
+                : text(dbValues == null ? null : dbValues.get("ConsumeRule"));
+        if (!PvaInventoryEditableOptions.isAdviceRuleConflict(newAdvice, newRule)) {
+            return;
+        }
+        String oldAdvice = text(dbValues == null ? null : dbValues.get("Advice"));
+        String oldRule = text(dbValues == null ? null : dbValues.get("ConsumeRule"));
+        if (PvaInventoryEditableOptions.isAdviceRuleConflict(oldAdvice, oldRule)) {
+            return;
+        }
+        throw new IllegalArgumentException(PvaInventoryEditableOptions.ADVICE_RULE_CONFLICT_MSG);
+    }
+
+    /**
+     * 导入/提交用：返回错误文案，null 表示通过。
+     * 同样只拦「本次改出来的」冲突，存量矛盾行原样放过。
+     */
+    private static String validateAdviceRuleNotConflict(Map<String, String> parsed, Map<String, String> dbValues,
+                                                        String rowLabel) {
+        String newAdvice = hasParsedValue(parsed, "处理建议", "Advice")
+                ? parsedValue(parsed, "处理建议", "Advice")
+                : text(dbValues == null ? null : dbValues.get("Advice"));
+        String newRule = hasParsedValue(parsed, "消耗规则", "ConsumeRule")
+                ? parsedValue(parsed, "消耗规则", "ConsumeRule")
+                : text(dbValues == null ? null : dbValues.get("ConsumeRule"));
+        if (!PvaInventoryEditableOptions.isAdviceRuleConflict(newAdvice, newRule)) {
+            return null;
+        }
+        String oldAdvice = text(dbValues == null ? null : dbValues.get("Advice"));
+        String oldRule = text(dbValues == null ? null : dbValues.get("ConsumeRule"));
+        if (PvaInventoryEditableOptions.isAdviceRuleConflict(oldAdvice, oldRule)) {
+            return null;
+        }
+        return rowLabel + "：" + PvaInventoryEditableOptions.ADVICE_RULE_CONFLICT_MSG;
+    }
+
+    private static boolean hasParsedValue(Map<String, String> parsed, String... keys) {
+        if (parsed == null) {
+            return false;
+        }
+        for (String key : keys) {
+            if (key != null && !key.isEmpty() && parsed.containsKey(key)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static String validateEditableEnumValues(Map<String, String> parsed, String rowLabel) {
@@ -1779,8 +1847,7 @@ public class PvaInventoryEditService {
     }
 
     /** Excel「全部提交」只打本次导出记在白名单里的行，不按账号把整版库存标 Y。 */
-    private List<Identity> identitiesFromExportStamp(String viewer, String version) {
-        ensureExportStampTable();
+    private List<Identity> identitiesFromExportStamp(String viewer, String version) {        ensureExportStampTable();
         String mc = viewer == null ? "" : viewer.trim();
         List<Map<String, Object>> rows = jdbcTemplate.queryForList(
                 "SELECT Plant, MaterialNo, StorageLocation, SpecialStock, SpecialStockIndicator "

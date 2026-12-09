@@ -23,6 +23,8 @@ import org.openxmlformats.schemas.spreadsheetml.x2006.main.CTDataValidations;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
+import com.pva.excel.PvaInventoryEditableOptions;
+
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -362,9 +364,20 @@ public class PvaInventoryXlsmExporter {
     public static byte[] finishSubmitWorkbookFromTemplate(byte[] dataXlsx, byte[] templateZip,
                                                           Map<String, Integer> fieldToCol, int lastDataExcelRow)
             throws Exception {
+        return finishSubmitWorkbookFromTemplate(dataXlsx, templateZip, (String) null, fieldToCol, lastDataExcelRow);
+    }
+
+    /**
+     * @param dataSheetName 数据 sheet 名；空则按库存 PVA_Inventory 处理
+     */
+    public static byte[] finishSubmitWorkbookFromTemplate(byte[] dataXlsx, byte[] templateZip, String dataSheetName,
+                                                          Map<String, Integer> fieldToCol, int lastDataExcelRow)
+            throws Exception {
+        String sheet = dataSheetName == null || dataSheetName.trim().isEmpty() ? DATA_SHEET : dataSheetName.trim();
         byte[] merged = mergeIntoTemplate(templateZip, dataXlsx);
+        // 两行表头 + 第 1 行按钮行 → 数据从第 4 行起（与库存一致）
         byte[] out = sanitizeXlsmPackage(patchListValidationsInZip(
-                repairForExcel(merged, fieldToCol), fieldToCol, lastDataExcelRow));
+                repairForExcel(merged, fieldToCol), sheet, DATA_START_ROW_IDX + 1, fieldToCol, lastDataExcelRow));
         assertValidXlsmPackage(out);
         return out;
     }
@@ -607,6 +620,21 @@ public class PvaInventoryXlsmExporter {
                 + "    </x:ClientData>\n"
                 + "  </v:shape>\n"
                 + "</xml>\n";
+    }
+
+    /**
+     * 单测用：改写某个 worksheet 部件的 XML，模拟真实导出里已有的 autoFilter / mergeCells。
+     */
+    static byte[] replaceWorksheetXmlForTest(byte[] xlsm, String partName,
+                                             java.util.function.UnaryOperator<String> transform) throws Exception {
+        Map<String, byte[]> zip = readZip(xlsm);
+        byte[] part = zip.get(partName);
+        if (part == null) {
+            throw new IOException("missing zip entry: " + partName);
+        }
+        zip.put(partName, transform.apply(new String(part, StandardCharsets.UTF_8))
+                .getBytes(StandardCharsets.UTF_8));
+        return writeZip(zip);
     }
 
     private static byte[] writeZip(Map<String, byte[]> entries) throws IOException {
@@ -1102,17 +1130,19 @@ public class PvaInventoryXlsmExporter {
         return buf.toByteArray();
     }
 
-    private static void applyListValidations(Sheet sheet, Map<String, Integer> fieldToCol, int lastRow0) {
-        if (sheet == null || fieldToCol == null || lastRow0 < DATA_START_ROW_IDX) {
+    private static void applyListValidations(Sheet sheet, Map<String, Integer> fieldToCol, int firstRow0, int lastRow0) {
+        if (sheet == null || fieldToCol == null || fieldToCol.isEmpty() || lastRow0 < firstRow0) {
             return;
         }
         DataValidationHelper helper = sheet.getDataValidationHelper();
-        addListValidation(sheet, helper, fieldToCol.get("ConsumeRule"), DATA_START_ROW_IDX, lastRow0,
-                new String[] { "正常消耗", "缓慢消耗", "无法消耗" });
+        for (Map.Entry<String, String[]> entry : PvaInventoryEditableOptions.selectFieldOptions().entrySet()) {
+            addListValidation(sheet, helper, fieldToCol.get(entry.getKey()), firstRow0, lastRow0, entry.getValue(),
+                    PvaInventoryEditableOptions.selectFieldLabel(entry.getKey()));
+        }
     }
 
     private static void addListValidation(Sheet sheet, DataValidationHelper helper, Integer col1,
-                                          int firstRow0, int lastRow0, String[] options) {
+                                          int firstRow0, int lastRow0, String[] options, String columnLabel) {
         if (col1 == null || col1.intValue() <= 0) {
             return;
         }
@@ -1122,21 +1152,36 @@ public class PvaInventoryXlsmExporter {
         DataValidation validation = helper.createValidation(constraint, regions);
         validation.setShowErrorBox(true);
         validation.setSuppressDropDownArrow(false);
+        validation.setErrorStyle(DataValidation.ErrorStyle.STOP);
+        String label = columnLabel == null || columnLabel.trim().isEmpty() ? "该列" : columnLabel.trim();
+        validation.createErrorBox("只能从下拉选择", "「" + label + "」只能选：" + String.join("、", options));
         sheet.addValidationData(validation);
     }
 
     /** 仅在 sheet1.xml 注入下拉，禁止 POI/openpyxl 整包 save（会破坏非黄列单元格）。 */
     static byte[] patchListValidationsInZip(byte[] xlsm, Map<String, Integer> fieldToCol, int lastDataExcelRow) {
+        return patchListValidationsInZip(xlsm, DATA_SHEET, DATA_START_ROW_IDX + 1, fieldToCol, lastDataExcelRow);
+    }
+
+    /**
+     * 在指定 Sheet 的黄列区写数据验证（下拉）。只改 worksheet XML，不动其它部件。
+     *
+     * @param dataSheetName     数据 sheet 名（库存 PVA_Inventory / OPO PVA_Opo）
+     * @param firstDataExcelRow 第一条数据的 Excel 行号（1-based）
+     */
+    static byte[] patchListValidationsInZip(byte[] xlsm, String dataSheetName, int firstDataExcelRow,
+                                            Map<String, Integer> fieldToCol, int lastDataExcelRow) {
         if (xlsm == null || xlsm.length == 0 || fieldToCol == null || fieldToCol.isEmpty()) {
             return xlsm;
         }
-        int firstExcelRow = DATA_START_ROW_IDX + 1;
+        int firstExcelRow = Math.max(1, firstDataExcelRow);
         if (lastDataExcelRow < firstExcelRow) {
             return xlsm;
         }
         try {
             Map<String, byte[]> zip = readZip(xlsm);
-            byte[] sheetBytes = zip.get("xl/worksheets/sheet1.xml");
+            String sheetPart = resolveWorksheetPartPath(zip, dataSheetName);
+            byte[] sheetBytes = zip.get(sheetPart);
             if (sheetBytes == null) {
                 return xlsm;
             }
@@ -1144,16 +1189,14 @@ public class PvaInventoryXlsmExporter {
             xml = xml.replaceAll("<dataValidations[^>]*>[\\s\\S]*?</dataValidations>", "");
             StringBuilder inner = new StringBuilder();
             int count = 0;
-            Integer consumeCol = fieldToCol.get("ConsumeRule");
-            if (consumeCol != null) {
-                appendListValidationXml(inner, consumeCol.intValue(), firstExcelRow, lastDataExcelRow,
-                        new String[]{"正常消耗", "缓慢消耗", "无法消耗"});
-                count++;
-            }
-            Integer cancelCol = fieldToCol.get("CancelFlag");
-            if (cancelCol != null) {
-                appendListValidationXml(inner, cancelCol.intValue(), firstExcelRow, lastDataExcelRow,
-                        new String[]{"无法取消", "否", "Hold", "取消尾单"});
+            // 页面上用下拉选的黄列，导出后同样给下拉，避免用户手打。
+            for (Map.Entry<String, String[]> entry : PvaInventoryEditableOptions.selectFieldOptions().entrySet()) {
+                Integer col = fieldToCol.get(entry.getKey());
+                if (col == null || col.intValue() <= 0) {
+                    continue;
+                }
+                appendListValidationXml(inner, col.intValue(), firstExcelRow, lastDataExcelRow, entry.getValue(),
+                        PvaInventoryEditableOptions.selectFieldLabel(entry.getKey()));
                 count++;
             }
             if (count == 0) {
@@ -1162,53 +1205,81 @@ public class PvaInventoryXlsmExporter {
             String block = "<dataValidations count=\"" + count + "\">" + inner + "</dataValidations>";
             // OOXML 顺序：autoFilter → dataValidations → pageMargins → legacyDrawing
             xml = insertDataValidations(xml, block);
-            zip.put("xl/worksheets/sheet1.xml", xml.getBytes(StandardCharsets.UTF_8));
+            zip.put(sheetPart, xml.getBytes(StandardCharsets.UTF_8));
             return writeZip(zip);
         } catch (Exception ex) {
             return xlsm;
         }
     }
 
+    /**
+     * 按 OOXML 架构顺序插入 dataValidations：必须在 mergeCells / conditionalFormatting 之后，
+     * 在 pageMargins / legacyDrawing 之前。只认第一个出现的「后续元素」，避免插错位置让 Excel 弹修复框。
+     */
     private static String insertDataValidations(String xml, String block) {
-        int autoFilterStart = xml.indexOf("<autoFilter");
-        if (autoFilterStart >= 0) {
-            int autoFilterEnd = xml.indexOf("/>", autoFilterStart);
-            if (autoFilterEnd >= 0) {
-                int insertAt = autoFilterEnd + 2;
-                return xml.substring(0, insertAt) + block + xml.substring(insertAt);
+        String[] after = {
+                "<pageMargins", "<pageSetup", "<headerFooter", "<rowBreaks", "<colBreaks",
+                "<customProperties", "<cellWatches", "<ignoredErrors", "<smartTags",
+                "<drawing", "<legacyDrawing", "<picture", "<oleObjects", "<controls",
+                "<webPublishItems", "<tableParts", "<extLst"
+        };
+        int insertAt = -1;
+        for (String token : after) {
+            int at = xml.indexOf(token);
+            if (at >= 0 && (insertAt < 0 || at < insertAt)) {
+                insertAt = at;
             }
         }
-        int pageMargins = xml.indexOf("<pageMargins");
-        if (pageMargins >= 0) {
-            return xml.substring(0, pageMargins) + block + xml.substring(pageMargins);
-        }
-        int legacyDrawing = xml.indexOf("<legacyDrawing");
-        if (legacyDrawing >= 0) {
-            return xml.substring(0, legacyDrawing) + block + xml.substring(legacyDrawing);
+        if (insertAt >= 0) {
+            return xml.substring(0, insertAt) + block + xml.substring(insertAt);
         }
         int sheetDataEnd = xml.indexOf("</sheetData>");
         if (sheetDataEnd >= 0) {
-            int insertAt = sheetDataEnd + "</sheetData>".length();
-            return xml.substring(0, insertAt) + block + xml.substring(insertAt);
+            int afterSheetData = sheetDataEnd + "</sheetData>".length();
+            return xml.substring(0, afterSheetData) + block + xml.substring(afterSheetData);
         }
         return xml.replace("</worksheet>", block + "</worksheet>");
     }
 
     private static void appendListValidationXml(StringBuilder out, int col1, int firstExcelRow, int lastExcelRow,
                                                 String[] options) {
+        appendListValidationXml(out, col1, firstExcelRow, lastExcelRow, options, null);
+    }
+
+    /**
+     * 与页面一致的下拉：只能从选项里选，不能手打。不写输入提示（避免每个单元格都弹提示框）。
+     */
+    private static void appendListValidationXml(StringBuilder out, int col1, int firstExcelRow, int lastExcelRow,
+                                                String[] options, String columnLabel) {
         String col = CellReference.convertNumToColString(col1 - 1);
         StringBuilder formula = new StringBuilder("\"");
+        StringBuilder listed = new StringBuilder();
         for (int i = 0; i < options.length; i++) {
             if (i > 0) {
                 formula.append(',');
+                listed.append('、');
             }
-            formula.append(options[i]);
+            formula.append(escapeXmlText(options[i]));
+            listed.append(options[i]);
         }
         formula.append('"');
-        out.append("<dataValidation type=\"list\" allowBlank=\"1\" showErrorMessage=\"1\" showDropDown=\"0\" sqref=\"")
-                .append(col).append(firstExcelRow).append(':').append(col).append(lastExcelRow).append("\">")
+        String label = columnLabel == null || columnLabel.trim().isEmpty() ? "该列" : columnLabel.trim();
+        out.append("<dataValidation type=\"list\" allowBlank=\"1\" showErrorMessage=\"1\"")
+                .append(" showDropDown=\"0\" errorStyle=\"stop\"")
+                .append(" errorTitle=\"").append(escapeXmlAttr("只能从下拉选择")).append('"')
+                .append(" error=\"").append(escapeXmlAttr("「" + label + "」只能选：" + listed)).append('"')
+                .append(" sqref=\"").append(col).append(firstExcelRow).append(':').append(col).append(lastExcelRow)
+                .append("\">")
                 .append("<formula1>").append(formula).append("</formula1>")
                 .append("</dataValidation>");
+    }
+
+    private static String escapeXmlText(String text) {
+        return text == null ? "" : text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+    }
+
+    private static String escapeXmlAttr(String text) {
+        return escapeXmlText(text).replace("\"", "&quot;");
     }
 
     /** @deprecated 整包 POI save 会破坏 xlsm，请用 {@link #patchListValidationsInZip} */
@@ -1225,7 +1296,7 @@ public class PvaInventoryXlsmExporter {
             }
             Map<String, Integer> cols = resolveFieldToCol(sheet, fieldToCol);
             clearListValidations(sheet);
-            applyListValidations(sheet, cols, sheet.getLastRowNum());
+            applyListValidations(sheet, cols, DATA_START_ROW_IDX, sheet.getLastRowNum());
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             workbook.write(out);
             return out.toByteArray();

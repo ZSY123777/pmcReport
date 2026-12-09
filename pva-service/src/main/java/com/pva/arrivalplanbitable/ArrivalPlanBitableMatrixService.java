@@ -66,7 +66,16 @@ public class ArrivalPlanBitableMatrixService {
             line.put("partNo", pn);
             Map<String, Object> values = new LinkedHashMap<>();
             for (ArrivalPlanBitablePeriods.DataColumn col : columns) {
-                BigDecimal v = e.getValue().getOrDefault(col.key, BigDecimal.ZERO);
+                BigDecimal v;
+                if (col.isMonthSummary()) {
+                    // 月汇总 = 该月各周段合计（直接算值，不依赖前端/Excel 公式）
+                    v = BigDecimal.ZERO;
+                    for (String srcKey : col.sourceKeys) {
+                        v = v.add(e.getValue().getOrDefault(srcKey, BigDecimal.ZERO));
+                    }
+                } else {
+                    v = e.getValue().getOrDefault(col.key, BigDecimal.ZERO);
+                }
                 values.put(col.key, v);
             }
             line.put("values", values);
@@ -118,14 +127,34 @@ public class ArrivalPlanBitableMatrixService {
             sheet.addMergedRegion(new CellRangeAddress(0, 1, 0, 0));
             sheet.addMergedRegion(new CellRangeAddress(0, 1, 1, 1));
 
+            int weekEndCol = periodStartCol - 1;
+            int monthGroupStart = -1;
+            int monthGroupEnd = -1;
+            for (Map<String, Object> p : periods) {
+                if ("month".equals(String.valueOf(p.get("kind")))) {
+                    monthGroupEnd = periodStartCol + ((Number) p.get("colNo")).intValue() - 1;
+                    if (monthGroupStart < 0) {
+                        monthGroupStart = monthGroupEnd;
+                    }
+                } else {
+                    weekEndCol = periodStartCol + ((Number) p.get("colNo")).intValue() - 1;
+                }
+            }
+
+            // 周列：第 1 行按年份合并
             int col = periodStartCol;
             String lastYear = null;
             int yearMergeStart = col;
             for (Map<String, Object> p : periods) {
+                boolean monthCol = "month".equals(String.valueOf(p.get("kind")));
                 String year = String.valueOf(p.get("year"));
                 String label = String.valueOf(p.get("displayLabel"));
                 setHeaderCell(rowWeek, col, label, header);
                 setHeaderCell(rowYear, col, "", header);
+                if (monthCol) {
+                    col++;
+                    continue;
+                }
                 if (!year.equals(lastYear)) {
                     if (lastYear != null && col - 1 >= yearMergeStart) {
                         setHeaderCell(rowYear, yearMergeStart, lastYear, header);
@@ -138,10 +167,21 @@ public class ArrivalPlanBitableMatrixService {
                 }
                 col++;
             }
-            if (lastYear != null && col - 1 >= yearMergeStart) {
+            if (lastYear != null && weekEndCol >= yearMergeStart) {
                 setHeaderCell(rowYear, yearMergeStart, lastYear, header);
-                if (col - 1 > yearMergeStart) {
-                    sheet.addMergedRegion(new CellRangeAddress(0, 0, yearMergeStart, col - 1));
+                if (weekEndCol > yearMergeStart) {
+                    sheet.addMergedRegion(new CellRangeAddress(0, 0, yearMergeStart, weekEndCol));
+                }
+            }
+
+            // 月汇总列：第 1 行合并成「月度汇总」
+            if (monthGroupStart >= 0) {
+                setHeaderCell(rowYear, monthGroupStart, "月度汇总", header);
+                for (int mc = monthGroupStart + 1; mc <= monthGroupEnd; mc++) {
+                    setHeaderCell(rowYear, mc, "", header);
+                }
+                if (monthGroupEnd > monthGroupStart) {
+                    sheet.addMergedRegion(new CellRangeAddress(0, 0, monthGroupStart, monthGroupEnd));
                 }
             }
 

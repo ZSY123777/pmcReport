@@ -66,6 +66,17 @@ public class TableSpec {
         return new TableSpec(key, tableName, label, false, false, sheetName, Arrays.asList(columns));
     }
 
+    /**
+     * 只导入 sheet 名以 prefix 开头的页（SQL LIKE {@code prefix%}，不区分大小写）。
+     * {@code readAllMatching} 为 true 时，命中前缀的多个 sheet 都会合并导入。
+     */
+    public static TableSpec ofSheetNamePrefix(String key, String tableName, String label, String prefix,
+                                              boolean readAllMatching, ColumnDef... columns) {
+        String p = prefix == null ? "" : prefix.trim();
+        String pattern = p.isEmpty() ? null : (p.endsWith("%") ? p : p + "%");
+        return new TableSpec(key, tableName, label, readAllMatching, true, pattern, Arrays.asList(columns));
+    }
+
     public String getKey() {
         return key;
     }
@@ -103,10 +114,31 @@ public class TableSpec {
         }
         String want = sheetName.trim();
         String got = name.trim();
+        if (want.endsWith("%") && want.length() > 1) {
+            String prefix = want.substring(0, want.length() - 1).trim();
+            if (prefix.isEmpty()) {
+                return true;
+            }
+            return got.regionMatches(true, 0, prefix, 0, prefix.length());
+        }
         if (want.equalsIgnoreCase(got)) {
             return true;
         }
         return !want.isEmpty() && (got.contains(want) || want.contains(got));
+    }
+
+    /** sheet 名前缀过滤（如 base%）时不做「找不到则回退读任意表头 sheet」。 */
+    public boolean isSheetNamePrefixPattern() {
+        return hasSheetName() && sheetName.trim().endsWith("%");
+    }
+
+    /** 导出模板用的 sheet 名（前缀模式用 label，避免 base% 这种非法/怪异名）。 */
+    public String workbookSheetTitle() {
+        if (!hasSheetName() || isSheetNamePrefixPattern()) {
+            return label;
+        }
+        String title = sheetName.trim();
+        return title.length() > 31 ? title.substring(0, 31) : title;
     }
 
     /** 导入时跳过的 sheet 名（精确匹配 trim 后名称）。 */

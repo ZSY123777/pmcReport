@@ -144,13 +144,32 @@
       />
     </div>
   </div>
+  <div v-else class="pva-page">
+    <div class="pva-shell">
+      <div class="pva-denied">
+        <h1 class="pva-title">项目价值分析 · 基础表数据维护</h1>
+        <p v-if="!accessChecked">正在确认访问权限…</p>
+        <template v-else>
+          <p>当前账号没有「基础表数据维护」的操作权限。</p>
+          <p class="pva-denied-hint">
+            请在 系统与权限 → 权限矩阵 给该账号（或其角色）勾选「基础表数据维护」后重新进入本页。
+          </p>
+          <p v-if="accessError" class="pva-denied-error">{{ accessError }}</p>
+        </template>
+      </div>
+    </div>
+  </div>
 </template>
 
 <script>
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { fetchPublicUsernames } from '@fileVaultAuth'
 import { currentMc, loadMcScope } from '../../pvaShared/mc'
-import { listPvaViewAllUsers, savePvaViewAllUsers } from '../../../modules/userManage/pvaViewAllApi'
+import {
+  listPvaViewAllUsers,
+  savePvaViewAllUsers,
+  fetchPvaUploadAccess
+} from '../../../modules/userManage/pvaViewAllApi'
 import {
   checkPvaHealth,
   getPvaCurrentVersion,
@@ -303,7 +322,7 @@ export default {
           key: 'rdConsume',
           label: '研发物料消耗',
           tableName: 'PVA_RdConsume',
-          hint: '研发物料消耗.xlsx，按表头识别 sheet（不限 sheet 名，可多 sheet）；版本号按上传月份的上月 YYYYMM，只替换当月。上传成功后，同一份 Excel 会同步导入月度物耗',
+          hint: '研发物料消耗.xlsx：只读 sheet 名以 base 开头的页（如 base-2026，多个 base* 会合并）；透视/汇总 sheet 不导入。版本号按上传月上月 YYYYMM。上传成功会同步月度物耗',
           file: null,
           loading: false,
           result: '',
@@ -392,6 +411,9 @@ export default {
       ],
       mcScope: '',
       currentMcName: '',
+      uploadAllowed: false,
+      accessChecked: false,
+      accessError: '',
       viewAllCanEdit: false,
       viewAllUsers: [],
       viewAllAddName: '',
@@ -401,8 +423,7 @@ export default {
   },
   computed: {
     canUpload() {
-      const name = String(currentMc() || this.currentMcName || '').trim().toLowerCase()
-      return name === '赵永晓'.toLowerCase() || name === 'admin'
+      return this.uploadAllowed
     },
     viewAllCandidates() {
       const taken = new Set(this.viewAllUsers.map((n) => String(n || '').trim().toLowerCase()))
@@ -446,17 +467,16 @@ export default {
       }))
     }
   },
-  created() {
-    if (!this.canUpload) {
-      const home = '/'
-      if (window.top && window.top !== window) {
-        window.top.location.replace(home)
-      } else {
-        window.location.replace(home)
-      }
-    }
+  async created() {
+    // 权限以权限矩阵的 pvaUpload 页面为准：先问后端，再决定渲染还是提示无权。
+    // 这里不再「无权限就跳首页」——裸根路径 / 被 nginx 直接 return 403，
+    // 用户看到的 403 就是这么来的。没有权限时留在本页给出可读提示。
+    await this.resolveUploadAccess()
   },
   async mounted() {
+    if (!this.accessChecked) {
+      await this.resolveUploadAccess()
+    }
     if (!this.canUpload) return
     this.refreshMcScope()
     this.loadViewAll()
@@ -465,6 +485,18 @@ export default {
     await this.loadFeeProjRules()
   },
   methods: {
+    async resolveUploadAccess() {
+      if (this.accessChecked) return this.uploadAllowed
+      try {
+        this.uploadAllowed = await fetchPvaUploadAccess()
+      } catch (e) {
+        this.uploadAllowed = false
+        this.accessError = e?.response?.data?.message || e.message || '无法确认页面权限'
+      } finally {
+        this.accessChecked = true
+      }
+      return this.uploadAllowed
+    },
     async refreshMcScope() {
       const scope = await loadMcScope()
       this.mcScope = scope.label
@@ -887,6 +919,28 @@ export default {
   margin-top: 6px;
   color: #606266;
   font-size: 13px;
+}
+
+.pva-denied {
+  background: #fff;
+  border: 1px solid #ebeef5;
+  border-radius: 14px;
+  padding: 28px 30px;
+  box-shadow: 0 5px 18px rgba(31, 56, 88, .05);
+  color: #606266;
+  font-size: 14px;
+  line-height: 1.9;
+}
+
+.pva-denied-hint {
+  color: #909399;
+  font-size: 13px;
+}
+
+.pva-denied-error {
+  color: #f56c6c;
+  font-size: 13px;
+  word-break: break-all;
 }
 
 .pva-hub {

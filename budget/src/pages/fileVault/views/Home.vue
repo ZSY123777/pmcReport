@@ -258,55 +258,45 @@
     <el-dialog
       v-model="aclVisible"
       :title="aclTarget ? `目录授权 · ${aclTarget.name}` : '目录授权'"
-      width="820px"
+      width="480px"
       destroy-on-close
       @open="loadAclEntries"
       @keyup.enter="(e) => confirmOnEnter(e, submitAcl, aclSaving)"
     >
-      <p class="acl-tip">为其他用户分配在此目录下的操作权限。创建者本人拥有全部权限。</p>
-      <div class="acl-toolbar">
-        <el-select
-          v-model="aclPickUser"
-          filterable
+      <p class="acl-tip">
+        勾选即授权：仅可查看、下载（含历史版本）。不可上传、归类、覆盖、复制、删除；删除仅上传者与 admin。
+      </p>
+      <div class="acl-picker">
+        <el-input
+          v-model="aclUserFilter"
           clearable
-          placeholder="点击用户名即可添加"
-          style="width: 240px"
-          @change="onAclUserPicked"
-        >
-          <el-option
-            v-for="u in availableAclUsers"
-            :key="u.username"
-            :label="u.username"
-            :value="u.username"
-          />
-        </el-select>
+          placeholder="搜索用户"
+          :prefix-icon="Search"
+          class="acl-picker-search"
+        />
+        <div class="acl-picker-head">
+          <el-checkbox
+            :model-value="aclFilterAllChecked"
+            :indeterminate="aclFilterIndeterminate"
+            :disabled="!aclPickerFiltered.length"
+            @change="toggleAclFilterAll"
+          >
+            全选当前列表
+          </el-checkbox>
+          <span class="acl-picker-count">已选 {{ aclCheckedUsers.length }} 人</span>
+        </div>
+        <el-scrollbar class="acl-picker-list" max-height="360px">
+          <el-checkbox-group v-if="aclPickerFiltered.length" v-model="aclCheckedUsers" class="acl-picker-group">
+            <el-checkbox
+              v-for="u in aclPickerFiltered"
+              :key="u.username"
+              :label="u.username"
+              class="acl-picker-row"
+            />
+          </el-checkbox-group>
+          <p v-else class="acl-picker-empty">没有匹配的用户</p>
+        </el-scrollbar>
       </div>
-      <el-table :data="aclEntries" size="small" stripe empty-text="尚未授权给其他用户">
-        <el-table-column prop="username" label="用户" width="100" fixed="left" />
-        <el-table-column
-          v-for="col in aclPermColumns"
-          :key="col.key"
-          :width="col.width"
-          align="center"
-        >
-          <template #header>
-            <span class="acl-col-header">
-              {{ col.label }}
-              <el-tooltip :content="col.tip" placement="top" effect="light">
-                <el-icon class="acl-col-info" @click.stop><InfoFilled /></el-icon>
-              </el-tooltip>
-            </span>
-          </template>
-          <template #default="{ row }">
-            <el-checkbox v-model="row[col.key]" />
-          </template>
-        </el-table-column>
-        <el-table-column label="" width="64" align="center" fixed="right">
-          <template #default="{ row, $index }">
-            <el-button type="danger" link @click="removeAclEntry($index, row)">移除</el-button>
-          </template>
-        </el-table-column>
-      </el-table>
       <template #footer>
         <el-button @click="aclVisible = false">取消</el-button>
         <el-button type="primary" :loading="aclSaving" @click="submitAcl">保存授权</el-button>
@@ -639,19 +629,10 @@ const renamingCat = ref(false)
 
 const aclVisible = ref(false)
 const aclTarget = ref(null)
-const aclEntries = ref([])
-const aclPickUser = ref('')
+const aclCheckedUsers = ref([])
+const aclUserFilter = ref('')
 const aclSaving = ref(false)
 const userOptions = ref([])
-
-const aclPermColumns = [
-  { key: 'canMove', label: '归类', width: 72, tip: '将文件改到其他目录，原目录不再保留' },
-  { key: 'canDelete', label: '删除', width: 72, tip: '删除文件及全部历史版本，不可恢复' },
-  { key: 'canReplace', label: '覆盖', width: 72, tip: '对已有文件上传新版本（v2、v3…），保留历史' },
-  { key: 'canUpload', label: '上传', width: 72, tip: '向本目录上传新文件' },
-  { key: 'canCopy', label: '复制', width: 72, tip: '复制到其他目录，生成独立新文件，不影响原文件' },
-  { key: 'canDownload', label: '下载', width: 72, tip: '下载当前版本或历史版本' }
-]
 
 const fileOpTips = [
   { label: '归类', desc: '将文件改到其他目录，原目录不再保留' },
@@ -872,8 +853,7 @@ const copyTargetDirList = computed(() =>
 
 const ACL_HIDDEN_USERS = new Set(['admin', '管理员'])
 
-const availableAclUsers = computed(() => {
-  const used = new Set((aclEntries.value || []).map((e) => e.username))
+const aclPickerCandidates = computed(() => {
   const owner = aclTarget.value?.ownerUsername
   return (userOptions.value || []).filter((u) => {
     if (!u?.username) return false
@@ -881,9 +861,55 @@ const availableAclUsers = computed(() => {
     if (ACL_HIDDEN_USERS.has(name) || ACL_HIDDEN_USERS.has(name.toLowerCase())) return false
     if (owner && u.username === owner) return false
     if (u.username === authUsername.value) return false
-    return !used.has(u.username)
+    return true
   })
 })
+
+const aclPickerFiltered = computed(() => {
+  const kw = aclUserFilter.value.trim().toLowerCase()
+  if (!kw) return aclPickerCandidates.value
+  return aclPickerCandidates.value.filter((u) => u.username.toLowerCase().includes(kw))
+})
+
+const aclFilterAllChecked = computed(() => {
+  const list = aclPickerFiltered.value
+  if (!list.length) return false
+  const picked = new Set(aclCheckedUsers.value)
+  return list.every((u) => picked.has(u.username))
+})
+
+const aclFilterIndeterminate = computed(() => {
+  const list = aclPickerFiltered.value
+  if (!list.length) return false
+  const picked = new Set(aclCheckedUsers.value)
+  let n = 0
+  for (const u of list) {
+    if (picked.has(u.username)) n += 1
+  }
+  return n > 0 && n < list.length
+})
+
+function toggleAclFilterAll(checked) {
+  const names = aclPickerFiltered.value.map((u) => u.username)
+  const set = new Set(aclCheckedUsers.value)
+  if (checked) {
+    names.forEach((n) => set.add(n))
+  } else {
+    names.forEach((n) => set.delete(n))
+  }
+  aclCheckedUsers.value = [...set]
+}
+
+function buildViewOnlyAclEntries(usernames) {
+  return (usernames || []).map((username) => ({
+    username,
+    canUpload: false,
+    canDownload: true,
+    canReplace: false,
+    canCopy: false,
+    canMove: false
+  }))
+}
 
 const activeTab = computed(() => {
   if (activeTabId.value === TRASH_TAB_ID) {
@@ -1060,8 +1086,8 @@ async function openAclDialog() {
   const tab = activeTab.value
   if (!tab || tab.builtin || tab.id <= 0) return
   aclTarget.value = tab
-  aclEntries.value = []
-  aclPickUser.value = ''
+  aclCheckedUsers.value = []
+  aclUserFilter.value = ''
   aclVisible.value = true
   try {
     userOptions.value = await fetchUserOptions()
@@ -1073,53 +1099,19 @@ async function openAclDialog() {
 async function loadAclEntries() {
   if (!aclTarget.value?.id) return
   try {
-    aclEntries.value = (await fetchCategoryPermissions(aclTarget.value.id)).map((e) => ({
-      username: e.username,
-      canUpload: !!e.canUpload,
-      canDownload: e.canDownload !== false,
-      canReplace: !!e.canReplace,
-      canDelete: !!e.canDelete,
-      canCopy: !!e.canCopy,
-      canMove: !!e.canMove
-    }))
+    const rows = await fetchCategoryPermissions(aclTarget.value.id)
+    aclCheckedUsers.value = (rows || []).map((e) => e.username).filter(Boolean)
   } catch (e) {
     ElMessage.error(formatApiError(e, '加载授权失败'))
   }
-}
-
-function onAclUserPicked(username) {
-  if (!username) return
-  addAclEntry(username)
-}
-
-function addAclEntry(username) {
-  const name = (username ?? aclPickUser.value)?.trim()
-  if (!name) return
-  if (aclEntries.value.some((e) => e.username === name)) {
-    aclPickUser.value = ''
-    return
-  }
-  aclEntries.value.push({
-    username: name,
-    canUpload: false,
-    canDownload: true,
-    canReplace: false,
-    canDelete: false,
-    canCopy: false,
-    canMove: false
-  })
-  aclPickUser.value = ''
-}
-
-function removeAclEntry(index) {
-  aclEntries.value.splice(index, 1)
 }
 
 async function submitAcl() {
   if (!aclTarget.value?.id) return
   aclSaving.value = true
   try {
-    await saveCategoryPermissions(aclTarget.value.id, aclEntries.value)
+    const entries = buildViewOnlyAclEntries(aclCheckedUsers.value)
+    await saveCategoryPermissions(aclTarget.value.id, entries)
     ElMessage.success('授权已保存')
     aclVisible.value = false
     await refreshAll()
@@ -1778,10 +1770,56 @@ onUnmounted(() => {
   color: #909399;
 }
 
-.acl-toolbar {
+.acl-picker {
+  border: 1px solid #e4e7ed;
+  border-radius: 8px;
+  padding: 10px 12px;
+  background: #fff;
+}
+
+.acl-picker-search {
+  margin-bottom: 10px;
+}
+
+.acl-picker-head {
   display: flex;
+  align-items: center;
+  justify-content: space-between;
   gap: 8px;
-  margin-bottom: 12px;
+  padding: 4px 0 8px;
+  border-bottom: 1px solid #ebeef5;
+  margin-bottom: 4px;
+}
+
+.acl-picker-count {
+  font-size: 12px;
+  color: #909399;
+  white-space: nowrap;
+}
+
+.acl-picker-group {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  width: 100%;
+}
+
+.acl-picker-row {
+  display: flex;
+  margin: 0;
+  padding: 6px 4px;
+  border-radius: 4px;
+}
+
+.acl-picker-row:hover {
+  background: #f5f7fa;
+}
+
+.acl-picker-empty {
+  margin: 16px 0;
+  text-align: center;
+  color: #909399;
+  font-size: 13px;
 }
 
 .ver-badge {

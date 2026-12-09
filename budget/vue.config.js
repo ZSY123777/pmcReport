@@ -296,6 +296,13 @@ const allPages = {
     title: 'TOP7瓶颈明细汇总',
     chunks: ['chunk-vendors', 'chunk-common', 'pvaArrivalPlanArchive']
   },
+  pvaDataClean: {
+    entry: 'src/pages/pvaDataClean/main.js',
+    template: 'public/index.html',
+    filename: 'pvaDataClean/index.html',
+    title: '数据清洗',
+    chunks: ['chunk-vendors', 'chunk-common', 'pvaDataClean']
+  },
   pvaArrivalPlanMine: {
     entry: 'src/pages/pvaArrivalPlanMine/main.js',
     template: 'public/index.html',
@@ -523,6 +530,7 @@ module.exports = defineConfig({
         { from: /^\/pvaArrivalPlanBitable/, to: '/pvaArrivalPlanBitable/index.html' },
         { from: /^\/pvaArrivalPlanSheet/, to: '/pvaArrivalPlanSheet/index.html' },
         { from: /^\/pvaArrivalPlanArchive/, to: '/pvaArrivalPlanArchive/index.html' },
+        { from: /^\/pvaDataClean/, to: '/pvaDataClean/index.html' },
         { from: /^\/pvaArrivalPlanMine/, to: '/pvaArrivalPlanMine/index.html' },
         { from: /^\/pvaMpAltGroupLarge/, to: '/pvaMpAltGroupLarge/index.html' },
         { from: /^\/pvaMpDemandSummary/, to: '/pvaMpDemandSummary/index.html' },
@@ -534,8 +542,9 @@ module.exports = defineConfig({
       '/pva-api': {
         target: 'http://localhost:8082',
         changeOrigin: true,
-        timeout: 600000,
-        proxyTimeout: 600000,
+        // 数据清洗等大文件：上传+清洗同一次请求，需与 dataClean.js 的 30min 一致
+        timeout: 1800000,
+        proxyTimeout: 1800000,
         onProxyReq(proxyReq, req) {
           if (req.url && req.url.includes('/quarterly-report/export-ppt')) {
             proxyReq.setHeader('Accept-Encoding', 'identity')

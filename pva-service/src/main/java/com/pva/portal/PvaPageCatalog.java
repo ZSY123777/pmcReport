@@ -45,6 +45,7 @@ public final class PvaPageCatalog {
         add(list, "pvaArrivalPlanSheet", "TOP7到料计划（飞书版）", "瓶颈", "/pvaArrivalPlanSheet/");
         add(list, "pvaArrivalPlanArchive", "TOP7瓶颈明细汇总", "瓶颈",
                 "/pvaArrivalPlanArchive/");
+        add(list, "pvaDataClean", "数据清洗", "瓶颈", "/pvaDataClean/");
         add(list, "pvaArrivalPlanMine", "TOP7瓶颈到料计划", "瓶颈",
                 "/pvaArrivalPlanMine/");
         add(list, "pvaArrivalPlanBitable", "到料计划", "物料计划",

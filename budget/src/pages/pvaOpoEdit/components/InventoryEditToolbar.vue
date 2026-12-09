@@ -42,18 +42,12 @@
       >
         导出 Excel
       </el-button>
-      <el-upload
+      <PvaExcelImportButton
         v-if="canEdit"
-        :show-file-list="false"
-        accept=".xlsx,.xlsm,.xls"
-        :auto-upload="false"
-        :disabled="pageBusy"
-        :on-change="(file) => $emit('import', file)"
-      >
-        <el-button type="warning" plain :loading="importing" :disabled="pageBusy && !importing">
-          Excel 导入
-        </el-button>
-      </el-upload>
+        :busy="pageBusy"
+        :importing="importing"
+        @import="(file) => $emit('import', file)"
+      />
       <el-button
         v-if="canEdit"
         type="success"
@@ -79,9 +73,11 @@
 
 <script>
 import { Search } from '@element-plus/icons-vue'
+import PvaExcelImportButton from '../../pvaShared/PvaExcelImportButton.vue'
 
 export default {
   name: 'InventoryEditToolbar',
+  components: { PvaExcelImportButton },
   props: {
     versionNo: { type: String, default: '' },
     versionOptions: { type: Array, default: () => [] },

@@ -5,6 +5,9 @@
   tomcat:
     uri-encoding: UTF-8
     connection-timeout: 600000
+    # 默认 2MB：超限请求只吞 2MB 就掐断连接，前端只看到 "Network Error"。
+    # -1 = 不限制，让超限请求也能正常收到 413 / 业务错误响应。
+    max-swallow-size: -1
   # Sheet JSON 动辄 5~10MB，必须 gzip
   compression:
     enabled: true
@@ -18,6 +21,10 @@ app:
 # Excel 导出 xlsm 时写入 _PVA.ApiBase；用户本地提交会 POST 到此地址（须与浏览器访问的服务器一致）
 pva:
   public-api-base: http://10.162.122.141/pva-api
+  # 基础表数据维护的操作权限以「权限矩阵 → pvaUpload 页面」为准，
+  # 只有这里列的账号是兜底/超管（矩阵里没勾也给）。加人请在权限矩阵里勾。
+  upload:
+    bootstrap-users: ${PVA_UPLOAD_BOOTSTRAP_USERS:赵永晓,admin}
   # 到料计划：飞书在线表格作为唯一真源
   arrival-plan-feishu:
     enabled: ${ARRIVAL_PLAN_FEISHU_ENABLED:true}
@@ -55,6 +62,15 @@ pva:
     # 默认 20 份 ≈ 150~180MB/存档；超出后删最旧的，不会无限增长。
     # ⚠️ 不要设成 0：那样就没有任何回退能力了，写坏了等于数据丢失。
     keep-versions: ${ARRIVAL_PLAN_ARCHIVE_KEEP_VERSIONS:20}
+  # 数据清洗：上传 → 公式断链转纯值（样式全保留）→ 下载。
+  # 一次性工具，产物只保留 30 天，每天 03:10 扫一次删过期文件。
+  data-clean:
+    directory: ${DATA_CLEAN_DIR:./data/data-clean}
+    # 587MB 的「RD物料总需求」要能传，给到 1GB（与 multipart 上限一致）
+    max-size-mb: ${DATA_CLEAN_MAX_MB:1024}
+    retention-days: ${DATA_CLEAN_RETENTION_DAYS:30}
+    scheduler-enabled: ${DATA_CLEAN_SCHEDULER_ENABLED:true}
+    purge-cron: ${DATA_CLEAN_PURGE_CRON:0 10 3 * * *}
   # ─────────────────────────────────────────────────────────────
   # ONLYOFFICE 在线编辑  ——  【PROD / 服务器正式配置】
   #
@@ -182,8 +198,13 @@ spring:
   servlet:
     multipart:
       enabled: true
-      max-file-size: 512MB
-      max-request-size: 512MB
+      # 587MB 的「RD物料总需求」要能传：给到 1GB，留足余量。
+      # 三处必须一起放开，任何一处不够都会被掐断：
+      #   ① 这里（Spring）
+      #   ② server.tomcat.max-swallow-size（上面）
+      #   ③ nginx client_max_body_size
+      max-file-size: 1024MB
+      max-request-size: 1024MB
 
 # MTR 物料库 — 账号密码写在 yml
 mtrdb:

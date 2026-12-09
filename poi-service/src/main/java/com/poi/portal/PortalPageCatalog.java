@@ -38,6 +38,7 @@ public final class PortalPageCatalog {
         add(list, "rdDemandShare", "RD需求共享", "MRP · MRP数据源", "/rdDemandShare/");
         // TOP7 到料（实现于 pva-service；此处同步登记，矩阵/报表在 PVA 未升级时仍能列页）
         add(list, "pvaArrivalPlanArchive", "TOP7瓶颈明细汇总", "瓶颈", "/pvaArrivalPlanArchive/");
+        add(list, "pvaDataClean", "数据清洗", "瓶颈", "/pvaDataClean/");
         add(list, "pvaArrivalPlanMine", "TOP7瓶颈到料计划", "瓶颈", "/pvaArrivalPlanMine/");
         add(list, "pvaArrivalPlanBitable", "到料计划", "物料计划", "/pvaArrivalPlanBitable/");
         add(list, "pvaArrivalPlanSheet", "TOP7到料计划（飞书版）", "瓶颈", "/pvaArrivalPlanSheet/");
@@ -101,6 +102,7 @@ public final class PortalPageCatalog {
                 "pvaBottleneckDetail",
                 "pvaArrivalPlanSheet",
                 "pvaArrivalPlanArchive",
+                "pvaDataClean",
                 "pvaArrivalPlanMine",
                 "pvaArrivalPlanBitable",
                 "pvaDemandSummary",
@@ -132,6 +134,9 @@ public final class PortalPageCatalog {
     public static List<String> defaultRolePageKeys() {
         List<String> keys = new ArrayList<>(allPageKeys());
         keys.remove(PAGE_MODEL_PROD_SALES_MANAGER);
+        // 数据清洗：能上传并改写别人的表，必须显式授权，不能默认全公司可见。
+        // 管理员在「权限矩阵」里勾选 pvaDataClean 之后才能看到入口、才能上传。
+        keys.remove("pvaDataClean");
         return keys;
     }
 

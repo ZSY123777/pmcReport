@@ -35,7 +35,7 @@ public class PvaXlsxStreamParser {
 
     public static ParseResult parse(File xlsx, TableSpec spec) throws Exception {
         ParseResult named = parseInternal(xlsx, spec, true);
-        if (!named.rows.isEmpty() || !spec.hasSheetName()) {
+        if (!named.rows.isEmpty() || !spec.hasSheetName() || spec.isSheetNamePrefixPattern()) {
             return named;
         }
         log.warn("{} sheet={} not found, fallback to first header-matching sheet",
@@ -59,6 +59,8 @@ public class PvaXlsxStreamParser {
                         continue;
                     }
                     if (enforceSheetName && spec.hasSheetName() && !spec.matchesSheet(sheetName)) {
+                        log.info("{} sheet={} skipped (name filter {})",
+                                spec.getTableName(), sheetName, spec.getSheetName());
                         continue;
                     }
                     SheetCollector collector = new SheetCollector(spec);

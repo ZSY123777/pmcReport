@@ -6,15 +6,20 @@ import org.springframework.util.StringUtils;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.time.ZoneId;
+import java.time.format.TextStyle;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
  * 矩阵列：固定 12 个月 × 每月 4 周表头；同步按年份 + 到料日期填入对应列，无数据也保留空列。
+ *
+ * <p>周列之后追加每个月的汇总列（如 {@code Dec-26}），值为该月 4 个周段的合计（直接写值，不写公式）。</p>
  */
 public final class ArrivalPlanBitablePeriods {
 
@@ -36,14 +41,35 @@ public final class ArrivalPlanBitablePeriods {
     }
 
     public static final class DataColumn implements Comparable<DataColumn> {
+        /** 列类型：周段列 or 月汇总列 */
+        public enum Kind { WEEK, MONTH }
+
         public final int year;
         public final String displayLabel;
         public final String key;
+        public final Kind kind;
+        /** 月汇总列：汇总的月份（1~12）；周列=0 */
+        public final int month;
+        /** 月汇总列：该月周列的 key；周列=空 */
+        public final List<String> sourceKeys;
 
         DataColumn(int year, String displayLabel) {
+            this(year, displayLabel, Kind.WEEK, 0, Collections.emptyList());
+        }
+
+        DataColumn(int year, String displayLabel, Kind kind, int month, List<String> sourceKeys) {
             this.year = year;
             this.displayLabel = displayLabel;
-            this.key = columnKey(year, displayLabel);
+            this.kind = kind;
+            this.month = month;
+            this.sourceKeys = sourceKeys == null ? Collections.emptyList() : sourceKeys;
+            this.key = kind == Kind.MONTH
+                    ? monthSummaryKey(year, month)
+                    : columnKey(year, displayLabel);
+        }
+
+        public boolean isMonthSummary() {
+            return kind == Kind.MONTH;
         }
 
         @Override
@@ -108,6 +134,17 @@ public final class ArrivalPlanBitablePeriods {
         return year + "|" + normalizePeriodLabel(periodLabel, year);
     }
 
+    /** 月汇总列的 key，如 {@code 2026|M12}。 */
+    public static String monthSummaryKey(int year, int month) {
+        return year + "|M" + month;
+    }
+
+    /** 月汇总列表头文案，如 {@code Dec-26}。 */
+    public static String monthSummaryLabel(int year, int month) {
+        String mon = java.time.Month.of(month).getDisplayName(TextStyle.SHORT, Locale.ENGLISH);
+        return mon + "-" + String.format(Locale.ENGLISH, "%02d", Math.floorMod(year, 100));
+    }
+
     /** 按到料日落入月内四周，写入矩阵用（与飞书表头「归属时间」展示格式一致）。 */
     public static String periodLabelForArrivalDate(LocalDate arrivalDate, int planYear) {
         if (arrivalDate == null || planYear < 1900) {
@@ -134,7 +171,7 @@ public final class ArrivalPlanBitablePeriods {
     }
 
     /** 从今天所在月起连续 {@link #FIXED_MONTH_COUNT} 个月，每月 4 段（含空列）。 */
-    public static List<DataColumn> buildFixedTwelveMonthColumns(LocalDate today) {
+    public static List<DataColumn> buildFixedTwelveMonthWeekColumns(LocalDate today) {
         LocalDate base = today == null ? LocalDate.now(ZONE) : today;
         YearMonth start = YearMonth.from(base);
         YearMonth end = start.plusMonths(FIXED_MONTH_COUNT - 1);
@@ -143,6 +180,32 @@ public final class ArrivalPlanBitablePeriods {
             cols.add(new DataColumn(p.year, p.label));
         }
         return cols;
+    }
+
+    /**
+     * 周列 + 每月汇总列：周列铺满 12 个月后，按月顺序追加 {@code Dec-26} 这类月合计列。
+     * 月合计列为「值」列，直接由该月各周列相加，不写 Excel 公式。
+     */
+    public static List<DataColumn> buildFixedTwelveMonthColumns(LocalDate today) {
+        List<DataColumn> weekCols = buildFixedTwelveMonthWeekColumns(today);
+        List<DataColumn> cols = new ArrayList<>(weekCols);
+
+        Map<String, List<String>> keysByMonth = new LinkedHashMap<>();
+        for (DataColumn c : weekCols) {
+            keysByMonth.computeIfAbsent(c.year + "|" + monthOf(c), k -> new ArrayList<>()).add(c.key);
+        }
+        for (Map.Entry<String, List<String>> e : keysByMonth.entrySet()) {
+            String[] parts = e.getKey().split("\\|");
+            int y = Integer.parseInt(parts[0]);
+            int m = Integer.parseInt(parts[1]);
+            cols.add(new DataColumn(y, monthSummaryLabel(y, m), DataColumn.Kind.MONTH, m, e.getValue()));
+        }
+        return cols;
+    }
+
+    private static int monthOf(DataColumn c) {
+        Matcher m = CANONICAL.matcher(normalizePeriodLabel(c.displayLabel));
+        return m.matches() ? Integer.parseInt(m.group(1)) : 0;
     }
 
     public static List<DataColumn> buildFixedTwelveMonthColumns() {
@@ -167,6 +230,12 @@ public final class ArrivalPlanBitablePeriods {
             m.put("displayLabel", c.displayLabel);
             m.put("colNo", colNo++);
             m.put("key", c.key);
+            m.put("kind", c.isMonthSummary() ? "month" : "week");
+            if (c.isMonthSummary()) {
+                m.put("month", c.month);
+                m.put("monthLabel", c.displayLabel);
+                m.put("sourceKeys", new ArrayList<>(c.sourceKeys));
+            }
             out.add(m);
         }
         return out;

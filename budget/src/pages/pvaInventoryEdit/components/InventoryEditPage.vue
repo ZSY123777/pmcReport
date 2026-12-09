@@ -105,6 +105,7 @@ import {
   submitModifiedInventoryEdit
 } from '../api/pva'
 import { isEditableColumnField } from '../constants/editableColumns'
+import { findAdviceRuleConflicts } from '../constants/fieldOptions'
 import { currentMc, loadMcScope } from '../../pvaShared/mc'
 import { collectVersionOptions, currentMonthVersion, isEditableInventoryVersion } from '../../pvaShared/versions'
 import { filenameFromResponse, inventoryXlsmFallbackName, inventoryXlsxFallbackName } from '../../pvaShared/download'
@@ -483,6 +484,42 @@ export default {
       }
       return true
     },
+    /**
+     * 当前筛选条件摘要；没筛选返回空串。
+     * 「提交全部」作用于全表，不看筛选，所以有筛选时要提示。
+     */
+    activeFilterHint() {
+      const parts = []
+      const kw = String(this.keywordQ || '').trim()
+      if (kw) parts.push(`搜索「${kw}」`)
+      const cols = this.columnFilters || {}
+      const colCount = Object.keys(cols).filter((k) => Array.isArray(cols[k])).length
+      if (colCount) parts.push(`${colCount} 个列筛选`)
+      if (!parts.length) return ''
+      return `${parts.join(' + ')}，筛出 ${this.filteredRows.length} 行`
+    },
+    /**
+     * 防呆前置检查：处理建议=继续使用 时消耗规则不能=无法消耗。
+     * 在弹「提交全部」确认框之前就拦，避免用户确认后才被后端拒。
+     * 只报本次改出来的冲突，库里已有的历史矛盾行放行。
+     */
+    async precheckAdviceRuleConflict(rows) {
+      const conflicts = findAdviceRuleConflicts(rows, (r) => this.buildChangedFields(r))
+      if (!conflicts.length) return true
+      const shown = conflicts.slice(0, 5).map((c) => {
+        const who = c.label ? `物料号 ${c.label}` : '某行'
+        return `${who}：处理建议「${c.advice}」+ 消耗规则「${c.rule}」`
+      })
+      const more = conflicts.length > 5 ? `\n…共 ${conflicts.length} 行` : ''
+      await showPvaSubmitErrorText(
+        `有 ${conflicts.length} 行自相矛盾：处理建议填了「继续使用」，消耗规则却选了「无法消耗」。\n`
+          + `请把消耗规则改成「缓慢消耗」，或把处理建议改成「待报废」等其他值。\n\n`
+          + shown.join('\n')
+          + more,
+        '消耗规则校验'
+      )
+      return false
+    },
     async submitModified() {
       const mc = currentMc()
       if (!mc) {
@@ -494,6 +531,8 @@ export default {
         ElMessage.warning('没有未提交的修改（黄列与加载时一致）')
         return
       }
+      // 提交修改：保持原有的「每次都先校验」，另加消耗规则防呆
+      if (!(await this.precheckAdviceRuleConflict(changedRows))) return
       if (!(await this.precheckSubmitProjectNames(changedRows))) return
       try {
         await ElMessageBox.confirm(
@@ -543,10 +582,35 @@ export default {
         return
       }
       const count = this.rows.length
+
+      const changedRows = this.rows.filter(
+        (row) => Object.keys(this.buildChangedFields(row)).length > 0
+      )
+      const dirtyOnly = this.rows.filter(
+        (row) => row._dirty && Object.keys(this.buildChangedFields(row)).length === 0
+      )
+      if (dirtyOnly.length && !changedRows.length) {
+        ElMessage.warning(
+          `有 ${dirtyOnly.length} 行界面仍标黄，但没有可提交的字段变更（黄列与加载时一致）。请重新改「项目」等黄列后再提交。`
+        )
+        return
+      }
+
+      const filterHint = this.activeFilterHint()
+
+      // 有筛选：先本地校验本次改动的行，有错立刻弹出来（快速反馈，不用等一次网络往返）
+      // 无筛选：直接提交；后端仍会做同样的校验
+      if (filterHint && changedRows.length) {
+        if (!(await this.precheckAdviceRuleConflict(changedRows))) return
+        if (!(await this.precheckSubmitProjectNames(changedRows))) return
+      }
+
       try {
         await ElMessageBox.confirm(
           `VersionNo ${this.versionNo} 下当前 MC「${mc}」共 ${count} 条：` +
-            '提交全部将全表写入提交人/提交时间并标为已更新；有改动的黄色列会一并上传。',
+            '提交全部将全表写入提交人/提交时间并标为已更新；有改动的黄色列会一并上传。'
+            + (filterHint && changedRows.length ? `\n本次改动 ${changedRows.length} 行，已通过校验。` : '')
+            + (filterHint ? `\n\n注意：当前有筛选（${filterHint}），但提交全部仍作用于全表 ${count} 条，不是筛选结果。` : ''),
           '提交全部',
           { type: 'warning', confirmButtonText: '提交全部', cancelButtonText: '取消' }
         )
@@ -555,19 +619,6 @@ export default {
       }
       this.markingAll = true
       try {
-        const changedRows = this.rows.filter(
-          (row) => Object.keys(this.buildChangedFields(row)).length > 0
-        )
-        const dirtyOnly = this.rows.filter(
-          (row) => row._dirty && Object.keys(this.buildChangedFields(row)).length === 0
-        )
-        if (dirtyOnly.length && !changedRows.length) {
-          ElMessage.warning(
-            `有 ${dirtyOnly.length} 行界面仍标黄，但没有可提交的字段变更（黄列与加载时一致）。请重新改「项目」等黄列后再提交。`
-          )
-          return
-        }
-        if (changedRows.length && !(await this.precheckSubmitProjectNames(changedRows))) return
         const payload = changedRows.map((row) => this.buildMarkAllRow(row))
         const res = await markAllInventoryEdit(this.versionNo, payload.length ? payload : null)
         const data = res.data?.data || {}

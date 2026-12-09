@@ -615,12 +615,12 @@ public class FileVaultServiceImpl implements FileVaultService {
             FileVaultCategoryAcl acl = new FileVaultCategoryAcl();
             acl.setCategoryId(categoryId);
             acl.setUsername(username);
-            acl.setCanUpload(toBool(e.get("canUpload")));
-            acl.setCanDownload(toBool(e.get("canDownload"), true));
-            acl.setCanMove(toBool(e.get("canMove")));
-            acl.setCanReplace(toBool(e.get("canReplace")));
-            acl.setCanDelete(toBool(e.get("canDelete")));
-            acl.setCanCopy(toBool(e.get("canCopy")));
+            acl.setCanUpload(false);
+            acl.setCanDownload(true);
+            acl.setCanMove(false);
+            acl.setCanReplace(false);
+            acl.setCanDelete(false);
+            acl.setCanCopy(false);
             acl.setCreatedAt(now);
             categoryAclMapper.insert(acl);
         }
@@ -695,8 +695,7 @@ public class FileVaultServiceImpl implements FileVaultService {
     }
 
     private void requireItemDelete(FileVaultItem item, String actorUsername, boolean actorIsManager) {
-        Map<String, Boolean> perms = resolveItemPerms(item, actorUsername, actorIsManager);
-        FileVaultCategoryPermission.requireDelete(perms);
+        FileVaultItemPermission.requireManage(actorUsername, actorIsManager, item);
     }
 
     private void requireItemCopy(FileVaultItem item, String actorUsername, boolean actorIsManager) {
@@ -839,15 +838,10 @@ public class FileVaultServiceImpl implements FileVaultService {
                 && item.getDeletedBy().trim().equalsIgnoreCase(actorUsername.trim())) {
             return;
         }
-        if (StringUtils.hasText(item.getOwnerUsername())
-                && item.getOwnerUsername().trim().equalsIgnoreCase(actorUsername.trim())) {
+        if (FileVaultItemPermission.canManage(actorUsername, false, item)) {
             return;
         }
-        Map<String, Boolean> perms = resolveItemPerms(item, actorUsername, false);
-        if (Boolean.TRUE.equals(perms.get("canDelete"))) {
-            return;
-        }
-        throw new IllegalArgumentException("无权操作回收站中的此文件");
+        throw new IllegalArgumentException("无权操作回收站中的此文件，仅上传者本人或超级管理员可恢复/彻底删除");
     }
 
     private void logOperation(String action, Long itemId, Long categoryId, String username,

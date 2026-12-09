@@ -98,6 +98,8 @@ export const MENU_DEFAULT = [
           { id: 'pvaBottleneckDetail', pageKey: 'pvaBottleneckDetail', label: '瓶颈明细：上传 Excel 原始表 / 按人替换 / 导出', desc: '瓶颈明细', path: '/pvaBottleneckDetail/', type: 'warning', hint: '大替代组、投产计划、BOM、库存等 9 张原始表' },
           { id: 'pvaArrivalPlanSheet', pageKey: 'pvaArrivalPlanSheet', label: 'TOP7到料计划（飞书版）：飞书在线表按采购锁定筛选', desc: 'TOP7到料计划（飞书版）', path: '/pvaArrivalPlanSheet/', type: 'success', hint: 'RD瓶颈（汇总）在线编辑；每人只看自己 C 列=本人 的行' },
           { id: 'pvaArrivalPlanArchive', pageKey: 'pvaArrivalPlanArchive', label: 'TOP7瓶颈明细汇总：上传 Excel 留档 / 按采购释放可见行', desc: 'TOP7瓶颈明细汇总', path: '/pvaArrivalPlanArchive/', type: 'primary', hint: '每次上传原样存档（样式公式全保留）；表链接不变，无需重新授权；采购只看到自己 C 列的行' },
+          // 数据清洗：走权限矩阵。只有被授权 pvaDataClean 页面的账号才能看到入口、才能上传。
+          { id: 'pvaDataClean', pageKey: 'pvaDataClean', label: '数据清洗：公式断链转纯值 / 样式保留 / 下载', desc: '数据清洗', path: '/pvaDataClean/', type: 'success', hint: '上传 xlsx 后公式一律转成值（外链、断链一起处理），样式合并图表全保留；需在权限矩阵里授权本页；保留 30 天自动清理' },
           { id: 'pvaArrivalPlanMine', pageKey: 'pvaArrivalPlanMine', label: 'TOP7瓶颈到料计划：打开即见本人的 Excel 内容', desc: 'TOP7瓶颈到料计划', path: '/pvaArrivalPlanMine/', type: 'primary', hint: '采购专用入口；按飞书登录名自动匹配采购列，各看各自的，无需专属链接；支持在线改与导出/导入回流' },
           { id: 'bottleneck', pageKey: 'bottleneck', label: '6.24 集成数据（公式版）', desc: '瓶颈集成', path: '/bottleneck', type: 'danger' }
         ]

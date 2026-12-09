@@ -58,7 +58,7 @@ public class PvaOpoXlsmExporter {
         }
         try {
             return PvaInventoryXlsmExporter.finishSubmitWorkbookFromTemplate(
-                    built.bytes, templateBytes, built.fieldToCol, built.lastDataExcelRow);
+                    built.bytes, templateBytes, DATA_SHEET, built.fieldToCol, built.lastDataExcelRow);
         } catch (Exception ex) {
             return built.bytes;
         }

@@ -5,6 +5,7 @@
         <h1 class="apb-title">{{ pageTitle }}</h1>
         <p class="apb-sub">
           固定<strong>12 个月</strong>周表头（每月 4 段）；同步按<strong>年份 + 到料日期</strong>填入对应列，无数据也保留空列。
+          周列之后自动追加<strong>月度汇总</strong>列（如 Dec-26），取该月四周合计，<strong>直接写值、不写公式</strong>。
         </p>
       </div>
       <div class="apb-tags">
@@ -69,16 +70,30 @@
             <th rowspan="2" class="apb-frozen">辅助列</th>
             <th rowspan="2" class="apb-frozen apb-frozen-2">料号</th>
             <th
-              v-for="(grp, gi) in yearGroups"
+              v-for="(grp, gi) in weekYearGroups"
               :key="'y' + gi"
               :colspan="grp.count"
               class="apb-year"
             >
               {{ grp.year }}
             </th>
+            <th
+              v-if="monthPeriods.length"
+              :colspan="monthPeriods.length"
+              class="apb-year apb-year-month"
+            >
+              月度汇总
+            </th>
           </tr>
           <tr class="apb-tr-week">
-            <th v-for="p in periods" :key="p.key" class="apb-week">{{ p.displayLabel }}</th>
+            <th v-for="p in weekPeriods" :key="p.key" class="apb-week">{{ p.displayLabel }}</th>
+            <th
+              v-for="p in monthPeriods"
+              :key="p.key"
+              class="apb-week apb-week-month"
+            >
+              {{ p.displayLabel }}
+            </th>
           </tr>
         </thead>
         <tbody>
@@ -86,16 +101,23 @@
             <td class="apb-frozen apb-aux">{{ row.aux }}</td>
             <td class="apb-frozen apb-frozen-2 apb-pn">{{ row.partNo }}</td>
             <td
-              v-for="p in periods"
+              v-for="p in weekPeriods"
               :key="p.key"
               class="apb-num"
+            >
+              {{ formatCell(row, p.key) }}
+            </td>
+            <td
+              v-for="p in monthPeriods"
+              :key="p.key"
+              class="apb-num apb-num-month"
             >
               {{ formatCell(row, p.key) }}
             </td>
           </tr>
         </tbody>
       </table>
-      <el-empty v-else-if="!loading && !rows.length" description="暂无料号数据，请先同步；表头为固定 12 个月周列" />
+      <el-empty v-else-if="!loading && !rows.length" description="暂无料号数据，请先同步；表头为固定 12 个月周列 + 月度汇总列" />
     </main>
   </div>
 </template>
@@ -129,10 +151,16 @@ export default {
     pageTitle () {
       return catalogItemDisplay('pvaArrivalPlanBitable') || '到料计划'
     },
-    yearGroups () {
+    weekPeriods () {
+      return this.periods.filter(p => !this.isMonthPeriod(p))
+    },
+    monthPeriods () {
+      return this.periods.filter(p => this.isMonthPeriod(p))
+    },
+    weekYearGroups () {
       const groups = []
       let cur = null
-      for (const p of this.periods) {
+      for (const p of this.weekPeriods) {
         const y = String(p.year)
         if (!cur || cur.year !== y) {
           cur = { year: y, count: 0 }
@@ -168,6 +196,9 @@ export default {
     this.reload()
   },
   methods: {
+    isMonthPeriod (p) {
+      return p && (p.kind === 'month' || String(p.key || '').includes('|M'))
+    },
     async loadStatus () {
       try {
         const res = await fetchStatus()
@@ -415,6 +446,22 @@ export default {
 .apb-tr-week .apb-frozen {
   background: #5b9bd5;
   color: #fff;
+}
+
+.apb-year-month,
+.apb-week-month {
+  background: #3f7fbf;
+  border-left: 2px solid #ffffff;
+}
+
+.apb-num-month {
+  background: #eef4fb;
+  font-weight: 600;
+  border-left: 2px solid #c6d9ee;
+}
+
+tbody tr:nth-child(even) td.apb-num-month {
+  background: #e3ecf7;
 }
 
 .apb-frozen {

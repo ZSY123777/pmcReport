@@ -50,6 +50,22 @@
             <artifactId>poi-ooxml</artifactId>
             <version>${poi.version}</version>
         </dependency>
+        <!--
+          覆盖 POI 5.2.3 传递进来的 commons-compress 1.21。
+          1.21 的 addRawArchiveEntry 在写「大条目 + Zip64」时会往中央目录塞一个
+          空白的额外字段，Windows OPC / Excel 直接判定文件损坏（要求修复）。
+        -->
+        <dependency>
+            <groupId>org.apache.commons</groupId>
+            <artifactId>commons-compress</artifactId>
+            <version>1.26.2</version>
+        </dependency>
+        <!-- commons-compress 1.26 依赖较新的 commons-io（AbstractStreamBuilder） -->
+        <dependency>
+            <groupId>commons-io</groupId>
+            <artifactId>commons-io</artifactId>
+            <version>2.16.1</version>
+        </dependency>
         <dependency>
             <groupId>org.projectlombok</groupId>
             <artifactId>lombok</artifactId>

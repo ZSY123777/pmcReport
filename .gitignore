@@ -99,3 +99,6 @@ budget/dist-apa-v4/
 
 # 到料 ONLYOFFICE 本地存档样本（勿入库）
 /pva-service/data/arrival-plan-archive/
+
+# 数据清洗运行时存档（上传即落盘，属本地数据，勿入库）
+/pva-service/data/data-clean/

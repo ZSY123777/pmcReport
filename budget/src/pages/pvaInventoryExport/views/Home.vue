@@ -22,9 +22,12 @@
           <el-button type="primary" :loading="exporting" @click="doExport">
             导出 SAP 库存明细
           </el-button>
-          <el-upload v-if="canEdit && versionEditable" :show-file-list="false" accept=".xlsx,.xlsm,.xls" :auto-upload="false" :on-change="onImportPick">
-            <el-button type="warning" :loading="importing">导入修改后的 Excel</el-button>
-          </el-upload>
+          <PvaExcelImportButton
+            v-if="canEdit && versionEditable"
+            label="导入修改后的 Excel"
+            :importing="importing"
+            @import="onImportPick"
+          />
           <el-tag v-else-if="!canEdit" effect="plain" type="info">只读账号不可导入</el-tag>
           <el-tag v-else effect="plain" type="info">历史版本只读，不可导入</el-tag>
         </div>
@@ -69,9 +72,11 @@ import { exportInventoryReport, getPvaStats, importInventoryReport } from '../ap
 import { currentMc, loadMcScope } from '../../pvaShared/mc'
 import { collectVersionOptions, currentMonthVersion, isEditableInventoryVersion } from '../../pvaShared/versions'
 import { filenameFromResponse, inventoryXlsmFallbackName, inventoryXlsxFallbackName } from '../../pvaShared/download'
+import PvaExcelImportButton from '../../pvaShared/PvaExcelImportButton.vue'
 
 export default {
   name: 'PvaInventoryExportHome',
+  components: { PvaExcelImportButton },
   data() {
     return {
       mcScope: '',
