@@ -25,7 +25,7 @@ public final class ModelProdSalesProjectSheetViewSupport {
             applyHideAndFreeze(project);
             return;
         }
-        // 填写模板 / 月集成尚未改名为「项目」
+        // 旧文件仍可能叫「产销数据」
         Sheet prod = wb.getSheet(ModelProdSalesConstants.SHEET_PROD_SALES_DATA);
         if (prod != null) {
             applyHideAndFreeze(prod);

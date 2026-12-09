@@ -100,5 +100,8 @@ budget/dist-apa-v4/
 # 到料 ONLYOFFICE 本地存档样本（勿入库）
 /pva-service/data/arrival-plan-archive/
 
+# Excel 在线编辑（oo-excel）运行时存档，勿入库
+/pva-service/data/oo-excel/
+
 # 数据清洗运行时存档（上传即落盘，属本地数据，勿入库）
 /pva-service/data/data-clean/

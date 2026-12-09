@@ -1,7 +1,6 @@
 package com.poi.modelprodsales.integrate;
 
 import com.poi.modelprodsales.ModelProdSalesConstants;
-import com.poi.modelprodsales.ModelProdSalesMacroSupport;
 import com.poi.modelprodsales.ModelProdSalesProdSalesDataSupport;
 import com.poi.modelprodsales.ModelProdSalesWorkbookFinish;
 import org.apache.poi.ss.usermodel.Sheet;
@@ -22,7 +21,7 @@ public final class ModelProdSalesRollupTopRebuildSupport {
     }
 
     /**
-     * @param keepMacro true 时尽量保留/补宏（xlsm）；源是 xlsx 则仍出无宏包
+     * @param keepMacro 旧参数，已忽略；结果一律普通 xlsx（不嵌排序/汇总宏）
      */
     public static byte[] rebuild(byte[] source, YearMonth period, boolean keepMacro) throws Exception {
         if (source == null || source.length == 0) {
@@ -83,13 +82,8 @@ public final class ModelProdSalesRollupTopRebuildSupport {
 
             ByteArrayOutputStream bos = new ByteArrayOutputStream();
             ModelProdSalesWorkbookFinish.writeValues(wb, bos);
-            byte[] out = bos.toByteArray();
-            if (keepMacro) {
-                out = ModelProdSalesMacroSupport.ensureProject(out);
-            } else {
-                out = ModelProdSalesMacroSupport.stripProject(out);
-            }
-            return out;
+            // 排序/生成汇总宏已停用；写出统一普通 xlsx（writeValues 内已 strip）。
+            return bos.toByteArray();
         } finally {
             wb.close();
             if (previous != null) {

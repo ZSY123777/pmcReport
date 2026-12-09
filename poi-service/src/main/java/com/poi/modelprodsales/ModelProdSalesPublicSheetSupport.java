@@ -16,6 +16,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import com.poi.modelprodsales.integrate.ModelProdSalesExcelFormula;
+import com.poi.modelprodsales.integrate.ModelProdSalesFinalWorkbookTrimSupport;
+import com.poi.modelprodsales.integrate.ModelProdSalesPlantSheetRenameSupport;
 
 /**
  * 公共区按 Sheet 拆分 / 合并：上传时抽成单 Sheet 文件覆盖落库，导出时再合并。
@@ -122,6 +124,124 @@ public final class ModelProdSalesPublicSheetSupport {
             dest.write(bos);
             return bos.toByteArray();
         }
+    }
+
+    /**
+     * 生成收尾：把公共坑位挂到已生成终表后面。
+     * <ul>
+     *   <li>终表整本原样保留（公式、列组合、分厂页都不重拷）</li>
+     *   <li>只把公共尾页（如 5001）追加进去；PCS_DP_DETAIL 不进终表；空 5001 不挂</li>
+     *   <li>公共尾页排到最后</li>
+     * </ul>
+     */
+    public static byte[] appendPublicTailToFinal(byte[] finalBytes, List<byte[]> publicSingleSheets)
+            throws Exception {
+        if (finalBytes == null || finalBytes.length == 0) {
+            return finalBytes;
+        }
+        if (publicSingleSheets == null || publicSingleSheets.isEmpty()) {
+            return finalBytes;
+        }
+        XSSFWorkbook publicWb = null;
+        Workbook resultWb = null;
+        try {
+            publicWb = mergePublicSheetsToWorkbook(publicSingleSheets);
+            stripNonFinalPublicSheets(publicWb);
+            ModelProdSalesFinalWorkbookTrimSupport.dropEmpty5001(publicWb);
+            if (publicWb.getNumberOfSheets() <= 0
+                    || (publicWb.getNumberOfSheets() == 1
+                    && "Sheet1".equals(publicWb.getSheetName(0))
+                    && !sheetHasAnyPayload(publicWb.getSheetAt(0)))) {
+                return finalBytes;
+            }
+            resultWb = ModelProdSalesPoiBootstrap.openWorkbook(finalBytes, "终表挂公共坑位");
+            // 终表为底只追加公共页，避免整本重拷把公式落成数值、列组合被清掉
+            ModelProdSalesWorkbookMergeSupport.appendSheetsOnto(resultWb, publicWb);
+            movePublicTailSheetsToEnd(resultWb);
+            try (ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+                resultWb.write(bos);
+                return bos.toByteArray();
+            }
+        } finally {
+            if (resultWb != null) {
+                try {
+                    resultWb.close();
+                } catch (Exception ignore) {
+                    // ignore
+                }
+            }
+            if (publicWb != null) {
+                try {
+                    publicWb.close();
+                } catch (Exception ignore) {
+                    // ignore
+                }
+            }
+        }
+    }
+
+    /** 终表只要透传尾页（5001）；PCS_DP_DETAIL 等生成时不保留。 */
+    private static void stripNonFinalPublicSheets(Workbook wb) {
+        if (wb == null) {
+            return;
+        }
+        for (int i = wb.getNumberOfSheets() - 1; i >= 0; i--) {
+            String name = wb.getSheetName(i);
+            if (ModelProdSalesConstants.isPublicTailSheet(name)) {
+                continue;
+            }
+            wb.removeSheetAt(i);
+        }
+    }
+
+    private static void movePublicTailSheetsToEnd(Workbook wb) {
+        if (wb == null) {
+            return;
+        }
+        List<String> tails = new ArrayList<>();
+        for (int i = 0; i < wb.getNumberOfSheets(); i++) {
+            String name = wb.getSheetName(i);
+            if (ModelProdSalesConstants.isPublicTailSheet(name)) {
+                tails.add(name);
+            }
+        }
+        int last = wb.getNumberOfSheets() - 1;
+        for (String name : tails) {
+            int idx = wb.getSheetIndex(name);
+            if (idx >= 0 && idx != last) {
+                wb.setSheetOrder(name, last);
+            }
+        }
+    }
+
+    private static boolean sheetHasAnyPayload(Sheet sheet) {
+        if (sheet == null) {
+            return false;
+        }
+        for (int r = 0; r <= sheet.getLastRowNum(); r++) {
+            Row row = sheet.getRow(r);
+            if (row == null) {
+                continue;
+            }
+            short n = row.getLastCellNum();
+            for (int c = 0; c < n; c++) {
+                Cell cell = row.getCell(c);
+                if (cell == null) {
+                    continue;
+                }
+                CellType type = cell.getCellType();
+                if (type == CellType.FORMULA || type == CellType.NUMERIC || type == CellType.BOOLEAN) {
+                    return true;
+                }
+                if (type == CellType.STRING) {
+                    String text = cell.getStringCellValue();
+                    if (text != null && !text.trim().isEmpty()) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
     }
 
     /** 同 {@link #mergePublicSheets}，返回工作簿（调用方 close）。 */
@@ -249,8 +369,10 @@ public final class ModelProdSalesPublicSheetSupport {
             }
         }
         String want = safeSheetName(destSheetName);
-        if (!want.equals(src.getSheetName(0))) {
-            src.setSheetName(0, want);
+        String current = src.getSheetName(0);
+        if (!want.equals(current)) {
+            // 不用 setSheetName：上传文件若含 LET/_xlpm.*，POI 改名会 FormulaParseException
+            ModelProdSalesPlantSheetRenameSupport.renameSheetKeepingFormulas(src, current, want);
         }
         try (ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
             src.write(bos);

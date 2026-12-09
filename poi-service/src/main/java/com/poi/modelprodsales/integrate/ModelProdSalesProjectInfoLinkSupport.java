@@ -36,9 +36,11 @@ import java.util.regex.Pattern;
  * 写表硬规则（与 {@code .cursor/rules/model-prod-sales-sheet.mdc}、开发手册一致，禁止另写）：
  * 整页公式相对引用，禁止 {@code $}。
  * 项目表一套是一个项目。项目信息只有套首行是实际值，其余行等于套首行。
- * 分厂、汇总、集团汇总每一行都等于项目表套首行。不真实合并，筛选时每一行都有值。
- * 合并：先在空白列做出同样行数的合并，字号 10、水平垂直居中，再格式刷到套内。
- * Total良率置灰锁定，公式是当月四周平均光学良率乘当月四周平均模块良率。
+ * 分厂、汇总、集团汇总每一行都等于项目表套首行，这一列不合并。
+ * 填写模板的项目信息列按套合并显示，下面几行的公式仍留着。
+ * 样式已定稿：微软雅黑、字号 10、水平垂直居中、自动换行、四边细黑、黑字。不要改外观。
+ * Total良率灰底+0%（可改，不再锁定）。当月每一周：光学、模块只有一个有值就取那个，两个都有就相乘，都空着这一周不进平均。
+ * 再把有数的周求平均。没有可平均的周或公式出错显示「0%」。
  * 分厂、汇总的项目信息锁定，只有「项目」套首行可以填写。
  */
 public final class ModelProdSalesProjectInfoLinkSupport {
@@ -53,7 +55,7 @@ public final class ModelProdSalesProjectInfoLinkSupport {
     private ModelProdSalesProjectInfoLinkSupport() {
     }
 
-    /** 填写模板 / 项目表：套首行是实际值，其余行等于套首行（相对引用），不合并。 */
+    /** 填写模板：套首行是实际值，其余行等于套首行（相对引用），再按套合并显示。 */
     public static void applyFillTemplate(Sheet sheet, YearMonth anchor) {
         if (sheet == null) {
             return;
@@ -67,12 +69,78 @@ public final class ModelProdSalesProjectInfoLinkSupport {
         StyleKit kit = new StyleKit(sheet.getWorkbook());
         List<int[]> suites = fillSuites(sheet, header0);
         for (int[] suite : suites) {
-            linkBlock(sheet, header0, suite[0], suite[1], null, -1, null, ym, kit);
+            linkBlock(sheet, header0, suite[0], suite[1], null, -1, null, ym, kit, true);
         }
     }
 
     /**
-     * 终表：项目表套内公式；厂别 / 汇总 / 集团汇总的项目信息等于「项目」套首行。
+     * 只改项目表套首行 Total良率，改成目标月四周。
+     * 套内其余行仍等于套首行。不刷样式，不动其它公式。
+     */
+    public static void rewriteTotalYield(Sheet sheet, YearMonth anchor) {
+        if (sheet == null) {
+            return;
+        }
+        YearMonth ym = anchor != null ? anchor : ModelProdSalesLayout.periodAnchor();
+        int header0 = findHeader(sheet, "业务分类");
+        if (header0 < 0) {
+            header0 = ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW - 1;
+        }
+        int yieldCol = columnOf(sheet, header0, HEADER_TOTAL_YIELD);
+        if (yieldCol < 0 || ym == null) {
+            return;
+        }
+        List<int[]> suites = fillSuites(sheet, header0);
+        for (int[] suite : suites) {
+            String formula = yieldAverageFormula(sheet, header0, suite[0], suite[1], ym);
+            if (formula == null) {
+                continue;
+            }
+            ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(
+                    cell(sheet, suite[0], yieldCol), formula);
+        }
+    }
+
+    /**
+     * 按目标月重写项目表 Total良率，并重刷第三个列组合（历史周折叠）。
+     * 生成产销 / 生成下月 / 最终汇总 / 拆分落盘前共用。当月=目标月。
+     */
+    public static void refreshProjectYieldAndThirdGroup(Workbook wb, YearMonth targetMonth) {
+        if (wb == null) {
+            return;
+        }
+        YearMonth ym = targetMonth != null ? targetMonth : ModelProdSalesLayout.periodAnchor();
+        if (ym == null) {
+            return;
+        }
+        Sheet project = ModelProdSalesConstants.findProjectSummarySheet(wb);
+        if (project == null) {
+            project = wb.getSheet(ModelProdSalesConstants.SHEET_PROD_SALES_DATA);
+        }
+        if (project == null) {
+            return;
+        }
+        int header0 = findHeader(project, "业务分类");
+        if (header0 < 0) {
+            header0 = ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW - 1;
+        }
+        YearMonth previous = ModelProdSalesLayout.periodAnchor();
+        ModelProdSalesLayout.setPeriodAnchor(ym);
+        try {
+            rewriteTotalYield(project, ym);
+            ModelProdSalesHistoryWeekFoldSupport.applyProjectTemplateGroupsForRoll(project, header0);
+        } finally {
+            if (previous != null) {
+                ModelProdSalesLayout.setPeriodAnchor(previous);
+            } else {
+                ModelProdSalesLayout.clearPeriodAnchor();
+            }
+        }
+    }
+
+    /**
+     * 终表 / 生成产销：项目表与填写模板一样——假合并公式 + 样式刷 + 按套合并显示；
+     * 厂别 / 汇总 / 集团汇总每一行等于「项目」套首行，不合并。
      */
     public static void applyWorkbook(Workbook wb, YearMonth anchor) {
         applyWorkbook(wb, anchor, false);
@@ -107,7 +175,8 @@ public final class ModelProdSalesProjectInfoLinkSupport {
             projectSuites = fillSuites(project, projectHeader);
             for (int i = 0; i < projectSuites.size(); i++) {
                 int[] suite = projectSuites.get(i);
-                linkBlock(project, projectHeader, suite[0], suite[1], null, -1, null, ym, kit);
+                // 与 applyFillTemplate 相同：按套合并显示，下面几行公式仍留着
+                linkBlock(project, projectHeader, suite[0], suite[1], null, -1, null, ym, kit, true);
             }
         }
         for (int i = 0; i < wb.getNumberOfSheets(); i++) {
@@ -275,8 +344,57 @@ public final class ModelProdSalesProjectInfoLinkSupport {
             if (src != null) {
                 used.add(src);
             }
-            linkBlock(sheet, header0, block, end, project, projectHeader, src, anchor, kit);
+            // 分厂项目信息：公式每行都有；样式上按套合并显示（与「项目」一致），下面公式仍留着
+            linkBlock(sheet, header0, block, end, project, projectHeader, src, anchor, kit, true);
             block = end + 1;
+        }
+        // 分厂项目信息列宽对齐「项目」（项目多一列「倍数」，按表头名/同列号对应，不抄倍数列）
+        syncPlantInfoWidthsFromProject(sheet, header0, project, projectHeader);
+    }
+
+    /**
+     * 分厂无倍数：倍数前与项目同列号。该列在项目上是倍数或类别则不能当项目信息源。
+     */
+    private static int sameIndexProjectCol(Sheet project, int projectHeader, int plantCol) {
+        if (project == null || projectHeader < 0 || plantCol < 0) {
+            return -1;
+        }
+        String projectName = ModelProdSalesCellReader.read(project, projectHeader, plantCol);
+        if (projectName == null || projectName.trim().isEmpty()) {
+            return -1;
+        }
+        String n = projectName.trim();
+        if (HEADER_MULTIPLIER.equals(n) || ModelProdSalesLayout.isCategoryHeader(n) || "业务分类".equals(n)) {
+            return -1;
+        }
+        return plantCol;
+    }
+
+    /** 分厂项目信息列宽跟「项目」走；对不上名的用同列号；倍数列不抄到分厂。 */
+    private static void syncPlantInfoWidthsFromProject(Sheet plant, int plantHeader,
+            Sheet project, int projectHeader) {
+        if (plant == null || project == null || plantHeader < 0 || projectHeader < 0) {
+            return;
+        }
+        Row plantRow = plant.getRow(plantHeader);
+        if (plantRow == null) {
+            return;
+        }
+        short last = plantRow.getLastCellNum();
+        for (int c = 0; c < last; c++) {
+            String name = ModelProdSalesCellReader.read(plant, plantHeader, c);
+            if (!shouldLinkColumn(name)) {
+                continue;
+            }
+            int srcCol = columnOf(project, projectHeader, name.trim());
+            if (srcCol < 0) {
+                srcCol = sameIndexProjectCol(project, projectHeader, c);
+            }
+            if (srcCol < 0) {
+                continue;
+            }
+            plant.setColumnWidth(c, project.getColumnWidth(srcCol));
+            plant.setColumnHidden(c, project.isColumnHidden(srcCol));
         }
     }
 
@@ -444,7 +562,8 @@ public final class ModelProdSalesProjectInfoLinkSupport {
     }
 
     private static void linkBlock(Sheet sheet, int header0, int start, int end,
-            Sheet project, int projectHeader, Integer projectRow0, YearMonth anchor, StyleKit kit) {
+            Sheet project, int projectHeader, Integer projectRow0, YearMonth anchor, StyleKit kit,
+            boolean showMerged) {
         if (sheet == null || start < 0 || end < start) {
             return;
         }
@@ -466,7 +585,11 @@ public final class ModelProdSalesProjectInfoLinkSupport {
             boolean totalYield = HEADER_TOTAL_YIELD.equals(name.trim());
             int srcCol = -1;
             if (project != null && projectRow0 != null && projectHeader >= 0) {
+                // 先按表头名；分厂无「倍数」时与项目在倍数前同列号对齐（如大机种↔小机种）
                 srcCol = columnOf(project, projectHeader, name.trim());
+                if (srcCol < 0) {
+                    srcCol = sameIndexProjectCol(project, projectHeader, c);
+                }
             }
             Cell first = cell(sheet, start, c);
             boolean onProjectSheet = project == null;
@@ -475,13 +598,20 @@ public final class ModelProdSalesProjectInfoLinkSupport {
                 for (int r = start; r <= end; r++) {
                     cell(sheet, r, c).setCellFormula(formula);
                 }
-                brushStyle(sheet, c, start, end, totalYield, kit);
+                // 样式照搬「项目」同列套首格；再按套合并显示（与项目一致）
+                brushStyle(sheet, c, start, end, totalYield, kit, project, srcCol, projectRow0);
+                if (showMerged && end > start) {
+                    ModelProdSalesSheetBuilder.addMergeUnchecked(sheet, start, end, c, c);
+                }
                 continue;
             }
             if (totalYield && yieldFormula != null) {
-                first.setCellFormula(yieldFormula);
+                ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(first, yieldFormula);
             }
             fakeMergeDown(sheet, c, start, end, first, totalYield, kit);
+            if (showMerged && end > start) {
+                ModelProdSalesSheetBuilder.addMergeUnchecked(sheet, start, end, c, c);
+            }
         }
     }
 
@@ -495,13 +625,27 @@ public final class ModelProdSalesProjectInfoLinkSupport {
         for (int r = start + 1; r <= end; r++) {
             cell(sheet, r, col).setCellFormula(ref);
         }
-        brushStyle(sheet, col, start, end, totalYield, kit);
+        brushStyle(sheet, col, start, end, totalYield, kit, null, -1, null);
     }
 
-    /** 套内每一行都留公式。只刷样式，不 Merge Cells，筛选和每一行都能看到项目信息。 */
-    private static void brushStyle(Sheet sheet, int col, int start, int end, boolean yield, StyleKit kit) {
+    /**
+     * 套内刷样式。分厂优先用「项目」同列套首格的现成样式（同簿可直接共用）；
+     * 没有则走空白列合并格式刷。公式仍写在每一行，合并只影响显示。
+     */
+    private static void brushStyle(Sheet sheet, int col, int start, int end, boolean yield, StyleKit kit,
+            Sheet project, int projectCol, Integer projectRow0) {
         unmergeColumn(sheet, col, start, end);
-        CellStyle style = kit.brushSource(sheet, end - start + 1, yield);
+        CellStyle style = null;
+        if (project != null && projectRow0 != null && projectCol >= 0) {
+            Row pr = project.getRow(projectRow0.intValue());
+            Cell pc = pr == null ? null : pr.getCell(projectCol);
+            if (pc != null && pc.getCellStyle() != null) {
+                style = pc.getCellStyle();
+            }
+        }
+        if (style == null) {
+            style = kit.brushSource(sheet, end - start + 1, yield);
+        }
         for (int r = start; r <= end; r++) {
             cell(sheet, r, col).setCellStyle(style);
         }
@@ -684,7 +828,12 @@ public final class ModelProdSalesProjectInfoLinkSupport {
         return false;
     }
 
-    /** 当月四周平均光学良率 × 当月四周平均模块良率。相对引用，不写 $。 */
+    /**
+     * 锚点月每一周：只有光学或只有模块就取有值的那个，两个都有就相乘。
+     * 空着算没有值，这一周加 0 且不计入个数。屏幕上的横杠是单元格格式，不在公式里比较。
+     * 有数的周相加再除以个数。没有可平均的周或出错显示「0%」。
+     * 用 LET 按周分行。相对引用，不写 $。
+     */
     private static String yieldAverageFormula(Sheet sheet, int header0, int start, int end, YearMonth anchor) {
         if (anchor == null) {
             return null;
@@ -699,7 +848,60 @@ public final class ModelProdSalesProjectInfoLinkSupport {
         if (optics < 0 || module < 0 || weeks.isEmpty()) {
             return null;
         }
-        return "AVERAGE(" + weekRefs(weeks, optics) + ")*AVERAGE(" + weekRefs(weeks, module) + ")";
+        List<String> parts = new ArrayList<String>();
+        StringBuilder valueSum = new StringBuilder();
+        StringBuilder countSum = new StringBuilder();
+        for (int i = 0; i < weeks.size(); i++) {
+            String n = String.valueOf(i + 1);
+            int col = weeks.get(i).intValue();
+            String opticsRef = localRef(col, optics);
+            String moduleRef = localRef(col, module);
+            parts.add("值" + n);
+            parts.add(weekValue(opticsRef, moduleRef));
+            parts.add("有" + n);
+            parts.add(weekCount(opticsRef, moduleRef));
+            if (i > 0) {
+                valueSum.append("+");
+                countSum.append("+");
+            }
+            valueSum.append("值").append(n);
+            countSum.append("有").append(n);
+        }
+        parts.add("IF((" + countSum + ")=0,\"0%\",(" + valueSum + ")/(" + countSum + "))");
+        String letBody = ModelProdSalesExcelFormula.let(parts.toArray(new String[0]));
+        return "IFERROR(\n" + indentBlock(letBody) + ",\n  \"0%\"\n)";
+    }
+
+    private static String indentBlock(String text) {
+        String[] lines = text.split("\n", -1);
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < lines.length; i++) {
+            if (i > 0) {
+                sb.append('\n');
+            }
+            sb.append("  ").append(lines[i]);
+        }
+        return sb.toString();
+    }
+
+    /** 两个都空时这一周加 0，不把空文本送进平均。格子里的 0 仍参加计算。 */
+    private static String weekValue(String opticsRef, String moduleRef) {
+        String opticsAbsent = absent(opticsRef);
+        String moduleAbsent = absent(moduleRef);
+        return "IF(AND(" + opticsAbsent + "," + moduleAbsent + "),0,"
+                + "IF(" + opticsAbsent + "," + moduleRef + ","
+                + "IF(" + moduleAbsent + "," + opticsRef + ","
+                + opticsRef + "*" + moduleRef + ")))";
+    }
+
+    /** 两个都空时这一周不计入个数。 */
+    private static String weekCount(String opticsRef, String moduleRef) {
+        return "IF(AND(" + absent(opticsRef) + "," + absent(moduleRef) + "),0,1)";
+    }
+
+    /** 只有空格算没有值。格式里显示出来的横杠仍是数字，不在这里比较。 */
+    private static String absent(String ref) {
+        return ref + "=\"\"";
     }
 
     private static int bizRow(Sheet sheet, int bizCol, int start, int end, String name) {
@@ -710,17 +912,6 @@ public final class ModelProdSalesProjectInfoLinkSupport {
             }
         }
         return -1;
-    }
-
-    private static String weekRefs(List<Integer> weeks, int row0) {
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < weeks.size(); i++) {
-            if (i > 0) {
-                sb.append(",");
-            }
-            sb.append(localRef(weeks.get(i).intValue(), row0));
-        }
-        return sb.toString();
     }
 
     private static List<Integer> anchorWeekCols(Sheet sheet, int header0, YearMonth anchor) {
@@ -840,7 +1031,7 @@ public final class ModelProdSalesProjectInfoLinkSupport {
         }
 
         /**
-         * 在空白列合并出同样的行数，字号 10、微软雅黑、水平垂直居中。
+         * 在空白列合并出同样的行数，字号 10、微软雅黑、水平垂直居中、自动换行。
          * 返回这个合并格的样式，调用方再刷到套内。样例合并随即拆掉。
          */
         private CellStyle brushSource(Sheet sheet, int rows, boolean yield) {
@@ -882,15 +1073,15 @@ public final class ModelProdSalesProjectInfoLinkSupport {
             st.setFont(font);
             st.setAlignment(HorizontalAlignment.CENTER);
             st.setVerticalAlignment(VerticalAlignment.CENTER);
-            st.setWrapText(false);
+            st.setWrapText(true);
             ModelProdSalesBorderSupport.applyAllBlack(st);
             st.setFillPattern(FillPatternType.SOLID_FOREGROUND);
+            // 置灰+保护路径已停用：不再 setLocked。Total良率仍灰底+0%（业务样式，非整表刷灰）。
+            st.setLocked(false);
             if (yield) {
-                st.setLocked(true);
                 st.setFillForegroundColor(new XSSFColor(GRAY_RGB, null));
                 st.setDataFormat(wb.createDataFormat().getFormat("0%"));
             } else {
-                st.setLocked(false);
                 st.setFillForegroundColor(new XSSFColor(new byte[]{(byte) 255, (byte) 255, (byte) 255}, null));
             }
             return st;

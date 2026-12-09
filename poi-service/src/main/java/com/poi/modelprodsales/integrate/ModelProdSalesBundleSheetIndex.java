@@ -93,9 +93,14 @@ public final class ModelProdSalesBundleSheetIndex {
             }
         }
         Integer modelCol = ModelProdSalesConstants.findHeaderCol(colByHeader, "机种-DP/MRP");
-        Integer customerCol = colByHeader.get("客户");
-        Integer configCol = colByHeader.get("配置");
-        Integer bizCol = colByHeader.get(ModelProdSalesConstants.COL_BIZ_CATEGORY);
+        Integer customerCol = ModelProdSalesConstants.findHeaderCol(colByHeader, "客户");
+        Integer configCol = ModelProdSalesConstants.findHeaderCol(colByHeader, "配置");
+        // 项目/填写表现名是「类别」，旧表是「业务分类」——不能只用 get("业务分类")
+        Integer bizCol = ModelProdSalesConstants.findHeaderCol(
+                colByHeader, ModelProdSalesConstants.COL_BIZ_CATEGORY);
+        if (bizCol == null) {
+            bizCol = ModelProdSalesConstants.findHeaderCol(colByHeader, "类别");
+        }
         if (modelCol == null || customerCol == null || configCol == null || bizCol == null) {
             return empty();
         }

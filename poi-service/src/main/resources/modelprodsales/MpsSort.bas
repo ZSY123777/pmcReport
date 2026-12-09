@@ -101,7 +101,7 @@ Function 发现可排序表() As String
     Dim ws As Worksheet
     Dim names As String
     For Each ws In ThisWorkbook.Worksheets
-        If ws.Name <> "排序映射" Then
+        If ws.Name <> "排序映射" And ws.Name <> "项目" And ws.Name <> "项目汇总" Then
             If 找到表头行(ws) > 0 Then
                 If names <> "" Then names = names & ","
                 names = names & ws.Name

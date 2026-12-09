@@ -20,6 +20,7 @@ import java.util.zip.ZipInputStream;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -160,14 +161,13 @@ class ModelProdSalesPlantBottleneckDpValidateSupportTest {
     }
 
     @Test
-    void redStaysAfterLockAndFileKeepsProtectionAndMacro() throws Exception {
+    void redStaysAfterWriteWithoutProtectionOrMacro() throws Exception {
         try (XSSFWorkbook wb = new XSSFWorkbook()) {
             Sheet sheet = wb.createSheet("1000");
             writeMinimalPlantBlock(sheet, 100, 50);
             Sheet project = wb.createSheet("项目");
             Row projectHeader = project.createRow(ModelProdSalesLayout.rowHeader() - 1);
             projectHeader.createCell(ModelProdSalesLayout.colItem()).setCellValue("类别");
-            ModelProdSalesHistoryLockSupport.lockBeforeAnchor(wb, SEP);
             List<String> warnings = ModelProdSalesPlantBottleneckDpValidateSupport
                     .validateAfterEvaluate(wb, null, SEP);
             assertEquals(1, warnings.size());
@@ -180,12 +180,13 @@ class ModelProdSalesPlantBottleneckDpValidateSupportTest {
             assertEquals((byte) 255, rgb[rgb.length - 3]);
             assertEquals((byte) 199, rgb[rgb.length - 2]);
             assertEquals((byte) 206, rgb[rgb.length - 1]);
-            assertTrue(((XSSFSheet) sheet).getCTWorksheet().isSetSheetProtection());
-            assertTrue(((XSSFSheet) project).getCTWorksheet().isSetSheetProtection());
             ByteArrayOutputStream bos = new ByteArrayOutputStream();
             ModelProdSalesWorkbookFinish.write(wb, bos);
-            assertTrue(zipHas(bos.toByteArray(), "xl/vbaProject.bin"));
-            assertTrue(zipTextHas(bos.toByteArray(), "sheetProtection"));
+            byte[] out = bos.toByteArray();
+            assertFalse(zipHas(out, "xl/vbaProject.bin"));
+            assertFalse(zipTextHas(out, "sheetProtection"));
+            assertFalse(((XSSFSheet) sheet).getCTWorksheet().isSetSheetProtection());
+            assertFalse(((XSSFSheet) project).getCTWorksheet().isSetSheetProtection());
         }
     }
 

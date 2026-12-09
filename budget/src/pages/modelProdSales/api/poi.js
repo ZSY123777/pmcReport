@@ -306,6 +306,44 @@ export function readMyProjectSuites(fileId) {
   return poiRequest.post('/model-prod-sales/my-suites/read', { fileId })
 }
 
+export async function fetchMySuiteWorkbookBlob({ versionId, empty, period } = {}) {
+  const params = new URLSearchParams()
+  if (versionId) params.set('versionId', String(versionId))
+  if (empty) params.set('empty', 'true')
+  if (period) params.set('period', period)
+  const response = await axios.get(
+    `${POI_BASE_URL.replace(/\/$/, '')}/model-prod-sales/my-suites/workbook?${params.toString()}`,
+    {
+      responseType: 'blob',
+      timeout: POI_DEFAULT_TIMEOUT_MS,
+      withCredentials: true,
+      headers: authHeaders(),
+      validateStatus: () => true
+    }
+  )
+  rejectUnauthorized(response)
+  if (response.status < 200 || response.status >= 300) {
+    throw new Error(await readBlobError(response.data, `导出项目信息失败(${response.status})`))
+  }
+  const ct = String(response.headers?.['content-type'] || '')
+  if (ct.includes('application/json')) {
+    throw new Error(await readBlobError(response.data, '导出项目信息失败'))
+  }
+  return response.data
+}
+
+export function importMySuiteWorkbook(file, versionId) {
+  const form = new FormData()
+  form.append('file', file)
+  if (versionId != null && versionId !== '') {
+    form.append('versionId', String(versionId))
+  }
+  return poiRequest.post('/model-prod-sales/my-suites/import', form, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+    timeout: 120000
+  })
+}
+
 export async function downloadProjectInfoSheet(period, suites) {
   const fallback = '项目信息.xlsx'
   const response = await axios.post(`${POI_BASE_URL}/model-prod-sales/my-suites/download`, {
@@ -456,29 +494,6 @@ export function uploadFinalRollup(file, period) {
   })
 }
 
-/** 把独立的排序、汇总宏写进上传的 xlsx/xlsm，下载回去。不入库。 */
-export async function injectModelProdSalesStandaloneMacros(file) {
-  const form = new FormData()
-  form.append('file', file)
-  const response = await axios.post(`${POI_BASE_URL.replace(/\/$/, '')}/model-prod-sales/macro/inject`, form, {
-    responseType: 'blob',
-    timeout: POI_INTEGRATE_TIMEOUT_MS,
-    withCredentials: true,
-    headers: { ...authHeaders(), 'Content-Type': 'multipart/form-data' },
-    validateStatus: () => true
-  })
-  rejectUnauthorized(response)
-  if (response.status < 200 || response.status >= 300) {
-    throw new Error(await readBlobError(response.data, `注入宏失败(${response.status})`))
-  }
-  const ct = String(response.headers?.['content-type'] || '')
-  if (ct.includes('application/json')) {
-    throw new Error(await readBlobError(response.data, '注入宏失败'))
-  }
-  const raw = (file?.name || '产销').replace(/\.(xlsx|xlsm)$/i, '')
-  return triggerBlobDownload(response.data, `${raw}.xlsm`, response.headers)
-}
-
 export function splitFinalRollup(fileId) {
   return poiRequest.post('/model-prod-sales/rollup/split', { fileId }, {
     timeout: POI_INTEGRATE_TIMEOUT_MS
@@ -510,8 +525,8 @@ export function getModelProdSalesRollupHistory(period) {
 }
 
 export function modelProdSalesModeLabel(category) {
-  if (category === MPS_CATEGORY_DATA) return '数据版'
-  if (category === MPS_CATEGORY_FORMULA) return '公式版'
+  if (category === MPS_CATEGORY_DATA) return '生成产销'
+  if (category === MPS_CATEGORY_FORMULA) return '生成产销'
   if (category === MPS_CATEGORY_EDITED) return '手改上传'
   if (category === MPS_CATEGORY_ROLLUP) return '产销汇总'
   if (category === MPS_CATEGORY_PUBLIC) return '公共区'
@@ -534,10 +549,14 @@ export function resolveModelProdSalesMasterTemplateUrl() {
   return `${POI_BASE_URL.replace(/\/$/, '')}/model-prod-sales/master/template`
 }
 
-export function resolveModelProdSalesMasterDateTemplateUrl(years, fileId, period, headerOnly, aggregateAll) {
+export function resolveModelProdSalesMasterDateTemplateUrl(years, fileId, period, headerOnly, aggregateAll, suiteVersionId) {
   const params = new URLSearchParams()
   if (years) params.set('years', years)
-  if (fileId != null && fileId !== '') params.set('fileId', String(fileId))
+  if (suiteVersionId != null && suiteVersionId !== '') {
+    params.set('suiteVersionId', String(suiteVersionId))
+  } else if (fileId != null && fileId !== '') {
+    params.set('fileId', String(fileId))
+  }
   if (period) params.set('period', period)
   if (headerOnly) params.set('headerOnly', 'true')
   if (aggregateAll) params.set('aggregateAll', 'true')
@@ -611,11 +630,12 @@ export async function downloadModelProdSalesMasterDateTemplate(
   fileId,
   period,
   headerOnly = false,
-  aggregateAll = false
+  aggregateAll = false,
+  suiteVersionId = null
 ) {
   const fallback = '项目.xlsx'
   const response = await axios.get(
-    resolveModelProdSalesMasterDateTemplateUrl(years, fileId, period, headerOnly, aggregateAll),
+    resolveModelProdSalesMasterDateTemplateUrl(years, fileId, period, headerOnly, aggregateAll, suiteVersionId),
     {
       responseType: 'blob',
       timeout: POI_INTEGRATE_TIMEOUT_MS,

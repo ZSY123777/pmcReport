@@ -42,6 +42,47 @@ public final class ModelProdSalesSheetBalanceSupport {
         applyWorkbook(wb, false);
     }
 
+    /**
+     * 最终汇总：清掉「对账」行和分厂底部返修行（含旧「RD返修」、底部瓶颈两行），不写新的。
+     * 不改套内「瓶颈投产-*」公式行。
+     */
+    public static void stripReconcileAndRepair(Workbook wb) {
+        if (wb == null) {
+            return;
+        }
+        for (int i = 0; i < wb.getNumberOfSheets(); i++) {
+            Sheet sheet = wb.getSheetAt(i);
+            if (sheet == null) {
+                continue;
+            }
+            String name = sheet.getSheetName();
+            boolean plant = ModelProdSalesConstants.isPlantOutputSheetName(name);
+            boolean summary = ModelProdSalesConstants.isSummarySheetName(name);
+            boolean group = ModelProdSalesConstants.isGroupSummarySheetName(name);
+            if (!(plant || summary || group)) {
+                continue;
+            }
+            int header0 = headerRow0(sheet);
+            int catCol = columnOf(sheet, header0, ModelProdSalesLayout.HEADER_CATEGORY);
+            if (catCol < 0) {
+                continue;
+            }
+            int reconcile0 = ModelProdSalesLayout.rowReconcile() - 1;
+            // 对账行：有无标签都清内容+黄底
+            blankRow(sheet, reconcile0);
+            clearReconcileInsideSuites(sheet, catCol);
+            if (plant) {
+                int end0 = dataBodyEndRow0(sheet, header0, catCol);
+                clearRepairRows(sheet, end0 + 1, catCol);
+                // 标签已空、只剩黄底的尾行也清掉（汇总后常见）
+                int tail = Math.min(sheet.getLastRowNum(), end0 + 6);
+                for (int r = end0 + 1; r <= tail; r++) {
+                    blankRow(sheet, r);
+                }
+            }
+        }
+    }
+
     /** splitScope 为真时只写当前配置厂别和集团汇总，不写「汇总」和其他表。 */
     public static void applyWorkbook(Workbook wb, boolean splitScope) {
         if (wb == null) {
@@ -227,7 +268,8 @@ public final class ModelProdSalesSheetBalanceSupport {
             }
             short n = row.getLastCellNum();
             for (int c = 0; c < n; c++) {
-                if ("业务分类".equals(ModelProdSalesCellReader.read(project, r, c).trim())) {
+                if (com.poi.modelprodsales.ModelProdSalesHeaderNames.isProjectBizHeader(
+                        ModelProdSalesCellReader.read(project, r, c))) {
                     found = r;
                 }
             }
@@ -454,12 +496,37 @@ public final class ModelProdSalesSheetBalanceSupport {
             return;
         }
         short last = row.getLastCellNum();
+        if (last < 0) {
+            last = 0;
+        }
+        // 返修行往往整行刷黄；连无内容的列也要清底色
+        Row header = sheet.getRow(headerRow0(sheet));
+        if (header != null && header.getLastCellNum() > last) {
+            last = header.getLastCellNum();
+        }
         for (int c = 0; c < last; c++) {
             Cell cell = row.getCell(c);
-            if (cell != null) {
-                cell.setBlank();
+            if (cell == null) {
+                cell = row.createCell(c);
             }
+            cell.setBlank();
+            clearCellFill(sheet, cell);
         }
+    }
+
+    /** 去掉单元格填充（返修深黄），保留其余样式。 */
+    private static void clearCellFill(Sheet sheet, Cell cell) {
+        if (sheet == null || cell == null) {
+            return;
+        }
+        CellStyle src = cell.getCellStyle();
+        if (src == null || src.getFillPattern() == FillPatternType.NO_FILL) {
+            return;
+        }
+        XSSFCellStyle st = (XSSFCellStyle) sheet.getWorkbook().createCellStyle();
+        st.cloneStyleFrom(src);
+        st.setFillPattern(FillPatternType.NO_FILL);
+        cell.setCellStyle(st);
     }
 
     private static CellStyle darkYellow(Workbook wb, CellStyle src, Map<Short, CellStyle> cache) {

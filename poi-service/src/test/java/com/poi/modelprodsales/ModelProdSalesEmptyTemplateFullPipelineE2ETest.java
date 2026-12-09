@@ -319,9 +319,10 @@ class ModelProdSalesEmptyTemplateFullPipelineE2ETest {
             }
             assertNotNull(wb.getSheet(salesPlant));
             assertNoRefErrors(wb);
-            assertTotalCycleMerged(wb.getSheet(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME));
-            assertTotalCycleMerged(wb.getSheet(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME));
-            assertTotalCycleMerged(wb.getSheet(salesPlant));
+            // 「项目」表项目信息列与填写模板一样按套合并；分厂 / 集团汇总不合并
+            assertTotalCycleSuiteDisplay(wb.getSheet(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME), true);
+            assertTotalCycleSuiteDisplay(wb.getSheet(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME), false);
+            assertTotalCycleSuiteDisplay(wb.getSheet(salesPlant), false);
             // 页签顺序：项目、集团汇总，然后厂别。汇总由宏生成，这里不占位。
             assertEquals(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME, wb.getSheetName(0));
             assertEquals(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME, wb.getSheetName(1));
@@ -472,8 +473,11 @@ class ModelProdSalesEmptyTemplateFullPipelineE2ETest {
         }
     }
 
-    /** 总生产周期只占列。套内每一行都有值，不真实合并。 */
-    private static void assertTotalCycleMerged(Sheet sheet) {
+    /**
+     * 总生产周期：套内有值；项目表按套合并显示，分厂/集团汇总不合并。
+     * @param expectSuiteMerge 项目表 true，其它表 false
+     */
+    private static void assertTotalCycleSuiteDisplay(Sheet sheet, boolean expectSuiteMerge) {
         assertNotNull(sheet);
         int header = -1;
         int col = -1;
@@ -506,7 +510,11 @@ class ModelProdSalesEmptyTemplateFullPipelineE2ETest {
                 break;
             }
         }
-        assertFalse(merged, sheet.getSheetName() + "「总生产周期」不应真实合并");
+        if (expectSuiteMerge) {
+            assertTrue(merged, sheet.getSheetName() + "「总生产周期」应按套合并显示");
+        } else {
+            assertFalse(merged, sheet.getSheetName() + "「总生产周期」不应真实合并");
+        }
         int first = -1;
         for (int r = header + 1; r <= sheet.getLastRowNum(); r++) {
             Row row = sheet.getRow(r);

@@ -29,7 +29,7 @@ public final class ModelProdSalesHistoryLockSupport {
     private ModelProdSalesHistoryLockSupport() {
     }
 
-    /** 去掉分厂、项目、汇总上残留的整表保护，不改格子。集团汇总保留校验列那一步的保护。 */
+    /** 去掉各表残留的整表保护（含集团汇总），不改格子。置灰+保护路径已停用。 */
     public static void clearSheetProtection(Workbook wb) {
         if (wb == null) {
             return;
@@ -37,9 +37,6 @@ public final class ModelProdSalesHistoryLockSupport {
         for (int i = 0; i < wb.getNumberOfSheets(); i++) {
             Sheet sheet = wb.getSheetAt(i);
             if (!(sheet instanceof XSSFSheet)) {
-                continue;
-            }
-            if (ModelProdSalesConstants.isGroupSummarySheetName(sheet.getSheetName())) {
                 continue;
             }
             XSSFSheet xssf = (XSSFSheet) sheet;

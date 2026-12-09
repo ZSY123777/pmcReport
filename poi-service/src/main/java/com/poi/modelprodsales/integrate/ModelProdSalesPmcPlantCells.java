@@ -2,25 +2,14 @@ package com.poi.modelprodsales.integrate;
 
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellStyle;
-import org.apache.poi.ss.usermodel.FillPatternType;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
-import org.apache.poi.ss.usermodel.Workbook;
-import org.apache.poi.xssf.usermodel.XSSFCellStyle;
-import org.apache.poi.xssf.usermodel.XSSFColor;
-
-import java.util.Collections;
-import java.util.Map;
-import java.util.WeakHashMap;
 
 /**
- * 分厂「PMC回复出货」：月格去掉公式，留给手填；周格写成 0 并置灰锁定。
+ * 分厂「PMC回复出货」：月格去掉公式，留给手填；周格写成 0。
+ * 不再置灰、不再锁定（2026-12-03 起整条置灰+保护路径停用）。
  */
 public final class ModelProdSalesPmcPlantCells {
-
-    private static final byte[] GRAY = new byte[]{(byte) 0xD9, (byte) 0xD9, (byte) 0xD9};
-    private static final Map<Workbook, CellStyle> LOCKED =
-            Collections.synchronizedMap(new WeakHashMap<Workbook, CellStyle>());
 
     private ModelProdSalesPmcPlantCells() {
     }
@@ -38,13 +27,16 @@ public final class ModelProdSalesPmcPlantCells {
         }
     }
 
+    /** 周格写 0；方法名沿用旧调用，已不再灰底/锁定。 */
     public static void lockWeek(Cell cell, CellStyle numeric) {
         if (cell == null) {
             return;
         }
         cell.setBlank();
         cell.setCellValue(0d);
-        cell.setCellStyle(lockedStyle(cell.getSheet().getWorkbook(), numeric));
+        if (numeric != null) {
+            cell.setCellStyle(numeric);
+        }
     }
 
     public static void openMonth(Cell cell, CellStyle numeric) {
@@ -55,22 +47,6 @@ public final class ModelProdSalesPmcPlantCells {
         if (numeric != null) {
             cell.setCellStyle(numeric);
         }
-    }
-
-    private static CellStyle lockedStyle(Workbook wb, CellStyle numeric) {
-        CellStyle cached = LOCKED.get(wb);
-        if (cached != null) {
-            return cached;
-        }
-        XSSFCellStyle st = (XSSFCellStyle) wb.createCellStyle();
-        if (numeric != null) {
-            st.cloneStyleFrom(numeric);
-        }
-        st.setLocked(true);
-        st.setFillForegroundColor(new XSSFColor(GRAY, null));
-        st.setFillPattern(FillPatternType.SOLID_FOREGROUND);
-        LOCKED.put(wb, st);
-        return st;
     }
 
     private static Cell cell(Sheet sheet, int row0, int col) {

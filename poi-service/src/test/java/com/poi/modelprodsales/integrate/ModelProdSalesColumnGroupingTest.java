@@ -60,37 +60,40 @@ class ModelProdSalesColumnGroupingTest {
     }
 
     @Test
-    void defaultView_hidesBlankRows1to9() throws Exception {
+    void defaultView_hidesAboveHeader_andFixedGroupsLikeProject() throws Exception {
         try (XSSFWorkbook wb = buildTemplate()) {
             XSSFSheet sheet = sheet(wb);
-            int lastBlank0 = ModelProdSalesLayout.rowWeekGroup() - 2;
-            for (int r = 0; r <= lastBlank0; r++) {
+            int header0 = ModelProdSalesLayout.rowHeader() - 1;
+            for (int r = 0; r < header0; r++) {
                 org.apache.poi.xssf.usermodel.XSSFRow row =
                         (org.apache.poi.xssf.usermodel.XSSFRow) sheet.getRow(r);
-                assertNotNull(row, "第 " + (r + 1) + " 行应存在以便分组");
-                assertTrue(row.getCTRow().isSetHidden() && row.getCTRow().getHidden(),
-                        "第 " + (r + 1) + " 行应大纲隐藏");
-                // POI XSSFRow#getZeroHeight 与 CTRow@hidden 同源；折叠靠 outlineLevel+hidden，勿再单独 setZeroHeight(true)
-                assertEquals(1, row.getCTRow().getOutlineLevel());
+                assertNotNull(row, "第 " + (r + 1) + " 行应存在");
+                assertTrue(row.getZeroHeight(), "表头以上应隐藏: 第 " + (r + 1) + " 行");
             }
-            org.apache.poi.ss.usermodel.Row weekGroup = sheet.getRow(ModelProdSalesLayout.rowWeekGroup() - 1);
-            org.apache.poi.ss.usermodel.Row header = sheet.getRow(ModelProdSalesLayout.rowHeader() - 1);
-            assertNotNull(weekGroup);
+            org.apache.poi.ss.usermodel.Row header = sheet.getRow(header0);
             assertNotNull(header);
-            assertFalse(weekGroup.getZeroHeight(), "第 10 行分组标签应可见");
             assertFalse(header.getZeroHeight(), "表头行应可见");
             assertEquals(3, sheet.getCTWorksheet().getSheetFormatPr().getOutlineLevelCol(),
                     "列大纲三层 → 左上角列按钮 1～4");
-            assertEquals(1, sheet.getCTWorksheet().getSheetFormatPr().getOutlineLevelRow(),
-                    "行大纲一层 → 左上角行按钮 1～2");
-            // 项目信息一组，类别列不进组
-            for (int[] g : ModelProdSalesColumnGrouping.fixedOutlineGroups()) {
+            // 与项目同款两组：A–G、L–(类别前)；H–K、类别不进组
+            int[][] groups = ModelProdSalesColumnGrouping.fixedOutlineGroups();
+            assertEquals(2, groups.length, "固定组合应为两组");
+            assertEquals(0, groups[0][0]);
+            assertEquals(6, groups[0][1]);
+            assertEquals(11, groups[1][0]);
+            assertEquals(ModelProdSalesLayout.COL_ITEM - 1, groups[1][1]);
+            for (int[] g : groups) {
                 for (int c = g[0]; c <= g[1]; c++) {
                     org.openxmlformats.schemas.spreadsheetml.x2006.main.CTCol col = colDef(sheet, c);
                     assertNotNull(col, "固定组合列应有 CTCol: " + c);
                     assertEquals(1, col.getOutlineLevel(), "固定组合应为 L1: " + c);
                     assertFalse(sheet.isColumnHidden(c), "固定组合默认展开可见: " + c);
                 }
+            }
+            for (int c = 7; c <= 10; c++) {
+                org.openxmlformats.schemas.spreadsheetml.x2006.main.CTCol gap = colDef(sheet, c);
+                assertFalse(gap != null && gap.isSetOutlineLevel() && gap.getOutlineLevel() > 0,
+                        "H–K 不进固定组合: " + c);
             }
             org.openxmlformats.schemas.spreadsheetml.x2006.main.CTCol category =
                     colDef(sheet, ModelProdSalesLayout.COL_ITEM);

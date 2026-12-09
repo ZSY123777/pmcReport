@@ -149,6 +149,26 @@ public interface ModelProdSalesService {
     ExcelFileWithAccess buildMasterDateTemplate(String username, String years, Integer fileId,
                                                 String period, boolean headerOnly, boolean aggregateAll);
 
+    /** 同 {@link #buildMasterDateTemplate}；{@code suiteVersionId} 有值时按项目信息区该版生成。 */
+    ExcelFileWithAccess buildMasterDateTemplate(String username, String years, Integer fileId,
+                                                Long suiteVersionId, String period,
+                                                boolean headerOnly, boolean aggregateAll);
+
+    /**
+     * 填写副本的产销数据模板。后端只算表头、列宽和文字；样式由文件里的宏整片填写。
+     * {@code years} 保留与旧下载相同的参数，不参与列计算。
+     */
+    ExcelFileWithAccess buildFillMacroDateTemplate(String username, String years, Integer fileId,
+                                                   String period, boolean headerOnly, boolean aggregateAll);
+
+    /**
+     * 填写副本模板；{@code suiteVersionId} 有值时按项目信息区该版（定版「当前」）生成，
+     * 不再读主数据上传文件。
+     */
+    ExcelFileWithAccess buildFillMacroDateTemplate(String username, String years, Integer fileId,
+                                                   Long suiteVersionId, String period,
+                                                   boolean headerOnly, boolean aggregateAll);
+
     /** 叠加该月所选个人产销数据 →「N月集成」；表头不符时需 acceptStandardHeader=true 才继续 */
     Map<String, Object> integratePersonalPeriod(String period, String username, boolean acceptStandardHeader,
                                                 List<Integer> selectedFileIds)

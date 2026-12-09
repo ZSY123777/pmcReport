@@ -361,17 +361,18 @@ class ModelProdSalesFinalWorkbookRollSupportTest {
     void rollDecemberToJanuary_plantKeepsYearWindow2026And2027() throws Exception {
         YearMonth dec = YearMonth.of(2026, 12);
         YearMonth jan = YearMonth.of(2027, 1);
+        // 源表物理年窗 2026+2027（与 2027 版固定厂别窗一致）；跨年滚动不得扩到 2028
         byte[] bytes;
         try (Workbook wb = new XSSFWorkbook(); ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
-            writePlantLikeSheet(wb, "2000", dec, "投产计划-DP", 10);
+            writePlantLikeSheet(wb, "2000", jan, "投产计划-DP", 10);
             Sheet plant = wb.getSheet("2000");
-            List<Integer> decYears = ModelProdSalesProdSalesDataSupport.yearsCoveringRollingWindow(dec);
-            assertEquals(List.of(2026, 2027), decYears);
-            ModelProdSalesColumnMap decCols = new ModelProdSalesColumnMap(decYears, dec);
+            List<Integer> sourceYears = ModelProdSalesProdSalesDataSupport.yearsCoveringRollingWindow(jan);
+            assertEquals(List.of(2026, 2027), sourceYears);
+            ModelProdSalesColumnMap decCols = new ModelProdSalesColumnMap(sourceYears, dec);
             ModelProdSalesStyles styles = new ModelProdSalesStyles((XSSFWorkbook) wb);
             ModelProdSalesSheetTopTotalSupport.writeTopTotal(
                     plant, decCols, styles, ModelProdSalesLayout.rowDataStart() - 1, "2000");
-            writePlantLikeSheet(wb, ModelProdSalesConstants.SUMMARY_SHEET_NAME, dec, List.of());
+            writePlantLikeSheet(wb, ModelProdSalesConstants.SUMMARY_SHEET_NAME, jan, List.of());
             wb.write(bos);
             bytes = bos.toByteArray();
         }
@@ -380,7 +381,6 @@ class ModelProdSalesFinalWorkbookRollSupportTest {
                 ModelProdSalesFinalWorkbookRollSupport.rollForwardOneMonth(bytes, dec);
         assertEquals(jan, rolled.targetPeriod);
 
-        // 生成下月跨年后仍用源表年份窗口 2026+2027，不扩到 2028
         ModelProdSalesColumnMap keepCols = new ModelProdSalesColumnMap(List.of(2026, 2027), jan);
         String jan2026 = ModelProdSalesLayout.monthHeaderText(2026, 1);
         String jan2027 = ModelProdSalesLayout.monthHeaderText(2027, 1);
@@ -401,6 +401,45 @@ class ModelProdSalesFinalWorkbookRollSupportTest {
                 assertFalse(jan2028.equals(text(header.getCell(c))),
                         "厂别表不应出现 2028 年表头: col=" + c);
             }
+        }
+    }
+
+    @Test
+    void rollFebToMarch_keepsJanYearWindowSoMarch2026NotTreatedAsCurrent() throws Exception {
+        // 1 月窗物理列 [2026,2027]；库内已是 2 月版再滚到 3 月。不能按 2 月重算 [2027,2028]，
+        // 否则会把物理 2026-03 当成 2027-03 展开。
+        YearMonth jan = YearMonth.of(2027, 1);
+        YearMonth feb = YearMonth.of(2027, 2);
+        YearMonth mar = YearMonth.of(2027, 3);
+        byte[] bytes;
+        try (Workbook wb = new XSSFWorkbook(); ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+            writePlantLikeSheet(wb, "2000", jan, "投产计划-DP", 10);
+            writePlantLikeSheet(wb, ModelProdSalesConstants.SUMMARY_SHEET_NAME, jan, List.of());
+            wb.write(bos);
+            bytes = bos.toByteArray();
+        }
+
+        ModelProdSalesFinalWorkbookRollSupport.RollResult rolled =
+                ModelProdSalesFinalWorkbookRollSupport.rollForwardOneMonth(bytes, feb);
+        assertEquals(mar, rolled.targetPeriod);
+
+        List<Integer> janYears = List.of(2026, 2027);
+        ModelProdSalesColumnMap cols = new ModelProdSalesColumnMap(janYears, mar);
+        int y2026 = 0;
+        int y2027 = 1;
+        int mar2026Week = cols.weekCol(y2026, 3, 0);
+        int mar2027Week = cols.weekCol(y2027, 3, 0);
+
+        try (Workbook wb = open(rolled.bytes)) {
+            Sheet plant = wb.getSheet("2000");
+            assertNotNull(plant);
+            assertEquals(ModelProdSalesLayout.monthHeaderText(2026, 1),
+                    text(plant.getRow(ModelProdSalesLayout.rowHeader() - 1)
+                            .getCell(cols.monthCol(0, 1))));
+            assertTrue(plant.isColumnHidden(mar2026Week),
+                    "物理 2026-03 相对锚点 2027-03 应折进历史");
+            assertFalse(plant.isColumnHidden(mar2027Week),
+                    "物理 2027-03 应是近窗可见周");
         }
     }
 
@@ -519,6 +558,103 @@ class ModelProdSalesFinalWorkbookRollSupportTest {
             assertEquals(42.0, numeric(wb.getSheet(ModelProdSalesConstants.SUMMARY_SHEET_NAME),
                     ModelProdSalesLayout.rowDataStart() - 1,
                     ModelProdSalesLayout.FIXED_COL_COUNT), 1e-6);
+        }
+    }
+
+    @Test
+    void roll_preservesPlantHeaderFreezeWithoutRedoingRowLayout() throws Exception {
+        YearMonth july = YearMonth.of(2026, 7);
+        Fixture fx = Fixture.julyBase();
+        fx.addPlant("1000");
+        fx.putProjectBiz("销售预测", fx.julyCols.monthStart, 1);
+        byte[] source;
+        try (Workbook wb = open(fx.build()); ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+            Sheet plant = wb.getSheet("1000");
+            // 模拟「生成产销」已做好：表头冻结 + 上方隐藏
+            com.poi.modelprodsales.integrate.ModelProdSalesSheetBuilder.applyPlantHeaderFreeze(plant);
+            wb.write(bos);
+            source = bos.toByteArray();
+        }
+
+        ModelProdSalesFinalWorkbookRollSupport.RollResult rolled =
+                ModelProdSalesFinalWorkbookRollSupport.rollForwardOneMonth(source, july);
+
+        try (Workbook wb = open(rolled.bytes)) {
+            Sheet plant = wb.getSheet("1000");
+            assertNotNull(plant);
+            int reconcile0 = ModelProdSalesLayout.rowReconcile() - 1;
+            int weekGroup0 = ModelProdSalesLayout.rowWeekGroup() - 1;
+            org.apache.poi.xssf.usermodel.XSSFRow r38 =
+                    (org.apache.poi.xssf.usermodel.XSSFRow) plant.getRow(reconcile0);
+            org.apache.poi.xssf.usermodel.XSSFRow r39 =
+                    (org.apache.poi.xssf.usermodel.XSSFRow) plant.getRow(weekGroup0);
+            assertNotNull(r38);
+            assertNotNull(r39);
+            assertTrue(r38.getZeroHeight(), "生成下月不应冲开第 38 行隐藏");
+            assertTrue(r39.getZeroHeight(), "生成下月不应冲开第 39 行隐藏");
+            assertEquals(ModelProdSalesLayout.rowHeader(),
+                    plant.getPaneInformation() == null ? -1
+                            : plant.getPaneInformation().getHorizontalSplitTopRow(),
+                    "生成下月应保留主表头冻结");
+        }
+    }
+
+    @Test
+    void roll_doesNotAddReconcileOrBottomBottleneckRows() throws Exception {
+        YearMonth july = YearMonth.of(2026, 7);
+        Fixture fx = Fixture.julyBase();
+        fx.addPlant("1000");
+        fx.putProjectBiz("销售预测", fx.julyCols.monthStart, 1);
+
+        ModelProdSalesFinalWorkbookRollSupport.RollResult rolled =
+                ModelProdSalesFinalWorkbookRollSupport.rollForwardOneMonth(fx.build(), july);
+
+        try (Workbook wb = open(rolled.bytes)) {
+            for (int i = 0; i < wb.getNumberOfSheets(); i++) {
+                Sheet sheet = wb.getSheetAt(i);
+                int catCol = ModelProdSalesLayout.COL_ITEM;
+                for (int r = 0; r <= sheet.getLastRowNum(); r++) {
+                    Row row = sheet.getRow(r);
+                    if (row == null) {
+                        continue;
+                    }
+                    Cell cell = row.getCell(catCol);
+                    if (cell == null) {
+                        continue;
+                    }
+                    String label = text(cell);
+                    assertFalse("对账".equals(label),
+                            "生成下月不应写出对账: sheet=" + sheet.getSheetName() + " row=" + (r + 1));
+                }
+                int last = sheet.getLastRowNum();
+                if (last >= 1) {
+                    String a = text(sheet.getRow(last) == null ? null
+                            : sheet.getRow(last).getCell(catCol));
+                    String b = text(sheet.getRow(last - 1) == null ? null
+                            : sheet.getRow(last - 1).getCell(catCol));
+                    assertFalse("瓶颈投产-物料".equals(a) || "瓶颈投产-产能".equals(a)
+                                    || "瓶颈投产-物料".equals(b) || "瓶颈投产-产能".equals(b),
+                            "生成下月不应在表尾写返修瓶颈行: " + sheet.getSheetName()
+                                    + " last=" + a + "/" + b);
+                }
+            }
+            Sheet project = wb.getSheet(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME);
+            assertNotNull(project);
+            // 填写模板固定组合：A–G（0–6）应有大纲级别
+            org.apache.poi.xssf.usermodel.XSSFSheet xssf =
+                    (org.apache.poi.xssf.usermodel.XSSFSheet) project;
+            org.openxmlformats.schemas.spreadsheetml.x2006.main.CTWorksheet ct = xssf.getCTWorksheet();
+            assertTrue(ct.sizeOfColsArray() > 0, "项目表应写入列大纲");
+            boolean group1Outlined = false;
+            for (org.openxmlformats.schemas.spreadsheetml.x2006.main.CTCol col
+                    : ct.getColsArray(0).getColList()) {
+                int min = (int) col.getMin() - 1;
+                if (min >= 0 && min <= 6 && col.isSetOutlineLevel() && col.getOutlineLevel() > 0) {
+                    group1Outlined = true;
+                    break;
+                }
+            }
+            assertTrue(group1Outlined, "项目表 A–G 应按填写模板进入列组合");
         }
     }
 

@@ -90,6 +90,7 @@ public class SchemaPatchService {
             new PatchDef("demand_plan_change_data_log", "demand_plan_change_data_log_prod_release.sql"),
             new PatchDef("model_prod_sales_header", "model_prod_sales_header.sql"),
             new PatchDef("model_prod_sales_header_multiplier", "model_prod_sales_header_patch_multiplier.sql"),
+            new PatchDef("model_prod_sales_header_fill_biz", "model_prod_sales_header_patch_fill_biz.sql"),
             new PatchDef("model_prod_sales_user_suite", "model_prod_sales_user_suite.sql"),
             new PatchDef("model_prod_sales_user_suite_version", "model_prod_sales_user_suite_version.sql"),
             new PatchDef("model_prod_sales_capacity", "model_prod_sales_capacity.sql"),

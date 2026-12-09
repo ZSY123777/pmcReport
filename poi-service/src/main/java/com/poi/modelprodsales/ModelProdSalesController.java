@@ -496,6 +496,7 @@ public class ModelProdSalesController {
     @GetMapping("/master/date-template")
     public void downloadMasterDateTemplate(@RequestParam(value = "years", required = false) String years,
                                            @RequestParam(value = "fileId", required = false) Integer fileId,
+                                           @RequestParam(value = "suiteVersionId", required = false) Long suiteVersionId,
                                            @RequestParam(value = "period", required = false) String period,
                                            @RequestParam(value = "headerOnly", defaultValue = "false") boolean headerOnly,
                                            @RequestParam(value = "aggregateAll", defaultValue = "false") boolean aggregateAll,
@@ -504,7 +505,7 @@ public class ModelProdSalesController {
         try {
             ModelProdSalesService.ExcelFileWithAccess file =
                     modelProdSalesService.buildMasterDateTemplate(
-                            username(request), years, fileId, period, headerOnly, aggregateAll);
+                            username(request), years, fileId, suiteVersionId, period, headerOnly, aggregateAll);
             writeBinaryDownload(response, file);
         } catch (IllegalArgumentException e) {
             writeDownloadError(response, HttpServletResponse.SC_BAD_REQUEST, e.getMessage());
@@ -512,6 +513,29 @@ public class ModelProdSalesController {
             log.error("下载产销数据模板失败", e);
             writeDownloadError(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR,
                     "下载产销数据模板失败: " + e.getMessage());
+        }
+    }
+
+    @GetMapping("/master/date-template-fill")
+    public void downloadFillMacroDateTemplate(@RequestParam(value = "years", required = false) String years,
+                                              @RequestParam(value = "fileId", required = false) Integer fileId,
+                                              @RequestParam(value = "suiteVersionId", required = false) Long suiteVersionId,
+                                              @RequestParam(value = "period", required = false) String period,
+                                              @RequestParam(value = "headerOnly", defaultValue = "false") boolean headerOnly,
+                                              @RequestParam(value = "aggregateAll", defaultValue = "false") boolean aggregateAll,
+                                              HttpServletRequest request,
+                                              HttpServletResponse response) {
+        try {
+            ModelProdSalesService.ExcelFileWithAccess file =
+                    modelProdSalesService.buildFillMacroDateTemplate(
+                            username(request), years, fileId, suiteVersionId, period, headerOnly, aggregateAll);
+            writeBinaryDownload(response, file);
+        } catch (IllegalArgumentException e) {
+            writeDownloadError(response, HttpServletResponse.SC_BAD_REQUEST, e.getMessage());
+        } catch (Exception e) {
+            log.error("下载填写副本模板失败", e);
+            writeDownloadError(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR,
+                    "下载填写副本模板失败: " + e.getMessage());
         }
     }
 
@@ -676,6 +700,50 @@ public class ModelProdSalesController {
             return Result.error(e.getMessage());
         } catch (Exception e) {
             log.error("填充产能失败", e);
+            return Result.error(e.getMessage());
+        }
+    }
+
+    @GetMapping("/my-suites/workbook")
+    public void downloadMySuiteWorkbook(@RequestParam(value = "versionId", required = false) Long versionId,
+                                        @RequestParam(value = "empty", defaultValue = "false") boolean empty,
+                                        @RequestParam(value = "period", required = false) String period,
+                                        HttpServletRequest request,
+                                        HttpServletResponse response) {
+        try {
+            String text = period == null ? "" : period.trim();
+            java.time.YearMonth ym = text.isEmpty()
+                    ? java.time.YearMonth.now()
+                    : ModelProdSalesPersonalCollectSupport.parsePeriod(text);
+            byte[] bytes = userSuiteService.buildWorkbook(username(request), versionId, empty, ym);
+            writeBinaryDownload(response, new ModelProdSalesService.ExcelFileWithAccess(
+                    bytes,
+                    empty ? "项目信息-空表.xlsx" : "项目信息.xlsx",
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"));
+        } catch (IllegalArgumentException e) {
+            writeDownloadError(response, HttpServletResponse.SC_BAD_REQUEST, e.getMessage());
+        } catch (Exception e) {
+            log.error("导出项目信息工作簿失败", e);
+            writeDownloadError(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR,
+                    "导出项目信息失败: " + e.getMessage());
+        }
+    }
+
+    @PostMapping("/my-suites/import")
+    public Result<Map<String, Object>> importMySuites(@RequestParam("file") MultipartFile file,
+                                                      @RequestParam(value = "versionId", required = false) Long versionId,
+                                                      HttpServletRequest request) {
+        try {
+            byte[] data = file == null ? null : file.getBytes();
+            Map<String, Object> meta = userSuiteService.importWorkbook(username(request), data, versionId);
+            boolean overwrote = meta != null && Boolean.TRUE.equals(meta.get("overwrote"));
+            auditOk(request, "import_my_suites", "user", username(request),
+                    overwrote ? "在线表写回项目信息原版本" : "在线表记为项目信息新版本", meta);
+            return Result.success(overwrote ? "项目信息已保存到原版本" : "项目信息已另存为新版本", meta);
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            log.error("导入在线项目信息失败", e);
             return Result.error(e.getMessage());
         }
     }
@@ -1196,47 +1264,6 @@ public class ModelProdSalesController {
         } catch (Exception e) {
             log.error("上传终表失败 period={}", period, e);
             return Result.error(e.getMessage());
-        }
-    }
-
-    /**
-     * 上传一份 xlsx/xlsm，写入独立的「按映射排序整组数据」和「生成汇总」，再把 xlsm 下载回去。
-     * 不入库，也不换生成用的宏。
-     */
-    @PostMapping("/macro/inject")
-    public void injectStandaloneMacros(@RequestParam("file") MultipartFile file,
-                                       HttpServletRequest request,
-                                       HttpServletResponse response) {
-        try {
-            if (file == null || file.isEmpty()) {
-                writeDownloadError(response, HttpServletResponse.SC_BAD_REQUEST, "请上传 xlsx 或 xlsm");
-                return;
-            }
-            String original = file.getOriginalFilename();
-            String lower = original == null ? "" : original.toLowerCase();
-            if (!(lower.endsWith(".xlsx") || lower.endsWith(".xlsm"))) {
-                writeDownloadError(response, HttpServletResponse.SC_BAD_REQUEST, "只接受 xlsx 或 xlsm");
-                return;
-            }
-            byte[] out = ModelProdSalesStandaloneMacroInject.inject(file.getBytes());
-            String name = ModelProdSalesStandaloneMacroInject.xlsmName(original);
-            response.setContentType("application/vnd.ms-excel.sheet.macroEnabled.12");
-            response.setContentLength(out.length);
-            response.setHeader("Content-Disposition", buildAttachmentDisposition(name));
-            response.setHeader("Access-Control-Expose-Headers", "Content-Disposition");
-            OutputStream stream = response.getOutputStream();
-            for (int offset = 0; offset < out.length; offset += DOWNLOAD_CHUNK_SIZE) {
-                int len = Math.min(DOWNLOAD_CHUNK_SIZE, out.length - offset);
-                stream.write(out, offset, len);
-            }
-            stream.flush();
-            auditOk(request, "inject_standalone_macro", "file", name, "注入排序和汇总宏", null);
-        } catch (IllegalArgumentException e) {
-            writeDownloadError(response, HttpServletResponse.SC_BAD_REQUEST, e.getMessage());
-        } catch (Exception e) {
-            log.error("注入独立宏失败", e);
-            writeDownloadError(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR,
-                    e.getMessage() == null ? "注入宏失败" : e.getMessage());
         }
     }
 

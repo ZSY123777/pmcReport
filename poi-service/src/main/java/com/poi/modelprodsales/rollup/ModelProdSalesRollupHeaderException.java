@@ -43,7 +43,7 @@ public final class ModelProdSalesRollupHeaderException extends IllegalArgumentEx
         if (issues == null || issues.isEmpty()) {
             return "该文件的表头不对。";
         }
-        // 缺「项目汇总」等结构性问题：直接说清楚，不强行猜月份
+        // 结构性问题 / 各文件表头不对齐：直接说清楚，不强行猜月份
         for (ModelProdSalesRollupHeaderIssues issue : issues) {
             if (issue == null) {
                 continue;
@@ -51,7 +51,8 @@ public final class ModelProdSalesRollupHeaderException extends IllegalArgumentEx
             String note = issue.getNote();
             if (note != null && (note.contains("项目汇总") || note.contains("缺少「项目」")
                     || note.contains("工作簿为空")
-                    || note.contains("找不到可用的表头"))) {
+                    || note.contains("找不到可用的表头")
+                    || note.contains("表头不一致"))) {
                 return note.startsWith("表头不对") ? note.replaceFirst("表头不对：?", "").trim()
                         : note;
             }

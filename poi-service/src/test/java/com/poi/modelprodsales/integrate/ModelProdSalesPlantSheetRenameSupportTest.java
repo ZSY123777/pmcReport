@@ -81,6 +81,26 @@ class ModelProdSalesPlantSheetRenameSupportTest {
     }
 
     @Test
+    void renameProdSalesDataToProjectSurvivesXlpmLet() throws Exception {
+        try (XSSFWorkbook wb = new XSSFWorkbook()) {
+            XSSFCell cell = (XSSFCell) wb.createSheet("产销数据").createRow(0).createCell(0);
+            CTCellFormula formula = cell.getCTCell().addNewF();
+            formula.setStringValue("_xlfn.LET(_xlpm.值1,'产销数据'!A2,_xlpm.值1)");
+            Sheet other = wb.createSheet("厂别");
+            Cell ref = other.createRow(0).createCell(0);
+            ref.setCellFormula("'产销数据'!A1");
+
+            ModelProdSalesPlantSheetRenameSupport.renameSheetKeepingFormulas(wb, "产销数据", "项目");
+
+            assertNotNull(wb.getSheet("项目"));
+            assertNull(wb.getSheet("产销数据"));
+            assertEquals("_xlfn.LET(_xlpm.值1,'项目'!A2,_xlpm.值1)",
+                    cell.getCTCell().getF().getStringValue());
+            assertEquals("'项目'!A1", ref.getCellFormula());
+        }
+    }
+
+    @Test
     void replaceDoesNotEatLongerName() {
         String out = ModelProdSalesPlantSheetRenameSupport.replaceSheetRefs(
                 "1000!A1+10000!A1+'1000'!B1",

@@ -243,7 +243,8 @@ public final class ModelProdSalesDatasetBuilder {
                 continue;
             }
             if (ModelProdSalesConstants.SHEET_PROD_SALES_DATA.equals(name)
-                    || (name != null && name.contains(ModelProdSalesConstants.SHEET_PROD_SALES_DATA))) {
+                    || (name != null && name.contains(ModelProdSalesConstants.SHEET_PROD_SALES_DATA))
+                    || ModelProdSalesConstants.isProjectSummarySheetName(name)) {
                 if (plantDriven) {
                     // 数据套由「投产厂区」（厂别 1000/2000…）驱动；产销数据 Sheet 仅保留在簿内供最终输出
                     skipLog.add("Sheet「" + name + "」保留作最终输出源，数据套由投产厂别驱动");

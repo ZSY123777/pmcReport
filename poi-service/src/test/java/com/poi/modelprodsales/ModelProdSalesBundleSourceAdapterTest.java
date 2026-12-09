@@ -67,10 +67,61 @@ class ModelProdSalesBundleSourceAdapterTest {
         }
     }
 
+    @Test
+    void adaptAcceptsLegacyHeaderNames() throws Exception {
+        byte[] bundle = buildMinimalBundle();
+        // 表头仍写旧名：机种-DP/MRP → 机种，业务分类 → 类别
+        byte[] renamed;
+        try (Workbook wb = ModelProdSalesPoiBootstrap.openWorkbook(bundle, "改名");
+             java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream()) {
+            Sheet sheet = wb.getSheetAt(0);
+            Row header = sheet.getRow(ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW - 1);
+            for (int c = 0; c < header.getLastCellNum(); c++) {
+                String text = header.getCell(c) == null ? null : header.getCell(c).getStringCellValue();
+                if ("机种-DP/MRP".equals(text)) {
+                    header.getCell(c).setCellValue("机种");
+                } else if ("业务分类".equals(text)) {
+                    header.getCell(c).setCellValue("类别");
+                }
+            }
+            wb.write(out);
+            renamed = out.toByteArray();
+        }
+
+        byte[] adapted = ModelProdSalesBundleSourceAdapter.adapt(renamed, List.of(2026, 2027));
+        try (Workbook wb = ModelProdSalesPoiBootstrap.openWorkbook(adapted, "适配结果")) {
+            Sheet sales = wb.getSheet(ModelProdSalesConstants.SHEET_SALES_FORECAST);
+            assertTrue(sales.getLastRowNum() >= 1, "旧名表头也应解析出销售预测行");
+            assertEquals("机种A", sales.getRow(1).getCell(1).getStringCellValue());
+        }
+    }
+
+    @Test
+    void adaptDetectsHeaderShiftedFromConfiguredRow() throws Exception {
+        byte[] bundle = buildMinimalBundle();
+        // 整张表下移一行，表头不在第 14 行
+        byte[] shifted;
+        try (Workbook wb = ModelProdSalesPoiBootstrap.openWorkbook(bundle, "下移");
+             java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream()) {
+            Sheet sheet = wb.getSheetAt(0);
+            sheet.shiftRows(0, sheet.getLastRowNum(), 1);
+            wb.write(out);
+            shifted = out.toByteArray();
+        }
+
+        byte[] adapted = ModelProdSalesBundleSourceAdapter.adapt(shifted, List.of(2026, 2027));
+        try (Workbook wb = ModelProdSalesPoiBootstrap.openWorkbook(adapted, "适配结果")) {
+            Sheet sales = wb.getSheet(ModelProdSalesConstants.SHEET_SALES_FORECAST);
+            assertTrue(sales.getLastRowNum() >= 1, "表头下移一行也应解析出销售预测行");
+            assertEquals("机种A", sales.getRow(1).getCell(1).getStringCellValue());
+        }
+    }
+
     private static byte[] buildMinimalBundle() throws Exception {
         YearMonth ym = YearMonth.of(2026, 7);
         String[][] rows = new String[ModelProdSalesConstants.DATE_TEMPLATE_BIZ_CATEGORIES.length][];
         String[] cats = ModelProdSalesConstants.DATE_TEMPLATE_BIZ_CATEGORIES;
+        int bizCol = ModelProdSalesHeaderCatalog.fillBizCategoryColIndex();
         for (int i = 0; i < cats.length; i++) {
             String[] row = new String[ModelProdSalesConstants.DATE_TEMPLATE_FIXED_HEADERS.length];
             row[2] = "厂区A";
@@ -82,7 +133,7 @@ class ModelProdSalesBundleSourceAdapterTest {
             row[9] = "客户A";
             row[10] = "配置A";
             row[17] = "PIC";
-            row[18] = cats[i];
+            row[bizCol] = cats[i];
             rows[i] = row;
         }
         byte[] styled = ModelProdSalesPersonalDateTemplateSupport.buildStyledFromDataRows(ym, List.of(rows));

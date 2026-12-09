@@ -65,7 +65,9 @@ export const MENU_DEFAULT = [
             hint: '导出 .xlsm 宏提交；仅本人 PC 与关联项目良率'
           },
           { id: 'demandPlan', pageKey: 'demandPlan', label: '投产需求计划 · 产销表（线上）', desc: '产销表（线上）', path: '/demandPlan', type: 'warning' },
-          { id: 'modelProdSales', pageKey: 'modelProdSales', label: '机种产销数据表 · 公式版/数据版', desc: '产销汇总', path: '/modelProdSales', type: 'danger', hint: '页面授权分「普通 / 管理」；管理可看全部并汇总' }
+          { id: 'pvaOoExcel', pageKey: 'pvaOoExcel', label: '在线上传编辑：上传 Excel 后用 ONLYOFFICE 打开整本', desc: '在线上传编辑', path: '/pvaOoExcel/', type: 'primary', hint: '原样存档，整本在线改；保存经文档服务器写回' },
+          { id: 'modelProdSales', pageKey: 'modelProdSales', label: '机种产销数据表 · 公式版/数据版', desc: '产销汇总', path: '/modelProdSales', type: 'danger', hint: '页面授权分「普通 / 管理」；管理可看全部并汇总' },
+          { id: 'modelProdSalesFill', pageKey: 'modelProdSales', label: '机种产销数据表 · 填写副本', desc: '产销汇总填写副本', path: '/modelProdSales/fill', type: 'danger', hint: '现有产销页的完整副本。能看产销汇总的人也能打开。后续在这页改成后端计算、宏填写。' }
         ]
       },
       {
@@ -693,7 +695,42 @@ export function buildMenu(config) {
   // 例外：「系统与权限」里目录新增但配置未收录的项自动补上，避免侧栏缺入口。
   // 「物料计划 / 调拨仓」待开发树以库表 menu_config 为准，不在运行时拼装。
   // 交付达成率是已做好的页：配置里还没有时补到 SMT / PCB 分组，已有同名项不重复。
-  return appendDeliveryRateItems(appendMissingSystemPermItems(built))
+  return appendOoExcelItem(appendDeliveryRateItems(appendMissingSystemPermItems(built)))
+}
+
+function isOoExcelItem (it) {
+  return !!(it && (it.id === 'pvaOoExcel' || it.pageKey === 'pvaOoExcel'))
+}
+
+function isProdSalesItem (it) {
+  const id = String(it?.id || it?.pageKey || '')
+  return id === 'modelProdSales' || String(it?.desc || '') === '产销汇总'
+}
+
+/** 已保存的菜单里，把「在线上传编辑」固定排在「产销汇总」前面。 */
+function appendOoExcelItem (built) {
+  const item = ITEM_CATALOG.get('pvaOoExcel')
+  if (!item || !Array.isArray(built)) return built
+  let inserted = false
+  const place = (items) => {
+    const next = (items || []).filter((it) => !isOoExcelItem(it))
+    const idx = next.findIndex(isProdSalesItem)
+    if (idx >= 0 && !inserted) {
+      next.splice(idx, 0, { ...item })
+      inserted = true
+    }
+    return next
+  }
+  for (const group of built) {
+    if (group?.sections?.length) {
+      group.sections.forEach((section) => {
+        section.items = place(section.items)
+      })
+    } else if (group?.items) {
+      group.items = place(group.items)
+    }
+  }
+  return built
 }
 
 function sectionHasDelivery(section, path, labelPart) {

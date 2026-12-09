@@ -65,7 +65,6 @@ class ModelProdSalesSheetTopTotalSupportTest {
             int groupLast = ModelProdSalesLayout.GROUP_TOTAL_LABELS.length;
             int rdStart = 1 + groupLast + ModelProdSalesLayout.DEPT_TOTAL_LABELS.length;
             assertEquals("集团", sheet.getRow(1).getCell(0).getStringCellValue());
-            assertEquals("集团", sheet.getRow(groupLast).getCell(0).getStringCellValue());
             assertEquals("RD", sheet.getRow(rdStart).getCell(0).getStringCellValue());
             assertEquals("Total-1000", sheet.getRow(1).getCell(1).getStringCellValue());
             assertEquals("Total-1000", sheet.getRow(rdStart).getCell(1).getStringCellValue());
@@ -87,7 +86,7 @@ class ModelProdSalesSheetTopTotalSupportTest {
                     foundTotalMerge = true;
                 }
             }
-            assertFalse(foundDeptMerge, "部门列不真实合并，每一行都写部门名");
+            assertTrue(foundDeptMerge, "部门列（A）应按块纵向合并");
             assertFalse(deptCrossColMerge, "部门列不应与其它列横合");
             assertTrue(foundTotalMerge, "集团块 Total 应合并到类别前");
 

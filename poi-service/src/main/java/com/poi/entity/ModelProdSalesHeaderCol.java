@@ -52,6 +52,10 @@ public class ModelProdSalesHeaderCol {
     @TableField("is_hidden")
     private Boolean isHidden;
 
+    /** 项目信息在线填写时是否必填（浅黄底色 + 保存校验） */
+    @TableField("is_required")
+    private Boolean isRequired;
+
     @TableField("expand_rule")
     private String expandRule;
 

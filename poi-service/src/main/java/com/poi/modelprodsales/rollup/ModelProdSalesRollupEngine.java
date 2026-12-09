@@ -3,21 +3,20 @@ package com.poi.modelprodsales.rollup;
 import com.poi.modelprodsales.ModelProdSalesConstants;
 import com.poi.modelprodsales.ModelProdSalesMacroSupport;
 import com.poi.modelprodsales.ModelProdSalesPercentSupport;
-import com.poi.modelprodsales.ModelProdSalesPersonalDateTemplateSupport;
 import com.poi.modelprodsales.ModelProdSalesPoiBootstrap;
 import com.poi.modelprodsales.ModelProdSalesProdSalesDataSupport;
 import com.poi.modelprodsales.integrate.ModelProdSalesColumnGrouping;
-import com.poi.modelprodsales.integrate.ModelProdSalesFinalWorkbookTrimSupport;
-import com.poi.modelprodsales.integrate.ModelProdSalesGroupSummarySupport;
 import com.poi.modelprodsales.integrate.ModelProdSalesColumnMap;
+import com.poi.modelprodsales.integrate.ModelProdSalesFinalWorkbookTrimSupport;
+import com.poi.modelprodsales.integrate.ModelProdSalesFinalRollupGroupSummarySupport;
 import com.poi.modelprodsales.integrate.ModelProdSalesLayout;
-import com.poi.modelprodsales.integrate.ModelProdSalesProjectBottleneckRollupSupport;
 import com.poi.modelprodsales.integrate.ModelProdSalesProjectSheetViewSupport;
-import com.poi.modelprodsales.integrate.ModelProdSalesSheetBuilder;
-import com.poi.modelprodsales.integrate.ModelProdSalesSummaryModuleRollupSupport;
+import com.poi.modelprodsales.integrate.ModelProdSalesSheetBalanceSupport;
 import com.poi.modelprodsales.integrate.ModelProdSalesSheetTabColors;
+import com.poi.modelprodsales.integrate.ModelProdSalesSheetTopTotalSupport;
 import com.poi.modelprodsales.integrate.ModelProdSalesStyles;
-import com.poi.modelprodsales.integrate.ModelProdSalesVisualGroupSupport;
+import com.poi.modelprodsales.integrate.ModelProdSalesSummaryModuleRollupSupport;
+import com.poi.modelprodsales.integrate.ModelProdSalesUserSuiteSheetSupport;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellStyle;
 import org.apache.poi.ss.usermodel.CellType;
@@ -38,7 +37,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import com.poi.modelprodsales.integrate.ModelProdSalesExcelFormula;
-import com.poi.modelprodsales.integrate.ModelProdSalesFormulaLostHighlight;
 import com.poi.modelprodsales.integrate.ModelProdSalesProjectInfoLinkSupport;
 
 /**
@@ -83,9 +81,10 @@ public final class ModelProdSalesRollupEngine {
             boolean keepFormulas) throws Exception {
         List<OpenSource> opened = openSources(sources);
         try {
-            ValidateBundle vb = validateBundle(opened, period);
-            if (!vb.issues.isEmpty()) {
-                throw new ModelProdSalesRollupHeaderException(vb.issues, period, vb.suggestedPeriod);
+            List<ModelProdSalesRollupHeaderIssues> alignIssues = validateSourcesAligned(opened);
+            if (!alignIssues.isEmpty()) {
+                // 最终汇总不按月标准验表头，也不反推「选错月」；只拦各文件同名表表头不对齐
+                throw new ModelProdSalesRollupHeaderException(alignIssues, period, null);
             }
             try (XSSFWorkbook output = new XSSFWorkbook();
                  ByteArrayOutputStream bytes = new ByteArrayOutputStream()) {
@@ -95,20 +94,21 @@ public final class ModelProdSalesRollupEngine {
                 copySources(output, opened, names, rowMaps, warnings, keepFormulas);
                 copyPublicSheets(output, publicMergedWorkbookOrNull);
                 keepUnstackedSheets(output, opened, keepFormulas);
-                // 旧确认表可能没有「集团汇总」：按厂别表独立补建（不克隆汇总）
-                ensureGroupSummarySheet(output, warnings);
+                // 不叠来源「集团汇总」：先清掉残留，再按「项目」套整本新建（不对账/不返修）
+                dropGroupSummarySheet(output);
+                int groupSuites = ModelProdSalesFinalRollupGroupSummarySupport.build(output, period);
+                if (groupSuites > 0) {
+                    warnings.add("已按项目套生成「集团汇总」" + groupSuites + " 套（不对账、不返修）");
+                }
                 dropLegacySummaryAndPcsDetail(output);
                 orderSheets(output);
-                // 表头和集团汇总月公式都按本次汇总月份，不用当天日期，避免列对错
+                // 表头按本次汇总月份，不用当天日期，避免列对错
                 java.time.YearMonth savedAnchor = ModelProdSalesLayout.periodAnchor();
                 ModelProdSalesLayout.setPeriodAnchor(period);
                 try {
                     applyStandardHeaderAndViews(output, period);
-                    // 集团汇总：叠表后按套顺序重写厂别 SUM；公式·纯数据均保留活公式
-                    Sheet groupSheet = output.getSheet(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME);
-                    if (groupSheet != null) {
-                        ModelProdSalesGroupSummarySupport.finalizeExisting(groupSheet);
-                    }
+                    // 列大纲之后再冻表头，否则 1–39 会被展开
+                    ModelProdSalesRollupPlantFinishSupport.applyFreeze(output, period);
                 } finally {
                     if (savedAnchor != null) {
                         ModelProdSalesLayout.setPeriodAnchor(savedAnchor);
@@ -121,12 +121,13 @@ public final class ModelProdSalesRollupEngine {
                 ModelProdSalesProjectSheetViewSupport.applyHideAndFreeze(output);
                 ModelProdSalesPercentSupport.applyYieldIntegerDisplay(output);
                 ModelProdSalesProjectInfoLinkSupport.applyWorkbook(output, period);
-                com.poi.modelprodsales.integrate.ModelProdSalesSheetBalanceSupport.applyWorkbook(output);
-                ModelProdSalesFormulaLostHighlight.mark(output);
-                // 文件名是 xlsm。POI 直接 write 出来的是 xlsx 包，Excel 会报扩展名和格式不符。
-                ModelProdSalesMacroSupport.attach(output);
+                ModelProdSalesProjectInfoLinkSupport.refreshProjectYieldAndThirdGroup(output, period);
+                // 最终汇总不写「对账」行 / 底部返修；来源若已有（含黄底）则清掉
+                ModelProdSalesSheetBalanceSupport.stripReconcileAndRepair(output);
+                // 不再标「公式丢失」黄底（2026-12-04）
+                // 汇总结果不再嵌排序/生成汇总宏，按普通 xlsx 包写出。
                 output.write(bytes);
-                byte[] packed = ModelProdSalesMacroSupport.ensureProject(bytes.toByteArray());
+                byte[] packed = ModelProdSalesMacroSupport.stripProject(bytes.toByteArray());
                 List<String> sheetNames = sheetNames(output);
                 List<String> countNames = new ArrayList<String>(names);
                 if (output.getSheet(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME) != null
@@ -159,41 +160,30 @@ public final class ModelProdSalesRollupEngine {
         return opened;
     }
 
-    private static final class ValidateBundle {
-        final List<ModelProdSalesRollupHeaderIssues> issues;
-        final YearMonth suggestedPeriod;
-
-        ValidateBundle(List<ModelProdSalesRollupHeaderIssues> issues, YearMonth suggestedPeriod) {
-            this.issues = issues;
-            this.suggestedPeriod = suggestedPeriod;
+    private static List<ModelProdSalesRollupHeaderIssues> validateSourcesAligned(List<OpenSource> sources) {
+        if (sources == null || sources.isEmpty()) {
+            return Collections.emptyList();
         }
-    }
-
-    private static ValidateBundle validateBundle(List<OpenSource> sources, YearMonth period) {
-        List<ModelProdSalesRollupHeaderIssues> issues = new ArrayList<ModelProdSalesRollupHeaderIssues>();
-        YearMonth suggested = null;
+        List<String> labels = new ArrayList<String>();
+        List<Workbook> books = new ArrayList<Workbook>();
         for (OpenSource source : sources) {
-            ModelProdSalesRollupHeaderValidator.ValidateResult vr =
-                    ModelProdSalesRollupHeaderValidator.validateDetailed(
-                            source.workbook, source.fileLabel, period);
-            issues.addAll(vr.issues);
-            if (suggested == null && vr.suggestedPeriod != null) {
-                suggested = vr.suggestedPeriod;
+            if (source == null || source.workbook == null) {
+                continue;
             }
+            labels.add(source.fileLabel);
+            books.add(source.workbook);
         }
-        return new ValidateBundle(issues, suggested);
+        return ModelProdSalesRollupHeaderValidator.validateSourcesAligned(labels, books);
     }
 
     private static List<String> targetSheetNames(List<OpenSource> sources) {
         Set<String> plants = new LinkedHashSet<String>();
         boolean project = false;
-        boolean groupSummary = false;
         for (OpenSource source : sources) {
             for (int i = 0; i < source.workbook.getNumberOfSheets(); i++) {
                 Sheet sheet = source.workbook.getSheetAt(i);
                 String name = sheet.getSheetName();
                 project |= ModelProdSalesConstants.isProjectSummarySheetName(name);
-                groupSummary |= ModelProdSalesConstants.isGroupSummarySheetName(name);
                 if (ModelProdSalesSummaryModuleRollupSupport.countsAsPlantResultSheet(sheet)) {
                     plants.add(name);
                 }
@@ -213,29 +203,22 @@ public final class ModelProdSalesRollupEngine {
         if (summary) {
             result.add(ModelProdSalesConstants.SUMMARY_SHEET_NAME);
         }
-        if (groupSummary) {
-            result.add(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME);
-        }
+        // 「集团汇总」不叠来源页，叠完后由 FinalRollupGroupSummarySupport 新建
         List<String> sortedPlants = new ArrayList<String>(plants);
         Collections.sort(sortedPlants);
         result.addAll(sortedPlants);
         return result;
     }
 
-    /**
-     * 来源都没有「集团汇总」时，按厂别表独立生成；已有则保留叠表结果。
-     */
-    private static void ensureGroupSummarySheet(XSSFWorkbook output, List<String> warnings) {
+    /** 去掉叠表残留或透传进来的「集团汇总」页，再由 FinalRollupGroupSummarySupport 新建。 */
+    private static void dropGroupSummarySheet(XSSFWorkbook output) {
         if (output == null) {
             return;
         }
-        if (output.getSheet(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME) != null) {
-            return;
-        }
-        ModelProdSalesGroupSummarySupport.buildFromSummary(output, null);
-        if (output.getSheet(ModelProdSalesConstants.GROUP_SUMMARY_SHEET_NAME) != null
-                && warnings != null) {
-            warnings.add("来源产销表无「集团汇总」，已按厂别表独立生成");
+        for (int i = output.getNumberOfSheets() - 1; i >= 0; i--) {
+            if (ModelProdSalesConstants.isGroupSummarySheetName(output.getSheetName(i))) {
+                output.removeSheetAt(i);
+            }
         }
     }
 
@@ -655,8 +638,12 @@ public final class ModelProdSalesRollupEngine {
                     continue;
                 }
                 if (ModelProdSalesConstants.isSummarySheetName(name)
+                        || ModelProdSalesConstants.isGroupSummarySheetName(name)
+                        || ModelProdSalesUserSuiteSheetSupport.KEY_SHEET.equals(name)
+                        || ModelProdSalesConstants.SHEET_SORT_MAP.equals(name)
                         || ModelProdSalesConstants.sheetNameMatchesSlot(
                         name, ModelProdSalesConstants.SHEET_PCS_DP_DETAIL)) {
+                    // 最终汇总不透传「集团汇总」；「_套键」「排序映射」是对套内部表，叠后行号失效，直接丢弃
                     continue;
                 }
                 Sheet target = output.createSheet(name);
@@ -807,8 +794,9 @@ public final class ModelProdSalesRollupEngine {
     }
 
     /**
-     * 产销汇总 / 产销xxxx：标准全年月周表头 + 默认列组合；项目汇总：历史周折叠。
-     * 与生成产销表 / 手改一致，避免叠表后只剩隐藏列、丢失大纲视图。
+     * 叠表后只重刷上部 Total 范围 + 列组合；不按所选月重写表头/周标签。
+     * <p>否则源表物理年窗会被误重算盖掉，数据还在旧列，周格就对不上。
+     * 项目表用与生成下月相同的「按表头标签折历史周」，避免第三组合按所选月历史月数错位。
      */
     private static void applyStandardHeaderAndViews(XSSFWorkbook output, YearMonth period) {
         if (output == null || period == null) {
@@ -817,22 +805,21 @@ public final class ModelProdSalesRollupEngine {
         YearMonth previous = ModelProdSalesLayout.periodAnchor();
         ModelProdSalesLayout.setPeriodAnchor(period);
         try {
-            List<Integer> years = ModelProdSalesProdSalesDataSupport.yearsCoveringRollingWindow(period);
             ModelProdSalesStyles sharedStyles = new ModelProdSalesStyles(output);
             for (int i = 0; i < output.getNumberOfSheets(); i++) {
                 String name = output.getSheetName(i);
                 Sheet sheet = output.getSheetAt(i);
                 if (ModelProdSalesConstants.isSummarySheetName(name)
                         || ModelProdSalesSummaryModuleRollupSupport.countsAsPlantResultSheet(sheet)) {
-                    ModelProdSalesSheetBuilder.applyStandardHeaderAndColumnView(sheet, years, sharedStyles);
-                } else if (ModelProdSalesConstants.isGroupSummarySheetName(name)) {
-                    // 集团汇总：月视图 + Total 范围重写在 finalizeExisting；此处仅占位避免旧逻辑冲掉
+                    List<Integer> years = yearsFromSheetOrPeriod(sheet, period);
                     ModelProdSalesColumnMap cols = ModelProdSalesLayout.columnMap(years);
-                    ModelProdSalesColumnGrouping.applyCombo2MonthView(sheet, cols);
-                } else if (ModelProdSalesConstants.isProjectSummarySheetName(name)) {
-                    // 叠表可能保留跨表公式：只重刷列大纲，禁止 realign 重写数据格（会冲掉公式）
-                    ModelProdSalesPersonalDateTemplateSupport.reapplyFillColumnOutline(sheet, period);
+                    int lastDataRow0 = Math.max(sheet.getLastRowNum(), ModelProdSalesLayout.rowDataStart() - 1);
+                    ModelProdSalesSheetTopTotalSupport.writeTopTotal(
+                            sheet, cols, sharedStyles, lastDataRow0, name);
+                    // 只折列大纲，不 writeHeaders、不冲冻结
+                    ModelProdSalesColumnGrouping.applyColumnOutlinesForRollNext(sheet, cols);
                 }
+                // 项目表 Total良率 + 第三组合：落盘前 refreshProjectYieldAndThirdGroup(目标月)
             }
         } finally {
             if (previous != null) {
@@ -841,6 +828,39 @@ public final class ModelProdSalesRollupEngine {
                 ModelProdSalesLayout.clearPeriodAnchor();
             }
         }
+    }
+
+    /** 从分厂/汇总实际月列表头扫年份；扫不到再回退所选月窗口。 */
+    private static List<Integer> yearsFromSheetOrPeriod(Sheet sheet, YearMonth period) {
+        List<Integer> years = new ArrayList<Integer>();
+        if (sheet != null) {
+            Row header = sheet.getRow(ModelProdSalesLayout.rowHeader() - 1);
+            if (header != null) {
+                short last = header.getLastCellNum();
+                for (int c = 0; c < last; c++) {
+                    Cell hc = header.getCell(c);
+                    if (hc == null || hc.getCellType() != CellType.STRING) {
+                        continue;
+                    }
+                    String t = hc.getStringCellValue();
+                    if (t == null) {
+                        continue;
+                    }
+                    t = t.trim();
+                    if (t.matches("\\d{4}-\\d{2}")) {
+                        int y = Integer.parseInt(t.substring(0, 4));
+                        if (!years.contains(Integer.valueOf(y))) {
+                            years.add(Integer.valueOf(y));
+                        }
+                    }
+                }
+            }
+        }
+        if (!years.isEmpty()) {
+            Collections.sort(years);
+            return years;
+        }
+        return ModelProdSalesProdSalesDataSupport.yearsCoveringRollingWindow(period);
     }
 
     private static final class OpenSource {

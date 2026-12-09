@@ -11,7 +11,6 @@ import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.Workbook;
 
-import java.io.ByteArrayOutputStream;
 import java.time.YearMonth;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
@@ -23,7 +22,7 @@ import java.util.Map;
 
 /**
  * 个人数据区（第三步）：取上传簿<strong>第一个 Sheet</strong>（不校验 Sheet 名），
- * 强校验表头与数据行后，落成单 Sheet「产销数据」；再按月叠加成月集成。
+ * 强校验表头与数据行后，落成单 Sheet（保留原页签名）；再按月叠加成月集成。
  */
 final class ModelProdSalesPersonalCollectSupport {
 
@@ -116,18 +115,17 @@ final class ModelProdSalesPersonalCollectSupport {
 
     /**
      * 取上传工作簿<strong>第一个 Sheet</strong>（不校验名称），强校验表头与数据行，
-     * 落成单 Sheet「产销数据」工作簿。
+     * 落成单 Sheet 工作簿（保留原页签名）。
      */
     static ExtractResult extractAndValidate(byte[] workbookBytes, YearMonth period) throws Exception {
         if (workbookBytes == null || workbookBytes.length == 0) {
             throw new IllegalArgumentException("上传文件为空");
         }
-        String slot = ModelProdSalesConstants.SHEET_PROD_SALES_DATA;
         try (Workbook wb = ModelProdSalesPoiBootstrap.openWorkbook(workbookBytes, "个人产销数据校验")) {
             if (wb.getNumberOfSheets() <= 0) {
                 throw new IllegalArgumentException("上传文件没有任何工作表");
             }
-            // 不校验 Sheet 名：一律用第一个
+            // 不校验 Sheet 名：一律用第一个；已是「项目」/「产销数据」则保持原名，不再改
             Sheet sheet = wb.getSheetAt(0);
             if (sheet == null) {
                 throw new IllegalArgumentException("第一个工作表为空，无法校验");
@@ -168,7 +166,9 @@ final class ModelProdSalesPersonalCollectSupport {
             ModelProdSalesFilledBundleValidateSupport.validate(sheet);
             validateDataSuiteRows(sheet, headerRow0, actual);
             int dataRows = countDataRows(sheet, headerRow0);
-            byte[] bytes = ModelProdSalesPublicSheetSupport.keepOnlySheet(wb, sheet, slot);
+            // 保留原页签名，不再改成「产销数据」或「项目」
+            byte[] bytes = ModelProdSalesPublicSheetSupport.keepOnlySheet(
+                    wb, sheet, sheet.getSheetName());
             return new ExtractResult(bytes, issues, actual, dataRows, suggested);
         }
     }
@@ -694,7 +694,7 @@ final class ModelProdSalesPersonalCollectSupport {
                 continue;
             }
             for (Cell cell : row) {
-                if ("业务分类".equalsIgnoreCase(cellText(cell))) {
+                if (ModelProdSalesHeaderNames.isProjectBizHeader(cellText(cell))) {
                     return r;
                 }
             }
@@ -762,24 +762,5 @@ final class ModelProdSalesPersonalCollectSupport {
 
     private static String nullToEmpty(String s) {
         return s == null ? "" : s.trim();
-    }
-
-    private static byte[] renameSingleSheet(byte[] bytes, String newName) throws Exception {
-        try (Workbook wb = ModelProdSalesPoiBootstrap.openWorkbook(bytes, "重命名产销数据");
-             ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
-            if (wb.getNumberOfSheets() > 0) {
-                wb.setSheetName(0, safeSheetName(newName));
-            }
-            wb.write(bos);
-            return bos.toByteArray();
-        }
-    }
-
-    private static String safeSheetName(String name) {
-        String t = name == null ? "Sheet1" : name.trim();
-        if (t.length() > 31) {
-            t = t.substring(0, 31);
-        }
-        return t.isEmpty() ? "Sheet1" : t;
     }
 }

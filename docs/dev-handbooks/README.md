@@ -53,6 +53,7 @@ docs/dev-handbooks/<pageKey>.md
 |---------|------|------|
 | bottleneck | [bottleneck.md](./bottleneck.md) | 瓶颈集成 |
 | modelProdSales | [modelProdSales.md](./modelProdSales.md) | 机种产销（细则较全） |
+| modelProdSalesFill | [modelProdSales.md](./modelProdSales.md) | 机种产销填写副本（`/fill`；规则同主页手册「项目信息区+生成模板」） |
 | allocate | [allocate.md](./allocate.md) | Allocate / TUV |
 | bomCalc | [bomCalc.md](./bomCalc.md) | 替代组分组 |
 | gapSwap | [gapSwap.md](./gapSwap.md) | GAP Swap |
@@ -73,6 +74,7 @@ docs/dev-handbooks/<pageKey>.md
 | pvaInventoryEdit | [pvaInventoryEdit.md](./pvaInventoryEdit.md) | SAP 库存维护 |
 | pvaInventoryExport | [pvaInventoryExport.md](./pvaInventoryExport.md) | SAP 库存导出 |
 | pvaBottleneckDetail | [pvaBottleneckDetail.md](./pvaBottleneckDetail.md) | 瓶颈明细 |
+| pvaOoExcel | [pvaOoExcel.md](./pvaOoExcel.md) | Excel 在线编辑（ONLYOFFICE） |
 | pvaDemandSummary | [pvaDemandSummary.md](./pvaDemandSummary.md) | RD 需求汇总 |
 | pvaProdDemandPlan | [pvaProdDemandPlan.md](./pvaProdDemandPlan.md) | 投产需求计划 |
 

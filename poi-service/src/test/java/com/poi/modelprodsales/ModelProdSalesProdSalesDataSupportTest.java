@@ -10,30 +10,29 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 class ModelProdSalesProdSalesDataSupportTest {
 
     @Test
-    void yearsCoveringRollingWindowFromJuly2026() {
-        List<Integer> years = ModelProdSalesProdSalesDataSupport.yearsCoveringRollingWindow(
-                YearMonth.of(2026, 7));
-        assertEquals(List.of(2026, 2027), years);
-    }
-
-    @Test
-    void yearsCoveringRollingWindowFromJanuaryKeepsPriorPair() {
-        // 1 月沿用上年窗口，避免 12→1 后变成当年+再下一年
+    void yearsCoveringRollingWindow_2026SeasonKeeps2026And2027() {
+        assertEquals(List.of(2026, 2027),
+                ModelProdSalesProdSalesDataSupport.yearsCoveringRollingWindow(YearMonth.of(2026, 7)));
+        assertEquals(List.of(2026, 2027),
+                ModelProdSalesProdSalesDataSupport.yearsCoveringRollingWindow(YearMonth.of(2026, 11)));
+        assertEquals(List.of(2026, 2027),
+                ModelProdSalesProdSalesDataSupport.yearsCoveringRollingWindow(YearMonth.of(2026, 12)));
         assertEquals(List.of(2025, 2026),
                 ModelProdSalesProdSalesDataSupport.yearsCoveringRollingWindow(YearMonth.of(2026, 1)));
+    }
+
+    @Test
+    void yearsCoveringRollingWindow_2027SeasonLockedTo2026And2027() {
         assertEquals(List.of(2026, 2027),
                 ModelProdSalesProdSalesDataSupport.yearsCoveringRollingWindow(YearMonth.of(2027, 1)));
+        assertEquals(List.of(2026, 2027),
+                ModelProdSalesProdSalesDataSupport.yearsCoveringRollingWindow(YearMonth.of(2027, 2)));
+        assertEquals(List.of(2026, 2027),
+                ModelProdSalesProdSalesDataSupport.yearsCoveringRollingWindow(YearMonth.of(2027, 12)));
     }
 
     @Test
-    void yearsCoveringRollingWindowFromNovember() {
-        List<Integer> years = ModelProdSalesProdSalesDataSupport.yearsCoveringRollingWindow(
-                YearMonth.of(2026, 11));
-        assertEquals(List.of(2026, 2027), years);
-    }
-
-    @Test
-    void yearsCoveringRollingWindowDecemberMatchesJanuaryNext() {
+    void yearsCoveringRollingWindow_decemberMatchesJanuaryNext() {
         assertEquals(
                 ModelProdSalesProdSalesDataSupport.yearsCoveringRollingWindow(YearMonth.of(2026, 12)),
                 ModelProdSalesProdSalesDataSupport.yearsCoveringRollingWindow(YearMonth.of(2027, 1)));

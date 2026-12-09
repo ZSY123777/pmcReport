@@ -161,7 +161,7 @@ BEGIN
     (N'fill', N'项目汇总', 18, N'R', 17, N'总生产周期', N'合并', NULL),
     (N'fill', N'项目汇总', 19, N'S', 18, N'PIC版本', N'合并', NULL),
     (N'fill', N'项目汇总', 20, N'T', 19, N'倍数', N'合并', NULL),
-    (N'fill', N'项目汇总', 21, N'U', 20, N'业务分类', N'分行', NULL),
+    (N'fill', N'项目汇总', 21, N'U', 20, N'类别', N'分行', NULL),
     (N'fill', N'项目汇总', 22, N'V', 21, N'历史周', N'分行', N'fill_history_weeks'),
     (N'fill', N'项目汇总', 23, NULL, NULL, N'近窗周', N'分行', N'fill_near_weeks'),
     (N'fill', N'项目汇总', 24, NULL, NULL, N'远月', N'分行', N'fill_far_months');

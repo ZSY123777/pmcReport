@@ -16,7 +16,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 手改上传路径前置：表头通过后，BN&gt;DP（含空≡0）必须能检出，供 need_bn_dp_confirm 闸门使用。
+ * BN&gt;DP 工具类回归（含空≡0）。手改上传已不再走该闸门；生成下月等路径仍可能调用。
  */
 class ModelProdSalesEditedUploadBnDpGateTest {
 

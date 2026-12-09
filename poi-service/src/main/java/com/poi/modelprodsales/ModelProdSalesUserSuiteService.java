@@ -15,7 +15,17 @@ import com.poi.modelprodsales.integrate.ModelProdSalesUserSuiteSheetSupport;
 import com.poi.modelprodsales.integrate.ModelProdSalesUserSuiteSheetSupport.ApplyCount;
 import com.poi.modelprodsales.integrate.ModelProdSalesUserSuiteSheetSupport.Suite;
 import com.poi.service.FileVaultAuthService;
+import org.apache.poi.ss.usermodel.Cell;
+import org.apache.poi.ss.usermodel.CellStyle;
+import org.apache.poi.ss.usermodel.CellType;
+import org.apache.poi.ss.usermodel.FillPatternType;
+import org.apache.poi.ss.usermodel.HorizontalAlignment;
+import org.apache.poi.ss.usermodel.Row;
+import org.apache.poi.ss.usermodel.Sheet;
+import org.apache.poi.ss.usermodel.VerticalAlignment;
 import org.apache.poi.ss.usermodel.Workbook;
+import org.apache.poi.xssf.usermodel.XSSFCellStyle;
+import org.apache.poi.xssf.usermodel.XSSFColor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -58,6 +68,17 @@ public class ModelProdSalesUserSuiteService {
 
     private static final DateTimeFormatter STAMP = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
+    private static final String[] STARTED_FIELDS = {
+            "部门", "速率", "量产PC", "项目号", "RD/智禾 PC", "SM/MM", "平台",
+            "大机种", "机种-DP/MRP", "客户", "配置", "上月未开工单",
+            "WIP(换算成模块产出)", "Module 库存", "VIM库存", "未清销售PO",
+            "总生产周期", "PIC版本", "倍数"
+    };
+
+    private static final byte[] REQUIRED_YELLOW = new byte[] {(byte) 0xFF, (byte) 0xF2, (byte) 0xCC};
+
+    private static final int REQUIRED_BLANK_ROWS = 15;
+
     private static final List<String> WRITE_CATEGORIES = Arrays.asList(
             ModelProdSalesService.FILE_CATEGORY_PERSONAL,
             ModelProdSalesService.FILE_CATEGORY_PERSONAL_BUNDLE,
@@ -95,6 +116,311 @@ public class ModelProdSalesUserSuiteService {
         return meta;
     }
 
+    /**
+     * 把某一版项目信息，或一张空表，写成可在线打开的 xlsx。
+     * 只含产销配置里的项目信息列（约 A~T），表头在第 1 行；不含类别与周/月列。
+     */
+    public byte[] buildWorkbook(String username, Long versionId, boolean empty, YearMonth period) throws java.io.IOException {
+        requireUser(username);
+        List<Map<String, String>> projects = new ArrayList<Map<String, String>>();
+        if (!empty) {
+            String actor = requireUser(username);
+            ModelProdSalesUserSuiteVersion version = versionId == null
+                    ? suiteMapper.selectCurrentVersion(actor)
+                    : requireVersion(actor, versionId);
+            if (version != null) {
+                for (Suite suite : suitesOf(version.getId())) {
+                    if (suite == null || suite.deleted || suite.fields == null) {
+                        continue;
+                    }
+                    projects.add(suite.fields);
+                }
+            }
+        }
+        return paintRequiredColumns(ModelProdSalesPersonalDateTemplateSupport.buildSuiteInfoWorkbook(projects));
+    }
+
+    /** 在线空表首次保存：另存为新版本。必填列空着则不记版本。 */
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> importWorkbook(String username, byte[] data) {
+        return importWorkbook(username, data, null);
+    }
+
+    /**
+     * 在线表保存。传了 versionId 就改这一版内容，不新增版本；
+     * 没传则另存为新版本（空表首次保存）。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> importWorkbook(String username, byte[] data, Long versionId) {
+        if (data == null || data.length < 4) {
+            throw new IllegalArgumentException("文件是空的");
+        }
+        String gap = requiredGap(data);
+        if (gap != null) {
+            throw new IllegalArgumentException(gap);
+        }
+        ExcelFile file = new ExcelFile();
+        file.setFileData(data);
+        file.setFileName("项目信息.xlsx");
+        List<Suite> suites = readSuites(file);
+        if (versionId != null) {
+            return overwriteVersion(username, versionId, suites);
+        }
+        return save(username, null, toMaps(suites));
+    }
+
+    /** 覆盖已有版本的项目信息。不改「当前」；要改当前请点项目信息区「定版」。 */
+    private Map<String, Object> overwriteVersion(String username, Long versionId, List<Suite> suites) {
+        String actor = requireUser(username);
+        ModelProdSalesUserSuiteVersion version = requireVersion(actor, versionId);
+        replaceSuites(actor, version.getId(), suites);
+        suiteMapper.touchVersion(version.getId(), actor, "在线编辑保存");
+        Map<String, Object> meta = load(actor, version.getId());
+        meta.put("name_warnings", projectNameWarnings(suites));
+        meta.put("overwrote", Boolean.TRUE);
+        return meta;
+    }
+
+    /** 必填列表头和下面待填的格子铺浅黄。生成模板那条旧路径不走这里。 */
+    private static byte[] paintRequiredColumns(byte[] bytes) throws java.io.IOException {
+        try (Workbook wb = ModelProdSalesPoiBootstrap.openWorkbook(bytes, "项目信息必填底色")) {
+            Sheet sheet = ModelProdSalesUserSuiteSheetSupport.findInfoSheet(wb);
+            if (sheet == null) {
+                return bytes;
+            }
+            int header0 = headerRow(sheet);
+            if (header0 < 0) {
+                return bytes;
+            }
+            String[] requiredFields = requiredFields();
+            if (requiredFields.length == 0) {
+                return bytes;
+            }
+            int[] cols = columnsOf(sheet, header0, requiredFields);
+            XSSFColor yellow = new XSSFColor(REQUIRED_YELLOW, null);
+            XSSFCellStyle headerYellow = null;
+            XSSFCellStyle blankYellow = yellowBlank(wb, yellow);
+            int paintEnd = Math.max(sheet.getLastRowNum(), header0 + REQUIRED_BLANK_ROWS);
+            int contentLast = lastStartedRow(sheet, header0, paintEnd);
+            if (contentLast > header0) {
+                paintEnd = Math.max(paintEnd, contentLast);
+            }
+            for (int c : cols) {
+                if (c < 0) {
+                    continue;
+                }
+                Row headerRow = sheet.getRow(header0);
+                Cell headerCell = headerRow == null ? null : headerRow.getCell(c);
+                if (headerCell != null) {
+                    if (headerYellow == null) {
+                        headerYellow = (XSSFCellStyle) wb.createCellStyle();
+                        if (headerCell.getCellStyle() != null) {
+                            headerYellow.cloneStyleFrom(headerCell.getCellStyle());
+                        }
+                        ModelProdSalesBorderSupport.applyAllBlack(headerYellow);
+                        headerYellow.setFillPattern(FillPatternType.SOLID_FOREGROUND);
+                        headerYellow.setFillForegroundColor(yellow);
+                    }
+                    headerCell.setCellStyle(headerYellow);
+                }
+                for (int r = header0 + 1; r <= paintEnd; r++) {
+                    Row row = sheet.getRow(r);
+                    if (row == null) {
+                        row = sheet.createRow(r);
+                    }
+                    Cell cell = row.getCell(c);
+                    if (cell == null) {
+                        cell = row.createCell(c);
+                        cell.setCellStyle(blankYellow);
+                        continue;
+                    }
+                    if (cell.getCellType() == CellType.FORMULA) {
+                        continue;
+                    }
+                    XSSFCellStyle painted = (XSSFCellStyle) wb.createCellStyle();
+                    if (cell.getCellStyle() != null) {
+                        painted.cloneStyleFrom(cell.getCellStyle());
+                    }
+                    ModelProdSalesBorderSupport.applyAllBlack(painted);
+                    painted.setFillPattern(FillPatternType.SOLID_FOREGROUND);
+                    painted.setFillForegroundColor(yellow);
+                    cell.setCellStyle(painted);
+                }
+            }
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            ModelProdSalesWorkbookFinish.writePlain(wb, bos);
+            return bos.toByteArray();
+        }
+    }
+
+    /** 有人开始填的行，必填列必须都有字。一整张都没填也过不去。 */
+    private static String requiredGap(byte[] data) {
+        try (Workbook wb = ModelProdSalesPoiBootstrap.openWorkbook(data, "核对项目信息必填")) {
+            Sheet sheet = ModelProdSalesUserSuiteSheetSupport.findInfoSheet(wb);
+            if (sheet == null) {
+                return "这份表里没有项目信息";
+            }
+            int header0 = headerRow(sheet);
+            if (header0 < 0) {
+                return "找不到项目信息表头";
+            }
+            String[] requiredFields = requiredFields();
+            if (requiredFields.length == 0) {
+                return null;
+            }
+            int[] required = columnsOf(sheet, header0, requiredFields);
+            StringBuilder missingNames = new StringBuilder();
+            for (int i = 0; i < requiredFields.length; i++) {
+                if (required[i] >= 0) {
+                    continue;
+                }
+                if (missingNames.length() > 0) {
+                    missingNames.append("、");
+                }
+                missingNames.append(ModelProdSalesHeaderNames.canonical(requiredFields[i]));
+            }
+            if (missingNames.length() > 0) {
+                return "表头里没有必填列：" + missingNames;
+            }
+            int last = sheet.getLastRowNum();
+            boolean any = false;
+            StringBuilder gaps = new StringBuilder();
+            for (int r = header0 + 1; r <= last; r++) {
+                if (!rowStarted(sheet, header0, r)) {
+                    continue;
+                }
+                any = true;
+                StringBuilder rowGap = new StringBuilder();
+                for (int i = 0; i < required.length; i++) {
+                    if (!plainText(sheet, r, required[i]).isEmpty()) {
+                        continue;
+                    }
+                    if (rowGap.length() > 0) {
+                        rowGap.append("、");
+                    }
+                    rowGap.append(headerText(sheet, header0, required[i], requiredFields[i]));
+                }
+                if (rowGap.length() == 0) {
+                    continue;
+                }
+                if (gaps.length() > 0) {
+                    gaps.append("；");
+                }
+                gaps.append("第").append(r + 1).append("行还没填：").append(rowGap);
+            }
+            if (!any) {
+                StringBuilder names = new StringBuilder();
+                for (int i = 0; i < required.length; i++) {
+                    if (names.length() > 0) {
+                        names.append("、");
+                    }
+                    names.append(headerText(sheet, header0, required[i], requiredFields[i]));
+                }
+                return "必填还没填：" + names;
+            }
+            return gaps.length() == 0 ? null : gaps.toString();
+        } catch (IllegalArgumentException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            throw new IllegalArgumentException("读取项目信息失败：" + ex.getMessage());
+        }
+    }
+
+    private static int headerRow(Sheet sheet) {
+        int found = -1;
+        int last = Math.min(sheet.getLastRowNum(), 40);
+        for (int r = 0; r <= last; r++) {
+            if (colOf(sheet, r, "项目号") >= 0) {
+                found = r;
+            }
+        }
+        return found;
+    }
+
+    private static int colOf(Sheet sheet, int header0, String name) {
+        if (sheet == null || header0 < 0 || name == null) {
+            return -1;
+        }
+        Row row = sheet.getRow(header0);
+        if (row == null) {
+            return -1;
+        }
+        short n = row.getLastCellNum();
+        for (int c = 0; c < n; c++) {
+            Cell cell = row.getCell(c);
+            if (cell != null && cell.getCellType() == CellType.FORMULA) {
+                continue;
+            }
+            String text = ModelProdSalesCellReader.read(sheet, header0, c);
+            if (text != null && ModelProdSalesHeaderNames.same(name, text)) {
+                return c;
+            }
+        }
+        return -1;
+    }
+
+    private static int[] columnsOf(Sheet sheet, int header0, String[] names) {
+        int[] cols = new int[names.length];
+        for (int i = 0; i < names.length; i++) {
+            cols[i] = colOf(sheet, header0, names[i]);
+        }
+        return cols;
+    }
+
+    private static int lastStartedRow(Sheet sheet, int header0, int limit) {
+        int found = header0;
+        int last = Math.min(sheet.getLastRowNum(), limit);
+        for (int r = header0 + 1; r <= last; r++) {
+            if (rowStarted(sheet, header0, r)) {
+                found = r;
+            }
+        }
+        return found;
+    }
+
+    private static boolean rowStarted(Sheet sheet, int header0, int row0) {
+        for (int i = 0; i < STARTED_FIELDS.length; i++) {
+            int col = colOf(sheet, header0, STARTED_FIELDS[i]);
+            if (col >= 0 && !plainText(sheet, row0, col).isEmpty()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String plainText(Sheet sheet, int row0, int col) {
+        Row row = sheet.getRow(row0);
+        if (row == null) {
+            return "";
+        }
+        Cell cell = row.getCell(col);
+        if (cell == null || cell.getCellType() == CellType.FORMULA || cell.getCellType() == CellType.BLANK) {
+            return "";
+        }
+        String text = ModelProdSalesCellReader.read(sheet, row0, col);
+        return text == null ? "" : text.trim();
+    }
+
+    private static String headerText(Sheet sheet, int header0, int col, String fallback) {
+        String text = plainText(sheet, header0, col);
+        if (!text.isEmpty()) {
+            return text;
+        }
+        String name = ModelProdSalesHeaderNames.canonical(fallback);
+        return name == null || name.isEmpty() ? fallback : name;
+    }
+
+    private static XSSFCellStyle yellowBlank(Workbook wb, XSSFColor yellow) {
+        XSSFCellStyle style = (XSSFCellStyle) wb.createCellStyle();
+        style.setDataFormat(wb.createDataFormat().getFormat("@"));
+        style.setAlignment(HorizontalAlignment.CENTER);
+        style.setVerticalAlignment(VerticalAlignment.CENTER);
+        ModelProdSalesBorderSupport.applyAllBlack(style);
+        style.setFillPattern(FillPatternType.SOLID_FOREGROUND);
+        style.setFillForegroundColor(yellow);
+        return style;
+    }
+
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> syncFromFile(String username, Integer fileId) {
         String actor = requireUser(username);
@@ -113,6 +439,28 @@ public class ModelProdSalesUserSuiteService {
         suiteMapper.clearCurrent(actor);
         suiteMapper.markCurrent(version.getId(), actor);
         return load(actor, version.getId());
+    }
+
+    /** 取某一版（或当前版）未删除的项目信息行，供生成填写模板。 */
+    public List<Map<String, String>> projectRowsOf(String username, Long versionId) {
+        String actor = requireUser(username);
+        ModelProdSalesUserSuiteVersion version = versionId == null
+                ? suiteMapper.selectCurrentVersion(actor)
+                : requireVersion(actor, versionId);
+        if (version == null) {
+            throw new IllegalArgumentException("请先在项目信息区定版一份「当前」");
+        }
+        List<Map<String, String>> out = new ArrayList<Map<String, String>>();
+        for (Suite suite : suitesOf(version.getId())) {
+            if (suite == null || suite.deleted || suite.fields == null || suite.fields.isEmpty()) {
+                continue;
+            }
+            out.add(new LinkedHashMap<String, String>(suite.fields));
+        }
+        if (out.isEmpty()) {
+            throw new IllegalArgumentException("当前项目信息没有可生成的行");
+        }
+        return out;
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -382,11 +730,18 @@ public class ModelProdSalesUserSuiteService {
         out.put("header_labels", ModelProdSalesHeaderNames.currentLabels("master"));
         out.put("header_label_scope", "master");
         out.put("header_label_scopes", ModelProdSalesHeaderNames.labelScopes());
+        out.put("required_headers", Arrays.asList(requiredFields()));
         out.put("suites", toMaps(shown == null ? new ArrayList<Suite>() : suitesOf(shown.getId())));
         out.put("version_id", shown == null ? null : shown.getId());
         out.put("current_version_id", current == null ? null : current.getId());
         out.put("versions", versionMaps(versions, suiteCounts(username)));
         return out;
+    }
+
+    /** 必填列名来自产销表头配置（master.is_required），表头改名后跟现名。 */
+    private static String[] requiredFields() {
+        String[] headers = ModelProdSalesHeaderCatalog.suiteRequiredHeaders();
+        return headers == null ? new String[0] : headers;
     }
 
     /** 项目信息的创建人是当时保存的登录人。条数是这一版里的全部套。 */
