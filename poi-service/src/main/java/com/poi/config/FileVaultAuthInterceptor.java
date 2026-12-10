@@ -60,7 +60,8 @@ public class FileVaultAuthInterceptor implements HandlerInterceptor {
             request.setAttribute("fileVaultUsername", "macro-config");
             return true;
         }
-        // 本机 Excel「提交手改」：与网页上传同一接口。只放行回环，用户名来自宏带来的本机登录名。
+        // 本机 Excel「提交手改」：上传、以及上传后的定版。只放行回环。
+        // 用户名是宏里选定的「RD/智禾 PC」，经 X-Mps-User 带来。
         if (isMacroHandUpload(request) && isLoopback(request)) {
             request.setAttribute("fileVaultUsername", macroHandUser(request));
             return true;
@@ -149,15 +150,17 @@ public class FileVaultAuthInterceptor implements HandlerInterceptor {
                 || "https://example.net/id/garnet".equals(addr);
     }
 
-    /** 本机宏上传手改。只放行 POST，且调用方必须是本机。 */
+    /** 本机宏上传手改，以及同一人的定版。只放行 POST，且调用方必须是本机。 */
     private static boolean isMacroHandUpload(HttpServletRequest request) {
         if (!"POST".equalsIgnoreCase(request.getMethod())) {
             return false;
         }
-        return "/model-prod-sales/upload-rollup-source".equals(normalizeUri(request));
+        String uri = normalizeUri(request);
+        return "/model-prod-sales/upload-rollup-source".equals(uri)
+                || "/model-prod-sales/confirm".equals(uri);
     }
 
-    /** 宏请求头里的 Windows 登录名，作为手改文件的上传人。 */
+    /** 宏请求头里选定的上传人。 */
     private static String macroHandUser(HttpServletRequest request) {
         String user = request.getHeader("X-Mps-User");
         if (user == null) {

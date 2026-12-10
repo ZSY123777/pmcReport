@@ -414,6 +414,9 @@ public class ModelProdSalesIntegrateEngine {
             integrateLog.beginStep("补齐厂别表 " + plantIdsLabel);
             ensureStandardPlantSheets(wb, years, integrateLog);
             integrateLog.endStep("补齐厂别表 " + plantIdsLabel);
+            integrateLog.beginStep("分厂套周公式按宏写入");
+            ModelProdSalesMacroSuiteWeekFormula.apply(wb, bundleSheet, bundleIndex, records, integrateLog);
+            integrateLog.endStep("分厂套周公式按宏写入");
             integrateLog.beginStep("项目瓶颈物料改为 SUM 分厂");
             java.util.LinkedHashSet<String> sumPlants = new java.util.LinkedHashSet<String>();
             for (String configured : ModelProdSalesConstants.activeSalesForecastPlantIds()) {
@@ -479,6 +482,9 @@ public class ModelProdSalesIntegrateEngine {
             integrateLog.beginStep("厂别月强制 SUM（跳过 5001；不改 Total）");
             ModelProdSalesPlantMonthForceSumSupport.rewriteMonthSumOnly(wb, integrateLog);
             integrateLog.endStep("厂别月强制 SUM（跳过 5001；不改 Total）");
+            integrateLog.beginStep("PMC与产能周格留空，项目废弃公式清掉");
+            ModelProdSalesMacroGenerateFinish.apply(wb, integrateLog);
+            integrateLog.endStep("PMC与产能周格留空，项目废弃公式清掉");
 
             // 暂时关闭：检查厂别/汇总「瓶颈投产-物料 ≤ 投产计划-DP（超限标红）」（2026-12-03）。
             // integrateLog.beginStep("检查厂别/汇总：瓶颈投产-物料 ≤ 投产计划-DP（超限标红）");

@@ -49,12 +49,19 @@ public final class ModelProdSalesRollupFormulaRewriter {
         Matcher matcher = CELL_REF.matcher(formula);
         StringBuffer out = new StringBuffer();
         boolean incomplete = false;
+        // '项目'!AB40:AM40 的冒号后面不再写表名。末格仍按起始格那张表换行，
+        // 不能用当前分厂的行偏移，否则第二个人叠进来后周区域会指错行。
+        String rangeSheet = null;
         while (matcher.find()) {
             String quotedSheet = matcher.group(1);
             String plainSheet = matcher.group(2);
             String sheetName = quotedSheet != null ? quotedSheet.replace("''", "'") : plainSheet;
+            boolean rangeTail = sheetName == null
+                    && matcher.start() > 0
+                    && formula.charAt(matcher.start() - 1) == ':';
+            String mapSheet = rangeTail ? rangeSheet : sheetName;
             int oldRow = Integer.parseInt(matcher.group(5));
-            Integer newRow = resolveNewRow(sheetName, oldRow, currentSheetName, sameSheetRowDelta, maps);
+            Integer newRow = resolveNewRow(mapSheet, oldRow, currentSheetName, sameSheetRowDelta, maps);
             if (newRow == null) {
                 incomplete = true;
                 newRow = oldRow;
@@ -63,6 +70,11 @@ public final class ModelProdSalesRollupFormulaRewriter {
             String sheetPrefix = sheetPrefixForOutput(quotedSheet, plainSheet, sheetName);
             String replacement = sheetPrefix + colPart + newRow;
             matcher.appendReplacement(out, Matcher.quoteReplacement(replacement));
+            if (sheetName != null) {
+                rangeSheet = sheetName;
+            } else if (!rangeTail) {
+                rangeSheet = null;
+            }
         }
         matcher.appendTail(out);
         return new RewriteResult(out.toString(), incomplete);

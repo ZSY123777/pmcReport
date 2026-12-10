@@ -28,8 +28,18 @@ class ModelProdSalesRefreshMacroInjectTest {
         Map<String, byte[]> zip = readZip(out);
 
         assertArrayEquals(FAKE_BIN, zip.get("xl/vbaProject.bin"));
-        assertTrue(text(zip.get("xl/workbook.xml")).contains("name=\"MpsApiBase\""));
-        assertTrue(text(zip.get("xl/workbook.xml")).contains(ModelProdSalesMacroLinks.LOCAL_BASE));
+        String workbookXml = text(zip.get("xl/workbook.xml"));
+        assertTrue(workbookXml.contains("name=\"MpsApiBase\""));
+        assertTrue(workbookXml.contains(ModelProdSalesMacroLinks.LOCAL_BASE));
+        String rev = ModelProdSalesMacroLinks.revisionOf(
+                ModelProdSalesMacroLinks.sourceFor(ModelProdSalesMacroLinks.LOCAL_BASE));
+        assertTrue(workbookXml.contains("name=\"MpsMacroRev\""));
+        assertTrue(workbookXml.contains(rev));
+        byte[] embedded = Files.readAllBytes(Paths.get(
+                "src/main/resources/modelprodsales/vbaProject-refresh.bin"));
+        String gbk = new String(embedded, "GBK");
+        assertTrue(gbk.contains("并刷新"), "嵌进生成模板的宏应是当前源码");
+        assertTrue(!gbk.contains("未逐条列出"), "生成模板不应再嵌逐格名单那一版宏");
         String contentTypes = text(zip.get("[Content_Types].xml"));
         assertTrue(contentTypes.contains("macroEnabled.main+xml"));
         assertTrue(contentTypes.contains("vbaProject.bin"));

@@ -40,6 +40,19 @@ public final class ModelProdSalesRefreshMacroInject {
     private ModelProdSalesRefreshMacroInject() {
     }
 
+    /** 页面生成的工作簿：挂上这套宏，文件名改为 xlsm。 */
+    public static Named named(byte[] workbook, String fileName) throws IOException {
+        Named named = new Named();
+        named.bytes = inject(workbook);
+        named.fileName = xlsmName(fileName);
+        return named;
+    }
+
+    public static final class Named {
+        public byte[] bytes;
+        public String fileName;
+    }
+
     public static byte[] inject(byte[] workbook) throws IOException {
         return inject(workbook, readResource(), ModelProdSalesMacroLinks.currentBase());
     }
@@ -69,7 +82,10 @@ public final class ModelProdSalesRefreshMacroInject {
             patchText(fs, WORKBOOK_RELS, ModelProdSalesRefreshMacroInject::patchWorkbookRels);
             if (Files.exists(fs.getPath(WORKBOOK_XML))) {
                 final String stamped = ModelProdSalesMacroLinks.normalize(apiBase);
-                patchText(fs, WORKBOOK_XML, xml -> patchApiBase(patchWorkbookXml(xml), stamped));
+                final String rev = ModelProdSalesMacroLinks.revisionOf(
+                        ModelProdSalesMacroLinks.sourceFor(stamped));
+                patchText(fs, WORKBOOK_XML, xml -> patchMacroRev(
+                        patchApiBase(patchWorkbookXml(xml), stamped), rev));
             }
             fs.close();
             fs = null;
@@ -203,6 +219,25 @@ public final class ModelProdSalesRefreshMacroInject {
         return xml.substring(0, end + 1)
                 + "<workbookPr codeName=\"ThisWorkbook\"/>"
                 + xml.substring(end + 1);
+    }
+
+    /** 下载时记下这份宏的版本号。和服务器 macro-version 一致才允许执行。 */
+    static String patchMacroRev(String xml, String rev) {
+        if (xml == null || xml.isEmpty() || rev == null || rev.isEmpty()) {
+            return xml;
+        }
+        String formula = "\"" + escapeDefinedName(rev) + "\"";
+        String entry = "<definedName name=\"MpsMacroRev\">" + formula + "</definedName>";
+        String out = xml.replaceAll("(?s)<definedName name=\"MpsMacroRev\">.*?</definedName>", "");
+        int namesClose = out.indexOf("</definedNames>");
+        if (namesClose >= 0) {
+            return out.substring(0, namesClose) + entry + out.substring(namesClose);
+        }
+        int bookClose = out.lastIndexOf("</workbook>");
+        if (bookClose < 0) {
+            return out;
+        }
+        return out.substring(0, bookClose) + "<definedNames>" + entry + "</definedNames>" + out.substring(bookClose);
     }
 
     /** 把下载环境的接口根写进工作簿名称，宏读这个，不写死在源码里。 */

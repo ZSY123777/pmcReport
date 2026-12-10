@@ -789,10 +789,12 @@ public class ModelProdSalesController {
                     ? java.time.YearMonth.now()
                     : ModelProdSalesPersonalCollectSupport.parsePeriod(text);
             byte[] bytes = userSuiteService.buildWorkbook(username(request), versionId, empty, ym);
+            ModelProdSalesRefreshMacroInject.Named xlsm = ModelProdSalesRefreshMacroInject.named(
+                    bytes, empty ? "项目信息-空表.xlsx" : "项目信息.xlsx");
             writeBinaryDownload(response, new ModelProdSalesService.ExcelFileWithAccess(
-                    bytes,
-                    empty ? "项目信息-空表.xlsx" : "项目信息.xlsx",
-                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"));
+                    xlsm.bytes,
+                    xlsm.fileName,
+                    "application/vnd.ms-excel.sheet.macroEnabled.12"));
         } catch (IllegalArgumentException e) {
             writeDownloadError(response, HttpServletResponse.SC_BAD_REQUEST, e.getMessage());
         } catch (Exception e) {
@@ -938,10 +940,12 @@ public class ModelProdSalesController {
                 projects.add(row);
             }
             byte[] bytes = ModelProdSalesPersonalDateTemplateSupport.buildProjectInfoDownload(ym, projects);
+            ModelProdSalesRefreshMacroInject.Named xlsm = ModelProdSalesRefreshMacroInject.named(
+                    bytes, "项目信息.xlsx");
             writeBinaryDownload(response, new ModelProdSalesService.ExcelFileWithAccess(
-                    bytes,
-                    "项目信息.xlsx",
-                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"));
+                    xlsm.bytes,
+                    xlsm.fileName,
+                    "application/vnd.ms-excel.sheet.macroEnabled.12"));
         } catch (IllegalArgumentException e) {
             writeDownloadError(response, HttpServletResponse.SC_BAD_REQUEST, e.getMessage());
         } catch (Exception e) {

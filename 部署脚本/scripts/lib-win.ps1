@@ -130,12 +130,14 @@ function Stop-LocalStack {
 
     Write-DeployStep "???????"
     $port = if ($Config["POI_SERVICE_PORT"]) { [int]$Config["POI_SERVICE_PORT"] } else { 8081 }
+    $pvaPort = if ($Config["PVA_SERVICE_PORT"]) { [int]$Config["PVA_SERVICE_PORT"] } else { 8082 }
     $frontendPort = if ($Config["LOCAL_FRONTEND_PORT"]) { [int]$Config["LOCAL_FRONTEND_PORT"] } else { 8091 }
-    Stop-PortListeners -Ports @($port, $frontendPort, 18080, 18081)
+    Stop-PortListeners -Ports @($port, $pvaPort, $frontendPort, 18080, 18081)
 
     $jarName = if ($Config["BACKEND_JAR_NAME"]) { $Config["BACKEND_JAR_NAME"] } else { "poi-service.jar" }
+    $pvaJarName = if ($Config["PVA_JAR_NAME"]) { $Config["PVA_JAR_NAME"] } else { "pva-service.jar" }
     Get-CimInstance Win32_Process -Filter "Name='java.exe'" -ErrorAction SilentlyContinue |
-        Where-Object { $_.CommandLine -match [regex]::Escape($jarName) } |
+        Where-Object { $_.CommandLine -match [regex]::Escape($jarName) -or $_.CommandLine -match [regex]::Escape($pvaJarName) } |
         ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 
     $agentDir = $Config["AGENT_DIR"]
@@ -428,6 +430,108 @@ function Start-PoiServiceSilent {
     Invoke-PoiServiceBuildAndStart -Config $Config -LogDir $LogDir
 }
 
+function Test-PvaJarEntryIsPlainZip {
+    param([string]$JarPath, [string]$Entry)
+    if (-not (Test-Path -LiteralPath $JarPath)) { return $false }
+    try {
+        Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction SilentlyContinue
+        $zip = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path -LiteralPath $JarPath).Path)
+        try {
+            $e = $zip.GetEntry($Entry)
+            if (-not $e) { return $false }
+            $s = $e.Open()
+            try {
+                $buf = New-Object byte[] 2
+                $n = $s.Read($buf, 0, 2)
+                return ($n -eq 2 -and $buf[0] -eq 0x50 -and $buf[1] -eq 0x4B)
+            } finally { $s.Close() }
+        } finally { $zip.Dispose() }
+    } catch {
+        return $false
+    }
+}
+
+# 在线编辑走 pva-service :8082。win-run 与 poi 并行打包并拉起。
+function Invoke-PvaServiceBuildAndStart {
+    param(
+        $Config,
+        [string]$LogDir,
+        [switch]$SkipBuild
+    )
+
+    $pvaDir = $Config["PVA_DIR"]
+    $jarName = if ($Config["PVA_JAR_NAME"]) { $Config["PVA_JAR_NAME"] } else { "pva-service.jar" }
+    $jarRel = Join-Path "target" $jarName
+    $port = if ($Config["PVA_SERVICE_PORT"]) { [int]$Config["PVA_SERVICE_PORT"] } else { 8082 }
+    $javaOpts = if ($Config["PVA_JAVA_OPTS"]) { $Config["PVA_JAVA_OPTS"] } else { "-Xms512m -Xmx6g" }
+    $mvnLog = Join-Path $LogDir "mvn-pva-build.log"
+    $ppEntry = "BOOT-INF/classes/excel/PP_ProdDemandPlan_template.bin"
+    $qrEntry = "BOOT-INF/classes/quarterly/Y26-quarter-template.bin"
+
+    if (-not (Test-Path -LiteralPath $pvaDir)) {
+        throw "pva-service dir missing: $pvaDir"
+    }
+
+    Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue |
+        ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }
+    Get-CimInstance Win32_Process -Filter "Name='java.exe'" -ErrorAction SilentlyContinue |
+        Where-Object { $_.CommandLine -match [regex]::Escape($jarName) } |
+        ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+
+    Push-Location $pvaDir
+    try {
+        if (-not $SkipBuild) {
+            Write-Host "[start] pva-service mvn package ..." -ForegroundColor Cyan
+            & mvn package -DskipTests *> $mvnLog
+            if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $jarRel)) {
+                if (-not (Test-Path -LiteralPath $jarRel)) {
+                    throw "pva mvn package failed and jar missing, see $mvnLog"
+                }
+                Write-Host "[warn] pva mvn failed, starting existing jar (see $mvnLog)" -ForegroundColor Yellow
+            }
+        } elseif (-not (Test-Path -LiteralPath $jarRel)) {
+            throw "pva jar missing: $jarRel"
+        }
+
+        $jarAbs = (Resolve-Path -LiteralPath $jarRel).Path
+        $ensurePp = Join-Path $pvaDir "scripts\Ensure-PlainPpTemplateInJar.ps1"
+        if ((Test-Path -LiteralPath $ensurePp) -and -not (Test-PvaJarEntryIsPlainZip -JarPath $jarAbs -Entry $ppEntry)) {
+            Write-Host "[pva] PP template in jar is not plain zip, repacking..." -ForegroundColor Yellow
+            & $ensurePp -JarPath $jarAbs -PvaDir $pvaDir
+            if ($LASTEXITCODE -ne 0) { throw "Ensure-PlainPpTemplateInJar failed (exit $LASTEXITCODE)" }
+        }
+        $ensureQr = Join-Path $pvaDir "scripts\Ensure-PlainQuarterlyPptInJar.ps1"
+        if ((Test-Path -LiteralPath $ensureQr) -and -not (Test-PvaJarEntryIsPlainZip -JarPath $jarAbs -Entry $qrEntry)) {
+            Write-Host "[pva] quarterly PPT in jar is not plain, repacking..." -ForegroundColor Yellow
+            & $ensureQr -JarPath $jarAbs -PvaDir $pvaDir
+            if ($LASTEXITCODE -ne 0) { throw "Ensure-PlainQuarterlyPptInJar failed (exit $LASTEXITCODE)" }
+        }
+    } finally {
+        Pop-Location
+    }
+
+    $jarAbs = Join-Path $pvaDir $jarRel
+    $scriptsDir = Split-Path -Parent ((Resolve-Path -LiteralPath $LogDir).Path)
+    Import-LocalAppSecrets -ScriptsDir $scriptsDir
+    $jvmArgs = $javaOpts.Split(" ", [System.StringSplitOptions]::RemoveEmptyEntries)
+    $allArgs = @($jvmArgs + @("-jar", $jarAbs, "--spring.profiles.active=dev"))
+    Write-Host "[start] pva-service :$port" -ForegroundColor Cyan
+    Start-HiddenWithLog -FilePath "java" `
+        -ArgumentList $allArgs `
+        -WorkingDirectory $pvaDir `
+        -LogPath (Join-Path $LogDir "pva-service.log")
+
+    $deadline = (Get-Date).AddSeconds(180)
+    while ((Get-Date) -lt $deadline) {
+        if (Test-PortListenQuiet -Port $port) {
+            Write-Host "[ok] pva-service :$port" -ForegroundColor Green
+            return
+        }
+        Start-Sleep -Seconds 1
+    }
+    throw "pva-service not listening on :$port within 180s (see $LogDir/pva-service.log)"
+}
+
 function Clear-MpaProdBuildEnv {
     Remove-Item Env:VUE_CLI_SERVICE_PAGE -ErrorAction SilentlyContinue
     Remove-Item Env:npm_config_page -ErrorAction SilentlyContinue
@@ -641,7 +745,7 @@ function Write-WinRunSummary {
         }
     }
 
-    foreach ($name in @("agent", "backend", "frontend")) {
+    foreach ($name in @("agent", "backend", "pva", "frontend")) {
         $errLog = Join-Path $LogDir ("worker-" + $name + ".log.err")
         if (-not (Test-Path -LiteralPath $errLog)) { continue }
         $rawErr = Get-Content -LiteralPath $errLog -Raw -ErrorAction SilentlyContinue
@@ -659,6 +763,7 @@ function Write-WinRunSummary {
         Write-Host "  ALL OK - local stack is running" -ForegroundColor Green
         Write-Host "  frontend  http://localhost:8091/main/" -ForegroundColor Green
         Write-Host "  backend   http://localhost:$Port/poi-api" -ForegroundColor Green
+        Write-Host "  pva       http://127.0.0.1:8082/pva-api" -ForegroundColor Green
         Write-Host "  agent     http://127.0.0.1:18081" -ForegroundColor Green
     } else {
         Write-Host "  SOME FAILED - check logs under scripts/logs/" -ForegroundColor Red

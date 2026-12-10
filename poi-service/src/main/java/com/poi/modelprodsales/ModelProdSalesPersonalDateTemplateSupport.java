@@ -139,6 +139,7 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
     /**
      * 在线填写用的项目信息表：表头第 1 行，仅配置里的项目信息列。
      * 列宽默认偏窄，只有「大机种」「机种-DP/MRP」加宽；表头与预留行统一细黑框。
+     * 「Total良率」整列隐藏，格子和已有值仍在，保存时照原列读回。
      */
     static byte[] buildSuiteInfoWorkbook(List<Map<String, String>> rows) throws IOException {
         String[] cols = ModelProdSalesHeaderCatalog.masterFixedHeaders();
@@ -181,8 +182,21 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
                     cell.setCellStyle(dataStyle);
                 }
             }
+            hideSuiteTotalYieldColumn(sheet, cols);
             ModelProdSalesWorkbookFinish.writePlain(wb, bos);
             return bos.toByteArray();
+        }
+    }
+
+    /** 在线表不展示 Total良率。列和格子留下，避免保存时把已有良率读丢。 */
+    private static void hideSuiteTotalYieldColumn(Sheet sheet, String[] cols) {
+        if (sheet == null || cols == null) {
+            return;
+        }
+        for (int i = 0; i < cols.length; i++) {
+            if (ModelProdSalesHeaderNames.same("Total良率", cols[i])) {
+                sheet.setColumnHidden(i, true);
+            }
         }
     }
 

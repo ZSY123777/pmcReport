@@ -35,6 +35,11 @@ public class ModelProdSalesMacroLinks {
 
     /** 本机宏将要装上的源码。接口根换成当前环境后再算版本。 */
     public static byte[] currentMacroSource() {
+        return sourceFor(currentBase());
+    }
+
+    /** 按下载时所在环境替换接口根后的宏源码。版本号用这份字节计算。 */
+    public static byte[] sourceFor(String apiBase) {
         InputStream in = ModelProdSalesMacroLinks.class.getResourceAsStream("/modelprodsales/MpsRefresh.bas");
         if (in == null) {
             return null;
@@ -47,7 +52,7 @@ public class ModelProdSalesMacroLinks {
                 bos.write(buf, 0, n);
             }
             String source = new String(bos.toByteArray(), StandardCharsets.UTF_8);
-            String base = currentBase();
+            String base = normalize(apiBase);
             if (!LOCAL_BASE.equals(base)) {
                 source = source.replace(LOCAL_BASE, base);
             }

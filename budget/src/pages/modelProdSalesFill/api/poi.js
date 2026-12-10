@@ -347,7 +347,7 @@ export function importMySuiteWorkbook(file, versionId) {
 }
 
 export async function downloadProjectInfoSheet(period, suites) {
-  const fallback = '项目信息.xlsx'
+  const fallback = '项目信息.xlsm'
   const response = await axios.post(`${POI_BASE_URL}/model-prod-sales/my-suites/download`, {
     period: period || '',
     suites: suites || []

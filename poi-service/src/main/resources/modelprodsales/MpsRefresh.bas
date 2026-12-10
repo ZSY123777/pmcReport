@@ -3,7 +3,7 @@ Attribute VB_Name = "MpsRefresh"
 ' 重新下载宏只认源码里有 Sub ①生成产销模板，不认宏自己的编号。
 ' 厂别、表头、上部类别、套内类别都从产销配置接口读，不在这里写死。
 ' 每个宏开始时都会再读一次。公式用相对引用，不写 $。
-' 执行前对一下宏版本。工作簿里的号不是最新时，先重新下载，换完再继续刚才那次。
+' 执行前对一下宏版本。对不上服务器上的号，当前这份不改表；换上服务器的宏之后才继续。
 
 ' 没写到工作簿上时的后备。下载时会把当时的环境写进名称 MpsApiBase，优先用那个。
 Private Const 默认接口根 As String = "http://127.0.0.1:8081/poi-api"
@@ -51,11 +51,42 @@ Private 生成进行中 As Boolean
 ' 0 表示整表都写。⑥项目增删只给新套写公式时，记下新套第一行。
 Private 只写起始行 As Long
 ' 各宏的进度都写在 Excel 左下角状态栏。完成提示先把 Excel 拉到前面再弹。
+' ⑦排完序再跑②时先记下结果，等②结束由⑦一次弹出。
+Private 排序后刷新 As Boolean
+Private 刷新结果文字 As String
 Private 进度开着 As Boolean
 Private 进度名 As String
 Private 进度已做 As Long
 Private 进度一共 As Long
 Private 最后一步 As String
+Private Type 手改矩形
+    Left As Long
+    Top As Long
+    Right As Long
+    Bottom As Long
+End Type
+Private Type 手改点
+    x As Long
+    y As Long
+End Type
+' 提交手改弹出三个按钮时，用来改「是 / 否 / 取消」的文字。
+Private Declare PtrSafe Function SetWindowsHookEx Lib "user32" Alias "SetWindowsHookExW" ( _
+    ByVal idHook As Long, ByVal lpfn As LongPtr, ByVal hmod As LongPtr, ByVal dwThreadId As Long) As LongPtr
+Private Declare PtrSafe Function UnhookWindowsHookEx Lib "user32" (ByVal hHook As LongPtr) As Long
+Private Declare PtrSafe Function CallNextHookEx Lib "user32" ( _
+    ByVal hHook As LongPtr, ByVal nCode As Long, ByVal wParam As LongPtr, ByVal lParam As LongPtr) As LongPtr
+Private Declare PtrSafe Function GetCurrentThreadId Lib "kernel32" () As Long
+Private Declare PtrSafe Function GetDlgItem Lib "user32" (ByVal hDlg As LongPtr, ByVal nIDDlgItem As Long) As LongPtr
+Private Declare PtrSafe Function SetWindowTextW Lib "user32" (ByVal hWnd As LongPtr, ByVal lpString As LongPtr) As Long
+Private Declare PtrSafe Function GetWindowRect Lib "user32" (ByVal hWnd As LongPtr, ByRef lpRect As 手改矩形) As Long
+Private Declare PtrSafe Function SetWindowPos Lib "user32" ( _
+    ByVal hWnd As LongPtr, ByVal hWndInsertAfter As LongPtr, _
+    ByVal x As Long, ByVal y As Long, ByVal cx As Long, ByVal cy As Long, ByVal wFlags As Long) As Long
+Private Declare PtrSafe Function ScreenToClient Lib "user32" (ByVal hWnd As LongPtr, ByRef lpPoint As 手改点) As Long
+Private Declare PtrSafe Function GetDC Lib "user32" (ByVal hWnd As LongPtr) As LongPtr
+Private Declare PtrSafe Function ReleaseDC Lib "user32" (ByVal hWnd As LongPtr, ByVal hdc As LongPtr) As Long
+Private Declare PtrSafe Function GetDeviceCaps Lib "gdi32" (ByVal hdc As LongPtr, ByVal nIndex As Long) As Long
+Private 手改钩子 As LongPtr
 
 Private Function 接口根() As String
     Dim raw As String
@@ -106,7 +137,7 @@ Private Sub 删名称(ByVal name As String)
     Err.Clear
 End Sub
 
-' 后端这份宏源码的版本号。拿不到就返回空，调用方照旧执行本机这份。
+' 后端这份宏源码的版本号。拿不到就返回空，调用方跳过版本检查、照常执行。
 Private Function 取宏版本号() As String
     Dim http As Object
     Dim rev As String
@@ -137,15 +168,15 @@ Private Function 宏是最新(ByVal 继续 As String) As Boolean
         写名称 "MpsMacroUpdating", "0"
     End If
     rev = 取宏版本号()
+    If Len(rev) > 0 And rev = 读名称("MpsMacroRev") Then
+        宏是最新 = True
+        Exit Function
+    End If
     If Len(rev) = 0 Then
         宏是最新 = True
         Exit Function
     End If
-    If rev = 读名称("MpsMacroRev") Then
-        宏是最新 = True
-        Exit Function
-    End If
-    Application.StatusBar = "宏不是最新，正在更新，完成后会继续刚才的操作"
+    Application.StatusBar = "宏版本不对，正在换成服务器上的宏，换完才继续"
     If Not 下载并换宏(继续, rev) Then Application.StatusBar = False
 End Function
 
@@ -205,11 +236,11 @@ Fail:
 End Function
 
 Public Sub MpsRunRefreshPlantTop(ByVal control As Object)
-    ②刷新月格Total汇总
+    ②刷新月格_Total_汇总_返修
 End Sub
 
 Public Sub MpsRunRefreshGroup(ByVal control As Object)
-    ②刷新月格Total汇总
+    ②刷新月格_Total_汇总_返修
 End Sub
 
 Public Sub MpsRunCheckFormulaValues(ByVal control As Object)
@@ -279,9 +310,10 @@ Fail:
 End Sub
 
 ' 先改不对的分厂月格，再重写上部 Total，最后在已有的集团汇总上刷新。没有这张表才新建。
+' 刷新完再写返修公式：分厂和集团汇总都补 RD返修两行。
 ' PMC 月格在上部公式写完并算出值之后收成数值，上部其它类别仍是公式。
-Public Sub ②刷新月格Total汇总()
-    If Not 宏是最新("②刷新月格Total汇总") Then Exit Sub
+Public Sub ②刷新月格_Total_汇总_返修()
+    If Not 宏是最新("②刷新月格_Total_汇总_返修") Then Exit Sub
     Dim ws As Worksheet
     Dim groupWs As Worksheet
     Dim suites() As Variant
@@ -292,6 +324,7 @@ Public Sub ②刷新月格Total汇总()
     Dim nTodo As Long
     Dim oldCalc As XlCalculation
     Dim msg As String
+    Dim repairMsg As String
 
     If Not 读取配置() Then Exit Sub
     准备快查
@@ -304,7 +337,7 @@ Public Sub ②刷新月格Total汇总()
     For Each ws In ThisWorkbook.Worksheets
         If 是分厂表(ws) Then nTodo = nTodo + 1
     Next ws
-    开始进度 "②刷新月格Total汇总", nTodo + 1
+    开始进度 "②刷新月格_Total_汇总_返修", nTodo + 1
     For Each ws In ThisWorkbook.Worksheets
         If Not 是分厂表(ws) Then GoTo NextPlant
         进度一步 "正在刷新 " & ws.Name
@@ -318,26 +351,28 @@ NextPlant:
     进度一步 "正在刷新集团汇总"
     Set groupWs = 准备集团汇总()
     If groupWs Is Nothing Then
+        repairMsg = 执行返修公式()
         结束进度
         Application.Calculation = oldCalc
         Application.EnableEvents = True
         Application.ScreenUpdating = True
         msg = "已重写 " & n & " 张分厂表的上部公式。没有项目表，集团汇总未生成。" & vbCrLf & _
-            月格结果句(nFormula, nPmc)
-        弹出 msg, vbExclamation, "②刷新月格Total汇总"
+            月格结果句(nFormula, nPmc) & vbCrLf & vbCrLf & repairMsg
+        交出刷新提示 msg, vbExclamation
         Exit Sub
     End If
     铺集团版式 groupWs, 找到项目表()
     调整套数 groupWs, suiteCount
     写入集团套 groupWs, suites, suiteCount
     写分厂上部 groupWs
+    repairMsg = 执行返修公式()
     结束进度
     Application.Calculation = oldCalc
     Application.EnableEvents = True
     Application.ScreenUpdating = True
     msg = "已重写 " & n & " 张分厂表的上部公式，并刷新「" & groupWs.Name & "」，共 " & suiteCount & " 套。" & vbCrLf & _
-        月格结果句(nFormula, nPmc)
-    弹出 msg, vbInformation, "②刷新月格Total汇总"
+        月格结果句(nFormula, nPmc) & vbCrLf & vbCrLf & repairMsg
+    交出刷新提示 msg, vbInformation
     Exit Sub
 Clean:
     只写起始行 = 0
@@ -345,7 +380,16 @@ Clean:
     Application.Calculation = oldCalc
     Application.EnableEvents = True
     Application.ScreenUpdating = True
-    弹出 "②刷新月格Total汇总失败：" & Err.Description, vbExclamation, "②刷新月格Total汇总"
+    交出刷新提示 "②刷新月格_Total_汇总_返修失败：" & Err.Description, vbExclamation
+End Sub
+
+Private Sub 交出刷新提示(ByVal msg As String, ByVal buttons As VbMsgBoxStyle)
+    If 排序后刷新 Then
+        刷新结果文字 = msg
+        排序后刷新 = False
+        Exit Sub
+    End If
+    弹出 msg, buttons, "②刷新月格_Total_汇总_返修"
 End Sub
 
 Private Function 月格结果句(ByVal nFormula As Long, ByVal nPmc As Long) As String
@@ -796,6 +840,101 @@ Clean:
     弹出 "⑨去掉校验底色失败：" & Err.Description, vbExclamation, "⑨去掉校验底色"
 End Sub
 
+' 项目表和分厂表的项目信息区按套假合并：拆掉真实合并，空着的行补上等于套首行的公式，样式刷到每一行。
+' 类别、月格、周格不动。集团汇总不动。
+Public Sub 批量统一单元格()
+    If Not 宏是最新("批量统一单元格") Then Exit Sub
+    Dim ws As Worksheet
+    Dim name As Variant
+    Dim seen As Object
+    Dim lines As String
+    Dim nTodo As Long
+    Dim nSheet As Long
+    Dim oldCalc As XlCalculation
+
+    If Not 读取配置() Then Exit Sub
+    准备快查
+    Set seen = CreateObject("Scripting.Dictionary")
+    On Error GoTo Clean
+    oldCalc = Application.Calculation
+    Application.ScreenUpdating = False
+    Application.EnableEvents = False
+    Application.DisplayAlerts = False
+    Application.Calculation = xlCalculationManual
+    If Not 配置项目表 Is Nothing Then
+        For Each name In 配置项目表
+            Set ws = Nothing
+            On Error Resume Next
+            Set ws = ThisWorkbook.Worksheets(CStr(name))
+            On Error GoTo Clean
+            If Not ws Is Nothing Then
+                If Not seen.Exists(ws.Name) Then
+                    seen.Add ws.Name, 1
+                    nTodo = nTodo + 1
+                End If
+            End If
+        Next name
+    End If
+    For Each ws In ThisWorkbook.Worksheets
+        If 是分厂表(ws) Then
+            If Not seen.Exists(ws.Name) Then
+                seen.Add ws.Name, 1
+                nTodo = nTodo + 1
+            End If
+        End If
+    Next ws
+    If nTodo < 1 Then
+        Application.Calculation = oldCalc
+        Application.DisplayAlerts = True
+        Application.EnableEvents = True
+        Application.ScreenUpdating = True
+        弹出 "没有可统一的项目表或分厂表。", vbInformation, "批量统一单元格"
+        Exit Sub
+    End If
+    开始进度 "批量统一单元格", nTodo
+    If Not 配置项目表 Is Nothing Then
+        For Each name In 配置项目表
+            Set ws = Nothing
+            On Error Resume Next
+            Set ws = ThisWorkbook.Worksheets(CStr(name))
+            On Error GoTo Clean
+            If Not ws Is Nothing Then
+                If seen(ws.Name) <> 2 Then
+                    进度一步 "正在统一 " & ws.Name
+                    lines = lines & ws.Name & "：" & 统一一张表项目信息(ws) & vbCrLf
+                    nSheet = nSheet + 1
+                    seen(ws.Name) = 2
+                End If
+            End If
+        Next name
+    End If
+    For Each ws In ThisWorkbook.Worksheets
+        If 是分厂表(ws) Then
+            If seen(ws.Name) <> 2 Then
+                进度一步 "正在统一 " & ws.Name
+                lines = lines & ws.Name & "：" & 统一一张表项目信息(ws) & vbCrLf
+                nSheet = nSheet + 1
+            End If
+        End If
+    Next ws
+    结束进度
+    Application.CutCopyMode = False
+    Application.Calculation = oldCalc
+    Application.DisplayAlerts = True
+    Application.EnableEvents = True
+    Application.ScreenUpdating = True
+    弹出 "已统一 " & nSheet & " 张表的项目信息。" & vbCrLf & vbCrLf & lines, vbInformation, "批量统一单元格"
+    Exit Sub
+Clean:
+    结束进度
+    Application.CutCopyMode = False
+    Application.Calculation = oldCalc
+    Application.DisplayAlerts = True
+    Application.EnableEvents = True
+    Application.ScreenUpdating = True
+    弹出 "批量统一单元格失败：" & Err.Description, vbExclamation, "批量统一单元格"
+End Sub
+
 ' 按配置建分厂表，再在这些表上写数量公式。
 ' 不调用刷新、校验、提交手改。
 Public Sub ①生成产销模板()
@@ -937,15 +1076,21 @@ Clean:
 End Sub
 
 ' 把当前工作簿按网页「上传手改」入库。不改格子，不把公式收成数值。
+' 先确认月份，再从项目表「RD/智禾 PC」里选上传人。上传并定版会在入手改区之后再定版。
 Public Sub ③提交手改()
     If Not 宏是最新("③提交手改") Then Exit Sub
     Dim period As String
     Dim userName As String
+    Dim names As Collection
     Dim folder As String
     Dim copyPath As String
     Dim fileName As String
     Dim answer As String
     Dim msg As String
+    Dim choice As Long
+    Dim alsoConfirm As Boolean
+    Dim fileId As Long
+    Dim confirmAnswer As String
 
     period = Trim$(InputBox("上传到哪个月？按年-两位月填写。2027年1月填 2027-01。", "③提交手改", Format$(Date, "yyyy-mm")))
     If Len(period) = 0 Then Exit Sub
@@ -954,8 +1099,14 @@ Public Sub ③提交手改()
         弹出 "月份格式不对。2027年1月请填 2027-01。", vbExclamation, "③提交手改"
         Exit Sub
     End If
-    userName = Trim$(Environ$("USERNAME"))
-    If Len(userName) = 0 Then userName = "excel"
+    If Not 读取配置() Then Exit Sub
+    Set names = 项目表上的人()
+    If names Is Nothing Or names.Count = 0 Then Exit Sub
+    userName = 问上传给谁(names)
+    If Len(userName) = 0 Then Exit Sub
+    choice = 问上传方式(period, userName)
+    If choice = vbCancel Or choice = 0 Then Exit Sub
+    alsoConfirm = (choice = vbYes)
     fileName = ThisWorkbook.Name
     If Len(fileName) = 0 Then fileName = "手改产销表.xlsm"
     If LCase$(Right$(fileName, 5)) <> ".xlsm" And LCase$(Right$(fileName, 5)) <> ".xlsx" And LCase$(Right$(fileName, 4)) <> ".xls" Then
@@ -965,7 +1116,11 @@ Public Sub ③提交手改()
     If Len(folder) = 0 Then folder = Environ$("TMP")
     copyPath = folder & "\mps-hand-" & Format$(Now, "yyyymmddhhnnss") & ".xlsm"
     On Error GoTo Clean
-    开始进度 "③提交手改", 2
+    If alsoConfirm Then
+        开始进度 "③提交手改", 3
+    Else
+        开始进度 "③提交手改", 2
+    End If
     Application.DisplayAlerts = False
     进度说 "正在另存副本"
     ThisWorkbook.SaveCopyAs copyPath
@@ -974,14 +1129,35 @@ Public Sub ③提交手改()
     answer = 上传手改副本(copyPath, fileName, period, userName)
     On Error Resume Next
     Kill copyPath
+    copyPath = ""
     On Error GoTo Clean
     msg = 抽出Json消息(answer)
     If Len(msg) = 0 Then msg = answer
-    结束进度
-    If InStr(1, answer, """code"":200", vbTextCompare) > 0 Or InStr(1, answer, """code"": 200", vbTextCompare) > 0 Then
-        弹出 msg & vbCrLf & "已按用户 " & userName & " 上传到 " & period & "。", vbInformation, "③提交手改"
-    Else
+    If Not 是成功返回(answer) Then
+        结束进度
         弹出 "上传失败：" & msg, vbExclamation, "③提交手改"
+        Exit Sub
+    End If
+    If Not alsoConfirm Then
+        结束进度
+        弹出 msg & vbCrLf & "已按用户 " & userName & " 上传到 " & period & "。", vbInformation, "③提交手改"
+        Exit Sub
+    End If
+    fileId = 抽出Json整数(answer, "file_id")
+    If fileId < 1 Then
+        结束进度
+        弹出 "已上传到手改区，但没有拿到文件号，没有定版。" & vbCrLf & msg, vbExclamation, "③提交手改"
+        Exit Sub
+    End If
+    进度一步 "正在定版"
+    confirmAnswer = 定版手改(fileId, userName)
+    msg = 抽出Json消息(confirmAnswer)
+    If Len(msg) = 0 Then msg = confirmAnswer
+    结束进度
+    If 是成功返回(confirmAnswer) Then
+        弹出 "已按用户 " & userName & " 上传到 " & period & "，并已定版。", vbInformation, "③提交手改"
+    Else
+        弹出 "已上传到手改区，定版没有完成：" & vbCrLf & msg, vbExclamation, "③提交手改"
     End If
     Exit Sub
 Clean:
@@ -1063,6 +1239,214 @@ Private Function 上传手改副本(ByVal copyPath As String, ByVal fileName As 
     上传手改副本 = CStr(http.Status) & vbLf & CStr(http.responseText)
 End Function
 
+' 只读项目表「RD/智禾 PC」。列没有或一个人都没有时，这里直接说明并返回空集合。
+Private Function 项目表上的人() As Collection
+    Dim project As Worksheet
+    Dim names As Collection
+    Dim header As Long
+    Dim pcCol As Long
+    Dim lastR As Long
+    Dim r As Long
+    Set names = New Collection
+    Set 项目表上的人 = names
+    Set project = 找到项目表()
+    If project Is Nothing Then
+        弹出 "没有项目表，不能选择上传用户。", vbExclamation, "③提交手改"
+        Exit Function
+    End If
+    header = 找到表头(project)
+    pcCol = 0
+    If header > 0 Then pcCol = 找到列(project, header, "RD/智禾 PC")
+    If pcCol < 1 Then
+        弹出 "项目表找不到「RD/智禾 PC」，不能选择上传用户。", vbExclamation, "③提交手改"
+        Exit Function
+    End If
+    lastR = project.Cells(project.Rows.Count, pcCol).End(xlUp).Row
+    If lastR <= header Then
+        弹出 "项目表的「RD/智禾 PC」是空的，不能选择上传用户。", vbExclamation, "③提交手改"
+        Exit Function
+    End If
+    For r = header + 1 To lastR
+        收不重复 names, 引用到项目的字(project.Cells(r, pcCol), project)
+    Next r
+    If names.Count = 0 Then
+        弹出 "项目表的「RD/智禾 PC」是空的，不能选择上传用户。", vbExclamation, "③提交手改"
+    End If
+End Function
+
+' 一页只列十来个。0 翻到下一页，取消则不上传。
+Private Function 问上传给谁(ByVal names As Collection) As String
+    Dim page As Long
+    Dim pages As Long
+    Dim pageSize As Long
+    Dim startAt As Long
+    Dim i As Long
+    Dim prompt As String
+    Dim one As String
+    Dim picked As Variant
+    If names Is Nothing Or names.Count = 0 Then Exit Function
+    pageSize = 12
+    pages = (names.Count + pageSize - 1) \ pageSize
+    page = 1
+    Do
+        startAt = (page - 1) * pageSize + 1
+        prompt = "上传到哪位用户？输入序号。名单来自项目表的「RD/智禾 PC」，共 " & CStr(names.Count) & " 人。"
+        If pages > 1 Then
+            prompt = prompt & " 第 " & CStr(page) & "/" & CStr(pages) & " 页，输入 0 看下一页。"
+        End If
+        prompt = prompt & vbCrLf & vbCrLf
+        For i = startAt To names.Count
+            If i >= startAt + pageSize Then Exit For
+            one = Replace$(Replace$(CStr(names(i)), vbCr, " "), vbLf, " ")
+            prompt = prompt & CStr(i) & "  " & one & vbCrLf
+        Next i
+        picked = Application.InputBox(prompt, "③提交手改", Type:=1)
+        If VarType(picked) = vbBoolean Then Exit Function
+        If pages > 1 And picked = 0 Then
+            page = page + 1
+            If page > pages Then page = 1
+        ElseIf picked >= 1 And picked <= names.Count And picked = Int(picked) Then
+            问上传给谁 = CStr(names(CLng(picked)))
+            Exit Function
+        Else
+            弹出 "没有这个序号。", vbExclamation, "③提交手改"
+        End If
+    Loop
+End Function
+
+' 是 = 上传并定版，否 = 仅上传，取消 = 取消上传。按钮文字在弹出时改掉。
+Private Function 问上传方式(ByVal period As String, ByVal userName As String) As Long
+    Dim prompt As String
+    prompt = "上传到 " & period & "，用户「" & userName & "」。" & vbCrLf & vbCrLf & _
+        "上传并定版：先入手改区，再定版。" & vbCrLf & _
+        "仅上传：只入手改区。" & vbCrLf & _
+        "取消上传：这次不传。"
+    On Error Resume Next
+    Application.Interactive = True
+    Application.ScreenUpdating = True
+    ThisWorkbook.Activate
+    AppActivate Application.Caption
+    DoEvents
+    On Error GoTo 问完
+    手改钩子 = SetWindowsHookEx(5, AddressOf 手改按钮钩子, 0, GetCurrentThreadId())
+    问上传方式 = MsgBox(prompt, vbYesNoCancel + vbQuestion + vbDefaultButton2, "③提交手改")
+问完:
+    If 手改钩子 <> 0 Then
+        UnhookWindowsHookEx 手改钩子
+        手改钩子 = 0
+    End If
+End Function
+
+Private Function 手改按钮钩子(ByVal nCode As Long, ByVal wParam As LongPtr, ByVal lParam As LongPtr) As LongPtr
+    Dim h As LongPtr
+    h = 手改钩子
+    If nCode = 5 Then
+        On Error Resume Next
+        排手改按钮 wParam
+        If h <> 0 Then UnhookWindowsHookEx h
+        手改钩子 = 0
+        On Error GoTo 0
+    End If
+    手改按钮钩子 = CallNextHookEx(h, nCode, wParam, lParam)
+End Function
+
+Private Sub 排手改按钮(ByVal dlg As LongPtr)
+    Dim yesH As LongPtr
+    Dim noH As LongPtr
+    Dim cancelH As LongPtr
+    Dim dlgRc As 手改矩形
+    Dim btnRc As 手改矩形
+    Dim pt As 手改点
+    Dim hdc As LongPtr
+    Dim scale As Double
+    Dim y As Long
+    Dim h As Long
+    Dim w1 As Long
+    Dim w2 As Long
+    Dim w3 As Long
+    Dim gap As Long
+    Dim x As Long
+    Dim clientRight As Long
+    yesH = GetDlgItem(dlg, 6)
+    noH = GetDlgItem(dlg, 7)
+    cancelH = GetDlgItem(dlg, 2)
+    If yesH = 0 Or noH = 0 Or cancelH = 0 Then Exit Sub
+    SetWindowTextW yesH, StrPtr("上传并定版")
+    SetWindowTextW noH, StrPtr("仅上传")
+    SetWindowTextW cancelH, StrPtr("取消上传")
+    scale = 1
+    hdc = GetDC(0)
+    If hdc <> 0 Then
+        scale = GetDeviceCaps(hdc, 88) / 96
+        ReleaseDC 0, hdc
+    End If
+    If scale < 1 Then scale = 1
+    GetWindowRect yesH, btnRc
+    pt.x = btnRc.Left
+    pt.y = btnRc.Top
+    ScreenToClient dlg, pt
+    y = pt.y
+    h = btnRc.Bottom - btnRc.Top
+    If h < 10 Then h = CLng(24 * scale)
+    w1 = CLng(112 * scale)
+    w2 = CLng(80 * scale)
+    w3 = CLng(92 * scale)
+    gap = CLng(8 * scale)
+    GetWindowRect dlg, dlgRc
+    pt.x = dlgRc.Right
+    pt.y = dlgRc.Top
+    ScreenToClient dlg, pt
+    clientRight = pt.x
+    x = clientRight - CLng(12 * scale) - w3
+    SetWindowPos cancelH, 0, x, y, w3, h, &H4
+    x = x - gap - w2
+    SetWindowPos noH, 0, x, y, w2, h, &H4
+    x = x - gap - w1
+    If x < CLng(8 * scale) Then x = CLng(8 * scale)
+    SetWindowPos yesH, 0, x, y, w1, h, &H4
+End Sub
+
+Private Function 定版手改(ByVal fileId As Long, ByVal userName As String) As String
+    Dim http As Object
+    Set http = CreateObject("MSXML2.XMLHTTP")
+    http.Open "POST", 接口根() & "/model-prod-sales/confirm?fileId=" & CStr(fileId), False
+    http.setRequestHeader "X-Mps-User", userName
+    http.setRequestHeader "Content-Type", "application/x-www-form-urlencoded"
+    http.send "fileId=" & CStr(fileId)
+    定版手改 = CStr(http.Status) & vbLf & CStr(http.responseText)
+End Function
+
+Private Function 是成功返回(ByVal raw As String) As Boolean
+    是成功返回 = (InStr(1, raw, """code"":200", vbTextCompare) > 0 _
+        Or InStr(1, raw, """code"": 200", vbTextCompare) > 0)
+End Function
+
+Private Function 抽出Json整数(ByVal raw As String, ByVal key As String) As Long
+    Dim body As String
+    Dim p As Long
+    Dim i As Long
+    Dim digits As String
+    Dim ch As String
+    p = InStr(1, raw, vbLf)
+    If p > 0 Then body = Mid$(raw, p + 1) Else body = raw
+    p = InStr(1, body, """" & key & """")
+    If p = 0 Then Exit Function
+    p = InStr(p, body, ":")
+    If p = 0 Then Exit Function
+    For i = p + 1 To Len(body)
+        ch = Mid$(body, i, 1)
+        If ch >= "0" And ch <= "9" Then
+            digits = digits & ch
+        ElseIf Len(digits) > 0 Then
+            Exit For
+        ElseIf ch <> " " And ch <> vbTab And ch <> vbCr And ch <> vbLf Then
+            Exit Function
+        End If
+    Next i
+    If Len(digits) = 0 Then Exit Function
+    抽出Json整数 = CLng(digits)
+End Function
+
 Private Function 文字成Utf8(ByVal text As String) As Byte()
     Dim stm As Object
     Set stm = CreateObject("ADODB.Stream")
@@ -1128,26 +1512,19 @@ End Function
 ' 分厂：没有 RD返修时，在表底补两行（瓶颈投产-物料、模块产出），H 列写「RD返修」，部门写 RD。
 ' 上部月格汇总到表底（含返修）。返修段从第一个含「返修」的标记行开始。
 ' 瓶颈投产-物料只汇总标记行上方，再乘 (1-拆解率*返修率)。模块产出从第二个月起，用上一月同部门的瓶颈投产-物料乘良率。
-' 集团汇总只写上部月格，不补返修行。月列按表头认。1000_2 仍用 1000 的系数。
-Public Sub ④返修公式()
-    If Not 宏是最新("④返修公式") Then Exit Sub
+' 分厂和集团汇总都补 RD返修两行。月列按表头认。1000_2 仍用 1000 的系数。集团汇总不是厂别，用默认系数。
+' ②刷新完后调用。
+Private Function 执行返修公式() As String
     Dim params As Object
     Dim ws As Worksheet
     Dim lines As String
     Dim n As Long
-    Dim oldCalc As XlCalculation
     Dim result As String
+    Dim own As Boolean
 
-    If Not 读取配置() Then Exit Sub
-    准备快查
+    own = Not 进度开着
     Set params = 解析返修参数()
-    oldCalc = Application.Calculation
-    On Error GoTo Clean
-    Application.ScreenUpdating = False
-    Application.EnableEvents = False
-    Application.DisplayAlerts = False
-    Application.Calculation = xlCalculationManual
-    开始进度 "④返修公式", 1
+    If own Then 开始进度 "②刷新月格_Total_汇总_返修", 1
     For Each ws In ThisWorkbook.Worksheets
         If 是分厂表(ws) Then
             进度一步 "正在写返修公式 " & ws.Name
@@ -1157,33 +1534,19 @@ Public Sub ④返修公式()
         End If
     Next ws
     If Len(集团表名) > 0 Then
-        result = 写指定表返修(集团表名, params, True)
+        result = 写指定表返修(集团表名, params, False)
         If Len(result) > 0 Then
             lines = lines & 集团表名 & "：" & result & vbCrLf
             n = n + 1
         End If
     End If
-    Application.CutCopyMode = False
-    结束进度
-    Application.DisplayAlerts = True
-    Application.EnableEvents = True
-    Application.ScreenUpdating = True
-    Application.Calculation = oldCalc
+    If own Then 结束进度
     If n = 0 Then
-        弹出 "没有可写返修公式的表。", vbInformation, "④返修公式"
+        执行返修公式 = "没有可写返修公式的表。"
     Else
-        弹出 "返修公式已写入。" & vbCrLf & vbCrLf & lines, vbInformation, "④返修公式"
+        执行返修公式 = "返修公式已写入。" & vbCrLf & lines
     End If
-    Exit Sub
-Clean:
-    Application.CutCopyMode = False
-    结束进度
-    Application.DisplayAlerts = True
-    Application.EnableEvents = True
-    Application.ScreenUpdating = True
-    Application.Calculation = oldCalc
-    弹出 "④返修公式失败：" & Err.Description, vbExclamation, "④返修公式"
-End Sub
+End Function
 
 Private Function 写指定表返修(ByVal sheetName As String, ByVal params As Object, ByVal groupOnly As Boolean) As String
     Dim ws As Worksheet
@@ -1483,7 +1846,7 @@ Private Function 返修部门条件(ByVal ws As Worksheet, ByVal rowNum As Long,
 End Function
 
 ' 表底没有「RD返修」时补两行。上一行类别是瓶颈投产-物料，下一行是模块产出。H 列写 RD返修，部门写 RD。
-' 已经有 RD返修就不再补。两行整行刷深黄。集团汇总不走这里。
+' 已经有 RD返修就不再补。两行整行刷深黄。分厂和集团汇总都走这里。
 Private Function 补RD返修两行(ByVal ws As Worksheet, ByVal catCol As Long, ByVal deptCol As Long, _
     ByRef lastR As Long) As Boolean
     Dim r As Long
@@ -1585,7 +1948,9 @@ Private Function 锚点地址(ByVal cell As Range) As String
 End Function
 
 ' 按产销配置里的部门+速率顺序，整组搬动分厂表和集团汇总。不读「排序映射」表。
-' 上部和返修行不参加排序。对不上的组排到最后，原来的先后不变。
+' 上部和返修行不参加排序。返修标记在第 8 列，不在部门或类别上。
+' 返修行若夹在套中间，先挪到表底，再排上面的套。对不上的组排到最后，原来的先后不变。
+' 排完再跑一遍②，把搬家弄断的 Total 汇总重新写上。
 Public Sub ⑦映射排序()
     If Not 宏是最新("⑦映射排序") Then Exit Sub
     Dim depts As Collection
@@ -1645,9 +2010,13 @@ Public Sub ⑦映射排序()
     Application.Calculation = oldCalc
     If n = 0 Then
         弹出 "没有可排序的分厂表或集团汇总。", vbInformation, "⑦映射排序"
-    Else
-        弹出 "排序完成。" & vbCrLf & vbCrLf & lines, vbInformation, "⑦映射排序"
+        Exit Sub
     End If
+    排序后刷新 = True
+    刷新结果文字 = ""
+    ②刷新月格_Total_汇总_返修
+    If 排序后刷新 Then 排序后刷新 = False
+    弹出 "排序完成。" & vbCrLf & vbCrLf & lines & vbCrLf & 刷新结果文字, vbInformation, "⑦映射排序"
     Exit Sub
 Clean:
     Application.CutCopyMode = False
@@ -1740,6 +2109,7 @@ Private Function 排序一张表(ByVal ws As Worksheet, ByRef keys() As String, 
         排序一张表 = "格式不符，跳过"
         Exit Function
     End If
+    返修行挪到底 ws, catCol, deptCol, dataStart
     lastR = ws.Cells(ws.Rows.Count, catCol).End(xlUp).Row
     If lastR < dataStart Then
         排序一张表 = "无数据，跳过"
@@ -1748,7 +2118,9 @@ Private Function 排序一张表(ByVal ws As Worksheet, ByRef keys() As String, 
     If lastR > dataStart + 30000 Then lastR = dataStart + 30000
     lastGroupR = lastR
     For r = dataStart To lastR
-        If 是排序停行(格子文字(ws.Cells(r, catCol))) Or 是排序停行(格子文字(ws.Cells(r, deptCol))) Then
+        If 行含返修标记(ws, r, catCol, deptCol) _
+            Or 是排序停行(格子文字(ws.Cells(r, catCol))) _
+            Or 是排序停行(格子文字(ws.Cells(r, deptCol))) Then
             lastGroupR = r - 1
             Exit For
         End If
@@ -1869,6 +2241,60 @@ Private Function 排序权重(ByRef keys() As String, ByRef orders() As Long, By
         End If
     Next i
 End Function
+
+' 返修两行写在第 8 列。若后面还有套，整段挪到表底，避免排序时粘在上一套后面。
+Private Sub 返修行挪到底(ByVal ws As Worksheet, ByVal catCol As Long, ByVal deptCol As Long, ByVal dataStart As Long)
+    Dim lastR As Long
+    Dim r As Long
+    Dim repairStart As Long
+    Dim repairEnd As Long
+    Dim dest As Long
+    Dim wasProtected As Boolean
+    If ws Is Nothing Or catCol < 1 Or dataStart < 1 Then Exit Sub
+    wasProtected = ws.ProtectContents
+    On Error Resume Next
+    ws.Unprotect ""
+    ws.Unprotect
+    On Error GoTo 0
+    lastR = ws.Cells(ws.Rows.Count, catCol).End(xlUp).Row
+    If deptCol > 0 Then
+        If ws.Cells(ws.Rows.Count, deptCol).End(xlUp).Row > lastR Then
+            lastR = ws.Cells(ws.Rows.Count, deptCol).End(xlUp).Row
+        End If
+    End If
+    If lastR < dataStart Then GoTo 恢复保护
+    repairStart = 0
+    For r = dataStart To lastR
+        If 行含返修标记(ws, r, catCol, deptCol) Then
+            repairStart = r
+            Exit For
+        End If
+    Next r
+    If repairStart < 1 Then GoTo 恢复保护
+    repairEnd = repairStart
+    For r = repairStart + 1 To lastR
+        If 行含返修标记(ws, r, catCol, deptCol) Then
+            repairEnd = r
+        Else
+            Exit For
+        End If
+    Next r
+    If repairEnd >= lastR Then GoTo 恢复保护
+    dest = lastR + 2
+    On Error Resume Next
+    ws.Rows(CStr(repairStart) & ":" & CStr(repairEnd)).Copy Destination:=ws.Rows(dest)
+    If Err.Number = 0 Then ws.Rows(CStr(repairStart) & ":" & CStr(repairEnd)).Delete
+    Err.Clear
+    Application.CutCopyMode = False
+    On Error GoTo 0
+恢复保护:
+    If wasProtected Then
+        On Error Resume Next
+        ws.Protect Password:="", DrawingObjects:=True, Contents:=True, Scenarios:=True, UserInterfaceOnly:=False
+        ws.EnableSelection = xlNoRestrictions
+        On Error GoTo 0
+    End If
+End Sub
 
 Private Function 是排序停行(ByVal text As String) As Boolean
     text = Trim$(text)
@@ -3637,9 +4063,8 @@ NextIdCol:
     清表缓存 ws
 End Sub
 
-' 分厂列组合与页面生成的厂别表一致，不按项目表的列位置搬。
-' 固定区两组：A–G、L 到类别前一列，默认展开。类别和中间四列不进组。
-' 看周：全部月份、合计、备注，以及锚点月之前的周，收成一组。展开按钮在锚点月第一周。
+' 分厂列组合不跟项目表。固定区两组：A–G、L 到类别前一列，默认展开。类别和中间四列不进组。
+' 第三个组合按今天所在月：月份、合计、备注，以及本月之前的周收起。本月第一周留在组外。
 Private Sub 铺分厂列组合(ByVal ws As Worksheet, ByVal project As Worksheet, ByVal srcHeader As Long)
     Dim headerRow As Long
     Dim catCol As Long
@@ -3658,7 +4083,7 @@ Private Sub 铺分厂列组合(ByVal ws As Worksheet, ByVal project As Worksheet
     If catCol < 1 Then Exit Sub
     lastCol = ws.Cells(headerRow, ws.Columns.Count).End(xlToLeft).Column
     If lastCol < catCol Then Exit Sub
-    anchor = 项目锚点月(project, srcHeader)
+    anchor = Format$(Date, "yyyy-mm")
     On Error Resume Next
     ws.Columns.ClearOutline
     On Error GoTo 0
@@ -3698,24 +4123,6 @@ Private Sub 铺分厂列组合(ByVal ws As Worksheet, ByVal project As Worksheet
     End If
     ws.Range(ws.Columns(1), ws.Columns(catCol)).Hidden = False
 End Sub
-
-' 项目表上第一列没被收起的周，所在月就是本版锚点月。
-Private Function 项目锚点月(ByVal project As Worksheet, ByVal srcHeader As Long) As String
-    Dim lastCol As Long
-    Dim c As Long
-    Dim title As String
-    If project Is Nothing Or srcHeader < 1 Then Exit Function
-    lastCol = project.Cells(srcHeader, project.Columns.Count).End(xlToLeft).Column
-    For c = 1 To lastCol
-        title = 格子文字(project.Cells(srcHeader, c))
-        If 文本是周列(title) Then
-            If project.Columns(c).Hidden = False Then
-                项目锚点月 = 周所属月(title)
-                Exit Function
-            End If
-        End If
-    Next c
-End Function
 
 ' 正式表头和第 1 行写同一个字。组合行只带走「项目」上原来的字，月份、Total、备注的组合行留空。
 Private Sub 落到表头(ByVal project As Worksheet, ByVal srcHeader As Long, ByVal srcCol As Long, _
@@ -4196,6 +4603,160 @@ Private Sub 拆掉样例(ByVal sample As Range)
     sample.UnMerge
     sample.Clear
     On Error GoTo 0
+End Sub
+
+' 一套项目信息：先拆掉这一段的真实合并，被合并盖住的空行写成等于套首行，再刷假合并样式。已有内容不改。
+Private Function 统一一张表项目信息(ByVal ws As Worksheet) As String
+    Dim header As Long
+    Dim catCol As Long
+    Dim deptCol As Long
+    Dim dataStart As Long
+    Dim lastR As Long
+    Dim r As Long
+    Dim text As String
+    Dim currentStart As Long
+    Dim n As Long
+    Dim wasProtected As Boolean
+    Dim onProject As Boolean
+    If ws Is Nothing Then
+        统一一张表项目信息 = "没有表，跳过"
+        Exit Function
+    End If
+    header = 找到表头(ws)
+    If header < 1 Then
+        统一一张表项目信息 = "格式不符，跳过"
+        Exit Function
+    End If
+    catCol = 表上类别列(ws, header)
+    If catCol < 2 Then
+        统一一张表项目信息 = "格式不符，跳过"
+        Exit Function
+    End If
+    deptCol = 找到列(ws, header, "部门")
+    dataStart = header + 1
+    onProject = 名单含(配置项目表, Trim$(ws.Name))
+    If Not onProject Then
+        If 配置数据起 > dataStart Then dataStart = 配置数据起
+    End If
+    lastR = ws.Cells(ws.Rows.Count, catCol).End(xlUp).Row
+    If lastR < dataStart Then
+        统一一张表项目信息 = "无数据，跳过"
+        Exit Function
+    End If
+    If lastR > dataStart + 30000 Then lastR = dataStart + 30000
+    wasProtected = ws.ProtectContents
+    On Error Resume Next
+    ws.Unprotect ""
+    ws.Unprotect
+    On Error GoTo 统一失败
+    For r = dataStart To lastR
+        If 行含返修标记(ws, r, catCol, deptCol) _
+            Or 是排序停行(格子文字(ws.Cells(r, catCol))) _
+            Or 是排序停行(格子文字(ws.Cells(r, deptCol))) Then
+            lastR = r - 1
+            Exit For
+        End If
+    Next r
+    If lastR < dataStart Then
+        统一一张表项目信息 = "无普通组，跳过"
+        GoTo 统一收尾
+    End If
+    currentStart = 0
+    For r = dataStart To lastR
+        text = 格子文字(ws.Cells(r, catCol))
+        If 是销售起(text) Then
+            If currentStart > 0 Then
+                统一一套项目信息 ws, header, currentStart, r - 1, catCol
+                n = n + 1
+            End If
+            currentStart = r
+        End If
+    Next r
+    If currentStart > 0 Then
+        统一一套项目信息 ws, header, currentStart, lastR, catCol
+        n = n + 1
+    End If
+    If n < 1 Then
+        统一一张表项目信息 = "未找到套，跳过"
+    Else
+        统一一张表项目信息 = "假合并 " & n & " 套"
+    End If
+    GoTo 统一收尾
+统一失败:
+    统一一张表项目信息 = "失败：" & Err.Description
+    Err.Clear
+统一收尾:
+    If wasProtected Then
+        On Error Resume Next
+        ws.Protect Password:="", DrawingObjects:=True, Contents:=True, Scenarios:=True, UserInterfaceOnly:=False
+        ws.EnableSelection = xlNoRestrictions
+        On Error GoTo 0
+    End If
+End Function
+
+Private Sub 统一一套项目信息(ByVal ws As Worksheet, ByVal header As Long, _
+    ByVal r1 As Long, ByVal r2 As Long, ByVal catCol As Long)
+    Dim c As Long
+    Dim title As String
+    Dim yieldCol As Long
+    If r2 < r1 Or catCol < 2 Then Exit Sub
+    yieldCol = 0
+    For c = 1 To catCol - 1
+        title = 表头文本(ws, header, c)
+        If title = "Total良率" Then yieldCol = c
+        If 是项目信息列(title) Or title = "Total良率" Then
+            拆开一列 ws, r1, r2, c
+            补套内空行 ws, r1, r2, c
+        End If
+    Next c
+    ws.Rows(CStr(r1) & ":" & CStr(r2)).RowHeight = 18
+    假合并一段 ws, r1, r2, catCol, yieldCol
+End Sub
+
+Private Function 是项目信息列(ByVal title As String) As Boolean
+    title = Trim$(title)
+    If Len(title) = 0 Then Exit Function
+    If title = "类别" Or title = "业务分类" Then Exit Function
+    If title = "Total" Or title = "备注" Or title = "Total良率" Then Exit Function
+    是项目信息列 = True
+End Function
+
+Private Sub 拆开一列(ByVal ws As Worksheet, ByVal r1 As Long, ByVal r2 As Long, ByVal c As Long)
+    Dim r As Long
+    Dim area As Range
+    Dim nextR As Long
+    r = r1
+    Do While r <= r2
+        If ws.Cells(r, c).MergeCells Then
+            Set area = ws.Cells(r, c).MergeArea
+            nextR = area.Row + area.Rows.Count
+            area.UnMerge
+            If nextR <= r Then nextR = r + 1
+            r = nextR
+        Else
+            r = r + 1
+        End If
+    Loop
+End Sub
+
+' 套首行保持原样。下面空着的格子等于套首行，相对引用，不写 $。
+Private Sub 补套内空行(ByVal ws As Worksheet, ByVal r1 As Long, ByVal r2 As Long, ByVal c As Long)
+    Dim r As Long
+    Dim top As String
+    Dim f As String
+    If r2 <= r1 Or c < 1 Then Exit Sub
+    top = Trim$(CStr(ws.Cells(r1, c).Formula))
+    If Len(top) = 0 Then Exit Sub
+    If Left$(top, 1) = "=" Then
+        f = top
+    Else
+        f = "=" & 列字母(c) & CStr(r1)
+    End If
+    For r = r1 + 1 To r2
+        If Len(Trim$(CStr(ws.Cells(r, c).Formula))) = 0 Then
+            ws.Cells(r, c).Formula = f
+        End If
+    Next r
 End Sub
 
 Private Sub 铺样式(ByVal area As Range, ByVal styleName As String)

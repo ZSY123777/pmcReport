@@ -295,8 +295,11 @@ public final class ModelProdSalesSheetBuilder {
         long blockMs = System.currentTimeMillis() - blockStart;
         long tailStart = System.currentTimeMillis();
         applyAutoFilter(sheet, lastDataRow0, cols.totalCols() - 1);
-        ModelProdSalesSheetTopTotalSupport.writeTopTotal(
-                sheet, cols, styles, lastDataRow0, sheetName);
+        // 生成产销的分厂表不写上部四块。表头行位不变，上面仍收起。汇总、集团汇总照旧写。
+        if (!ModelProdSalesConstants.isPlantOutputSheetName(sheetName)) {
+            ModelProdSalesSheetTopTotalSupport.writeTopTotal(
+                    sheet, cols, styles, lastDataRow0, sheetName);
+        }
         java.time.YearMonth weekFold = ModelProdSalesConstants.isSummarySheetName(sheetName)
                 ? null : java.time.YearMonth.now();
         applyColumnWidths(sheet, cols, weekFold);

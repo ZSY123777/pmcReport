@@ -291,6 +291,30 @@ class ModelProdSalesPersonalDateTemplateSupportTest {
         }
     }
 
+    @Test
+    void suiteInfoWorkbook_hidesTotalYieldKeepsValue() throws Exception {
+        java.util.Map<String, String> row = new java.util.LinkedHashMap<String, String>();
+        row.put("项目号", "P1");
+        row.put("Total良率", "85%");
+        byte[] bytes = ModelProdSalesPersonalDateTemplateSupport.buildSuiteInfoWorkbook(java.util.List.of(row));
+        try (Workbook wb = new XSSFWorkbook(new java.io.ByteArrayInputStream(bytes))) {
+            Sheet sheet = wb.getSheetAt(0);
+            Row header = sheet.getRow(0);
+            int yieldCol = -1;
+            for (int c = 0; c < header.getLastCellNum(); c++) {
+                String name = header.getCell(c).getStringCellValue();
+                if (ModelProdSalesHeaderNames.same("Total良率", name)) {
+                    yieldCol = c;
+                    assertTrue(sheet.isColumnHidden(c));
+                } else {
+                    assertTrue(!sheet.isColumnHidden(c));
+                }
+            }
+            assertTrue(yieldCol >= 0);
+            assertEquals("85%", sheet.getRow(1).getCell(yieldCol).getStringCellValue());
+        }
+    }
+
     private static byte[] buildPcs(String sheetName, String projectNo) throws Exception {
         try (Workbook wb = new XSSFWorkbook(); ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
             Sheet sheet = wb.createSheet(sheetName);

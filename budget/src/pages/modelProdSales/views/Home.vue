@@ -665,11 +665,6 @@
                   <span class="mps-progress-sec">{{ rollupElapsedSec }}</span>
                   秒
                 </div>
-                <div v-if="splittingRollupId" class="mps-progress">
-                  正在拆分终表 · 已用时
-                  <span class="mps-progress-sec">{{ splitElapsedSec }}</span>
-                  秒
-                </div>
                 <div class="paper-result mps-result mps-history">
                   <div class="paper-result-bar">
                     <span>终表历史</span>
@@ -714,14 +709,6 @@
                               >
                                 删除
                               </button>
-                              <button
-                                v-if="mpsIsPageManager"
-                                type="button"
-                                class="paper-btn mps-row-btn mps-row-btn--edit"
-                                :disabled="isRunningHistoryRow(row) || !row.file_id || splittingRollupId === row.file_id"
-                                :title="`按 ${headerLabel('RD/智禾 PC', 'plant')} 拆开：删集团汇总，删分厂/项目别人的套，重写分厂上部 Total；非相关 sheet 原样保留。拆出的表放入手改区并标成拆分`"
-                                @click="splitRollupRow(row)"
-                              >{{ splittingRollupId === row.file_id ? '拆分中...' : '拆分' }}</button>
                               <SyncProjectButton
                                 :row="row"
                                 :disabled="!authenticated || mySuiteBusy || backendOnline === false || isRunningHistoryRow(row)"
@@ -1101,13 +1088,6 @@
                 <template #default="{ row }">
                   <div class="mps-row-ops">
                     <button type="button" class="paper-btn mps-row-btn mps-row-btn--download" @click="downloadMetaFile(row)">下载</button>
-                    <button
-                      v-if="mpsIsPageManager"
-                      type="button"
-                      class="paper-btn mps-row-btn mps-row-btn--edit"
-                      :disabled="!row.file_id || splittingRollupId === row.file_id"
-                      @click="splitRollupRow(row)"
-                    >{{ splittingRollupId === row.file_id ? '拆分中...' : '拆分' }}</button>
                     <button v-if="showSheetChecks" type="button" class="paper-btn mps-row-btn mps-row-btn--compare" @click="runSheetCheck(row, 'project')">对比项目</button>
                     <button v-if="showSheetChecks" type="button" class="paper-btn mps-row-btn mps-row-btn--check" @click="runSheetCheck(row, 'group')">校验汇总</button>
                     <button v-if="showSheetChecks" type="button" class="paper-btn mps-row-btn mps-row-btn--check" @click="runSheetCheck(row, 'review')">校验审核</button>
@@ -2362,25 +2342,6 @@
     </div>
 
     <Teleport to="body">
-      <div
-        v-if="splittingRollupId"
-        class="mps-split-mask"
-        role="alertdialog"
-        aria-busy="true"
-        aria-live="polite"
-      >
-        <div class="mps-split-mask-card">
-          <p class="mps-split-mask-title">正在拆分终表</p>
-          <p class="mps-split-mask-desc">按「{{ headerLabel('RD/智禾 PC', 'plant') }}」各自拆分（失败不连带），请稍候</p>
-          <p class="mps-split-mask-meta">
-            已用时
-            <span class="mps-split-mask-sec">{{ splitElapsedSec }}</span>
-            秒
-          </p>
-        </div>
-      </div>
-    </Teleport>
-    <Teleport to="body">
       <div v-if="suiteOoVisible" class="mps-oo-layer">
         <div class="mps-oo-bar">
           <span class="mps-oo-title">{{ suiteOoTitle }}</span>
@@ -2484,7 +2445,6 @@ import {
   integrateModelProdSalesPeriod,
   rollupModelProdSales,
   uploadFinalRollup,
-  splitFinalRollup,
   uploadModelProdSalesRollupSource,
   uploadModelProdSalesMine,
   uploadModelProdSalesPublic,
@@ -3679,9 +3639,6 @@ const rollupSourceChoices = ref([])
 const rollupSelectedFileIds = ref([])
 const rollupUploading = ref(false)
 const finalRollupUploading = ref(false)
-const splittingRollupId = ref(null)
-const splitElapsedSec = ref(0)
-let splitTimerId = null
 const rollupDialogTip = ref('')
 const rollupDialogTipType = ref('error')
 const rollupTablePage = ref(1)
@@ -3783,7 +3740,7 @@ function dpExportModeLabel(mode) {
 const genExportConfirmLabel = computed(() => {
   if (mineUploading.value) return '上传中...'
   if (exporting.value) return '生成中...'
-  return `上传并生成${dpExportModeLabel(exportPendingMode.value)}`
+  return '确定'
 })
 
 const exportProgressText = computed(() => {
@@ -4618,22 +4575,6 @@ function stopRollupTimer() {
   rollupElapsedSec.value = 0
 }
 
-function startSplitTimer() {
-  stopSplitTimer()
-  splitElapsedSec.value = 0
-  splitTimerId = setInterval(() => {
-    splitElapsedSec.value += 1
-  }, 1000)
-}
-
-function stopSplitTimer() {
-  if (splitTimerId) {
-    clearInterval(splitTimerId)
-    splitTimerId = null
-  }
-  splitElapsedSec.value = 0
-}
-
 function onAuthAlignedRefreshRole() {
   refreshMpsPageRole().catch(() => {})
 }
@@ -4657,7 +4598,6 @@ onMounted(() => {
 onBeforeUnmount(() => {
   stopExportTimer()
   stopRollupTimer()
-  stopSplitTimer()
   stopUploadIssuesTimer()
   stopPageRevisionPoll()
   if (resizeLayoutTimer) {
@@ -5118,39 +5058,6 @@ async function onFinalRollupUpload(event) {
     mpsTip('error', error.message || '上传终表失败')
   } finally {
     finalRollupUploading.value = false
-  }
-}
-
-async function splitRollupRow(row) {
-  if (!row?.file_id) return
-  try {
-    await ElMessageBox.confirm(
-      `按「${headerLabel('RD/智禾 PC', 'plant')}」拆开：删除「集团汇总」，先删分厂再删项目中别人的套，重写分厂上部 Total；不对账/不返修；非相关 sheet 原样保留。成功的放入手改区并标成「拆分」，某一 PC 失败不影响其它。`,
-      '拆分终表',
-      {
-        type: 'warning',
-        confirmButtonText: '拆分',
-        cancelButtonText: '取消',
-        customClass: 'mps-notice-box',
-        zIndex: MPS_MSGBOX_Z
-      }
-    )
-  } catch {
-    return
-  }
-  splittingRollupId.value = row.file_id
-  startSplitTimer()
-  try {
-    const res = await splitFinalRollup(row.file_id)
-    const data = res?.data || {}
-    mpsTip('success', data.message || res?.message || '已拆分')
-    const refreshed = await getModelProdSalesRollupSources(collectPeriod.value)
-    rollupSourceChoices.value = Array.isArray(refreshed?.data) ? refreshed.data : []
-  } catch (error) {
-    mpsTip('error', error.message || '拆分失败')
-  } finally {
-    stopSplitTimer()
-    splittingRollupId.value = null
   }
 }
 
@@ -5656,7 +5563,7 @@ function suiteFileName(ver) {
   const time = formatUploadTime(ver?.created_at || ver?.updated_at)
   const n = Number(ver?.suite_count)
   const count = Number.isFinite(n) ? n : 0
-  return time ? `项目信息 ${time} ${count}条.xlsx` : `项目信息 ${count}条.xlsx`
+  return time ? `项目信息 ${time} ${count}条.xlsm` : `项目信息 ${count}条.xlsm`
 }
 
 function saveBlobAs(blob, name) {
@@ -5702,9 +5609,9 @@ async function openSuiteWorkbook({ versionId, empty, title, mode }) {
       empty,
       period: collectPeriod.value
     })
-    const name = title || (empty ? '项目信息-空表.xlsx' : '项目信息.xlsx')
+    const name = title || (empty ? '项目信息-空表.xlsm' : '项目信息.xlsm')
     const file = new File([blob], name, {
-      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      type: 'application/vnd.ms-excel.sheet.macroEnabled.12'
     })
     const uploaded = await uploadMpsWorkbook(file)
     const item = uploaded?.data?.data
@@ -5723,7 +5630,7 @@ async function openSuiteWorkbook({ versionId, empty, title, mode }) {
 }
 
 function openEmptySuiteSheet() {
-  openSuiteWorkbook({ empty: true, title: '项目信息-空表.xlsx', mode: 'edit' })
+  openSuiteWorkbook({ empty: true, title: '项目信息-空表.xlsm', mode: 'edit' })
 }
 
 function openSuiteVersion(ver, mode) {
@@ -5794,8 +5701,8 @@ async function saveSuiteEditor() {
   try {
     const blob = await win.pvaExportWorkbook()
     suiteOoHint.value = '正在核对必填…'
-    const file = new File([blob], suiteOoFile.value.fileName || '项目信息.xlsx', {
-      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    const file = new File([blob], suiteOoFile.value.fileName || '项目信息.xlsm', {
+      type: 'application/vnd.ms-excel.sheet.macroEnabled.12'
     })
     const targetVersionId = suiteOoVersionId.value
     const imported = await importMySuiteWorkbook(file, targetVersionId)
@@ -6274,7 +6181,29 @@ async function downloadMasterGrid() {
   }
 }
 
+function suiteRequiredGap(rows) {
+  const required = (mySuiteRequiredHeaders.value || [])
+    .map(name => String(name || '').trim())
+    .filter(Boolean)
+  if (!required.length) return ''
+  const gaps = []
+  let n = 0
+  for (const row of rows || []) {
+    const started = (masterGridHeaders.value || []).some(header => String(row?.[header] ?? '').trim())
+    if (!started) continue
+    n += 1
+    const miss = required.filter(name => !String(row?.[name] ?? '').trim())
+    if (miss.length) gaps.push(`第${n}套还没填：${miss.join('、')}`)
+  }
+  return gaps.join('；')
+}
+
 async function saveMasterGrid(thenGenerate) {
+  const gap = suiteRequiredGap(masterGridRows.value)
+  if (gap) {
+    mpsTip('error', gap)
+    return
+  }
   if (masterGridFileId.value) {
     masterGridSaving.value = true
     let editingTip = mpsTip('info', '修改中', { duration: 0, showClose: false, grouping: false })
@@ -10455,58 +10384,6 @@ label.paper-btn.is-disabled {
 
 .mps-progress-total {
   margin-top: 6px;
-}
-
-.mps-split-mask {
-  position: fixed;
-  inset: 0;
-  z-index: 5000;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(28, 25, 23, 0.45);
-  backdrop-filter: blur(2px);
-  pointer-events: all;
-}
-
-.mps-split-mask-card {
-  width: min(420px, calc(100vw - 32px));
-  padding: 22px 24px 20px;
-  border-radius: 12px;
-  background: #fffaf3;
-  box-shadow: 0 18px 48px rgba(28, 25, 23, 0.22);
-  border: 1px solid rgba(120, 90, 50, 0.16);
-}
-
-.mps-split-mask-title {
-  margin: 0 0 6px;
-  font-size: 18px;
-  font-weight: 700;
-  color: #3f3428;
-}
-
-.mps-split-mask-desc {
-  margin: 0 0 4px;
-  font-size: 13px;
-  line-height: 1.45;
-  color: #6b5d4d;
-}
-
-.mps-split-mask-meta {
-  margin: 10px 0 0;
-  font-size: 13px;
-  color: #6b5d4d;
-}
-
-.mps-split-mask-sec {
-  display: inline-block;
-  min-width: 1.2em;
-  margin: 0 2px;
-  font-size: 22px;
-  font-weight: 700;
-  color: #e11d48;
-  font-variant-numeric: tabular-nums;
-  vertical-align: -2px;
 }
 
 .mps-result {
