@@ -20,7 +20,7 @@ public class ArrivalPlanBitableProperties {
     private String tableName = "数据表";
     private String fieldPartNo = "料号";
     private String fieldYear = "年份";
-    /** 仅展示；入库按到料日期归入对应周段 */
+    /** 多维表格里特殊处理后的归属区间；入库以该列为准（空时再按到料日期推算） */
     private String fieldPeriod = "归属时间";
     private String fieldArrivalDate = "到料日期";
     private String fieldQuantity = "到料数量";

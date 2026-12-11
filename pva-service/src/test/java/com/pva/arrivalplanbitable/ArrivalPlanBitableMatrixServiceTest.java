@@ -2,6 +2,8 @@ package com.pva.arrivalplanbitable;
 
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellType;
+import org.apache.poi.ss.usermodel.DataFormatter;
+import org.apache.poi.ss.usermodel.DateUtil;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
@@ -97,22 +99,31 @@ class ArrivalPlanBitableMatrixServiceTest {
         when(store.loadAll()).thenReturn(rows);
 
         ArrivalPlanBitableMatrixService service = new ArrivalPlanBitableMatrixService(store);
+        Map<String, Object> matrix = service.buildMatrix();
         byte[] xlsx = service.exportXlsx();
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> periods = (List<Map<String, Object>>) matrix.get("periods");
+        int monthSummaryCol = -1;
+        for (Map<String, Object> p : periods) {
+            if ("month".equals(String.valueOf(p.get("kind")))
+                    && firstMonth.getYear() == ((Number) p.get("year")).intValue()
+                    && firstMonth.getMonthValue() == ((Number) p.get("month")).intValue()) {
+                monthSummaryCol = 2 + ((Number) p.get("colNo")).intValue() - 1;
+                break;
+            }
+        }
+        assertTrue(monthSummaryCol > 0, "矩阵应包含首月汇总列");
 
         try (XSSFWorkbook wb = new XSSFWorkbook(new ByteArrayInputStream(xlsx))) {
             Sheet sheet = wb.getSheetAt(0);
-            int monthSummaryCol = -1;
-            String monthLabel = ArrivalPlanBitablePeriods.monthSummaryLabel(
-                    firstMonth.getYear(), firstMonth.getMonthValue());
             Row headerRow = sheet.getRow(1);
-            for (int c = 2; c < headerRow.getLastCellNum(); c++) {
-                Cell hc = headerRow.getCell(c);
-                if (hc != null && monthLabel.equals(hc.getStringCellValue())) {
-                    monthSummaryCol = c;
-                    break;
-                }
-            }
-            assertTrue(monthSummaryCol > 0, "导出应包含 " + monthLabel + " 列");
+            Cell hc = headerRow.getCell(monthSummaryCol);
+            assertNotNull(hc);
+            assertEquals(CellType.NUMERIC, hc.getCellType(), "月汇总表头应为日期序列号，不能是 Jan-27 纯文本");
+            assertEquals(firstMonth.atDay(1),
+                    DateUtil.getLocalDateTime(hc.getNumericCellValue()).toLocalDate());
+            assertTrue(DateUtil.isCellDateFormatted(hc), "月汇总表头须带日期数字格式");
 
             Row data = sheet.getRow(2);
             Cell summary = data.getCell(monthSummaryCol);

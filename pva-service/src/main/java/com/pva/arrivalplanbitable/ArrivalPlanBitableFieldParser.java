@@ -44,6 +44,18 @@ final class ArrivalPlanBitableFieldParser {
         return parseDate(fields.get(key));
     }
 
+    /** 飞书「归属时间」区间（如 4/15~4/21），归一为 4/15`4/21。 */
+    static String periodLabel(Map<String, Object> fields, String key, Integer planYear) {
+        if (fields == null || !fields.containsKey(key) || planYear == null) {
+            return "";
+        }
+        String raw = normalizeText(fields.get(key));
+        if (!StringUtils.hasText(raw)) {
+            return "";
+        }
+        return ArrivalPlanBitablePeriods.normalizePeriodLabel(raw, planYear);
+    }
+
     static Integer parseYear(Object raw) {
         if (raw == null) {
             return null;

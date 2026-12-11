@@ -61,6 +61,18 @@ public class PvaBottleneckDetailController {
         return Result.success("导入完成", service.importExcel(mc, file));
     }
 
+    @GetMapping("/template")
+    public ResponseEntity<byte[]> importTemplate() throws Exception {
+        byte[] bytes = service.importTemplate();
+        String filename = URLEncoder.encode("瓶颈明细_上传模板.xlsx", StandardCharsets.UTF_8.name())
+                .replace("+", "%20");
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename*=UTF-8''" + filename)
+                .contentType(MediaType.parseMediaType(
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
+                .body(bytes);
+    }
+
     @GetMapping("/export-warnings")
     public Result<List<String>> exportWarnings(
             @RequestParam(value = "mc", required = false) String mc) {

@@ -4,7 +4,7 @@
       <div>
         <h1 class="apb-title">{{ pageTitle }}</h1>
         <p class="apb-sub">
-          固定<strong>12 个月</strong>周表头（每月 4 段）；同步按<strong>年份 + 到料日期</strong>填入对应列，无数据也保留空列。
+          固定<strong>12 个月</strong>周表头（每月 4 段）；同步按<strong>年份 + 归属时间</strong>（表里特殊处理后的区间）填入对应列，无数据也保留空列。
           周列之后自动追加<strong>月度汇总</strong>列（如 Dec-26），取该月四周合计，<strong>直接写值、不写公式</strong>。
         </p>
       </div>
@@ -27,7 +27,7 @@
     <section class="apb-manual">
       <div class="apb-manual-text">
         <span class="apb-manual-kicker">手工提取</span>
-        <p>从飞书<strong>全量拉取</strong>料号 / 年份 / 到料日期 / 到料数量；系统按到料日期落入四周并汇总（第四段 22 日～月末）。</p>
+        <p>从飞书<strong>全量拉取</strong>料号 / 年份 / 归属时间 / 到料数量；数量写入表内<strong>归属时间</strong>对应周列（如 4/15~4/21）；归属时间为空时才按到料日期推算。</p>
         <p class="apb-manual-meta">
           自动：每天 08:00、12:00 全量同步；仅 08:00 成功后向群推送 Excel（到料计划yyyyMMdd01.xlsx）。
         </p>

@@ -38,6 +38,22 @@ class ArrivalPlanBitablePeriodsTest {
     }
 
     @Test
+    void normalizeFeishuTildePeriodLabel() {
+        assertEquals("4/15`4/21", ArrivalPlanBitablePeriods.normalizePeriodLabel("4/15~4/21", 2027));
+        assertEquals("4/8`4/14", ArrivalPlanBitablePeriods.normalizePeriodLabel("4/8~4/14", 2027));
+    }
+
+    @Test
+    void arrivalDateWeekDiffersFromTablePeriod() {
+        String fromDate = ArrivalPlanBitablePeriods.periodLabelForArrivalDate(
+                LocalDate.of(2027, 4, 12), 2027);
+        assertEquals("4/8`4/14", fromDate);
+        ArrivalPlanBitableStore.ArrivalPlanBitableRow tableRow = new ArrivalPlanBitableStore.ArrivalPlanBitableRow(
+                "", "140-1637", 2027, "4/15~4/21", BigDecimal.valueOf(40_000));
+        assertEquals("2027|4/15`4/21", ArrivalPlanBitablePeriods.columnKeyForStoredRow(tableRow));
+    }
+
+    @Test
     void periodFromArrivalDateFourthWeekToMonthEnd() {
         assertEquals("12/22`12/31",
                 ArrivalPlanBitablePeriods.periodLabelForArrivalDate(LocalDate.of(2026, 12, 25), 2026));

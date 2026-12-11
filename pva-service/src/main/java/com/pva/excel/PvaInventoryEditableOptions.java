@@ -25,6 +25,10 @@ public final class PvaInventoryEditableOptions {
     public static final String ADVICE_RULE_CONFLICT_MSG =
             "处理建议为「继续使用」时，消耗规则不能选「无法消耗」";
 
+    /** 提交时：库内已是矛盾组合且本次未在可见范围内全部改正。 */
+    public static final String ADVICE_RULE_LEGACY_SCOPE_MSG =
+            "库内仍有「继续使用 + 无法消耗」的历史行，须在本次提交中一并改正后才能提交";
+
     public static final String[] ADVICE_OPTIONS = {
             "继续使用", "待报废", "待核实", "二供验证", "待处理", "ECN报废", "已转/已用"
     };

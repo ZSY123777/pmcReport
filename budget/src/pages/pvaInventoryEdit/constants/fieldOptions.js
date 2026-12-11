@@ -43,29 +43,48 @@ export function isAdviceRuleConflict(advice, consumeRule) {
     && String(consumeRule == null ? '' : consumeRule).trim() === RULE_CANNOT_CONSUME
 }
 
-/**
- * 在待提交的行里找出「继续使用 + 无法消耗」的冲突。
- *
- * <p>只报「本次改出来的」：库里本来就是这种组合的行（历史数据）不拦，
- * 否则一次「提交全部」会被存量数据卡死。判断依据是 row._baseline（加载/保存时的库内值）。</p>
- *
- * @param {Array} rows 待提交行
- * @param {(row) => object} changedFieldsOf 取该行本次改动的字段
- * @returns {Array<{label: string, advice: string, rule: string}>}
- */
-export function findAdviceRuleConflicts(rows, changedFieldsOf) {
+function mergedAdviceRule(row, changedFieldsOf) {
+  const changed = (changedFieldsOf && changedFieldsOf(row)) || {}
+  const advice = changed.Advice != null ? changed.Advice : row.Advice
+  const rule = changed.ConsumeRule != null ? changed.ConsumeRule : row.ConsumeRule
+  return {
+    advice: String(advice == null ? '' : advice).trim(),
+    rule: String(rule == null ? '' : rule).trim()
+  }
+}
+
+/** 本次改出来的矛盾：库内（_baseline）不是矛盾，合并后变成矛盾。 */
+export function findIntroducedAdviceRuleConflicts(rows, changedFieldsOf) {
   const out = []
   ;(rows || []).forEach((row) => {
-    const changed = (changedFieldsOf && changedFieldsOf(row)) || {}
-    const advice = changed.Advice != null ? changed.Advice : row.Advice
-    const rule = changed.ConsumeRule != null ? changed.ConsumeRule : row.ConsumeRule
+    const { advice, rule } = mergedAdviceRule(row, changedFieldsOf)
     if (!isAdviceRuleConflict(advice, rule)) return
     const base = row._baseline || {}
     if (isAdviceRuleConflict(base.Advice, base.ConsumeRule)) return
     out.push({
       label: String(row.MaterialNo == null ? '' : row.MaterialNo).trim(),
-      advice: String(advice).trim(),
-      rule: String(rule).trim()
+      advice,
+      rule
+    })
+  })
+  return out
+}
+
+/**
+ * 库内历史矛盾仍未改正：baseline 已是矛盾，界面合并后仍是矛盾。
+ * 须在本次提交中全部改正后才能提交。
+ */
+export function findLegacyUnfixedAdviceRuleConflicts(rows, changedFieldsOf) {
+  const out = []
+  ;(rows || []).forEach((row) => {
+    const base = row._baseline || {}
+    if (!isAdviceRuleConflict(base.Advice, base.ConsumeRule)) return
+    const { advice, rule } = mergedAdviceRule(row, changedFieldsOf)
+    if (!isAdviceRuleConflict(advice, rule)) return
+    out.push({
+      label: String(row.MaterialNo == null ? '' : row.MaterialNo).trim(),
+      advice,
+      rule
     })
   })
   return out

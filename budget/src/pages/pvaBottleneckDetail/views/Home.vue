@@ -10,7 +10,7 @@
             </el-button>
           </div>
           <p class="pva-sub">
-            本页用于导入瓶颈源数据，并生成「需求汇总」「瓶颈汇总（风险料号）」与各机种 Sheet 的完整 Excel（Sheet 名与模板一致）；
+            下载模板仅含 9 张源表（不含需求汇总/瓶颈汇总/分机种）；填好后上传。导出时再生成汇总与各机种 Sheet。
             周量请在「RD需求汇总」页上传。拆基准表后会自动生成拆周。
           </p>
         </div>
@@ -137,6 +137,13 @@
           <el-button type="primary" :disabled="feishuInApp">选择 Excel</el-button>
         </el-upload>
         <el-button
+          :loading="templateLoading"
+          :disabled="importing || exporting || feishuInApp"
+          @click="doDownloadTemplate"
+        >
+          下载模板
+        </el-button>
+        <el-button
           type="success"
           :loading="importing"
           :disabled="!selectedFile || exporting || feishuInApp"
@@ -198,6 +205,7 @@
 import { ElLoading, ElMessage, ElMessageBox } from 'element-plus'
 import {
   checkPvaHealth,
+  downloadBnImportTemplate,
   exportBnExcel,
   formatBnDuration,
   getBnExportWarnings,
@@ -254,6 +262,7 @@ export default {
       selectedFile: null,
       importing: false,
       exporting: false,
+      templateLoading: false,
       lastImport: '',
       lastError: '',
       uploadKey: 0
@@ -328,6 +337,18 @@ export default {
     },
     onFileRemove() {
       this.selectedFile = null
+    },
+    async doDownloadTemplate() {
+      this.templateLoading = true
+      this.lastError = ''
+      try {
+        await downloadBnImportTemplate()
+        ElMessage.success('模板已开始下载')
+      } catch (e) {
+        this.showErrorDialog('下载模板失败', readPvaError(e))
+      } finally {
+        this.templateLoading = false
+      }
     },
     async onUploadExceed(files) {
       const upload = this.$refs.uploadRef

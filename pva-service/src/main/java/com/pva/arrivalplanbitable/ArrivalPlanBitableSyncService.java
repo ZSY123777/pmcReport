@@ -64,14 +64,21 @@ public class ArrivalPlanBitableSyncService {
                 Map<String, Object> fields = (Map<String, Object>) rec.get("fields");
                 String pn = ArrivalPlanBitableFieldParser.partNo(fields, properties.getFieldPartNo());
                 Integer year = ArrivalPlanBitableFieldParser.planYear(fields, properties.getFieldYear());
-                java.time.LocalDate arrivalDate = ArrivalPlanBitableFieldParser.arrivalDate(
-                        fields, properties.getFieldArrivalDate());
+                String period = ArrivalPlanBitableFieldParser.periodLabel(
+                        fields, properties.getFieldPeriod(), year);
+                if (!org.springframework.util.StringUtils.hasText(period)) {
+                    java.time.LocalDate arrivalDate = ArrivalPlanBitableFieldParser.arrivalDate(
+                            fields, properties.getFieldArrivalDate());
+                    if (arrivalDate != null) {
+                        period = ArrivalPlanBitablePeriods.periodLabelForArrivalDate(arrivalDate, year);
+                    }
+                }
                 BigDecimal qty = ArrivalPlanBitableFieldParser.quantity(fields, properties.getFieldQuantity());
-                if (!org.springframework.util.StringUtils.hasText(pn) || year == null || arrivalDate == null) {
+                if (!org.springframework.util.StringUtils.hasText(pn) || year == null
+                        || !org.springframework.util.StringUtils.hasText(period)) {
                     skipped++;
                     continue;
                 }
-                String period = ArrivalPlanBitablePeriods.periodLabelForArrivalDate(arrivalDate, year);
                 rows.add(new ArrivalPlanBitableStore.ArrivalPlanBitableRow(
                         String.valueOf(rec.getOrDefault("record_id", "")),
                         pn, year, period, qty));

@@ -22,6 +22,7 @@ import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -31,6 +32,8 @@ import java.util.TreeMap;
 
 @Service
 public class ArrivalPlanBitableMatrixService {
+
+    private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
 
     private final ArrivalPlanBitableStore store;
 
@@ -112,6 +115,7 @@ public class ArrivalPlanBitableMatrixService {
              ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
             Sheet sheet = wb.createSheet("到料计划");
             XSSFCellStyle header = headerStyle(wb);
+            XSSFCellStyle monthHeader = monthHeaderStyle(wb);
             XSSFCellStyle textBody = bodyTextStyle(wb);
             XSSFCellStyle numBody = bodyNumStyle(wb);
 
@@ -149,8 +153,14 @@ public class ArrivalPlanBitableMatrixService {
                 boolean monthCol = "month".equals(String.valueOf(p.get("kind")));
                 String year = String.valueOf(p.get("year"));
                 String label = String.valueOf(p.get("displayLabel"));
-                setHeaderCell(rowWeek, col, label, header);
                 setHeaderCell(rowYear, col, "", header);
+                if (monthCol) {
+                    int y = Integer.parseInt(year);
+                    int m = ((Number) p.get("month")).intValue();
+                    setMonthHeaderCell(rowWeek, col, y, m, monthHeader);
+                } else {
+                    setHeaderCell(rowWeek, col, label, header);
+                }
                 if (monthCol) {
                     col++;
                     continue;
@@ -227,6 +237,14 @@ public class ArrivalPlanBitableMatrixService {
         }
     }
 
+    /** 月汇总表头：单元格值为月初日期，显示为 Jan-27（与瓶颈导出/到料计划库一致）。 */
+    private static void setMonthHeaderCell(Row row, int col, int year, int month, XSSFCellStyle style) {
+        Cell cell = row.createCell(col);
+        cell.setCellStyle(style);
+        Date firstOfMonth = Date.from(LocalDate.of(year, month, 1).atStartOfDay(ZONE).toInstant());
+        cell.setCellValue(firstOfMonth);
+    }
+
     private static void setTextCell(Row row, int col, String text, XSSFCellStyle style) {
         Cell cell = row.createCell(col);
         cell.setCellStyle(style);
@@ -246,6 +264,16 @@ public class ArrivalPlanBitableMatrixService {
         s.setAlignment(HorizontalAlignment.CENTER);
         s.setVerticalAlignment(VerticalAlignment.CENTER);
         thinBorder(s);
+        return s;
+    }
+
+    /** 与瓶颈/需求汇总导出一致：英文月缩写 + 连字符 + 两位年 */
+    private static final String FMT_MONTH_HEADER = "[$-409]mmm\\-yy;@";
+
+    private static XSSFCellStyle monthHeaderStyle(XSSFWorkbook wb) {
+        XSSFCellStyle s = headerStyle(wb);
+        DataFormat df = wb.createDataFormat();
+        s.setDataFormat(df.getFormat(FMT_MONTH_HEADER));
         return s;
     }
 

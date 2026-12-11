@@ -105,7 +105,10 @@ import {
   submitModifiedInventoryEdit
 } from '../api/pva'
 import { isEditableColumnField } from '../constants/editableColumns'
-import { findAdviceRuleConflicts } from '../constants/fieldOptions'
+import {
+  findIntroducedAdviceRuleConflicts,
+  findLegacyUnfixedAdviceRuleConflicts
+} from '../constants/fieldOptions'
 import { currentMc, loadMcScope } from '../../pvaShared/mc'
 import { collectVersionOptions, currentMonthVersion, isEditableInventoryVersion } from '../../pvaShared/versions'
 import { filenameFromResponse, inventoryXlsmFallbackName, inventoryXlsxFallbackName } from '../../pvaShared/download'
@@ -499,21 +502,37 @@ export default {
       return `${parts.join(' + ')}，筛出 ${this.filteredRows.length} 行`
     },
     /**
-     * 防呆前置检查：处理建议=继续使用 时消耗规则不能=无法消耗。
-     * 在弹「提交全部」确认框之前就拦，避免用户确认后才被后端拒。
-     * 只报本次改出来的冲突，库里已有的历史矛盾行放行。
+     * 防呆：先拦本次改出来的矛盾，再要求库内历史矛盾须全部一并改正。
      */
-    async precheckAdviceRuleConflict(rows) {
-      const conflicts = findAdviceRuleConflicts(rows, (r) => this.buildChangedFields(r))
-      if (!conflicts.length) return true
-      const shown = conflicts.slice(0, 5).map((c) => {
+    async precheckAdviceRuleConflict({ changedRows = [], scopeRows = null } = {}) {
+      const changedFieldsOf = (r) => this.buildChangedFields(r)
+      const introduced = findIntroducedAdviceRuleConflicts(changedRows, changedFieldsOf)
+      if (introduced.length) {
+        const shown = introduced.slice(0, 5).map((c) => {
+          const who = c.label ? `物料号 ${c.label}` : '某行'
+          return `${who}：处理建议「${c.advice}」+ 消耗规则「${c.rule}」`
+        })
+        const more = introduced.length > 5 ? `\n…共 ${introduced.length} 行` : ''
+        await showPvaSubmitErrorText(
+          `有 ${introduced.length} 行自相矛盾：处理建议填了「继续使用」，消耗规则却选了「无法消耗」。\n`
+            + `请把消耗规则改成「缓慢消耗」，或把处理建议改成「待报废」等其他值。\n\n`
+            + shown.join('\n')
+            + more,
+          '消耗规则校验'
+        )
+        return false
+      }
+      const legacyScope = scopeRows == null ? this.rows : scopeRows
+      const legacy = findLegacyUnfixedAdviceRuleConflicts(legacyScope, changedFieldsOf)
+      if (!legacy.length) return true
+      const shown = legacy.slice(0, 8).map((c) => {
         const who = c.label ? `物料号 ${c.label}` : '某行'
-        return `${who}：处理建议「${c.advice}」+ 消耗规则「${c.rule}」`
+        return `${who}：仍为「${c.advice}」+「${c.rule}」`
       })
-      const more = conflicts.length > 5 ? `\n…共 ${conflicts.length} 行` : ''
+      const more = legacy.length > 8 ? `\n…共 ${legacy.length} 行` : ''
       await showPvaSubmitErrorText(
-        `有 ${conflicts.length} 行自相矛盾：处理建议填了「继续使用」，消耗规则却选了「无法消耗」。\n`
-          + `请把消耗规则改成「缓慢消耗」，或把处理建议改成「待报废」等其他值。\n\n`
+        `库内仍有 ${legacy.length} 行历史数据是「继续使用 + 无法消耗」，须在本次提交中全部改正后才能提交。\n`
+          + `可改消耗规则为「缓慢消耗」，或改处理建议为「待报废」等。\n\n`
           + shown.join('\n')
           + more,
         '消耗规则校验'
@@ -532,7 +551,7 @@ export default {
         return
       }
       // 提交修改：保持原有的「每次都先校验」，另加消耗规则防呆
-      if (!(await this.precheckAdviceRuleConflict(changedRows))) return
+      if (!(await this.precheckAdviceRuleConflict({ changedRows }))) return
       if (!(await this.precheckSubmitProjectNames(changedRows))) return
       try {
         await ElMessageBox.confirm(
@@ -598,12 +617,8 @@ export default {
 
       const filterHint = this.activeFilterHint()
 
-      // 有筛选：先本地校验本次改动的行，有错立刻弹出来（快速反馈，不用等一次网络往返）
-      // 无筛选：直接提交；后端仍会做同样的校验
-      if (filterHint && changedRows.length) {
-        if (!(await this.precheckAdviceRuleConflict(changedRows))) return
-        if (!(await this.precheckSubmitProjectNames(changedRows))) return
-      }
+      if (!(await this.precheckAdviceRuleConflict({ changedRows }))) return
+      if (changedRows.length && !(await this.precheckSubmitProjectNames(changedRows))) return
 
       try {
         await ElMessageBox.confirm(

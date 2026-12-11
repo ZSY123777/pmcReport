@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """从「生成瓶颈并导出 / RD需求汇总导出」剪裁为上传模板：保留样式，每 Sheet 表头 + 5 行数据。
-瓶颈：分机种 Sheet 只留第一个；去掉空白 Sheet1。
+瓶颈：只保留 9 张源表（含 RD总需求示例），去掉需求汇总/瓶颈汇总及全部分机种 Sheet、Sheet1。
 """
 from __future__ import print_function
 
@@ -8,6 +8,8 @@ import os
 import re
 import shutil
 import sys
+import zipfile
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 try:
@@ -33,9 +35,96 @@ HEADER_ROWS = {
     "瓶颈汇总": 2,
 }
 
+# 瓶颈上传只认这 9 张源表（与 BnSheetNames.rawSheets 一致）
+BN_SOURCE_SHEETS = {
+    "大替代组",
+    "投产计划",
+    "BOM清单",
+    "物料主数据",
+    "RD总需求",
+    "库存数据",
+    "库存禁用",
+    "到料计划",
+    "库位归属",
+}
 RAW_AND_OUT = set(HEADER_ROWS.keys()) | {"Sheet1"}
+BN_DROP_ALWAYS = {"需求汇总", "瓶颈汇总", "需求汇总-上传", "RD需求汇总", "Sheet1"}
 
 KEEP_DATA_ROWS = 5
+
+
+NS_MAIN = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+RID = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
+REL_WORKSHEET = (
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet"
+)
+
+
+def prune_bn_sheets_zip(src, out):
+    """只删 workbook 级 sheet 条目与对应 part，不重写 worksheet（避免 openpyxl 存盘损坏 xlsx）。"""
+    src = Path(src)
+    out = Path(out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out.with_suffix(".building.xlsx")
+    if tmp.exists():
+        tmp.unlink()
+
+    with zipfile.ZipFile(src, "r") as zin:
+        wb_bytes = zin.read("xl/workbook.xml")
+        rels_bytes = zin.read("xl/_rels/workbook.xml.rels")
+        wb_root = ET.fromstring(wb_bytes)
+        rels_root = ET.fromstring(rels_bytes)
+
+        drop_rids = set()
+        sheets_el = wb_root.find(NS_MAIN + "sheets")
+        if sheets_el is None:
+            raise SystemExit("invalid workbook.xml: no sheets")
+        kept = []
+        for sheet_el in list(sheets_el):
+            name = sheet_el.get("name")
+            rid = sheet_el.get(RID)
+            if name in BN_SOURCE_SHEETS:
+                kept.append((name, sheet_el))
+            else:
+                print("drop sheet", name)
+                drop_rids.add(rid)
+                sheets_el.remove(sheet_el)
+
+        drop_part_paths = set()
+        for rel in list(rels_root):
+            if rel.get("Type") != REL_WORKSHEET:
+                continue
+            rid = rel.get("Id")
+            if rid in drop_rids:
+                target = rel.get("Target", "")
+                part = "xl/" + target.lstrip("/")
+                drop_part_paths.add(part.replace("\\", "/"))
+                rels_root.remove(rel)
+
+        missing = [n for n in sorted(BN_SOURCE_SHEETS) if n not in {x[0] for x in kept}]
+        if missing:
+            print("WARN missing source sheets:", missing)
+
+        new_wb = ET.tostring(wb_root, encoding="utf-8", xml_declaration=True)
+        new_rels = ET.tostring(rels_root, encoding="utf-8", xml_declaration=True)
+
+        with zipfile.ZipFile(tmp, "w") as zout:
+            for info in zin.infolist():
+                name = info.filename.replace("\\", "/")
+                if name in drop_part_paths:
+                    continue
+                if name == "xl/workbook.xml":
+                    zout.writestr(info, new_wb)
+                    continue
+                if name == "xl/_rels/workbook.xml.rels":
+                    zout.writestr(info, new_rels)
+                    continue
+                zout.writestr(info, zin.read(info.filename))
+
+    if out.exists():
+        out.unlink()
+    os.replace(str(tmp), str(out))
+    print("wrote", out, "size", out.stat().st_size)
 
 
 def keep_until(sheet_name, model_header_guess=6):
@@ -49,33 +138,16 @@ def trim_workbook(src, out, mode):
     src = Path(src)
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
-    tmp = out.with_suffix(".building.xlsx")
     print("loading", src, "size", src.stat().st_size)
+    if mode == "bn":
+        prune_bn_sheets_zip(src, out)
+        return
+
+    tmp = out.with_suffix(".building.xlsx")
     shutil.copy2(src, tmp)
     wb = openpyxl.load_workbook(tmp)
 
-    if mode == "bn":
-        model_sheets = [n for n in wb.sheetnames if n not in RAW_AND_OUT]
-        keep_model = model_sheets[:1]
-        drop = set(model_sheets[1:])
-        if "Sheet1" in wb.sheetnames:
-            drop.add("Sheet1")
-        for name in list(wb.sheetnames):
-            if name in drop:
-                print("drop sheet", name)
-                del wb[name]
-        for name in wb.sheetnames:
-            ws = wb[name]
-            until = keep_until(name)
-            max_r = ws.max_row or 0
-            if max_r > until:
-                ws.delete_rows(until + 1, max_r - until)
-                print("trim", name, max_r, "->", until)
-            else:
-                print("keep", name, "rows", max_r)
-        print("kept model sheets:", keep_model)
-
-    elif mode == "rd":
+    if mode == "rd":
         # 只留 RD需求汇总 / 需求汇总
         prefer = None
         for cand in ("RD需求汇总", "需求汇总"):

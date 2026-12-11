@@ -470,6 +470,8 @@ public class PvaInventoryEditService {
             throw new IllegalArgumentException(formatValidationErrors(validationErrors));
         }
 
+        preflightAdviceRuleConflictsForSubmit(viewer, version, parsedRows, allowed, qtyByKey, excelFileImport);
+
         if (macroExportImport && !pendingUpdates.isEmpty()) {
             mergeMacroExportDisplayGaps(version, pendingUpdates, dbCache);
         }
@@ -1534,51 +1536,138 @@ public class PvaInventoryEditService {
         }
     }
 
-    /**
-     * 防呆：处理建议=继续使用 时消耗规则不能=无法消耗。
-     * <p>只传了部分字段时，用库内已有值补齐后再判断「最终状态」，否则单改一个字段会被漏掉。
-     * <p><b>只拦「本次改出来的」冲突</b>：库里已经存在这种组合的历史行放行，
-     * 否则一次「提交全部」会被存量数据卡死（202611 就有上百行）。
-     */
     private static void assertAdviceRuleNotConflict(Map<String, String> editable, Map<String, String> dbValues) {
-        String newAdvice = editable.containsKey("Advice")
-                ? text(editable.get("Advice"))
-                : text(dbValues == null ? null : dbValues.get("Advice"));
-        String newRule = editable.containsKey("ConsumeRule")
-                ? text(editable.get("ConsumeRule"))
-                : text(dbValues == null ? null : dbValues.get("ConsumeRule"));
-        if (!PvaInventoryEditableOptions.isAdviceRuleConflict(newAdvice, newRule)) {
-            return;
+        String advice = mergedAdviceAfterEdit(editable, dbValues);
+        String rule = mergedConsumeRuleAfterEdit(editable, dbValues);
+        if (PvaInventoryEditableOptions.isAdviceRuleConflict(advice, rule)) {
+            throw new IllegalArgumentException(PvaInventoryEditableOptions.ADVICE_RULE_CONFLICT_MSG);
         }
-        String oldAdvice = text(dbValues == null ? null : dbValues.get("Advice"));
-        String oldRule = text(dbValues == null ? null : dbValues.get("ConsumeRule"));
-        if (PvaInventoryEditableOptions.isAdviceRuleConflict(oldAdvice, oldRule)) {
-            return;
+    }
+
+    /** 导入/提交单行：最终合并状态不得为「继续使用 + 无法消耗」。 */
+    private static String validateAdviceRuleNotConflict(Map<String, String> parsed, Map<String, String> dbValues,
+                                                        String rowLabel) {
+        String advice = mergedAdviceAfterParsed(parsed, dbValues);
+        String rule = mergedConsumeRuleAfterParsed(parsed, dbValues);
+        if (PvaInventoryEditableOptions.isAdviceRuleConflict(advice, rule)) {
+            return rowLabel + "：" + PvaInventoryEditableOptions.ADVICE_RULE_CONFLICT_MSG;
         }
-        throw new IllegalArgumentException(PvaInventoryEditableOptions.ADVICE_RULE_CONFLICT_MSG);
+        return null;
+    }
+
+    private static String mergedAdviceAfterEdit(Map<String, String> editable, Map<String, String> dbValues) {
+        if (editable != null && editable.containsKey("Advice")) {
+            return text(editable.get("Advice"));
+        }
+        return text(dbValues == null ? null : dbValues.get("Advice"));
+    }
+
+    private static String mergedConsumeRuleAfterEdit(Map<String, String> editable, Map<String, String> dbValues) {
+        if (editable != null && editable.containsKey("ConsumeRule")) {
+            return text(editable.get("ConsumeRule"));
+        }
+        return text(dbValues == null ? null : dbValues.get("ConsumeRule"));
+    }
+
+    private static String mergedAdviceAfterParsed(Map<String, String> parsed, Map<String, String> dbValues) {
+        if (hasParsedValue(parsed, "处理建议", "Advice")) {
+            return parsedValue(parsed, "处理建议", "Advice");
+        }
+        return text(dbValues == null ? null : dbValues.get("Advice"));
+    }
+
+    private static String mergedConsumeRuleAfterParsed(Map<String, String> parsed, Map<String, String> dbValues) {
+        if (hasParsedValue(parsed, "消耗规则", "ConsumeRule")) {
+            return parsedValue(parsed, "消耗规则", "ConsumeRule");
+        }
+        return text(dbValues == null ? null : dbValues.get("ConsumeRule"));
     }
 
     /**
-     * 导入/提交用：返回错误文案，null 表示通过。
-     * 同样只拦「本次改出来的」冲突，存量矛盾行原样放过。
+     * 提交前批量防呆：
+     * <ol>
+     *   <li>先拦「本次改出来的」：库内不是矛盾、合并后变成矛盾；</li>
+     *   <li>再拦库内历史矛盾：可见范围内仍有未改正的「继续使用 + 无法消耗」则整单拒绝。</li>
+     * </ol>
      */
-    private static String validateAdviceRuleNotConflict(Map<String, String> parsed, Map<String, String> dbValues,
-                                                        String rowLabel) {
-        String newAdvice = hasParsedValue(parsed, "处理建议", "Advice")
-                ? parsedValue(parsed, "处理建议", "Advice")
-                : text(dbValues == null ? null : dbValues.get("Advice"));
-        String newRule = hasParsedValue(parsed, "消耗规则", "ConsumeRule")
-                ? parsedValue(parsed, "消耗规则", "ConsumeRule")
-                : text(dbValues == null ? null : dbValues.get("ConsumeRule"));
-        if (!PvaInventoryEditableOptions.isAdviceRuleConflict(newAdvice, newRule)) {
-            return null;
+    private void preflightAdviceRuleConflictsForSubmit(String viewer, String version,
+                                                         List<Map<String, String>> parsedRows,
+                                                         Map<String, Identity> allowed,
+                                                         Map<String, String> qtyByKey,
+                                                         boolean excelFileImport) {
+        List<Identity> scoped = listScopedIdentities(viewer, version);
+        Map<String, Map<String, String>> scopeDb = new LinkedHashMap<String, Map<String, String>>();
+        for (Identity id : scoped) {
+            Map<String, String> vals = loadDisplayValuesForIdentity(version, id);
+            scopeDb.put(id.rowKey, vals == null ? Collections.<String, String>emptyMap() : vals);
         }
-        String oldAdvice = text(dbValues == null ? null : dbValues.get("Advice"));
-        String oldRule = text(dbValues == null ? null : dbValues.get("ConsumeRule"));
-        if (PvaInventoryEditableOptions.isAdviceRuleConflict(oldAdvice, oldRule)) {
-            return null;
+        Map<String, Map<String, String>> parsedByRowKey = new LinkedHashMap<String, Map<String, String>>();
+        List<String> introduced = new ArrayList<String>();
+        if (parsedRows != null && allowed != null) {
+            for (int i = 0; i < parsedRows.size(); i++) {
+                Map<String, String> parsed = filterSubmitImportRow(parsedRows.get(i));
+                String materialNo = parsedMaterialNo(parsed);
+                if (materialNo.isEmpty()) {
+                    continue;
+                }
+                Identity id = excelFileImport
+                        ? matchSourceIdentity(allowed, parsed, qtyByKey)
+                        : matchImportIdentity(allowed, parsed);
+                if (id == null) {
+                    continue;
+                }
+                Map<String, String> dbValues = scopeDb.get(id.rowKey);
+                if (dbValues == null) {
+                    dbValues = Collections.emptyMap();
+                }
+                parsedByRowKey.put(id.rowKey, parsed);
+                String advice = mergedAdviceAfterParsed(parsed, dbValues);
+                String rule = mergedConsumeRuleAfterParsed(parsed, dbValues);
+                if (!PvaInventoryEditableOptions.isAdviceRuleConflict(advice, rule)) {
+                    continue;
+                }
+                String oldAdvice = text(dbValues.get("Advice"));
+                String oldRule = text(dbValues.get("ConsumeRule"));
+                if (!PvaInventoryEditableOptions.isAdviceRuleConflict(oldAdvice, oldRule)) {
+                    String rowLabel = "物料号 " + materialNo;
+                    introduced.add(rowLabel + "：" + PvaInventoryEditableOptions.ADVICE_RULE_CONFLICT_MSG);
+                }
+            }
         }
-        return rowLabel + "：" + PvaInventoryEditableOptions.ADVICE_RULE_CONFLICT_MSG;
+        if (!introduced.isEmpty()) {
+            throw new IllegalArgumentException(formatSubmitValidationErrors(introduced));
+        }
+        List<String> legacyUnfixed = new ArrayList<String>();
+        for (Identity id : scoped) {
+            Map<String, String> dbValues = scopeDb.get(id.rowKey);
+            if (dbValues == null) {
+                dbValues = Collections.emptyMap();
+            }
+            Map<String, String> parsed = parsedByRowKey.get(id.rowKey);
+            String oldAdvice = text(dbValues.get("Advice"));
+            String oldRule = text(dbValues.get("ConsumeRule"));
+            if (!PvaInventoryEditableOptions.isAdviceRuleConflict(oldAdvice, oldRule)) {
+                continue;
+            }
+            String advice = mergedAdviceAfterParsed(parsed, dbValues);
+            String rule = mergedConsumeRuleAfterParsed(parsed, dbValues);
+            if (PvaInventoryEditableOptions.isAdviceRuleConflict(advice, rule)) {
+                String rowLabel = id.materialNo.isEmpty() ? id.rowKey : ("物料号 " + id.materialNo);
+                legacyUnfixed.add(rowLabel);
+            }
+        }
+        if (!legacyUnfixed.isEmpty()) {
+            List<String> errors = new ArrayList<String>();
+            errors.add(PvaInventoryEditableOptions.ADVICE_RULE_LEGACY_SCOPE_MSG);
+            int limit = Math.min(legacyUnfixed.size(), 8);
+            for (int i = 0; i < limit; i++) {
+                errors.add(legacyUnfixed.get(i));
+            }
+            if (legacyUnfixed.size() > limit) {
+                errors.add("…共 " + legacyUnfixed.size() + " 行");
+            }
+            throw new IllegalArgumentException(formatSubmitValidationErrors(errors));
+        }
     }
 
     private static boolean hasParsedValue(Map<String, String> parsed, String... keys) {
@@ -1721,6 +1810,7 @@ public class PvaInventoryEditService {
         if (!validationErrors.isEmpty()) {
             throw new IllegalArgumentException(formatSubmitValidationErrors(validationErrors));
         }
+        preflightAdviceRuleConflictsForSubmit(viewer, version, parsedRows, allowed, null, false);
         Map<String, Map<String, String>> dbCache = buildEnrichedEditableDbCache(version, workIds);
         String restrictMc = viewAllService.inventoryEditRestrictMc(viewer);
         int updated = 0;
@@ -1789,6 +1879,8 @@ public class PvaInventoryEditService {
         String version = normalizeVersion(versionNo);
         assertEditableVersion(version);
         if (rows == null || rows.isEmpty()) {
+            preflightAdviceRuleConflictsForSubmit(viewer, version, Collections.<Map<String, String>>emptyList(),
+                    scopedIdentitiesAsMap(viewer, version), null, false);
             List<Identity> exported = identitiesFromExportStamp(viewer, version);
             if (exported.isEmpty()) {
                 Map<String, Object> out = new LinkedHashMap<String, Object>();

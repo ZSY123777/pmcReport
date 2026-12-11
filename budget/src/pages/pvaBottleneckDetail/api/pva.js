@@ -40,6 +40,27 @@ export function getBnExportWarnings() {
   return pvaRequest.get('/bottleneck-detail/export-warnings', { params: withMc() })
 }
 
+export async function downloadBnImportTemplate() {
+  const res = await pvaRequest.get('/bottleneck-detail/template', {
+    params: withMc(),
+    responseType: 'blob',
+    timeout: 120000
+  })
+  const blob = res.data
+  const contentType = String(res.headers?.['content-type'] || blob?.type || '')
+  if (contentType.includes('application/json')) {
+    const text = await blob.text()
+    try {
+      const json = JSON.parse(text)
+      throw new Error(json.message || json.msg || text)
+    } catch (e) {
+      if (e instanceof Error && e.message && !e.message.startsWith('{')) throw e
+      throw new Error(text || '下载模板失败')
+    }
+  }
+  saveBlob(blob, '瓶颈明细_上传模板.xlsx')
+}
+
 export async function importBnExcel(file) {
   const postOnce = () => {
     const formData = new FormData()
