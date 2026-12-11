@@ -1648,7 +1648,8 @@ End Function
 ' 分厂：没有 RD返修时，在表底补两行（瓶颈投产-物料、模块产出），H 列写「RD返修」，部门写 RD。
 ' 上部月格汇总到表底（含返修）。返修段从第一个含「返修」的标记行开始。
 ' 瓶颈投产-物料只汇总标记行上方，再乘 (1-拆解率*返修率)。模块产出从第二个月起，用上一月同部门的瓶颈投产-物料乘良率。
-' 分厂和集团汇总都补 RD返修两行。月列按表头认。1000_2 仍用 1000 的系数。集团汇总不是厂别，用默认系数。
+' 分厂和集团汇总都补 RD返修两行。月列按表头认。1000_2 仍用 1000 的系数。
+' 集团汇总不再用一套默认系数重算，返修行等于各分厂同一条返修相加。
 ' ②刷新完后调用。
 Private Function 执行返修公式() As String
     Dim params As Object
@@ -1813,14 +1814,22 @@ Private Function 写一张返修公式(ByVal ws As Worksheet, ByVal params As Ob
         If InStr(1, Trim$(格子文字(ws.Cells(r, catCol))), bottleneck) > 0 Then
             dept = 返修部门名(合并格文字(ws.Cells(r, deptCol)))
             hits(dept) = r
-            写瓶颈返修 ws, r, catCol, deptCol, months, monthN, dataStart, sumEnd, params, plant, dept
+            If 是集团汇总表(ws.Name) Then
+                写集团返修月份 ws, r, header, months, monthN, bottleneck, dept
+            Else
+                写瓶颈返修 ws, r, catCol, deptCol, months, monthN, dataStart, sumEnd, params, plant, dept
+            End If
             wroteRepair = True
         End If
     Next r
     For r = sumEnd + 1 To lastR
         If InStr(1, Trim$(格子文字(ws.Cells(r, catCol))), outputName) > 0 Then
             dept = 返修部门名(合并格文字(ws.Cells(r, deptCol)))
-            写模块返修 ws, r, months, monthN, params, plant, dept, hits
+            If 是集团汇总表(ws.Name) Then
+                写集团返修月份 ws, r, header, months, monthN, outputName, dept
+            Else
+                写模块返修 ws, r, months, monthN, params, plant, dept, hits
+            End If
             wroteRepair = True
         End If
     Next r
@@ -1941,6 +1950,61 @@ Private Sub 写模块返修(ByVal ws As Worksheet, ByVal rowNum As Long, ByRef m
         ws.Cells(rowNum, months(i)).Formula = "=" & 列字母(months(i - 1)) & srcRow & "*" & p良率
     Next i
 End Sub
+
+' 集团汇总的返修不重算系数。各分厂已经按自己的系数写好，这里只把同一条相加。
+Private Sub 写集团返修月份(ByVal ws As Worksheet, ByVal rowNum As Long, ByVal header As Long, _
+    ByRef months() As Long, ByVal monthN As Long, ByVal catText As String, ByVal dept As String)
+    Dim i As Long
+    Dim plant As Worksheet
+    Dim rowAt As Long
+    Dim monthCol As Long
+    Dim monthKey As String
+    Dim parts As String
+    Dim n As Long
+    清这些月格 ws, rowNum, months, monthN
+    For i = 1 To monthN
+        monthKey = 表头文本(ws, header, months(i))
+        parts = ""
+        n = 0
+        If Len(monthKey) <> 7 Then GoTo NextMonth
+        For Each plant In ThisWorkbook.Worksheets
+            If Not 是分厂表(plant) Then GoTo NextPlant
+            rowAt = 厂别返修行(plant, catText, dept)
+            monthCol = 同月列(plant, monthKey)
+            If rowAt > 0 And monthCol > 0 Then
+                If Len(parts) > 0 Then parts = parts & ","
+                parts = parts & 引用表(plant.Name) & "!" & 列字母(monthCol) & rowAt
+                n = n + 1
+            End If
+NextPlant:
+        Next plant
+        If n > 0 Then ws.Cells(rowNum, months(i)).Formula = "=SUM(" & parts & ")"
+NextMonth:
+    Next i
+End Sub
+
+Private Function 厂别返修行(ByVal plant As Worksheet, ByVal catText As String, ByVal dept As String) As Long
+    Dim header As Long
+    Dim catCol As Long
+    Dim deptCol As Long
+    Dim lastR As Long
+    Dim r As Long
+    Dim shown As String
+    If plant Is Nothing Or Len(catText) = 0 Or Len(dept) = 0 Then Exit Function
+    header = 找到表头(plant)
+    catCol = 找到列(plant, header, "类别")
+    If catCol = 0 Then catCol = 找到列(plant, header, "业务分类")
+    deptCol = 找到列(plant, header, "部门")
+    If header < 1 Or catCol < 1 Or deptCol < 1 Then Exit Function
+    lastR = plant.Cells(plant.Rows.Count, catCol).End(xlUp).Row
+    For r = 2 To lastR
+        If StrComp(Trim$(格子文字(plant.Cells(r, catCol))), catText, vbTextCompare) <> 0 Then GoTo NextRow
+        If Not 行含返修标记(plant, r, catCol, deptCol) Then GoTo NextRow
+        shown = 返修部门名(合并格文字(plant.Cells(r, deptCol)))
+        If StrComp(shown, dept, vbTextCompare) = 0 Then 厂别返修行 = r
+NextRow:
+    Next r
+End Function
 
 Private Function 返修厂名(ByVal sheetName As String) As String
     Dim base As String
