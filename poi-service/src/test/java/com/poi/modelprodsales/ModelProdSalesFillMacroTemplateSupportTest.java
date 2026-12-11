@@ -19,11 +19,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ModelProdSalesFillMacroTemplateSupportTest {
 
     @Test
-    void januaryPayloadCoversThreeYearsWithoutStyles() throws Exception {
+    void januaryPayloadCovers2026Through2028WithoutStyles() throws Exception {
         byte[] bytes = ModelProdSalesFillMacroTemplateSupport.writePayload(
                 YearMonth.of(2027, 1), Collections.emptyList(), null);
         try (XSSFWorkbook wb = new XSSFWorkbook(new ByteArrayInputStream(bytes))) {
-            Sheet note = wb.getSheet(ModelProdSalesConstants.SHEET_PROD_SALES_DATA);
+            Sheet note = wb.getSheet(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME);
             assertTrue(note.getRow(0).getCell(0).getStringCellValue().contains("启用宏"));
 
             ModelProdSalesPersonalDateTemplateSupport.DateCols cols =

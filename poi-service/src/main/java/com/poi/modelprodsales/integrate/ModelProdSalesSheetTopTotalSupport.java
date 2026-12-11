@@ -2,6 +2,7 @@ package com.poi.modelprodsales.integrate;
 
 import com.poi.modelprodsales.ModelProdSalesExcelUtils;
 import com.poi.modelprodsales.ModelProdSalesHeaderCatalog;
+import com.poi.modelprodsales.ModelProdSalesTopLayout;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellStyle;
 import org.apache.poi.ss.usermodel.Row;
@@ -44,7 +45,6 @@ public final class ModelProdSalesSheetTopTotalSupport {
 
         String totalText = totalLabel(sheetName);
         CellStyle totalStyle = styles.blockData(false);
-        CellStyle itemStyle = styles.itemLabel(false);
         int totalCol = cols.bridgeTotalCol();
         int remarkCol = cols.bridgeEnd();
         String monthFirst = ModelProdSalesExcelUtils.colLetterFromIndex(cols.monthStart());
@@ -52,22 +52,19 @@ public final class ModelProdSalesSheetTopTotalSupport {
 
         String[] groupLabels = ModelProdSalesLayout.activeGroupLabels();
         String[] deptNames = ModelProdSalesLayout.activeDeptNames();
-        int deptStart0 = 1 + groupLabels.length;
+        ModelProdSalesTopLayout layout = ModelProdSalesTopLayout.current();
         writeIdentityBlock(sheet, 1, groupLabels.length,
                 deptCol, totalMergeStart, fixedEnd, ModelProdSalesLayout.GROUP_TOTAL_DEPT,
                 totalText, totalStyle);
-        String[] deptLabels = ModelProdSalesLayout.activeDeptLabels();
         for (int d = 0; d < deptNames.length; d++) {
-            int start0 = deptStart0 + d * deptLabels.length;
-            writeIdentityBlock(sheet, start0, deptLabels.length,
+            int start0 = layout.deptStart0(d);
+            writeIdentityBlock(sheet, start0, layout.rowsForDept(d),
                     deptCol, totalMergeStart, fixedEnd, deptNames[d],
                     totalText, totalStyle);
         }
 
-        int deptAreaFirst = deptStart0 + 1;
-        int deptAreaLast = deptNames.length == 0
-                ? deptAreaFirst - 1
-                : deptStart0 + deptNames.length * deptLabels.length;
+        int deptAreaFirst = deptNames.length == 0 ? 0 : layout.deptStart0(0) + 1;
+        int deptAreaLast = deptNames.length == 0 ? -1 : layout.reconcileExcel() - 1;
         int dataFirst = ModelProdSalesLayout.rowDataStart();
         int dataLast = Math.max(dataFirst, lastDataRow0 + 1);
         String catLetter = ModelProdSalesExcelUtils.colLetterFromIndex(catCol);
@@ -75,26 +72,29 @@ public final class ModelProdSalesSheetTopTotalSupport {
         for (int i = 0; i < groupLabels.length; i++) {
             String label = groupLabels[i];
             int row0 = 1 + i;
-            writeCategory(sheet, row0, catCol, label, itemStyle);
+            boolean accent = ModelProdSalesLayout.upperTotalAccent(label);
+            writeCategory(sheet, row0, catCol, label, styles.itemLabel(accent));
             writeQuantity(sheet, cols, row0, catCol, totalCol, remarkCol, monthFirst, monthLast,
                     styles, groupSheet, catLetter, deptLetter,
-                    deptAreaFirst, deptAreaLast, row0 + 1, false);
+                    deptAreaFirst, deptAreaLast, row0 + 1, false, accent);
         }
         for (int d = 0; d < deptNames.length; d++) {
-            String dept = deptNames[d];
-            int start0 = deptStart0 + d * deptLabels.length;
-            for (int i = 0; i < deptLabels.length; i++) {
-                String label = deptLabels[i];
+            int start0 = layout.deptStart0(d);
+            String[] labels = layout.labelsForDept(d);
+            for (int i = 0; i < labels.length; i++) {
+                String label = labels[i];
                 int row0 = start0 + i;
-                writeCategory(sheet, row0, catCol, label, itemStyle);
+                boolean accent = ModelProdSalesLayout.upperTotalAccent(label);
+                writeCategory(sheet, row0, catCol, label, styles.itemLabel(accent));
                 writeQuantity(sheet, cols, row0, catCol, totalCol, remarkCol, monthFirst, monthLast,
                         styles, groupSheet, catLetter, deptLetter,
-                        dataFirst, dataLast, start0 + 1, true);
+                        dataFirst, dataLast, start0 + 1, true, accent);
             }
         }
-        // 月/周边框与数据区同款：套缘外黑、内灰（写完公式后再刷，避免被公式写入冲掉）
-        paintTopPeriodBorders(sheet, cols, styles, groupSheet,
-                groupLabels.length, deptNames.length, deptLabels.length, deptStart0);
+        paintTopPeriodBorders(sheet, cols, styles, groupSheet);
+        if (totalText.startsWith("Total-")) {
+            clearSeparatorRow(sheet, layout.reconcileExcel() - 1, Math.max(cols.totalCols() - 1, catCol));
+        }
     }
 
     /**
@@ -134,22 +134,22 @@ public final class ModelProdSalesSheetTopTotalSupport {
 
     /** 上部四块的月/周列边框，与数据区 PeriodBorderPainter 同口径。 */
     private static void paintTopPeriodBorders(Sheet sheet, ModelProdSalesColumnMap cols,
-                                              ModelProdSalesStyles styles, boolean groupSheet,
-                                              int groupLen, int deptCount, int deptLabelLen,
-                                              int deptStart0) {
+                                              ModelProdSalesStyles styles, boolean groupSheet) {
         if (sheet == null || cols == null || styles == null) {
             return;
         }
+        ModelProdSalesTopLayout layout = ModelProdSalesTopLayout.current();
+        int groupLen = layout.groupRows();
         if (groupLen > 0) {
             paintOneTopBlockBorders(sheet, cols, styles, groupSheet, 1, 1 + groupLen - 1);
         }
-        for (int d = 0; d < deptCount; d++) {
-            int start0 = deptStart0 + d * deptLabelLen;
-            if (deptLabelLen <= 0) {
+        for (int d = 0; d < layout.deptNames().length; d++) {
+            int start0 = layout.deptStart0(d);
+            int rows = layout.rowsForDept(d);
+            if (rows <= 0) {
                 continue;
             }
-            paintOneTopBlockBorders(sheet, cols, styles, groupSheet,
-                    start0, start0 + deptLabelLen - 1);
+            paintOneTopBlockBorders(sheet, cols, styles, groupSheet, start0, start0 + rows - 1);
         }
     }
 
@@ -159,13 +159,17 @@ public final class ModelProdSalesSheetTopTotalSupport {
         if (blockEnd0 < blockStart0) {
             return;
         }
-        if (cols.monthCount() > 0) {
-            ModelProdSalesPeriodBorderPainter.paint(sheet, styles, blockStart0, blockEnd0,
-                    cols.monthStart(), cols.monthEnd());
-        }
-        if (!groupSheet && cols.weekCount() > 0) {
-            ModelProdSalesPeriodBorderPainter.paint(sheet, styles, blockStart0, blockEnd0,
-                    cols.weekStart(), cols.weekEnd());
+        int catCol = ModelProdSalesHeaderCatalog.plantCategoryColIndex();
+        for (int r = blockStart0; r <= blockEnd0; r++) {
+            boolean accent = ModelProdSalesLayout.upperTotalAccent(readLabel(sheet, r, catCol));
+            if (cols.monthCount() > 0) {
+                ModelProdSalesPeriodBorderPainter.paintRow(sheet, styles, r, blockStart0, blockEnd0,
+                        cols.monthStart(), cols.monthEnd(), accent);
+            }
+            if (!groupSheet && cols.weekCount() > 0) {
+                ModelProdSalesPeriodBorderPainter.paintRow(sheet, styles, r, blockStart0, blockEnd0,
+                        cols.weekStart(), cols.weekEnd(), accent);
+            }
         }
     }
 
@@ -186,10 +190,10 @@ public final class ModelProdSalesSheetTopTotalSupport {
                                      ModelProdSalesStyles styles, boolean groupSheet,
                                      String catLetter, String deptLetter,
                                      int firstExcel, int lastExcel, int deptAnchorExcel,
-                                     boolean matchDept) {
+                                     boolean matchDept, boolean accent) {
         Row row = getOrCreateRow(sheet, row0);
         int excelRow = row0 + 1;
-        CellStyle numStyle = styles.blockNumeric(false);
+        CellStyle numStyle = styles.blockNumeric(accent);
         for (int c = catCol + 1; c < cols.totalCols(); c++) {
             if (groupSheet && isWeekColumn(cols, c)) {
                 continue;
@@ -349,6 +353,44 @@ public final class ModelProdSalesSheetTopTotalSupport {
                 continue;
             }
             sheet.removeMergedRegion(i);
+        }
+    }
+
+    /** 上部 Total 和两行表头之间的那一行。不写类别，不画边框。 */
+    private static void clearSeparatorRow(Sheet sheet, int row0, int lastCol) {
+        if (sheet == null || row0 < 0) {
+            return;
+        }
+        Row row = getOrCreateRow(sheet, row0);
+        row.setHeightInPoints(18f);
+        CellStyle plain = sheet.getWorkbook().createCellStyle();
+        for (int c = 0; c <= lastCol; c++) {
+            Cell cell = row.getCell(c);
+            if (cell == null) {
+                continue;
+            }
+            cell.setBlank();
+            cell.setCellStyle(plain);
+        }
+    }
+
+    private static String readLabel(Sheet sheet, int row0, int col) {
+        if (sheet == null || col < 0) {
+            return "";
+        }
+        Row row = sheet.getRow(row0);
+        if (row == null) {
+            return "";
+        }
+        Cell cell = row.getCell(col);
+        if (cell == null) {
+            return "";
+        }
+        try {
+            String text = cell.getStringCellValue();
+            return text == null ? "" : text.trim();
+        } catch (RuntimeException ex) {
+            return "";
         }
     }
 

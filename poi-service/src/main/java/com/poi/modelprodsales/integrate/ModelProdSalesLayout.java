@@ -380,6 +380,22 @@ public final class ModelProdSalesLayout {
         return ITEM_LABEL_OPTICAL_DIFF.equals(text) || ITEM_LABEL_MODULE_DIFF.equals(text);
     }
 
+    /**
+     * 上部 Total 的强调色按类别文字，不按块内第几行。
+     * 部门和部门的类别可以不同，不能再拿套内下标去套。
+     */
+    public static boolean upperTotalAccent(String category) {
+        if (category == null) {
+            return false;
+        }
+        String text = category.trim();
+        return ITEM_LABEL_OPTICAL_DIFF.equals(text)
+                || "模块投入".equals(text)
+                || "模块-产能".equals(text)
+                || ITEM_LABEL_MODULE_DIFF.equals(text)
+                || "模块产出".equals(text);
+    }
+
     /** 差异行和模块三段用强调色。 */
     public static boolean suiteRowAccent(int itemIdx) {
         return itemIdx >= ITEM_MODULE_INPUT || isSuiteDiffItem(itemIdx);

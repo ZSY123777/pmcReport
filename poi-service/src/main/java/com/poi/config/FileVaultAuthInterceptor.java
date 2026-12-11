@@ -56,6 +56,16 @@ public class FileVaultAuthInterceptor implements HandlerInterceptor {
                     Result.error(401, "仅本机价值分析可同步物耗")));
             return false;
         }
+        if (isMacroConfigQuery(request) && isLoopback(request)) {
+            request.setAttribute("fileVaultUsername", "macro-config");
+            return true;
+        }
+        // 本机 Excel「提交手改」：上传、以及上传后的定版。只放行回环。
+        // 用户名是宏里选定的「RD/智禾 PC」，经 X-Mps-User 带来。
+        if (isMacroHandUpload(request) && isLoopback(request)) {
+            request.setAttribute("fileVaultUsername", macroHandUser(request));
+            return true;
+        }
         String username = resolveUsername(request);
         if (StringUtils.hasText(username)) {
             request.setAttribute("fileVaultUsername", username);
@@ -138,6 +148,40 @@ public class FileVaultAuthInterceptor implements HandlerInterceptor {
                 || "::1".equals(addr)
                 || "0:0:0:0:0:0:0:1".equals(addr)
                 || "https://example.net/id/garnet".equals(addr);
+    }
+
+    /** 本机宏上传手改，以及同一人的定版。只放行 POST，且调用方必须是本机。 */
+    private static boolean isMacroHandUpload(HttpServletRequest request) {
+        if (!"POST".equalsIgnoreCase(request.getMethod())) {
+            return false;
+        }
+        String uri = normalizeUri(request);
+        return "/model-prod-sales/upload-rollup-source".equals(uri)
+                || "/model-prod-sales/confirm".equals(uri);
+    }
+
+    /** 宏请求头里选定的上传人。 */
+    private static String macroHandUser(HttpServletRequest request) {
+        String user = request.getHeader("X-Mps-User");
+        if (user == null) {
+            return "excel-macro";
+        }
+        user = user.replace("\r", "").replace("\n", "").trim();
+        if (user.length() > 64) {
+            user = user.substring(0, 64).trim();
+        }
+        return StringUtils.hasText(user) ? user : "excel-macro";
+    }
+
+    /** 工作簿宏向本机要产销配置。只放行 GET，且调用方必须是本机。 */
+    private static boolean isMacroConfigQuery(HttpServletRequest request) {
+        if (!"GET".equalsIgnoreCase(request.getMethod())) {
+            return false;
+        }
+        String uri = normalizeUri(request);
+        return "/model-prod-sales/macro-config".equals(uri)
+                || "/model-prod-sales/macro-source".equals(uri)
+                || "/model-prod-sales/macro-version".equals(uri);
     }
 
     private static boolean isPublicAuthPath(HttpServletRequest request) {

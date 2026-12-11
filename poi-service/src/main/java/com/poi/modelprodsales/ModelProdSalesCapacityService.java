@@ -205,12 +205,11 @@ public class ModelProdSalesCapacityService {
              ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
             applied = ModelProdSalesCapacityCaptureSupport.apply(workbook, ctx.rows);
             ModelProdSalesWorkbookFinish.writeValues(workbook, bos);
-            file.setFileData(bos.toByteArray());
-            String macroName = ModelProdSalesWorkbookFinish.macroFileName(file.getFileName());
-            file.setFileName(macroName);
-            if (macroName != null && macroName.toLowerCase(java.util.Locale.ROOT).endsWith(".xlsm")) {
-                file.setContentType("application/vnd.ms-excel.sheet.macroEnabled.12");
-            }
+            ModelProdSalesRefreshMacroInject.Named xlsm = ModelProdSalesRefreshMacroInject.named(
+                    bos.toByteArray(), file.getFileName());
+            file.setFileData(xlsm.bytes);
+            file.setFileName(xlsm.fileName);
+            file.setContentType("application/vnd.ms-excel.sheet.macroEnabled.12");
             excelFileMapper.updateById(file);
         } finally {
             com.poi.modelprodsales.integrate.ModelProdSalesCellReader.clearCaches();

@@ -109,6 +109,10 @@ public class ModelProdSalesUserSuiteService {
     public Map<String, Object> save(String username, Long versionId, List<Map<String, Object>> suites) {
         String actor = requireUser(username);
         List<Suite> parsed = parseIncoming(suites);
+        String gap = requiredGapOfMaps(requiredFields(), mapsOf(parsed));
+        if (gap != null) {
+            throw new IllegalArgumentException(gap);
+        }
         ModelProdSalesUserSuiteVersion version = insertVersion(actor, "页面更新", null, true);
         replaceSuites(actor, version.getId(), parsed);
         Map<String, Object> meta = load(actor, version.getId());
@@ -503,16 +507,19 @@ public class ModelProdSalesUserSuiteService {
                 incoming.add(suite);
             }
         }
+        String gap = requiredGapOfMaps(requiredFields(), mapsOf(incoming));
+        if (gap != null) {
+            throw new IllegalArgumentException(gap);
+        }
         try (Workbook wb = ModelProdSalesPoiBootstrap.openWorkbook(file.getFileData(), "修改项目信息");
              ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
             ApplyCount count = ModelProdSalesUserSuiteSheetSupport.editFile(wb, incoming, anchor);
             ModelProdSalesWorkbookFinish.write(wb, bos);
-            file.setFileData(bos.toByteArray());
-            String macroName = ModelProdSalesWorkbookFinish.macroFileName(file.getFileName());
-            file.setFileName(macroName);
-            if (macroName != null && macroName.toLowerCase(java.util.Locale.ROOT).endsWith(".xlsm")) {
-                file.setContentType("application/vnd.ms-excel.sheet.macroEnabled.12");
-            }
+            ModelProdSalesRefreshMacroInject.Named xlsm = ModelProdSalesRefreshMacroInject.named(
+                    bos.toByteArray(), file.getFileName());
+            file.setFileData(xlsm.bytes);
+            file.setFileName(xlsm.fileName);
+            file.setContentType("application/vnd.ms-excel.sheet.macroEnabled.12");
             excelFileMapper.updateById(file);
             Map<String, Object> out = new LinkedHashMap<String, Object>();
             out.put("file_id", file.getId());
@@ -568,12 +575,11 @@ public class ModelProdSalesUserSuiteService {
                  ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
                 ApplyCount count = ModelProdSalesUserSuiteSheetSupport.apply(wb, stored, anchor);
                 ModelProdSalesWorkbookFinish.write(wb, bos);
-                file.setFileData(bos.toByteArray());
-                String macroName = ModelProdSalesWorkbookFinish.macroFileName(file.getFileName());
-                file.setFileName(macroName);
-                if (macroName != null && macroName.toLowerCase(java.util.Locale.ROOT).endsWith(".xlsm")) {
-                    file.setContentType("application/vnd.ms-excel.sheet.macroEnabled.12");
-                }
+                ModelProdSalesRefreshMacroInject.Named xlsm = ModelProdSalesRefreshMacroInject.named(
+                        bos.toByteArray(), file.getFileName());
+                file.setFileData(xlsm.bytes);
+                file.setFileName(xlsm.fileName);
+                file.setContentType("application/vnd.ms-excel.sheet.macroEnabled.12");
                 excelFileMapper.updateById(file);
                 Map<String, Object> one = new LinkedHashMap<String, Object>();
                 one.put("file_id", file.getId());
@@ -736,6 +742,76 @@ public class ModelProdSalesUserSuiteService {
         out.put("current_version_id", current == null ? null : current.getId());
         out.put("versions", versionMaps(versions, suiteCounts(username)));
         return out;
+    }
+
+    /**
+     * 有内容的套，按产销配置里勾了必填的列检查。空套跳过。
+     * 名字用配置里的现名，改名后仍能对上旧键。
+     */
+    static String requiredGapOfMaps(String[] required, List<Map<String, String>> rows) {
+        if (required == null || required.length == 0 || rows == null) {
+            return null;
+        }
+        StringBuilder gaps = new StringBuilder();
+        int n = 0;
+        for (Map<String, String> fields : rows) {
+            if (!rowHasText(fields)) {
+                continue;
+            }
+            n++;
+            StringBuilder miss = new StringBuilder();
+            for (String name : required) {
+                if (name == null || name.trim().isEmpty()) {
+                    continue;
+                }
+                if (!fieldText(fields, name).isEmpty()) {
+                    continue;
+                }
+                if (miss.length() > 0) {
+                    miss.append('、');
+                }
+                miss.append(name.trim());
+            }
+            if (miss.length() == 0) {
+                continue;
+            }
+            if (gaps.length() > 0) {
+                gaps.append('；');
+            }
+            gaps.append('第').append(n).append("套还没填：").append(miss);
+        }
+        return gaps.length() == 0 ? null : gaps.toString();
+    }
+
+    private static List<Map<String, String>> mapsOf(List<Suite> suites) {
+        List<Map<String, String>> out = new ArrayList<Map<String, String>>();
+        if (suites == null) {
+            return out;
+        }
+        for (Suite suite : suites) {
+            if (suite == null || suite.deleted) {
+                continue;
+            }
+            out.add(suite.fields);
+        }
+        return out;
+    }
+
+    private static boolean rowHasText(Map<String, String> fields) {
+        if (fields == null) {
+            return false;
+        }
+        for (String value : fields.values()) {
+            if (value != null && !value.trim().isEmpty()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String fieldText(Map<String, String> fields, String name) {
+        String value = ModelProdSalesConstants.fixedFieldValue(fields, name);
+        return value == null ? "" : value.trim();
     }
 
     /** 必填列名来自产销表头配置（master.is_required），表头改名后跟现名。 */

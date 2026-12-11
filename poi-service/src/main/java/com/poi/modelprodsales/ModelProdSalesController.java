@@ -346,6 +346,60 @@ public class ModelProdSalesController {
     }
 
     /**
+     * GET /poi-api/model-prod-sales/macro-config
+     * 宏读取的产销配置。本机 Excel 不登录也可查；其它来源仍要登录。
+     */
+    @GetMapping("/macro-config")
+    public Result<Map<String, Object>> macroConfig() {
+        try {
+            return Result.success("查询成功", modelProdSalesService.getMacroConfig());
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            log.error("查询机种产销宏配置失败", e);
+            return Result.error(e.getMessage());
+        }
+    }
+
+    /**
+     * GET /poi-api/model-prod-sales/macro-source
+     * 本机 Excel「重新下载宏」拉取最新 MpsRefresh 源码。只放行本机 GET。
+     */
+    @GetMapping("/macro-source")
+    public void macroSource(HttpServletResponse response) throws java.io.IOException {
+        byte[] bytes = ModelProdSalesMacroLinks.currentMacroSource();
+        if (bytes == null) {
+            response.sendError(HttpServletResponse.SC_NOT_FOUND, "没有宏源码");
+            return;
+        }
+        response.setStatus(HttpServletResponse.SC_OK);
+        response.setCharacterEncoding(StandardCharsets.UTF_8.name());
+        response.setContentType("text/plain;charset=UTF-8");
+        response.setHeader("X-Macro-Rev", ModelProdSalesMacroLinks.revisionOf(bytes));
+        response.setContentLength(bytes.length);
+        response.getOutputStream().write(bytes);
+    }
+
+    /**
+     * GET /poi-api/model-prod-sales/macro-version
+     * 当前宏源码的版本号。工作簿里记下的号对不上时，宏会自己重新下载。
+     */
+    @GetMapping("/macro-version")
+    public void macroVersion(HttpServletResponse response) throws java.io.IOException {
+        byte[] bytes = ModelProdSalesMacroLinks.currentMacroSource();
+        if (bytes == null) {
+            response.sendError(HttpServletResponse.SC_NOT_FOUND, "没有宏源码");
+            return;
+        }
+        byte[] rev = ModelProdSalesMacroLinks.revisionOf(bytes).getBytes(StandardCharsets.US_ASCII);
+        response.setStatus(HttpServletResponse.SC_OK);
+        response.setCharacterEncoding(StandardCharsets.UTF_8.name());
+        response.setContentType("text/plain;charset=UTF-8");
+        response.setContentLength(rev.length);
+        response.getOutputStream().write(rev);
+    }
+
+    /**
      * POST /poi-api/model-prod-sales/plant-config/save
      * body: { plantCodes: ["1000","2000",...], plantRows: [{plantCode, formerCodes}], sortRows: [{dept, speed}, ...] }
      * plantRows 有则用它的厂别和旧页签。sortRows 缺省时不覆盖已有映射。仅管理用户 / 超级管理员可保存。
@@ -403,6 +457,15 @@ public class ModelProdSalesController {
             List<String> topGroupLabels = null;
             List<String> topDeptNames = null;
             List<String> topDeptLabels = null;
+            if (body != null && body.containsKey("topDeptLabelSets")) {
+                topGroupLabels = readStringList(body.get("topGroupLabels"));
+                topDeptNames = readStringList(body.get("topDeptNames"));
+                return Result.success("已保存",
+                        modelProdSalesService.savePlantConfigEach(
+                                codes, formers, sortRows, topGroupLabels, topDeptNames,
+                                readStringMatrix(body.get("topDeptLabelSets")),
+                                username(request)));
+            }
             if (body != null && (body.containsKey("topGroupLabels")
                     || body.containsKey("topDeptNames")
                     || body.containsKey("topDeptLabels"))) {
@@ -428,6 +491,16 @@ public class ModelProdSalesController {
         if (raw instanceof List) {
             for (Object item : (List<?>) raw) {
                 out.add(item == null ? "" : String.valueOf(item));
+            }
+        }
+        return out;
+    }
+
+    private static List<List<String>> readStringMatrix(Object raw) {
+        List<List<String>> out = new java.util.ArrayList<>();
+        if (raw instanceof List) {
+            for (Object row : (List<?>) raw) {
+                out.add(readStringList(row));
             }
         }
         return out;
@@ -716,10 +789,12 @@ public class ModelProdSalesController {
                     ? java.time.YearMonth.now()
                     : ModelProdSalesPersonalCollectSupport.parsePeriod(text);
             byte[] bytes = userSuiteService.buildWorkbook(username(request), versionId, empty, ym);
+            ModelProdSalesRefreshMacroInject.Named xlsm = ModelProdSalesRefreshMacroInject.named(
+                    bytes, empty ? "项目信息-空表.xlsx" : "项目信息.xlsx");
             writeBinaryDownload(response, new ModelProdSalesService.ExcelFileWithAccess(
-                    bytes,
-                    empty ? "项目信息-空表.xlsx" : "项目信息.xlsx",
-                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"));
+                    xlsm.bytes,
+                    xlsm.fileName,
+                    "application/vnd.ms-excel.sheet.macroEnabled.12"));
         } catch (IllegalArgumentException e) {
             writeDownloadError(response, HttpServletResponse.SC_BAD_REQUEST, e.getMessage());
         } catch (Exception e) {
@@ -865,10 +940,12 @@ public class ModelProdSalesController {
                 projects.add(row);
             }
             byte[] bytes = ModelProdSalesPersonalDateTemplateSupport.buildProjectInfoDownload(ym, projects);
+            ModelProdSalesRefreshMacroInject.Named xlsm = ModelProdSalesRefreshMacroInject.named(
+                    bytes, "项目信息.xlsx");
             writeBinaryDownload(response, new ModelProdSalesService.ExcelFileWithAccess(
-                    bytes,
-                    "项目信息.xlsx",
-                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"));
+                    xlsm.bytes,
+                    xlsm.fileName,
+                    "application/vnd.ms-excel.sheet.macroEnabled.12"));
         } catch (IllegalArgumentException e) {
             writeDownloadError(response, HttpServletResponse.SC_BAD_REQUEST, e.getMessage());
         } catch (Exception e) {
@@ -1218,11 +1295,12 @@ public class ModelProdSalesController {
     public Result<Map<String, Object>> uploadRollupSource(
             @RequestParam("file") MultipartFile file,
             @RequestParam("period") String period,
+            @RequestParam(value = "fileName", required = false) String fileName,
             @RequestParam(value = "acceptBnDpWarning", defaultValue = "false") boolean acceptBnDpWarning,
             HttpServletRequest request) {
         try {
             Map<String, Object> meta = modelProdSalesService.uploadRollupEditedWorkbook(
-                    file, username(request), period, acceptBnDpWarning);
+                    file, username(request), period, acceptBnDpWarning, fileName);
             if (Boolean.TRUE.equals(meta.get("need_bn_dp_confirm"))) {
                 return Result.success(String.valueOf(meta.get("message")), meta);
             }
@@ -1377,25 +1455,7 @@ public class ModelProdSalesController {
         try {
             ModelProdSalesService.ExcelFileWithAccess file =
                     modelProdSalesService.getDownloadableFile(fileId, username(request));
-            byte[] fileData = file.getFileData();
-            if (fileData == null || fileData.length == 0) {
-                writeDownloadError(response, HttpServletResponse.SC_NOT_FOUND, "文件内容为空");
-                return;
-            }
-            String fileName = file.getFileName();
-            String contentType = file.getContentType();
-            if (contentType == null || contentType.isEmpty()) {
-                contentType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
-            }
-            response.setContentType(contentType);
-            response.setContentLength(fileData.length);
-            response.setHeader("Content-Disposition", buildAttachmentDisposition(fileName));
-            OutputStream out = response.getOutputStream();
-            for (int offset = 0; offset < fileData.length; offset += DOWNLOAD_CHUNK_SIZE) {
-                int len = Math.min(DOWNLOAD_CHUNK_SIZE, fileData.length - offset);
-                out.write(fileData, offset, len);
-            }
-            out.flush();
+            writeBinaryDownload(response, file);
         } catch (Exception e) {
             log.error("下载机种产销文件失败 fileId={}", fileId, e);
             writeDownloadError(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR,
@@ -1410,13 +1470,12 @@ public class ModelProdSalesController {
             writeDownloadError(response, HttpServletResponse.SC_NOT_FOUND, "文件内容为空");
             return;
         }
-        String contentType = file.getContentType();
-        if (contentType == null || contentType.isEmpty()) {
-            contentType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
-        }
+        String fileName = ModelProdSalesDownloadFileNames.alignToWorkbook(file.getFileName(), fileData);
+        String contentType = contentTypeFor(fileName);
         response.setContentType(contentType);
         response.setContentLength(fileData.length);
-        response.setHeader("Content-Disposition", buildAttachmentDisposition(file.getFileName()));
+        response.setHeader("Content-Disposition", buildAttachmentDisposition(fileName));
+        response.setHeader("Access-Control-Expose-Headers", "Content-Disposition, X-Mps-Warning");
         String warning = file.getWarningMessage();
         if (warning != null && !warning.isBlank()) {
             String encoded = URLEncoder.encode(warning, StandardCharsets.UTF_8).replace("+", "%20");
@@ -1429,6 +1488,17 @@ public class ModelProdSalesController {
             out.write(fileData, offset, len);
         }
         out.flush();
+    }
+
+    private static String contentTypeFor(String fileName) {
+        String lower = fileName == null ? "" : fileName.toLowerCase(java.util.Locale.ROOT);
+        if (lower.endsWith(".xlsm")) {
+            return "application/vnd.ms-excel.sheet.macroEnabled.12";
+        }
+        if (lower.endsWith(".xls")) {
+            return "application/vnd.ms-excel";
+        }
+        return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
     }
 
     private static String buildAttachmentDisposition(String fileName) {

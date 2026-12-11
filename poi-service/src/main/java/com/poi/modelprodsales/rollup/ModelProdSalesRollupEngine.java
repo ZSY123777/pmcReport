@@ -8,7 +8,6 @@ import com.poi.modelprodsales.ModelProdSalesProdSalesDataSupport;
 import com.poi.modelprodsales.integrate.ModelProdSalesColumnGrouping;
 import com.poi.modelprodsales.integrate.ModelProdSalesColumnMap;
 import com.poi.modelprodsales.integrate.ModelProdSalesFinalWorkbookTrimSupport;
-import com.poi.modelprodsales.integrate.ModelProdSalesFinalRollupGroupSummarySupport;
 import com.poi.modelprodsales.integrate.ModelProdSalesLayout;
 import com.poi.modelprodsales.integrate.ModelProdSalesProjectSheetViewSupport;
 import com.poi.modelprodsales.integrate.ModelProdSalesSheetBalanceSupport;
@@ -94,12 +93,8 @@ public final class ModelProdSalesRollupEngine {
                 copySources(output, opened, names, rowMaps, warnings, keepFormulas);
                 copyPublicSheets(output, publicMergedWorkbookOrNull);
                 keepUnstackedSheets(output, opened, keepFormulas);
-                // 不叠来源「集团汇总」：先清掉残留，再按「项目」套整本新建（不对账/不返修）
+                // 不叠来源「集团汇总」，也不按宏②补建。生成产销同样不建这张表。
                 dropGroupSummarySheet(output);
-                int groupSuites = ModelProdSalesFinalRollupGroupSummarySupport.build(output, period);
-                if (groupSuites > 0) {
-                    warnings.add("已按项目套生成「集团汇总」" + groupSuites + " 套（不对账、不返修）");
-                }
                 dropLegacySummaryAndPcsDetail(output);
                 orderSheets(output);
                 // 表头按本次汇总月份，不用当天日期，避免列对错
@@ -203,14 +198,14 @@ public final class ModelProdSalesRollupEngine {
         if (summary) {
             result.add(ModelProdSalesConstants.SUMMARY_SHEET_NAME);
         }
-        // 「集团汇总」不叠来源页，叠完后由 FinalRollupGroupSummarySupport 新建
+        // 「集团汇总」不叠进来，也不补建
         List<String> sortedPlants = new ArrayList<String>(plants);
         Collections.sort(sortedPlants);
         result.addAll(sortedPlants);
         return result;
     }
 
-    /** 去掉叠表残留或透传进来的「集团汇总」页，再由 FinalRollupGroupSummarySupport 新建。 */
+    /** 去掉来源或透传进来的「集团汇总」页。 */
     private static void dropGroupSummarySheet(XSSFWorkbook output) {
         if (output == null) {
             return;
@@ -814,8 +809,11 @@ public final class ModelProdSalesRollupEngine {
                     List<Integer> years = yearsFromSheetOrPeriod(sheet, period);
                     ModelProdSalesColumnMap cols = ModelProdSalesLayout.columnMap(years);
                     int lastDataRow0 = Math.max(sheet.getLastRowNum(), ModelProdSalesLayout.rowDataStart() - 1);
-                    ModelProdSalesSheetTopTotalSupport.writeTopTotal(
-                            sheet, cols, sharedStyles, lastDataRow0, name);
+                    // 最新生成的分厂上部是空的。只有来源已经写了上部公式时才按叠完的数据区重刷范围。
+                    if (topBandHasFormula(sheet)) {
+                        ModelProdSalesSheetTopTotalSupport.writeTopTotal(
+                                sheet, cols, sharedStyles, lastDataRow0, name);
+                    }
                     // 只折列大纲，不 writeHeaders、不冲冻结
                     ModelProdSalesColumnGrouping.applyColumnOutlinesForRollNext(sheet, cols);
                 }
@@ -828,6 +826,28 @@ public final class ModelProdSalesRollupEngine {
                 ModelProdSalesLayout.clearPeriodAnchor();
             }
         }
+    }
+
+    /** 表头以上已经有公式时，才重刷上部 Total。空着的上部保持空。 */
+    private static boolean topBandHasFormula(Sheet sheet) {
+        if (sheet == null) {
+            return false;
+        }
+        int topLast0 = ModelProdSalesLayout.rowReconcile() - 2;
+        for (int r = 1; r <= topLast0; r++) {
+            Row row = sheet.getRow(r);
+            if (row == null) {
+                continue;
+            }
+            short last = row.getLastCellNum();
+            for (int c = 0; c < last; c++) {
+                Cell cell = row.getCell(c);
+                if (cell != null && cell.getCellType() == CellType.FORMULA) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /** 从分厂/汇总实际月列表头扫年份；扫不到再回退所选月窗口。 */

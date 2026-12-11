@@ -109,6 +109,8 @@ feishu:
 model-prod-sales:
   lab:
     enabled: false
+  # 正式环境下载的产销表，宏连这个地址，不连本机。
+  macro-api-base: https://rdpmc.apps.innolight.com:18888/poi-api
 
 # 生产进程只读本库。共享目录入库由本地 Windows 写入后再复制过来，这里不要反向复制/盯盘。
 rd-demand:

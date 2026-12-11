@@ -1,4 +1,4 @@
-﻿# [Win] 停止 poi-service + desktop-agent + 前端 npm run dev
+﻿# [Win] 停止 poi-service + pva-service + desktop-agent + 前端 npm run dev
 
 $ErrorActionPreference = "Stop"
 $ScriptsDir = $PSScriptRoot

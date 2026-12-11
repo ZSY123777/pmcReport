@@ -755,6 +755,59 @@ public class ModelProdSalesHeaderMetaSupport {
     }
 
     /**
+     * 这一列在当前表头配置里能对上的名字：现名在前，旧名和代码名在后。
+     * 宏按这份去认表，不自己写死表头。
+     */
+    public List<String> headerAliases(String scope, String canonical) {
+        LinkedHashSet<String> out = new LinkedHashSet<String>();
+        if ("业务分类".equals(canonical)) {
+            out.addAll(headerAliases(scope, "类别"));
+            return new ArrayList<String>(out);
+        }
+        List<ModelProdSalesHeaderCol> cols;
+        try {
+            cols = loadScope(scope);
+        } catch (RuntimeException ex) {
+            cols = Collections.emptyList();
+        }
+        if (cols != null) {
+            for (ModelProdSalesHeaderCol col : cols) {
+                if (col == null || hasExpand(col)) {
+                    continue;
+                }
+                String shown = col.getHeaderName() == null ? "" : col.getHeaderName().trim();
+                String link = col.getLinkKey() == null ? "" : col.getLinkKey().trim();
+                String key = link.isEmpty() ? shown : link;
+                boolean hit = canonical.equals(key)
+                        || canonical.equals(ModelProdSalesHeaderNames.canonical(scope, key))
+                        || (!shown.isEmpty()
+                        && canonical.equals(ModelProdSalesHeaderNames.canonical(scope, shown)));
+                if (!hit) {
+                    continue;
+                }
+                if (!shown.isEmpty()) {
+                    out.add(shown);
+                }
+                for (String former : splitFormers(col.getFormerNames())) {
+                    if (former != null && !former.trim().isEmpty()) {
+                        out.add(former.trim());
+                    }
+                }
+            }
+        }
+        Map<String, String> labels = ModelProdSalesHeaderNames.currentLabels(scope);
+        String current = labels == null ? null : labels.get(canonical);
+        if (current != null && !current.trim().isEmpty()) {
+            out.add(current.trim());
+        }
+        if ("类别".equals(canonical)) {
+            out.add("业务分类");
+        }
+        out.add(canonical);
+        return new ArrayList<String>(out);
+    }
+
+    /**
      * 固定列（无 expand_rule）表头数组，按列下标对齐；空名保留空串。
      */
     public String[] fixedHeaderNames(String scopeKey) {

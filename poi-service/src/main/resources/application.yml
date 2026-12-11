@@ -65,6 +65,8 @@ model-prod-sales:
     file-log-dir: ./logs
   lab:
     enabled: false
+  # 本机下载的产销表，宏连这里。正式环境在 application-prod.yml 里另写。
+  macro-api-base: http://127.0.0.1:8081/poi-api
 
 # desktop-agent（同仓目录 desktop-agent/，执行落库 agent_command）
 desktop-agent:

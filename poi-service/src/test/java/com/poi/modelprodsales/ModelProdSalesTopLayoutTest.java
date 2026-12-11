@@ -122,6 +122,34 @@ class ModelProdSalesTopLayoutTest {
         }
     }
 
+    @Test
+    void eachDepartmentKeepsItsOwnCategories() throws Exception {
+        ModelProdSalesTopLayout layout = ModelProdSalesTopLayout.normalizeEach(
+                Arrays.asList("销售预测"),
+                Arrays.asList("量产", "RD"),
+                Arrays.asList(
+                        Arrays.asList("模块产出", "销售预测"),
+                        Arrays.asList("瓶颈投产-物料")));
+        assertEquals(2, layout.rowsForDept(0));
+        assertEquals(1, layout.rowsForDept(1));
+        assertEquals(6, layout.reconcileExcel());
+        ModelProdSalesTopLayout.useForTest(layout);
+        try (XSSFWorkbook wb = new XSSFWorkbook()) {
+            XSSFSheet sheet = wb.createSheet("1000");
+            ModelProdSalesStyles styles = new ModelProdSalesStyles(wb);
+            com.poi.modelprodsales.integrate.ModelProdSalesColumnMap cols =
+                    new com.poi.modelprodsales.integrate.ModelProdSalesColumnMap(java.util.List.of(2026));
+            ModelProdSalesSheetTopTotalSupport.writeTopTotal(sheet, cols, styles, 20, "1000");
+            int cat = ModelProdSalesLayout.COL_ITEM;
+            assertEquals("量产", text(sheet, 2, 0));
+            assertEquals("销售预测", text(sheet, 2, cat));
+            assertEquals("模块产出", text(sheet, 3, cat));
+            assertEquals("RD", text(sheet, 4, 0));
+            assertEquals("瓶颈投产-物料", text(sheet, 4, cat));
+            assertEquals(6, ModelProdSalesLayout.rowReconcile());
+        }
+    }
+
     private static String text(XSSFSheet sheet, int row0, int col) {
         if (sheet.getRow(row0) == null || sheet.getRow(row0).getCell(col) == null) {
             return "";

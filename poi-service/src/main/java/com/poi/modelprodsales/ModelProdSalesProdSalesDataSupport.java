@@ -28,7 +28,7 @@ public final class ModelProdSalesProdSalesDataSupport {
      *   <li>2026 年及更早的 2～12 月：当年 + 次年（例：2026-09 → 2026、2027）</li>
      *   <li>2027 年起的 2～12 月：与同年 1 月相同，锁定上年 + 当年（例：2027-02 → 2026、2027，不滚成 2027、2028）</li>
      * </ul>
-     * 项目表可另含次年周列（如 2028），见项目表头的版本年 1 月固定口径。
+     * 项目周列是这三年再加紧接着的下一年，见 {@link #projectWeekYears}。
      */
     public static List<Integer> yearsCoveringRollingWindow(YearMonth periodYm) {
         YearMonth ym = periodYm != null ? periodYm : YearMonth.now();
@@ -37,6 +37,21 @@ public final class ModelProdSalesProdSalesDataSupport {
             return List.of(y - 1, y);
         }
         return List.of(y, y + 1);
+    }
+
+    /**
+     * 项目表周列覆盖的自然年：厂别两个自然年，再加紧接着的下一年，每月四周，不按所选月截断。
+     * 厂别为 2026、2027 时，项目是 2026、2027、2028。
+     */
+    public static List<Integer> projectWeekYears(YearMonth periodYm) {
+        List<Integer> plant = yearsCoveringRollingWindow(periodYm);
+        int first = plant.get(0);
+        int last = plant.get(plant.size() - 1) + 1;
+        List<Integer> years = new ArrayList<>();
+        for (int y = first; y <= last; y++) {
+            years.add(y);
+        }
+        return years;
     }
 
     public static List<ModelProdSalesRecord> extractRecords(Workbook wb) {

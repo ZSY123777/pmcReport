@@ -24,8 +24,8 @@ import java.util.Set;
  * <ul>
  *   <li>必须有「项目汇总」；缺则报错</li>
  *   <li>「产销汇总」「产销xxxx」可选：有则验表头，没有就跳过（不报缺表）</li>
- *   <li>凡存在的相关 Sheet：标准表头须全部出现；非空且不在标准（及项目汇总允许的历史周）内的视为多余</li>
- *   <li>年窗固定不随月滚：厂别为版本年上一年+当年；项目周列按该年 1 月口径（可含次年，如 26/27/28）</li>
+ *   <li>「项目」表头不拦上传。项目周列是厂别两年再加下一年的全部周（2026、2027 厂别 → 2026、2027、2028）</li>
+ *   <li>分厂、汇总按厂别两个自然年验表头。2026 年 12 月与 2027 年各月都是 2026、2027</li>
  * </ul>
  */
 public final class ModelProdSalesRollupHeaderValidator {
@@ -71,26 +71,17 @@ public final class ModelProdSalesRollupHeaderValidator {
         for (int i = 0; i < workbook.getNumberOfSheets(); i++) {
             Sheet sheet = workbook.getSheetAt(i);
             String name = sheet.getSheetName();
-            List<String> expected;
-            Set<String> allowedExtras;
-            int headerRow;
-            boolean preferForSuggest = false;
             if (ModelProdSalesConstants.isProjectSummarySheetName(name)) {
-                expected = expectedProjectActiveHeaders(period);
-                // 历史周 + 旧口径远月列（yyyy-MM）均允许，避免已确认旧表被「全周」新口径误杀
-                allowedExtras = new LinkedHashSet<String>(expectedProjectHistoryWeekLabels(period));
-                allowedExtras.addAll(expectedProjectLegacyFarMonthLabels(period));
-                headerRow = ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW - 1;
-                preferForSuggest = true;
-            } else if (ModelProdSalesConstants.isSummarySheetName(name)
-                    || ModelProdSalesConstants.isPlantOutputSheetName(name)) {
-                // 有才验；没有不报错、叠表时跳过
-                expected = expectedPlantHeaders(period);
-                allowedExtras = new LinkedHashSet<String>();
-                headerRow = ModelProdSalesLayout.rowHeader() - 1;
-            } else {
+                // 项目周列是三年全部周，上传不对这一张的表头拦文件。
                 continue;
             }
+            if (!(ModelProdSalesConstants.isSummarySheetName(name)
+                    || ModelProdSalesConstants.isPlantOutputSheetName(name))) {
+                continue;
+            }
+            // 分厂、汇总有才验；没有不报错。
+            List<String> expected = expectedPlantHeaders(period);
+            int headerRow = ModelProdSalesLayout.rowHeader() - 1;
             Row row = sheet.getRow(headerRow);
             if (row == null || readNonEmptyHeaders(row).isEmpty()) {
                 issues.add(ModelProdSalesRollupHeaderIssues.sheetNote(fileLabel, name,
@@ -98,21 +89,11 @@ public final class ModelProdSalesRollupHeaderValidator {
                 continue;
             }
             List<String> actual = readNonEmptyHeaders(row);
-            List<String> missing = preferForSuggest
-                    ? missingProjectExpectedAllowingLegacyMonths(expected, actual)
-                    : missingExpected(expected, actual);
-            List<String> unexpected = unexpectedHeaders(actual, expected, allowedExtras);
+            List<String> missing = missingExpected(expected, actual);
+            List<String> unexpected = unexpectedHeaders(actual, expected, new LinkedHashSet<String>());
             if (!missing.isEmpty() || !unexpected.isEmpty()) {
                 issues.add(new ModelProdSalesRollupHeaderIssues(
                         fileLabel, name, missing, unexpected, null));
-            }
-            // 全周口径：表头「全都有周列」，不再从周窗反推目标月（没有远月起点可减）。
-            // 仅旧文件仍带严格 yyyy-MM 远月列时，才留下 suggested 供报错文案参考。
-            if (preferForSuggest) {
-                YearMonth inferred = inferPeriodFromLegacyFarMonthsOnly(actual);
-                if (inferred != null) {
-                    suggested = inferred;
-                }
             }
         }
         return new ValidateResult(issues, suggested);
@@ -287,23 +268,22 @@ public final class ModelProdSalesRollupHeaderValidator {
     }
 
     /**
-     * 项目周列锚点：版本年的 1 月（例：2027-02 → 2027-01）。
-     * 固定为上年整年历史 + 当年起 24 个月周（可含次年，如 26/27/28），不随所选月滚动。
+     * 项目周列锚点：版本年的 1 月（例：2027-02 → 2027-01）。只用于历史周、旧远月列的允许范围。
      */
     static YearMonth fixedProjectHeaderAnchor(YearMonth period) {
         YearMonth ym = period == null ? YearMonth.now() : period;
         return YearMonth.of(ym.getYear(), 1);
     }
 
-    /** 项目：固定列 + 版本年 1 月起 24 个月的周列（不再有远月列）。 */
+    /** 项目：固定列 + 2026、2027、2028 这种三年的全部周。上传不拿这份清单拦文件。 */
     static List<String> expectedProjectActiveHeaders(YearMonth period) {
         List<String> headers = new ArrayList<String>(Arrays.asList(
                 ModelProdSalesHeaderCatalog.fillFixedHeaders()));
-        YearMonth anchor = fixedProjectHeaderAnchor(period);
-        for (int i = 0; i < 24; i++) {
-            YearMonth ym = anchor.plusMonths(i);
-            for (int week = 0; week < ModelProdSalesLayout.WEEKS_PER_MONTH; week++) {
-                headers.add(ModelProdSalesLayout.weekHeaderText(ym.getYear(), ym.getMonthValue(), week));
+        for (Integer year : ModelProdSalesProdSalesDataSupport.projectWeekYears(period)) {
+            for (int month = 1; month <= ModelProdSalesLayout.MONTHS_PER_YEAR; month++) {
+                for (int week = 0; week < ModelProdSalesLayout.WEEKS_PER_MONTH; week++) {
+                    headers.add(ModelProdSalesLayout.weekHeaderText(year, month, week));
+                }
             }
         }
         return headers;

@@ -665,11 +665,6 @@
                   <span class="mps-progress-sec">{{ rollupElapsedSec }}</span>
                   秒
                 </div>
-                <div v-if="splittingRollupId" class="mps-progress">
-                  正在拆分终表 · 已用时
-                  <span class="mps-progress-sec">{{ splitElapsedSec }}</span>
-                  秒
-                </div>
                 <div class="paper-result mps-result mps-history">
                   <div class="paper-result-bar">
                     <span>终表历史</span>
@@ -714,14 +709,6 @@
                               >
                                 删除
                               </button>
-                              <button
-                                v-if="mpsIsPageManager"
-                                type="button"
-                                class="paper-btn mps-row-btn mps-row-btn--edit"
-                                :disabled="isRunningHistoryRow(row) || !row.file_id || splittingRollupId === row.file_id"
-                                :title="`按 ${headerLabel('RD/智禾 PC', 'plant')} 拆开：删集团汇总，删分厂/项目别人的套，重写分厂上部 Total；非相关 sheet 原样保留。拆出的表放入手改区并标成拆分`"
-                                @click="splitRollupRow(row)"
-                              >{{ splittingRollupId === row.file_id ? '拆分中...' : '拆分' }}</button>
                               <SyncProjectButton
                                 :row="row"
                                 :disabled="!authenticated || mySuiteBusy || backendOnline === false || isRunningHistoryRow(row)"
@@ -1101,13 +1088,6 @@
                 <template #default="{ row }">
                   <div class="mps-row-ops">
                     <button type="button" class="paper-btn mps-row-btn mps-row-btn--download" @click="downloadMetaFile(row)">下载</button>
-                    <button
-                      v-if="mpsIsPageManager"
-                      type="button"
-                      class="paper-btn mps-row-btn mps-row-btn--edit"
-                      :disabled="!row.file_id || splittingRollupId === row.file_id"
-                      @click="splitRollupRow(row)"
-                    >{{ splittingRollupId === row.file_id ? '拆分中...' : '拆分' }}</button>
                     <button v-if="showSheetChecks" type="button" class="paper-btn mps-row-btn mps-row-btn--compare" @click="runSheetCheck(row, 'project')">对比项目</button>
                     <button v-if="showSheetChecks" type="button" class="paper-btn mps-row-btn mps-row-btn--check" @click="runSheetCheck(row, 'group')">校验汇总</button>
                     <button v-if="showSheetChecks" type="button" class="paper-btn mps-row-btn mps-row-btn--check" @click="runSheetCheck(row, 'review')">校验审核</button>
@@ -1879,7 +1859,7 @@
           </section>
         </div>
         <div v-else-if="plantConfigPane === 'top'" class="mps-top">
-          <p class="mps-top-lead">集团用左边这一套。每个部门共用中间这一套。右边是生成后每一行写什么。</p>
+          <p class="mps-top-lead">集团用左边这一套。每个部门在中间自己勾选。右边是生成后每一行写什么。</p>
           <div class="mps-top-board">
             <section class="mps-top-card">
               <header class="mps-top-card-head">
@@ -1913,20 +1893,39 @@
               <div
                 v-for="(name, idx) in topDeptNames"
                 :key="'top-dept-' + idx"
-                class="mps-top-dept"
+                class="mps-top-dept-block"
               >
-                <span class="mps-top-dept-no">{{ idx + 1 }}</span>
-                <input
-                  class="paper-input"
-                  :value="name"
-                  placeholder="部门，如 量产"
-                  :disabled="!mpsIsPageManager || plantConfigSaving"
-                  @input="setTopDept(idx, $event.target.value)"
-                >
-                <span class="mps-top-dept-range">{{ topDeptRange(idx) }}</span>
-                <button type="button" class="paper-btn paper-btn--ghost mps-plant-config-move" :disabled="plantConfigSaving || idx === 0" @click="moveTopDept(idx, -1)">上移</button>
-                <button type="button" class="paper-btn paper-btn--ghost mps-plant-config-move" :disabled="plantConfigSaving || idx >= topDeptNames.length - 1" @click="moveTopDept(idx, 1)">下移</button>
-                <button type="button" class="paper-btn paper-btn--ghost mps-plant-config-del" :disabled="plantConfigSaving || topDeptNames.length <= 1" @click="removeTopDept(idx)">删除</button>
+                <div class="mps-top-dept">
+                  <span class="mps-top-dept-no">{{ idx + 1 }}</span>
+                  <input
+                    class="paper-input"
+                    :value="name"
+                    placeholder="部门，如 量产"
+                    :disabled="!mpsIsPageManager || plantConfigSaving"
+                    @input="setTopDept(idx, $event.target.value)"
+                  >
+                  <span class="mps-top-dept-range">{{ topDeptRange(idx) }}</span>
+                  <button type="button" class="paper-btn paper-btn--ghost mps-plant-config-move" :disabled="plantConfigSaving || idx === 0" @click="moveTopDept(idx, -1)">上移</button>
+                  <button type="button" class="paper-btn paper-btn--ghost mps-plant-config-move" :disabled="plantConfigSaving || idx >= topDeptNames.length - 1" @click="moveTopDept(idx, 1)">下移</button>
+                  <button type="button" class="paper-btn paper-btn--ghost mps-plant-config-del" :disabled="plantConfigSaving || topDeptNames.length <= 1" @click="removeTopDept(idx)">删除</button>
+                </div>
+                <div class="mps-top-checks">
+                  <label
+                    v-for="label in topGroupCatalog"
+                    :key="'d-' + idx + '-' + label"
+                    class="mps-top-check"
+                    :class="{ 'is-on': deptHasLabel(idx, label) }"
+                  >
+                    <input
+                      type="checkbox"
+                      :checked="deptHasLabel(idx, label)"
+                      :disabled="!mpsIsPageManager || plantConfigSaving"
+                      @change="toggleTopDeptLabel(idx, label, $event.target.checked)"
+                    >
+                    <span>{{ label }}</span>
+                    <em v-if="deptHasLabel(idx, label)">块内 {{ topDeptOrder(idx, label) }}</em>
+                  </label>
+                </div>
               </div>
               <button
                 v-if="mpsIsPageManager"
@@ -1937,24 +1936,6 @@
               >
                 添加部门
               </button>
-              <p class="mps-top-sub">这些部门共用下面的类别</p>
-              <div class="mps-top-checks">
-                <label
-                  v-for="label in topGroupCatalog"
-                  :key="'d-' + label"
-                  class="mps-top-check"
-                  :class="{ 'is-on': topDeptLabels.includes(label) }"
-                >
-                  <input
-                    type="checkbox"
-                    :checked="topDeptLabels.includes(label)"
-                    :disabled="!mpsIsPageManager || plantConfigSaving"
-                    @change="toggleTopDeptLabel(label, $event.target.checked)"
-                  >
-                  <span>{{ label }}</span>
-                  <em v-if="topDeptLabels.includes(label)">块内 {{ topDeptOrder(label) }}</em>
-                </label>
-              </div>
             </section>
             <section class="mps-top-map" aria-label="行位对应">
               <header class="mps-top-card-head">
@@ -2361,25 +2342,6 @@
     </div>
 
     <Teleport to="body">
-      <div
-        v-if="splittingRollupId"
-        class="mps-split-mask"
-        role="alertdialog"
-        aria-busy="true"
-        aria-live="polite"
-      >
-        <div class="mps-split-mask-card">
-          <p class="mps-split-mask-title">正在拆分终表</p>
-          <p class="mps-split-mask-desc">按「{{ headerLabel('RD/智禾 PC', 'plant') }}」各自拆分（失败不连带），请稍候</p>
-          <p class="mps-split-mask-meta">
-            已用时
-            <span class="mps-split-mask-sec">{{ splitElapsedSec }}</span>
-            秒
-          </p>
-        </div>
-      </div>
-    </Teleport>
-    <Teleport to="body">
       <div v-if="suiteOoVisible" class="mps-oo-layer">
         <div class="mps-oo-bar">
           <span class="mps-oo-title">{{ suiteOoTitle }}</span>
@@ -2483,7 +2445,6 @@ import {
   integrateModelProdSalesPeriod,
   rollupModelProdSales,
   uploadFinalRollup,
-  splitFinalRollup,
   uploadModelProdSalesRollupSource,
   uploadModelProdSalesMine,
   uploadModelProdSalesPublic,
@@ -3047,10 +3008,16 @@ const TOP_GROUP_DEFAULT = ['销售预测', 'PMC回复出货', '投产计划-DP',
 const topGroupCatalog = ref(TOP_GROUP_FALLBACK.slice())
 const topGroupLabels = ref(TOP_GROUP_DEFAULT.slice())
 const topDeptLabels = ref(TOP_GROUP_FALLBACK.slice())
+const topDeptLabelSets = ref([TOP_GROUP_FALLBACK.slice(), TOP_GROUP_FALLBACK.slice(), TOP_GROUP_FALLBACK.slice()])
 const topDeptNames = ref(['量产', 'RD', '智禾'])
+
+function orderTopLabels(raw) {
+  const picked = Array.isArray(raw) ? raw.map((item) => String(item)) : []
+  return topGroupCatalog.value.filter((label) => picked.includes(label))
+}
+
 const topLayoutPreview = computed(() => {
   const picked = topGroupCatalog.value.filter((label) => topGroupLabels.value.includes(label))
-  const deptPicked = topGroupCatalog.value.filter((label) => topDeptLabels.value.includes(label))
   const depts = topDeptNames.value.map((name) => String(name || '').trim() || '未填写')
   const lines = []
   let row = 2
@@ -3060,22 +3027,25 @@ const topLayoutPreview = computed(() => {
     row += 1
   })
   const groupEnd = Math.max(groupStart, row - 1)
-  const deptBlocks = depts.map((name) => {
+  const deptBlocks = depts.map((name, idx) => {
+    const deptPicked = orderTopLabels(topDeptLabelSets.value[idx])
     const startRow = row
+    const blockLines = []
     deptPicked.forEach((label) => {
       lines.push({ dept: name, row, label })
+      blockLines.push(label)
       row += 1
     })
     return {
       name,
       startRow,
-      endRow: deptPicked.length ? row - 1 : startRow
+      endRow: blockLines.length ? row - 1 : startRow,
+      lines: blockLines
     }
   })
   return {
     group: { startRow: groupStart, endRow: groupEnd, lines: picked },
     deptBlocks,
-    deptLineCount: deptPicked.length,
     lines,
     reconcile: row,
     header: row + 2,
@@ -3088,15 +3058,19 @@ function topGroupRow(label) {
   return line ? `第 ${line.row} 行` : ''
 }
 
-function topDeptOrder(label) {
-  const picked = topGroupCatalog.value.filter((item) => topDeptLabels.value.includes(item))
+function topDeptOrder(idx, label) {
+  const picked = orderTopLabels(topDeptLabelSets.value[idx])
   const index = picked.indexOf(label)
   return index < 0 ? '' : index + 1
 }
 
+function deptHasLabel(idx, label) {
+  return orderTopLabels(topDeptLabelSets.value[idx]).includes(label)
+}
+
 function topDeptRange(idx) {
   const block = topLayoutPreview.value.deptBlocks[idx]
-  if (!block || !topLayoutPreview.value.deptLineCount) return '没有类别'
+  if (!block || !block.lines.length) return '没有类别'
   if (block.startRow === block.endRow) return `第 ${block.startRow} 行`
   return `第 ${block.startRow}–${block.endRow} 行`
 }
@@ -3124,7 +3098,8 @@ const topSheetRows = computed(() => {
     }
     index = end
   }
-  rows.push({ n: preview.reconcile + 1, dept: '', label: '周分组', span: 1, kind: 'tail' })
+  rows.push({ n: preview.reconcile, dept: '', label: '空白', span: 1, kind: 'tail' })
+  rows.push({ n: preview.reconcile + 1, dept: '', label: '表头', span: 1, kind: 'head' })
   rows.push({ n: preview.header, dept: '部门', label: '类别', span: 1, kind: 'head' })
   rows.push({ n: preview.dataStart, dept: '', label: '数据从这里起', span: 1, kind: 'data' })
   return rows
@@ -3190,12 +3165,17 @@ async function openPlantConfig() {
       topGroupLabels.value = catalog.filter((label) => TOP_GROUP_DEFAULT.includes(label))
     }
     const deptPicked = Array.isArray(data?.topDeptLabels) ? data.topDeptLabels.map((item) => String(item)) : []
-    topDeptLabels.value = catalog.filter((label) => deptPicked.includes(label))
-    if (!topDeptLabels.value.length) {
-      topDeptLabels.value = catalog.slice()
-    }
+    const shared = orderTopLabels(deptPicked)
+    const sharedLabels = shared.length ? shared : catalog.slice()
+    topDeptLabels.value = sharedLabels
     const depts = Array.isArray(data?.topDeptNames) ? data.topDeptNames.map((item) => String(item)) : []
     topDeptNames.value = depts.length ? depts : ['量产', 'RD', '智禾']
+    const sets = Array.isArray(data?.topDeptLabelSets) ? data.topDeptLabelSets : null
+    topDeptLabelSets.value = topDeptNames.value.map((_, idx) => {
+      const raw = sets && Array.isArray(sets[idx]) ? sets[idx] : sharedLabels
+      const ordered = orderTopLabels(raw)
+      return ordered.length ? ordered : sharedLabels.slice()
+    })
   } catch (e) {
     ElMessage.error(e?.message || String(e))
     plantConfigRows.value = [blankPlantRow('', [])]
@@ -3203,6 +3183,7 @@ async function openPlantConfig() {
     topGroupLabels.value = TOP_GROUP_DEFAULT.slice()
     topDeptLabels.value = TOP_GROUP_FALLBACK.slice()
     topDeptNames.value = ['量产', 'RD', '智禾']
+    topDeptLabelSets.value = topDeptNames.value.map(() => TOP_GROUP_FALLBACK.slice())
   } finally {
     plantConfigLoading.value = false
   }
@@ -3504,11 +3485,13 @@ function toggleTopGroup(label, on) {
   })
 }
 
-function toggleTopDeptLabel(label, on) {
-  topDeptLabels.value = topGroupCatalog.value.filter((item) => {
-    if (item === label) return on
-    return topDeptLabels.value.includes(item)
-  })
+function toggleTopDeptLabel(idx, label, on) {
+  const sets = topDeptLabelSets.value.map((row) => (Array.isArray(row) ? row.slice() : []))
+  const current = new Set(sets[idx] || [])
+  if (on) current.add(label)
+  else current.delete(label)
+  sets[idx] = topGroupCatalog.value.filter((item) => current.has(item))
+  topDeptLabelSets.value = sets
 }
 
 function setTopDept(idx, value) {
@@ -3518,24 +3501,35 @@ function setTopDept(idx, value) {
 }
 
 function addTopDept() {
+  const last = topDeptLabelSets.value[topDeptLabelSets.value.length - 1]
+  const copy = Array.isArray(last) && last.length ? last.slice() : topGroupCatalog.value.slice()
   topDeptNames.value = [...topDeptNames.value, '']
+  topDeptLabelSets.value = [...topDeptLabelSets.value, copy]
 }
 
 function removeTopDept(idx) {
   if (topDeptNames.value.length <= 1) return
   const next = topDeptNames.value.slice()
+  const sets = topDeptLabelSets.value.slice()
   next.splice(idx, 1)
+  sets.splice(idx, 1)
   topDeptNames.value = next
+  topDeptLabelSets.value = sets
 }
 
 function moveTopDept(idx, delta) {
   const next = topDeptNames.value.slice()
+  const sets = topDeptLabelSets.value.map((row) => (Array.isArray(row) ? row.slice() : []))
   const to = idx + delta
   if (to < 0 || to >= next.length) return
   const tmp = next[idx]
   next[idx] = next[to]
   next[to] = tmp
+  const tmpSet = sets[idx]
+  sets[idx] = sets[to]
+  sets[to] = tmpSet
   topDeptNames.value = next
+  topDeptLabelSets.value = sets
 }
 
 async function savePlantConfig() {
@@ -3571,18 +3565,23 @@ async function savePlantConfig() {
     }))
     .filter((row) => row.dept || row.speed)
   const groupLabels = topGroupCatalog.value.filter((label) => topGroupLabels.value.includes(label))
-  const deptLabels = topGroupCatalog.value.filter((label) => topDeptLabels.value.includes(label))
-  const deptNames = topDeptNames.value.map((name) => String(name || '').trim()).filter(Boolean)
+  const pairs = topDeptNames.value.map((name, idx) => ({
+    name: String(name || '').trim(),
+    labels: orderTopLabels(topDeptLabelSets.value[idx])
+  })).filter((item) => item.name)
+  const deptNames = pairs.map((item) => item.name)
+  const deptLabelSets = pairs.map((item) => item.labels)
+  const deptLabels = deptLabelSets[0] || []
   if (!groupLabels.length) {
     ElMessage.warning('集团至少勾选一个类别')
     return
   }
-  if (!deptLabels.length) {
-    ElMessage.warning('部门至少勾选一个类别')
-    return
-  }
   if (!deptNames.length) {
     ElMessage.warning('至少配置一个上部部门')
+    return
+  }
+  if (deptLabelSets.some((labels) => !labels.length)) {
+    ElMessage.warning('每个部门至少勾选一个类别')
     return
   }
   plantConfigSaving.value = true
@@ -3593,7 +3592,8 @@ async function savePlantConfig() {
       plantRows,
       groupLabels,
       deptNames,
-      deptLabels
+      deptLabels,
+      deptLabelSets
     )
     const code = res?.code
     const ok = code === undefined || code === 0 || code === 200 || code === '0' || code === '200'
@@ -3639,9 +3639,6 @@ const rollupSourceChoices = ref([])
 const rollupSelectedFileIds = ref([])
 const rollupUploading = ref(false)
 const finalRollupUploading = ref(false)
-const splittingRollupId = ref(null)
-const splitElapsedSec = ref(0)
-let splitTimerId = null
 const rollupDialogTip = ref('')
 const rollupDialogTipType = ref('error')
 const rollupTablePage = ref(1)
@@ -3743,7 +3740,7 @@ function dpExportModeLabel(mode) {
 const genExportConfirmLabel = computed(() => {
   if (mineUploading.value) return '上传中...'
   if (exporting.value) return '生成中...'
-  return `上传并生成${dpExportModeLabel(exportPendingMode.value)}`
+  return '确定'
 })
 
 const exportProgressText = computed(() => {
@@ -4578,22 +4575,6 @@ function stopRollupTimer() {
   rollupElapsedSec.value = 0
 }
 
-function startSplitTimer() {
-  stopSplitTimer()
-  splitElapsedSec.value = 0
-  splitTimerId = setInterval(() => {
-    splitElapsedSec.value += 1
-  }, 1000)
-}
-
-function stopSplitTimer() {
-  if (splitTimerId) {
-    clearInterval(splitTimerId)
-    splitTimerId = null
-  }
-  splitElapsedSec.value = 0
-}
-
 function onAuthAlignedRefreshRole() {
   refreshMpsPageRole().catch(() => {})
 }
@@ -4617,7 +4598,6 @@ onMounted(() => {
 onBeforeUnmount(() => {
   stopExportTimer()
   stopRollupTimer()
-  stopSplitTimer()
   stopUploadIssuesTimer()
   stopPageRevisionPoll()
   if (resizeLayoutTimer) {
@@ -5078,39 +5058,6 @@ async function onFinalRollupUpload(event) {
     mpsTip('error', error.message || '上传终表失败')
   } finally {
     finalRollupUploading.value = false
-  }
-}
-
-async function splitRollupRow(row) {
-  if (!row?.file_id) return
-  try {
-    await ElMessageBox.confirm(
-      `按「${headerLabel('RD/智禾 PC', 'plant')}」拆开：删除「集团汇总」，先删分厂再删项目中别人的套，重写分厂上部 Total；不对账/不返修；非相关 sheet 原样保留。成功的放入手改区并标成「拆分」，某一 PC 失败不影响其它。`,
-      '拆分终表',
-      {
-        type: 'warning',
-        confirmButtonText: '拆分',
-        cancelButtonText: '取消',
-        customClass: 'mps-notice-box',
-        zIndex: MPS_MSGBOX_Z
-      }
-    )
-  } catch {
-    return
-  }
-  splittingRollupId.value = row.file_id
-  startSplitTimer()
-  try {
-    const res = await splitFinalRollup(row.file_id)
-    const data = res?.data || {}
-    mpsTip('success', data.message || res?.message || '已拆分')
-    const refreshed = await getModelProdSalesRollupSources(collectPeriod.value)
-    rollupSourceChoices.value = Array.isArray(refreshed?.data) ? refreshed.data : []
-  } catch (error) {
-    mpsTip('error', error.message || '拆分失败')
-  } finally {
-    stopSplitTimer()
-    splittingRollupId.value = null
   }
 }
 
@@ -5616,7 +5563,7 @@ function suiteFileName(ver) {
   const time = formatUploadTime(ver?.created_at || ver?.updated_at)
   const n = Number(ver?.suite_count)
   const count = Number.isFinite(n) ? n : 0
-  return time ? `项目信息 ${time} ${count}条.xlsx` : `项目信息 ${count}条.xlsx`
+  return time ? `项目信息 ${time} ${count}条.xlsm` : `项目信息 ${count}条.xlsm`
 }
 
 function saveBlobAs(blob, name) {
@@ -5662,9 +5609,9 @@ async function openSuiteWorkbook({ versionId, empty, title, mode }) {
       empty,
       period: collectPeriod.value
     })
-    const name = title || (empty ? '项目信息-空表.xlsx' : '项目信息.xlsx')
+    const name = title || (empty ? '项目信息-空表.xlsm' : '项目信息.xlsm')
     const file = new File([blob], name, {
-      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      type: 'application/vnd.ms-excel.sheet.macroEnabled.12'
     })
     const uploaded = await uploadMpsWorkbook(file)
     const item = uploaded?.data?.data
@@ -5683,7 +5630,7 @@ async function openSuiteWorkbook({ versionId, empty, title, mode }) {
 }
 
 function openEmptySuiteSheet() {
-  openSuiteWorkbook({ empty: true, title: '项目信息-空表.xlsx', mode: 'edit' })
+  openSuiteWorkbook({ empty: true, title: '项目信息-空表.xlsm', mode: 'edit' })
 }
 
 function openSuiteVersion(ver, mode) {
@@ -5754,8 +5701,8 @@ async function saveSuiteEditor() {
   try {
     const blob = await win.pvaExportWorkbook()
     suiteOoHint.value = '正在核对必填…'
-    const file = new File([blob], suiteOoFile.value.fileName || '项目信息.xlsx', {
-      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    const file = new File([blob], suiteOoFile.value.fileName || '项目信息.xlsm', {
+      type: 'application/vnd.ms-excel.sheet.macroEnabled.12'
     })
     const targetVersionId = suiteOoVersionId.value
     const imported = await importMySuiteWorkbook(file, targetVersionId)
@@ -6234,7 +6181,29 @@ async function downloadMasterGrid() {
   }
 }
 
+function suiteRequiredGap(rows) {
+  const required = (mySuiteRequiredHeaders.value || [])
+    .map(name => String(name || '').trim())
+    .filter(Boolean)
+  if (!required.length) return ''
+  const gaps = []
+  let n = 0
+  for (const row of rows || []) {
+    const started = (masterGridHeaders.value || []).some(header => String(row?.[header] ?? '').trim())
+    if (!started) continue
+    n += 1
+    const miss = required.filter(name => !String(row?.[name] ?? '').trim())
+    if (miss.length) gaps.push(`第${n}套还没填：${miss.join('、')}`)
+  }
+  return gaps.join('；')
+}
+
 async function saveMasterGrid(thenGenerate) {
+  const gap = suiteRequiredGap(masterGridRows.value)
+  if (gap) {
+    mpsTip('error', gap)
+    return
+  }
   if (masterGridFileId.value) {
     masterGridSaving.value = true
     let editingTip = mpsTip('info', '修改中', { duration: 0, showClose: false, grouping: false })
@@ -9000,7 +8969,16 @@ label.paper-btn.is-disabled {
   grid-template-columns: 22px minmax(88px, 1fr) auto auto auto auto;
   align-items: center;
   gap: 6px;
-  margin-top: 8px;
+}
+
+.mps-top-dept-block {
+  margin-top: 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid #eadfce;
+}
+
+.mps-top-dept-block .mps-top-checks {
+  margin: 6px 0 0 28px;
 }
 
 .mps-top-sub {
@@ -10406,58 +10384,6 @@ label.paper-btn.is-disabled {
 
 .mps-progress-total {
   margin-top: 6px;
-}
-
-.mps-split-mask {
-  position: fixed;
-  inset: 0;
-  z-index: 5000;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(28, 25, 23, 0.45);
-  backdrop-filter: blur(2px);
-  pointer-events: all;
-}
-
-.mps-split-mask-card {
-  width: min(420px, calc(100vw - 32px));
-  padding: 22px 24px 20px;
-  border-radius: 12px;
-  background: #fffaf3;
-  box-shadow: 0 18px 48px rgba(28, 25, 23, 0.22);
-  border: 1px solid rgba(120, 90, 50, 0.16);
-}
-
-.mps-split-mask-title {
-  margin: 0 0 6px;
-  font-size: 18px;
-  font-weight: 700;
-  color: #3f3428;
-}
-
-.mps-split-mask-desc {
-  margin: 0 0 4px;
-  font-size: 13px;
-  line-height: 1.45;
-  color: #6b5d4d;
-}
-
-.mps-split-mask-meta {
-  margin: 10px 0 0;
-  font-size: 13px;
-  color: #6b5d4d;
-}
-
-.mps-split-mask-sec {
-  display: inline-block;
-  min-width: 1.2em;
-  margin: 0 2px;
-  font-size: 22px;
-  font-weight: 700;
-  color: #e11d48;
-  font-variant-numeric: tabular-nums;
-  vertical-align: -2px;
 }
 
 .mps-result {

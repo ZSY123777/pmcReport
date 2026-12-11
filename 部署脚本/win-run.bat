@@ -3,7 +3,7 @@ chcp 65001 >nul
 title win-run
 echo.
 echo  ===== win-run =====
-echo  stop old -^> parallel start (agent + backend + frontend) -^> summary
+echo  stop old -^> parallel start (agent + backend + pva + frontend) -^> summary
 echo  services run in background; this window exits when done
 echo  logs: scripts\logs\
 echo.

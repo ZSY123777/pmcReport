@@ -20,18 +20,21 @@ public final class ModelProdSalesTopLayout {
     private final String[] groupLabels;
     private final String[] deptNames;
     private final String[] deptLabels;
+    private final String[][] deptLabelSets;
 
-    private ModelProdSalesTopLayout(String[] groupLabels, String[] deptNames, String[] deptLabels) {
+    private ModelProdSalesTopLayout(String[] groupLabels, String[] deptNames, String[][] deptLabelSets) {
         this.groupLabels = groupLabels;
         this.deptNames = deptNames;
-        this.deptLabels = deptLabels;
+        this.deptLabelSets = deptLabelSets;
+        this.deptLabels = deptLabelSets.length == 0 ? new String[0] : deptLabelSets[0];
     }
 
     public static ModelProdSalesTopLayout defaults() {
+        String[] names = ModelProdSalesLayout.DEPT_TOTAL_NAMES.clone();
         return new ModelProdSalesTopLayout(
                 ModelProdSalesLayout.GROUP_TOTAL_LABELS.clone(),
-                ModelProdSalesLayout.DEPT_TOTAL_NAMES.clone(),
-                ModelProdSalesLayout.DEPT_TOTAL_LABELS.clone());
+                names,
+                copyLabels(names.length, ModelProdSalesLayout.DEPT_TOTAL_LABELS));
     }
 
     public static ModelProdSalesTopLayout current() {
@@ -91,7 +94,33 @@ public final class ModelProdSalesTopLayout {
         if (depts.size() > 12) {
             throw new IllegalArgumentException("上部部门最多 12 个");
         }
-        return new ModelProdSalesTopLayout(groupLabels, depts.toArray(new String[0]), deptLabels);
+        return new ModelProdSalesTopLayout(groupLabels, depts.toArray(new String[0]),
+                copyLabels(depts.size(), deptLabels));
+    }
+
+    /** 每个部门一套类别。顺序仍按套内目录。旧的共用一份类别走上面的方法。 */
+    public static ModelProdSalesTopLayout normalizeEach(List<String> rawGroup, List<String> rawDepts,
+                                                        List<List<String>> rawSets) {
+        ModelProdSalesTopLayout named = normalize(rawGroup, rawDepts,
+                Arrays.asList(ModelProdSalesLayout.DEPT_TOTAL_LABELS));
+        String[] names = named.deptNames();
+        if (rawSets == null || rawSets.size() != names.length) {
+            throw new IllegalArgumentException("每个部门都要有自己的类别");
+        }
+        String[][] sets = new String[names.length][];
+        for (int i = 0; i < names.length; i++) {
+            sets[i] = orderCatalog(rawSets.get(i),
+                    "部门「" + names[i] + "」至少勾选一个类别", "部门类别不在套内：");
+        }
+        return new ModelProdSalesTopLayout(named.groupLabels(), names, sets);
+    }
+
+    private static String[][] copyLabels(int count, String[] labels) {
+        String[][] sets = new String[count][];
+        for (int i = 0; i < count; i++) {
+            sets[i] = labels.clone();
+        }
+        return sets;
     }
 
     private static String[] orderCatalog(List<String> raw, String emptyMessage, String unknownPrefix) {
@@ -133,6 +162,13 @@ public final class ModelProdSalesTopLayout {
         return deptLabels.clone();
     }
 
+    public String[] labelsForDept(int deptIndex) {
+        if (deptIndex < 0 || deptIndex >= deptLabelSets.length) {
+            return new String[0];
+        }
+        return deptLabelSets[deptIndex].clone();
+    }
+
     public int groupRows() {
         return groupLabels.length;
     }
@@ -141,9 +177,17 @@ public final class ModelProdSalesTopLayout {
         return deptLabels.length;
     }
 
-    /** Excel 行号。集团从第 2 行开始。 */
+    public int rowsForDept(int deptIndex) {
+        return labelsForDept(deptIndex).length;
+    }
+
+    /** Excel 行号。集团从第 2 行开始。各部门行数可以不同。 */
     public int reconcileExcel() {
-        return 2 + groupRows() + deptNames.length * deptBlockRows();
+        int rows = groupRows();
+        for (int i = 0; i < deptNames.length; i++) {
+            rows += rowsForDept(i);
+        }
+        return 2 + rows;
     }
 
     public int weekGroupExcel() {
@@ -160,7 +204,15 @@ public final class ModelProdSalesTopLayout {
 
     /** 0-based。第 d 个部门块的第一行。 */
     public int deptStart0(int deptIndex) {
-        return 1 + groupRows() + deptIndex * deptBlockRows();
+        int row0 = 1 + groupRows();
+        int last = deptIndex;
+        if (last > deptNames.length) {
+            last = deptNames.length;
+        }
+        for (int i = 0; i < last; i++) {
+            row0 += rowsForDept(i);
+        }
+        return row0;
     }
 
     public List<int[]> blocks() {
@@ -168,8 +220,9 @@ public final class ModelProdSalesTopLayout {
         out.add(new int[] {2, groupRows()});
         int row = 2 + groupRows();
         for (int i = 0; i < deptNames.length; i++) {
-            out.add(new int[] {row, deptBlockRows()});
-            row += deptBlockRows();
+            int rows = rowsForDept(i);
+            out.add(new int[] {row, rows});
+            row += rows;
         }
         return out;
     }
@@ -182,8 +235,18 @@ public final class ModelProdSalesTopLayout {
     }
 
     public boolean sameAsDefault() {
-        return Arrays.equals(groupLabels, ModelProdSalesLayout.GROUP_TOTAL_LABELS)
-                && Arrays.equals(deptNames, ModelProdSalesLayout.DEPT_TOTAL_NAMES)
-                && Arrays.equals(deptLabels, ModelProdSalesLayout.DEPT_TOTAL_LABELS);
+        if (!Arrays.equals(groupLabels, ModelProdSalesLayout.GROUP_TOTAL_LABELS)
+                || !Arrays.equals(deptNames, ModelProdSalesLayout.DEPT_TOTAL_NAMES)) {
+            return false;
+        }
+        if (deptLabelSets.length != ModelProdSalesLayout.DEPT_TOTAL_NAMES.length) {
+            return false;
+        }
+        for (String[] set : deptLabelSets) {
+            if (!Arrays.equals(set, ModelProdSalesLayout.DEPT_TOTAL_LABELS)) {
+                return false;
+            }
+        }
+        return true;
     }
 }

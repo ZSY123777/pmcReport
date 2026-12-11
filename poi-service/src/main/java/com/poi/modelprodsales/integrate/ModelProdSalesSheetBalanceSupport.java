@@ -35,6 +35,24 @@ public final class ModelProdSalesSheetBalanceSupport {
     /** 深黄，和月周对不上时的浅黄条件格式分开。 */
     private static final byte[] RD_YELLOW = new byte[]{(byte) 0xBF, (byte) 0x8F, (byte) 0x00};
 
+    /** 宏把返修标记写在 Excel 第 8 列。 */
+    private static final int REPAIR_MARK_COL = 7;
+
+    private static final String REPAIR_MATERIAL = "瓶颈投产-物料";
+    private static final String REPAIR_MODULE = "模块产出";
+    private static final String REPAIR_DEPT = "RD";
+
+    /** 厂别|RD → 拆解率,返修率,良率。对不上时用 0.975、0.91、0.57。 */
+    private static final Map<String, String> RD_REPAIR_RATES = new HashMap<String, String>();
+
+    static {
+        RD_REPAIR_RATES.put("1000", "0.98,0.88,0.57");
+        RD_REPAIR_RATES.put("2000", "0.985,0.93,0.57");
+        RD_REPAIR_RATES.put("5000", "0.985,0.90,0.57");
+        RD_REPAIR_RATES.put("6000", "1.00,1.00,0.57");
+        RD_REPAIR_RATES.put("HA", "0.975,0.91,0.57");
+    }
+
     private ModelProdSalesSheetBalanceSupport() {
     }
 
@@ -102,7 +120,7 @@ public final class ModelProdSalesSheetBalanceSupport {
                 writeReconcile(sheet);
                 writeWeekMonthChecks(sheet);
             }
-            if (plant) {
+            if (plant || (!splitScope && repairTarget(name))) {
                 writeRdRepair(sheet, null);
             }
         }
@@ -322,12 +340,14 @@ public final class ModelProdSalesSheetBalanceSupport {
     }
 
     /**
-     * 分厂底部两行。类别分别是「瓶颈投产-物料」「瓶颈投产-产能」。
-     * 每列 {@code SUMIFS(本列,类别列,本行类别)-SUMIFS(...)*0.98*0.88}。
-     * keptStarts 只表示拆分调用，公式仍按整段数据区，不逐格相加。
+     * 分厂和集团汇总底部两行，和宏②的返修一致。
+     * 类别是「瓶颈投产-物料」「模块产出」。H 列写「RD返修」，部门写「RD」。
+     * 物料月格只加返修标记以上的同类别、同部门，再乘 (1-拆解率*返修率)。
+     * 模块产出从第二个月起，等于上个月物料月格乘良率。1000_2 用 1000 的系数。
+     * keptStarts 仍保留给旧调用，公式按整段数据区，不逐格相加。
      */
     public static void writeRdRepair(Sheet sheet, List<Integer> keptStarts) {
-        if (sheet == null || !ModelProdSalesConstants.isPlantOutputSheetName(sheet.getSheetName())) {
+        if (sheet == null || !repairTarget(sheet.getSheetName())) {
             return;
         }
         int header0 = headerRow0(sheet);
@@ -341,58 +361,169 @@ public final class ModelProdSalesSheetBalanceSupport {
             clearRepairRows(sheet, header0 + 1, catCol);
             return;
         }
+        int deptCol = columnOf(sheet, header0, "部门");
+        List<Integer> months = monthCols(sheet, header0);
+        if (deptCol < 0 || months.isEmpty()) {
+            return;
+        }
         int tail = sheet.getLastRowNum();
         for (int r = end0 + 3; r <= tail; r++) {
             if (isRepairLabelRow(sheet, r, catCol)) {
                 blankRow(sheet, r);
             }
         }
-        // 第 40 行是表头，数据从第 41 行起。SUMIFS 不把表头圈进去。
+        int material0 = end0 + 1;
+        int module0 = end0 + 2;
+        writeRepairIdentity(sheet, material0, catCol, deptCol, REPAIR_MATERIAL);
+        writeRepairIdentity(sheet, module0, catCol, deptCol, REPAIR_MODULE);
         int startExcel = header0 + 2;
         int endExcel = end0 + 1;
+        String[] rates = rdRepairRates(sheet.getSheetName());
+        String materialFormulaFactor = "*(1-" + rates[0] + "*" + rates[1] + ")";
+        writeMaterialMonths(sheet, material0, catCol, deptCol, months, startExcel, endExcel, materialFormulaFactor);
+        writeModuleMonths(sheet, module0, material0, months, rates[2]);
+        clearNonMonthQuantity(sheet, header0, material0, months);
+        clearNonMonthQuantity(sheet, header0, module0, months);
+        paintRepairRow(sheet, header0, material0, catCol, deptCol);
+        paintRepairRow(sheet, header0, module0, catCol, deptCol);
+    }
+
+    /** 生成产销收尾：分厂、1000_2 这类分表、集团汇总写返修。不写对账。 */
+    public static void writeRepairOnOutputSheets(Workbook wb) {
+        if (wb == null) {
+            return;
+        }
+        for (int i = 0; i < wb.getNumberOfSheets(); i++) {
+            Sheet sheet = wb.getSheetAt(i);
+            if (sheet == null) {
+                continue;
+            }
+            writeRdRepair(sheet, null);
+        }
+    }
+
+    private static void writeRepairIdentity(Sheet sheet, int row0, int catCol, int deptCol, String category) {
+        Row row = sheet.getRow(row0);
+        if (row == null) {
+            row = sheet.createRow(row0);
+        }
+        row.setHeightInPoints(18f);
+        cell(row, REPAIR_MARK_COL).setCellValue(ROW_RD_REPAIR);
+        if (deptCol >= 0 && deptCol != REPAIR_MARK_COL) {
+            cell(row, deptCol).setCellValue(REPAIR_DEPT);
+        }
+        cell(row, catCol).setCellValue(category);
+    }
+
+    private static void writeMaterialMonths(Sheet sheet, int row0, int catCol, int deptCol,
+                                            List<Integer> months, int startExcel, int endExcel, String factor) {
         String catLetter = ModelProdSalesExcelUtils.colLetterFromIndex(catCol);
-        String[] labels = new String[] {
-                ModelProdSalesLayout.ITEM_LABELS[ModelProdSalesLayout.ITEM_BOTTLENECK_MATERIAL],
-                ModelProdSalesLayout.ITEM_LABELS[ModelProdSalesLayout.ITEM_BOTTLENECK_OPTICAL_CAPACITY]
-        };
+        String deptLetter = ModelProdSalesExcelUtils.colLetterFromIndex(deptCol);
+        int excel = row0 + 1;
+        String catCrit = catLetter + excel;
+        String shown = ModelProdSalesCellReader.read(sheet, row0, deptCol);
+        String deptCrit = shown != null && REPAIR_DEPT.equals(shown.trim())
+                ? deptLetter + excel
+                : "\"RD\"";
+        Row row = sheet.getRow(row0);
+        for (int i = 0; i < months.size(); i++) {
+            int col = months.get(i).intValue();
+            String letter = ModelProdSalesExcelUtils.colLetterFromIndex(col);
+            String values = letter + startExcel + ":" + letter + endExcel;
+            String cats = catLetter + startExcel + ":" + catLetter + endExcel;
+            String depts = deptLetter + startExcel + ":" + deptLetter + endExcel;
+            String sumifs = "SUMIFS(" + values + "," + cats + "," + catCrit + "," + depts + "," + deptCrit + ")";
+            ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(cell(row, col), sumifs + factor);
+        }
+    }
+
+    private static void writeModuleMonths(Sheet sheet, int row0, int material0, List<Integer> months, String yield) {
+        Row row = sheet.getRow(row0);
+        int srcExcel = material0 + 1;
+        for (int i = 0; i < months.size(); i++) {
+            int col = months.get(i).intValue();
+            Cell value = cell(row, col);
+            if (i == 0) {
+                value.setBlank();
+                continue;
+            }
+            String prev = ModelProdSalesExcelUtils.colLetterFromIndex(months.get(i - 1).intValue());
+            ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(value, prev + srcExcel + "*" + yield);
+        }
+    }
+
+    private static void clearNonMonthQuantity(Sheet sheet, int header0, int row0, List<Integer> months) {
         List<Integer> targets = quantityCols(sheet, header0);
-        Map<Short, CellStyle> yellow = new HashMap<Short, CellStyle>();
-        int lastCol = catCol;
+        Row row = sheet.getRow(row0);
+        if (row == null) {
+            return;
+        }
+        for (int i = 0; i < targets.size(); i++) {
+            int col = targets.get(i).intValue();
+            if (months.contains(Integer.valueOf(col))) {
+                continue;
+            }
+            cell(row, col).setBlank();
+        }
+    }
+
+    private static void paintRepairRow(Sheet sheet, int header0, int row0, int catCol, int deptCol) {
+        int lastCol = Math.max(catCol, REPAIR_MARK_COL);
+        lastCol = Math.max(lastCol, deptCol);
         Row header = sheet.getRow(header0);
         if (header != null && header.getLastCellNum() > 0) {
             lastCol = Math.max(lastCol, header.getLastCellNum() - 1);
         }
-        for (int i = 0; i < labels.length; i++) {
-            int row0 = end0 + 1 + i;
-            Row row = sheet.getRow(row0);
-            if (row == null) {
-                row = sheet.createRow(row0);
-            }
-            row.setHeightInPoints(18f);
-            cell(row, catCol).setCellValue(labels[i]);
-            int criteriaExcel = row0 + 1;
-            for (int t = 0; t < targets.size(); t++) {
-                int col = targets.get(t).intValue();
-                String letter = ModelProdSalesExcelUtils.colLetterFromIndex(col);
-                Cell value = cell(row, col);
-                ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(
-                        value, rdFormula(letter, catLetter, startExcel, endExcel, criteriaExcel));
-            }
-            for (int c = 0; c <= lastCol; c++) {
-                Cell painted = cell(row, c);
-                painted.setCellStyle(darkYellow(sheet.getWorkbook(), painted.getCellStyle(), yellow));
-            }
+        Map<Short, CellStyle> yellow = new HashMap<Short, CellStyle>();
+        Row row = sheet.getRow(row0);
+        for (int c = 0; c <= lastCol; c++) {
+            Cell painted = cell(row, c);
+            painted.setCellStyle(darkYellow(sheet.getWorkbook(), painted.getCellStyle(), yellow));
         }
     }
 
-    /** {@code SUMIFS(本列$起:$止,$类别$起:$止,$类别本行)-同一段*0.98*0.88}。 */
-    private static String rdFormula(String colLetter, String catLetter,
-                                    int startExcel, int endExcel, int criteriaExcel) {
-        String values = colLetter + "$" + startExcel + ":" + colLetter + "$" + endExcel;
-        String cats = "$" + catLetter + "$" + startExcel + ":$" + catLetter + "$" + endExcel;
-        String criteria = "$" + catLetter + criteriaExcel;
-        String sumifs = "SUMIFS(" + values + "," + cats + "," + criteria + ")";
-        return sumifs + "-" + sumifs + "*0.98*0.88";
+    /** 1000_2 用 1000。集团汇总和没列进表的厂用默认系数。 */
+    private static String[] rdRepairRates(String sheetName) {
+        String plant = coeffPlant(sheetName);
+        String packed = plant == null ? null : RD_REPAIR_RATES.get(plant);
+        if (packed == null) {
+            return new String[]{"0.975", "0.91", "0.57"};
+        }
+        return packed.split(",");
+    }
+
+    private static String coeffPlant(String sheetName) {
+        if (sheetName == null) {
+            return null;
+        }
+        String name = sheetName.trim();
+        if (RD_REPAIR_RATES.containsKey(name)) {
+            return name;
+        }
+        int p = name.lastIndexOf('_');
+        if (p > 0 && name.substring(p + 1).matches("\\d+")) {
+            String head = name.substring(0, p);
+            if (RD_REPAIR_RATES.containsKey(head)) {
+                return head;
+            }
+        }
+        return null;
+    }
+
+    private static boolean repairTarget(String name) {
+        if (name == null || name.trim().isEmpty()) {
+            return false;
+        }
+        if (ModelProdSalesConstants.isPublicSheetSlot(name)) {
+            return false;
+        }
+        if (ModelProdSalesConstants.isGroupSummarySheetName(name)
+                || ModelProdSalesConstants.isPlantOutputSheetName(name)) {
+            return true;
+        }
+        String plant = coeffPlant(name);
+        return plant != null && !plant.equals(name.trim())
+                && ModelProdSalesConstants.isPlantOutputSheetName(plant);
     }
 
     /** 主表头。优先第 12 行，避免对上第 1 行的表头副本。 */
@@ -435,6 +566,10 @@ public final class ModelProdSalesSheetBalanceSupport {
 
     private static boolean isRepairLabelRow(Sheet sheet, int row0, int catCol) {
         if (isPlainLabel(sheet, row0, catCol, ROW_RD_REPAIR)) {
+            return true;
+        }
+        String mark = ModelProdSalesCellReader.read(sheet, row0, REPAIR_MARK_COL);
+        if (mark != null && mark.contains("返修")) {
             return true;
         }
         String material = ModelProdSalesLayout.ITEM_LABELS[ModelProdSalesLayout.ITEM_BOTTLENECK_MATERIAL];

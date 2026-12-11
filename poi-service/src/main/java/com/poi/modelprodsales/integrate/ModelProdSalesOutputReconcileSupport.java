@@ -37,9 +37,52 @@ public final class ModelProdSalesOutputReconcileSupport {
                 || freshBytes == null || freshBytes.length == 0) {
             return freshBytes;
         }
-        // 旧文件上删套会把还在用的良率、厂别比例引用改成 #REF!，项目信息合并也会丢。
-        // 生成结果直接用本次整本重算。
-        return freshBytes;
+        if (!isZip(previousBytes) || !isZip(freshBytes)) {
+            return freshBytes;
+        }
+        // 旧文件上删套会把还在用的良率、厂别比例引用改成 #REF!。
+        // 再次生成不改旧表上的套：旧分厂表原样留下，这次的新表用厂别_2，瓶颈周格抄上一张。
+        XSSFWorkbook previous = null;
+        XSSFWorkbook fresh = null;
+        try {
+            previous = open(previousBytes);
+            fresh = open(freshBytes);
+            if (previous == null || fresh == null) {
+                return freshBytes;
+            }
+            if (!ModelProdSalesPlantSheetCarry.carry(fresh, previous)) {
+                return freshBytes;
+            }
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            fresh.write(bos);
+            return bos.toByteArray();
+        } catch (Exception ex) {
+            return freshBytes;
+        } finally {
+            if (previous != null) {
+                previous.close();
+            }
+            if (fresh != null) {
+                fresh.close();
+            }
+        }
+    }
+
+    private static boolean isZip(byte[] bytes) {
+        return bytes.length >= 2 && bytes[0] == 'P' && bytes[1] == 'K';
+    }
+
+    private static XSSFWorkbook open(byte[] bytes) {
+        try {
+            Workbook wb = ModelProdSalesPoiBootstrap.openWorkbook(bytes, "再次生成产销");
+            if (wb instanceof XSSFWorkbook) {
+                return (XSSFWorkbook) wb;
+            }
+            wb.close();
+            return null;
+        } catch (Exception ex) {
+            return null;
+        }
     }
 
     private static void deleteSuites(Workbook wb, Sheet info, int header0, List<Suite> suites, List<Integer> removed) {

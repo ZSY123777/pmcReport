@@ -64,6 +64,9 @@ public interface ModelProdSalesService {
     /** 产销厂别配置（只读，进页即可） */
     Map<String, Object> getPlantConfig();
 
+    /** 宏用的产销配置：厂别、表头现名、上部 Total、套内类别。与页面保存的是同一份。 */
+    Map<String, Object> getMacroConfig();
+
     /**
      * 保存产销厂别和排序映射。仅页面管理用户 / 超级管理员。
      * @param plantCodes 厂别代码，如 1000、2000
@@ -79,6 +82,18 @@ public interface ModelProdSalesService {
                                         java.util.List<String> topDeptNames,
                                         java.util.List<String> topDeptLabels,
                                         String username);
+
+    /**
+     * 每个部门一套类别。不传 topDeptLabelSets 的保存仍走 savePlantConfig，各部门共用一份。
+     * 不能和上面那个方法同名：List 和 List 的 List 擦除后是同一个方法。
+     */
+    Map<String, Object> savePlantConfigEach(java.util.List<String> plantCodes,
+                                             java.util.List<java.util.List<String>> formerCodes,
+                                             java.util.List<java.util.Map<String, String>> sortRows,
+                                             java.util.List<String> topGroupLabels,
+                                             java.util.List<String> topDeptNames,
+                                             java.util.List<java.util.List<String>> topDeptLabelSets,
+                                             String username);
 
     Map<String, Object> uploadPublicWorkbook(MultipartFile file, String sheetName, String username) throws Exception;
 
@@ -233,6 +248,13 @@ public interface ModelProdSalesService {
      */
     Map<String, Object> uploadRollupEditedWorkbook(MultipartFile file, String username, String period,
                                                    boolean acceptBnDpWarning)
+            throws Exception;
+
+    /**
+     * 与四参数相同。{@code preferredName} 有内容时用作入库文件名（本机宏上传中文名）。
+     */
+    Map<String, Object> uploadRollupEditedWorkbook(MultipartFile file, String username, String period,
+                                                   boolean acceptBnDpWarning, String preferredName)
             throws Exception;
 
     /**
