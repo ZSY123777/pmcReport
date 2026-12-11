@@ -53,7 +53,7 @@ export function onlyOfficeFrameUrl (id, mode = 'edit', bust) {
   // DS 把同一份文件当新文档重新下载+解析（打开慢的主因）。
   // 只有确实要强制刷新时才传 bust。
   if (bust) q.set('t', String(bust))
-  q.set('oo', 'v26')
+  q.set('oo', 'v27')
   return `/vendor/luckysheet/aps-oo.html?${q.toString()}`
 }
 

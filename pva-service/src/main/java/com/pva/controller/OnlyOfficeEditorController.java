@@ -165,7 +165,10 @@ public class OnlyOfficeEditorController {
         // 保证发给 DS 的 key 一定就是当前会话用的那个，否则 CommandService 会返回 error:1。
         String bust = body != null && body.get("bust") != null
                 ? String.valueOf(body.get("bust")).trim() : "";
-        String canonical = documentKey(id, actor, bust);
+        Object personalRaw = body == null ? null : body.get("personal");
+        boolean personalOnly = isPersonalScope(personalRaw == null ? null : String.valueOf(personalRaw));
+        boolean seeAll = seeAllForViewer(actor, entry, personalOnly);
+        String canonical = documentKey(id, actor, bust, seeAll);
         if (!StringUtils.hasText(docKey)) {
             docKey = canonical;
         } else if (!docKey.equals(canonical)) {
@@ -236,7 +239,7 @@ public class OnlyOfficeEditorController {
 
         Map<String, Object> document = new LinkedHashMap<String, Object>();
         document.put("fileType", fileTypeOf(fileName));
-        document.put("key", documentKey(id, actor, bust));
+        document.put("key", documentKey(id, actor, bust, seeAll));
         document.put("title", fileName);
         String scopeQ = personalOnly ? "&personal=1" : "";
         String downloadUrl = base + "/pva-api/onlyoffice/" + id + "/download?t=" + enc + scopeQ;
@@ -397,12 +400,14 @@ public class OnlyOfficeEditorController {
                          HttpServletResponse response) {
         String viewer = tokenService.verify(token, id);
         if (!StringUtils.hasText(viewer)) {
+            log.warn("ONLYOFFICE 下载被拒绝 id={}（令牌无效）", id);
             writeText(response, HttpServletResponse.SC_FORBIDDEN, "链接已失效，请重新打开");
             return;
         }
         try {
             Map<String, Object> entry = store.findRaw(id);
             if (entry == null) {
+                log.warn("ONLYOFFICE 下载 404 存档不存在 id={}", id);
                 writeText(response, HttpServletResponse.SC_NOT_FOUND, "存档不存在");
                 return;
             }
@@ -415,7 +420,7 @@ public class OnlyOfficeEditorController {
                 log.info("ONLYOFFICE 下发跳过（缓存还没有） id={} viewer={} 耗时={}ms",
                         id, viewer, System.currentTimeMillis() - t0);
                 writeText(response, HttpServletResponse.SC_SERVICE_UNAVAILABLE,
-                        "个人表还在后台生成，请稍后再打开");
+                        "还没有这份视图。视图只在上传、本人保存到料计划、汇总页保存时生成");
                 return;
             }
             log.info("ONLYOFFICE 下发缓存 id={} viewer={} {}KB 耗时={}ms",
@@ -554,33 +559,9 @@ public class OnlyOfficeEditorController {
             // 先落一个「处理中」状态：前端第一次轮询就能看到 saving=true，
             // 好立刻显示「正在写回总表」而不是傻等。
             rememberSave(id, viewer, "checking", 0, 0, null, null, null);
+            // 同一份存档进公平队列：上一个人把行写进总表并生成新视图之后，下一个人再合。
             savePool.submit(() -> {
                 try {
-                    // 只扫行号，不打开 POI。新增行立刻拒绝；没有新增行再后台合并。
-                    if (!seeAll) {
-                        String sheet = ArrivalPlanArchiveFilter.pickSummarySheetFromEntry(entry);
-                        long tProbe = System.currentTimeMillis();
-                        byte[] baseline = com.pva.service.ArrivalPlanProcurementRowGuard
-                                .ownerBaseline(sheetCache, id, viewer, raw.getData());
-                        byte[] master = ownerViewService.compactionForMerge(id, raw.getData());
-                        java.util.List<java.util.Map<String, Object>> blocked =
-                                importService.probeProcurementNewRows(
-                                        baseline, master, fetched, viewer, sheet);
-                        log.info("新增行校验 id={} sheet={} 拦截={} 耗时={}ms",
-                                id, sheet,
-                                blocked.isEmpty() ? "无" : blocked.get(0).get("message"),
-                                System.currentTimeMillis() - tProbe);
-                        if (!blocked.isEmpty()) {
-                            java.util.Map<String, Object> hit = blocked.get(0);
-                            String msg = String.valueOf(hit.get("message"));
-                            rememberSave(id, viewer, "rejected", 0, 0,
-                                    blocked, null,
-                                    java.util.Collections.singletonList(msg));
-                            log.info("保存被快速校验拦截（新增行） id={} actor={} {}",
-                                    id, viewer, hit.get("message"));
-                            return;
-                        }
-                    }
                     rememberSave(id, viewer, "saving", 0, 0, null, null, null);
                     runMergeAndWrite(id, viewer, entry, raw, fetched,
                             seeAll, allowInsertRows, tAck);
@@ -603,7 +584,7 @@ public class OnlyOfficeEditorController {
     private final java.util.concurrent.ConcurrentHashMap<String, Long> saveInflight =
             new java.util.concurrent.ConcurrentHashMap<String, Long>();
 
-    /** 后台合并线程池：单线程即可（同一存档的保存本来就该串行）。 */
+    /** 后台合并线程池。同一份存档再由 {@link ArrivalPlanArchiveStore#writeLock} 排成一队。 */
     private final java.util.concurrent.ExecutorService savePool =
             java.util.concurrent.Executors.newFixedThreadPool(2, r -> {
                 Thread t = new Thread(r, "aps-oo-save");
@@ -623,7 +604,15 @@ public class OnlyOfficeEditorController {
         byte[] next;
         int procWritten = -1;
         int procInserted = 0;
+        java.util.concurrent.locks.ReentrantLock queue = store.writeLock(id);
+        queue.lock();
         try {
+            // 排队拿到锁之后再读总表。不能用回调刚进来时的快照，
+            // 否则两个人同时保存会各写各的，后写完的把先写完的行盖掉。
+            ArrivalPlanArchiveStore.ArchiveFile fresh = store.read(id);
+            byte[] masterNow = fresh.getData() != null ? fresh.getData()
+                    : (raw == null ? null : raw.getData());
+            log.info("ONLYOFFICE 保存开始排队执行 id={} actor={} seeAll={}", id, viewer, seeAll);
             if (seeAll) {
                 // 管理员/上传人拿到的是整表视图，直接整份替换（保留他自己做的所有改动）。
                 // 保存前瘦身：把编辑器带回来的死样式再清一次，主表不会越存越大。
@@ -635,8 +624,23 @@ public class OnlyOfficeEditorController {
                 ArrivalPlanEditorMergeService.MergeResult mr;
                 String summarySheet = ArrivalPlanArchiveFilter.pickSummarySheetFromEntry(entry);
                 try {
+                    String sheet = summarySheet;
+                    byte[] baseline = com.pva.service.ArrivalPlanProcurementRowGuard
+                            .ownerBaseline(sheetCache, id, viewer, masterNow);
+                    byte[] master = ownerViewService.compactionForMerge(id, masterNow);
+                    java.util.List<java.util.Map<String, Object>> blocked =
+                            importService.probeProcurementNewRows(
+                                    baseline, master, edited, viewer, sheet);
+                    if (!blocked.isEmpty()) {
+                        java.util.Map<String, Object> hit = blocked.get(0);
+                        rememberSave(id, viewer, "rejected", 0, 0,
+                                blocked, null,
+                                java.util.Collections.singletonList(String.valueOf(hit.get("message"))));
+                        log.info("保存被排队后的校验拦截（新增行） id={} actor={} {}",
+                                id, viewer, hit.get("message"));
+                        return;
+                    }
                     // 编辑器打开的是瘦身视图；主表也先瘦身，两边样式索引体系才一致
-                    byte[] master = ownerViewService.compactionForMerge(id, raw.getData());
                     mr = mergeService.merge(master, edited, viewer, allowInsertRows, summarySheet);
                 } catch (com.pva.service.ArrivalPlanRowCountChangedException ex) {
                     // 采购新增行 → 整次保存取消，主文件不动；把明细记下来给前端弹窗
@@ -670,10 +674,10 @@ public class OnlyOfficeEditorController {
             boolean touchMaster = seeAll || procWritten > 0 || procInserted > 0;
             if (touchMaster) {
                 String backup = sheetCache.replaceArchive(id, next);
-                ownerViewService.invalidateCompacted(id);
                 log.info("ONLYOFFICE 已覆盖主文件 id={} backup={} 总耗时={}ms",
                         id, backup, System.currentTimeMillis() - tStart);
-                ownerViewService.refreshAfterSave(id, viewer, seeAll);
+                // 锁还没放：先把汇总视图和本人视图生成完，队列里的下一个人读到的才是这份新总表。
+                ownerViewService.refreshAfterSaveNow(id, viewer, seeAll);
             } else if (!seeAll) {
                 log.info("ONLYOFFICE 采购保存无改动，跳过写主文件 id={}", id);
             }
@@ -681,6 +685,8 @@ public class OnlyOfficeEditorController {
             log.warn("ONLYOFFICE 合并写入失败 id={} actor={}: {}", id, viewer, e.getMessage(), e);
             rememberSave(id, viewer, "error", 0, 0, null, null,
                     java.util.Collections.singletonList("保存失败：" + e.getMessage()));
+        } finally {
+            queue.unlock();
         }
     }
 
@@ -859,18 +865,27 @@ public class OnlyOfficeEditorController {
     /**
      * 文档 key：DS 用它判断「是不是同一份在用文档」。
      *
-     * <p>同一个人同一份文件要固定（多人协同编辑依赖它），但**换版本时必须变**，
+     * <p>同一个人、同一视角要固定（协同编辑依赖它），但**换版本时必须变**，
      * 否则用户看不到最新内容。{@code bust} 是前端传入的缓存穿透参数，调试期用它
      * 强制 DS 重新拉取。</p>
+     *
+     * <p>汇总页（{@code seeAll}，整本）和个人到料计划（按采购裁行）必须是两把 key。
+     * 以前两页都用「登录人名 + 个人缓存时间」，DS 会复用先打开的那份。
+     * 上传人不是采购时，个人页是空表；再开汇总在线编辑仍是那份空表。</p>
      */
-    private String documentKey(String id, String viewer, String bust) {
+    private String documentKey(String id, String viewer, String bust, boolean seeAll) {
         Map<String, Object> entry = store.findRaw(id);
         String uploadedAt = str(entry, "uploadedAt");
         String size = str(entry, "size");
-        String raw = id + "|" + ArrivalPlanArchiveFilter.plainName(viewer)
+        String who = ArrivalPlanArchiveFilter.plainName(viewer);
+        String scope = seeAll ? "all" : "mine";
+        String cacheKey = seeAll ? "_all" : who;
+        // s1：发版后让文档服务器丢掉「上次下载失败」的旧钥匙，重新来取磁盘上的现成文件。
+        // 不改视图内容，只换钥匙。
+        String raw = id + "|" + who + "|" + scope
                 + "|" + uploadedAt + "|" + size
-                + "|" + sheetCache.ownerViewModifiedMs(id,
-                    ArrivalPlanArchiveFilter.plainName(viewer))
+                + "|" + sheetCache.ownerViewModifiedMs(id, cacheKey)
+                + "|s2"
                 + (StringUtils.hasText(bust) ? "|" + bust.trim() : "");
         return java.util.UUID.nameUUIDFromBytes(
                 raw.getBytes(StandardCharsets.UTF_8)).toString().replace("-", "").substring(0, 20);

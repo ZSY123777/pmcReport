@@ -299,6 +299,9 @@ public class ArrivalPlanArchiveController {
         try {
             byte[] uploaded = file.getBytes();
             ArrivalPlanArchiveFilter.requireZip(uploaded);
+            java.util.concurrent.locks.ReentrantLock queue = store.writeLock(id);
+            queue.lock();
+            try {
             byte[] master = store.read(id).getData();
             String summarySheet = ArrivalPlanArchiveFilter.pickSummarySheetFromEntry(entry);
             com.pva.service.ArrivalPlanImportService.ImportResult ir;
@@ -328,7 +331,7 @@ public class ArrivalPlanArchiveController {
             }
             // 合并结果写回总表，并留版本备份
             String backup = sheetCache.replaceArchive(id, ir.bytes);
-            ownerViewService.refreshAfterSave(id, actor, allowInsertRows);
+            ownerViewService.refreshAfterSaveNow(id, actor, allowInsertRows);
             log.info("到料计划线下导入成功 id={} actor={} 允许插行={} 改动={} 新增行={} 备份={}",
                     id, actor, allowInsertRows, ir.changedCells, ir.insertedRows, backup);
             Map<String, Object> out = new LinkedHashMap<String, Object>();
@@ -343,6 +346,9 @@ public class ArrivalPlanArchiveController {
             String msg = "已保存 " + ir.changedCells + " 个单元格"
                     + (ir.insertedRows > 0 ? "，新增 " + ir.insertedRows + " 行" : "");
             return Result.success(msg + "（总表已更新）", out);
+            } finally {
+                queue.unlock();
+            }
         } catch (com.pva.service.ArrivalPlanRowCountChangedException e) {
             // 行数变动（采购新增行）→ 整次保存取消，把明细回给前端弹窗
             log.warn("到料计划导入被拒（行数变动） id={} actor={}: {}", id, actor, e.getMessage());
@@ -486,15 +492,12 @@ public class ArrivalPlanArchiveController {
             return Result.error("这份到料计划没有释放给你");
         }
         boolean seeAll = seeAllForMyView(actor, entry, personal);
-        boolean ready = ownerViewService.isViewReady(id, actor, seeAll);
-        if (!ready) {
-            // sync 参数不再在请求线程里生成，一律丢后台。
-            ownerViewService.warmAsync(id, actor, seeAll);
-        }
+        // 打开/导出不生成视图。文件在上传或对应保存时已经写好，这里只看磁盘上有没有。
+        boolean ready = ownerViewService.openFromCache(id, actor, seeAll) != null;
         Map<String, Object> out = new LinkedHashMap<String, Object>();
         out.put("ready", ready);
         out.put("archiveId", id);
-        String msg = ready ? "个人视图已就绪，导出会很快" : "正在后台准备个人视图，稍后可秒级导出";
+        String msg = ready ? "视图已就绪" : "还没有这份视图。请等上传或保存完成后的视图生成结束再打开";
         return Result.success(msg, out);
     }
 

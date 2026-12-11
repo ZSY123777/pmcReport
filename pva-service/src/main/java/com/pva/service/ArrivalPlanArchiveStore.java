@@ -23,6 +23,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * 到料计划存档库：每次上传的 xlsx 原样落盘（样式、公式、合并全部保留），
@@ -49,6 +51,17 @@ public class ArrivalPlanArchiveStore {
     private int maxSizeMb;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
+
+    /**
+     * 同一份存档的保存队列。公平锁：先提交的人先把本人行写进总表并生成新视图，
+     * 后提交的人等这步做完，再基于那份新总表合并自己的行。
+     */
+    private final ConcurrentHashMap<String, ReentrantLock> writeLocks =
+            new ConcurrentHashMap<String, ReentrantLock>();
+
+    public ReentrantLock writeLock(String id) {
+        return writeLocks.computeIfAbsent(id, k -> new ReentrantLock(true));
+    }
 
     private Path baseDir() {
         return Paths.get(directory).toAbsolutePath().normalize();

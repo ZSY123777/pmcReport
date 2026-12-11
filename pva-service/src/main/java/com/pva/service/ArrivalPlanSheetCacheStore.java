@@ -83,6 +83,32 @@ public class ArrivalPlanSheetCacheStore {
         Files.move(tmp, f, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
     }
 
+    /**
+     * 保存后清掉可重建的 JSON/HTML，保留 {@code ooview__} 个人/汇总 xlsx。
+     * 总表行已经变了，但别人的个人视图文件还要留着，不能整目录删掉。
+     */
+    public void dropVolatileCacheKeepOwnerViews(String archiveId) {
+        Path dir = baseDir().resolve(archiveId);
+        if (!Files.isDirectory(dir)) {
+            return;
+        }
+        try (java.util.stream.Stream<Path> list = Files.list(dir)) {
+            list.filter(Files::isRegularFile).forEach(p -> {
+                String name = p.getFileName().toString();
+                if (name.startsWith("ooview__")) {
+                    return;
+                }
+                try {
+                    Files.deleteIfExists(p);
+                } catch (IOException ignore) {
+                    // 清理失败不影响主流程
+                }
+            });
+        } catch (IOException e) {
+            log.warn("清理到料计划派生缓存失败 id={}: {}", archiveId, e.getMessage());
+        }
+    }
+
     /** 删掉某份存档的全部缓存（存档被删时调用）。 */
     public void dropArchive(String archiveId) {
         Path dir = baseDir().resolve(archiveId);
@@ -441,8 +467,10 @@ public class ArrivalPlanSheetCacheStore {
         Files.write(tmp, newBytes);
         Files.move(tmp, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
 
-        // 3) 旧缓存全部失效（内容变了）
-        dropArchive(archiveId);
+        // 3) 清掉 JSON/HTML 这类派生缓存。个人视图 xlsx 留下：
+        //    别人的个人表这份保存用不到，下一位排队的人还要拿它做基线。
+        //    本次要更新的本人视图和汇总视图由保存流程随后覆盖。
+        dropVolatileCacheKeepOwnerViews(archiveId);
         if (ownerViewService != null) {
             ownerViewService.invalidateArchive(archiveId);
         }
