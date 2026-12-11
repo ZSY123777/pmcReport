@@ -112,7 +112,7 @@ class ModelProdSalesProjectSheetRenameSelfCheckTest {
     }
 
     @Test
-    void trim_ordersPlantsByNumericIdAnd5001Last() throws Exception {
+    void trim_ordersPlantsByNumericIdAndDrops5001() throws Exception {
         try (XSSFWorkbook wb = new XSSFWorkbook()) {
             wb.createSheet("8000");
             wb.createSheet("5000");
@@ -141,7 +141,7 @@ class ModelProdSalesProjectSheetRenameSelfCheckTest {
             assertEquals("6000", wb.getSheetName(6));
             assertEquals("7000", wb.getSheetName(7));
             assertEquals("8000", wb.getSheetName(8));
-            assertEquals(ModelProdSalesConstants.SHEET_PUBLIC_5001, wb.getSheetName(9));
+            assertNull(wb.getSheet(ModelProdSalesConstants.SHEET_PUBLIC_5001));
         }
     }
 

@@ -131,6 +131,9 @@ public interface ExcelFileMapper extends BaseMapper<ExcelFile> {
     int deleteByCategoryAndSheetName(@Param("category") String category,
                                      @Param("sheetName") String sheetName);
 
+    @Update("UPDATE excel_files SET uploader_username = #{username} WHERE id = #{id}")
+    int updateUploaderUsername(@Param("id") int id, @Param("username") String username);
+
     @Delete("DELETE FROM excel_files WHERE file_category = #{category} AND sheet_name = #{sheetName} "
             + "AND uploader_username = #{username}")
     int deleteByCategorySheetUploader(@Param("category") String category,

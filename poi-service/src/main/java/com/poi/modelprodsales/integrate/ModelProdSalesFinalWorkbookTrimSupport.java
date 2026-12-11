@@ -15,7 +15,7 @@ import java.util.Set;
 /**
  * 最终导出工作簿裁剪与命名。
  * <ul>
- *   <li>公共数据区 Sheet → 保留</li>
+ *   <li>公共坑位「5001」不留在生成结果里；其它源表仍保留</li>
  *   <li>月集成「项目」（兼容读旧名「项目汇总」「产销数据」，不再改名）</li>
  *   <li>「集团汇总」→ 保留（独立生成，非克隆汇总）</li>
  *   <li>最终「1000」「2000」… → 保留；公式直链「项目」</li>
@@ -48,7 +48,7 @@ public final class ModelProdSalesFinalWorkbookTrimSupport {
                 wb.removeSheetAt(i);
             }
         }
-        dropEmpty5001(wb);
+        dropAttached5001(wb);
         // 项目源自个人产销数据：表头/组合同填写模板（含当月前历史周 + 大纲）
         alignProjectSheetToFillTemplate(wb, log);
         orderFinalSheets(wb);
@@ -61,6 +61,18 @@ public final class ModelProdSalesFinalWorkbookTrimSupport {
                     + (formulaMode ? " [公式版·直链项目]" : " [数据版]"));
         }
         return finalNames;
+    }
+
+    /** 生成结果不带公共坑位 5001。有内容也去掉。 */
+    private static void dropAttached5001(Workbook wb) {
+        if (wb == null) {
+            return;
+        }
+        for (int i = wb.getNumberOfSheets() - 1; i >= 0; i--) {
+            if (ModelProdSalesConstants.isPublicTailSheet(wb.getSheetName(i))) {
+                wb.removeSheetAt(i);
+            }
+        }
     }
 
     /** 5001 没有内容就不留在结果里。只有表头「说明」也算没有。 */

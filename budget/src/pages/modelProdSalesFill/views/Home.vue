@@ -322,10 +322,6 @@
                                   >
                                     删除
                                   </button>
-                                  <SyncProjectButton
-                                    :row="row"
-                                    :disabled="!authenticated || mySuiteBusy || backendOnline === false || isRunningHistoryRow(row)"
-                                  />
                                   <button
                                     v-if="showCapacityFill"
                                     type="button"
@@ -485,10 +481,6 @@
                                   >
                                     删除
                                   </button>
-                                  <SyncProjectButton
-                                    :row="row"
-                                    :disabled="!authenticated || mySuiteBusy || backendOnline === false || isRunningHistoryRow(row)"
-                                  />
                                   <button
                                     v-if="showCapacityFill"
                                     type="button"
@@ -704,10 +696,6 @@
                               >
                                 删除
                               </button>
-                              <SyncProjectButton
-                                :row="row"
-                                :disabled="!authenticated || mySuiteBusy || backendOnline === false || isRunningHistoryRow(row)"
-                              />
                               <button
                                 v-if="showCapacityFill"
                                 type="button"
@@ -2103,12 +2091,6 @@
                   >
                     下载
                   </button>
-                  <SyncProjectButton
-                    :row="row"
-                    :busy="syncingFileId === row.file_id"
-                    :disabled="!authenticated || mySuiteBusy || backendOnline === false"
-                    @sync="syncProjectFromFile"
-                  />
                   <button
                     v-if="row.file_id"
                     type="button"
@@ -2396,7 +2378,6 @@ import {
 } from '@fileVaultAuth'
 import OpsGuideDialog from '../components/OpsGuideDialog.vue'
 import FeishuUploadGuardBanner from '../components/FeishuUploadGuardBanner.vue'
-import SyncProjectButton from '../components/SyncProjectButton.vue'
 import CapacityGrid from '../components/CapacityGrid.vue'
 import MpsProjectGrid from '../components/MpsProjectGrid.vue'
 import {
@@ -4452,7 +4433,7 @@ const activeFlowStep = computed(() => {
   if (!detail) return null
   const step = { key: activeFlowKey.value, ...detail }
   if (step.key === 'public') {
-    step.drawerLead = `已放在「产销配置」里。上传公共 PCS（坑位1）供填报按「${headerLabel('项目号')}」匹配；坑位2「5001」可选上传。生成和匹配仍引用这些坑位。`
+    step.drawerLead = `已放在「产销配置」里。上传公共 PCS（坑位1）供填报按「${headerLabel('项目号')}」匹配。坑位2「5001」可以上传，生成产销不会把它贴进结果。`
   }
   return step
 })

@@ -60,9 +60,9 @@ public class FileVaultAuthInterceptor implements HandlerInterceptor {
             request.setAttribute("fileVaultUsername", "macro-config");
             return true;
         }
-        // 本机 Excel「提交手改」：上传、以及上传后的定版。只放行回环。
-        // 用户名是宏里选定的「RD/智禾 PC」，经 X-Mps-User 带来。
-        if (isMacroHandUpload(request) && isLoopback(request)) {
+        // 本机 Excel「提交手改」：上传、以及上传后的定版。只放行回环，且必须带 X-Mps-User。
+        // 页面经本机代理打到同一地址，没有这个头，仍走登录会话，避免被当成宏用户。
+        if (isMacroHandUpload(request) && isLoopback(request) && hasMacroUser(request)) {
             request.setAttribute("fileVaultUsername", macroHandUser(request));
             return true;
         }
@@ -160,13 +160,19 @@ public class FileVaultAuthInterceptor implements HandlerInterceptor {
                 || "/model-prod-sales/confirm".equals(uri);
     }
 
+    /** 页面定版不带这个头；只有宏选定「RD/智禾 PC」后才带。 */
+    private static boolean hasMacroUser(HttpServletRequest request) {
+        String user = request.getHeader("X-Mps-User");
+        return user != null && !user.trim().isEmpty();
+    }
+
     /** 宏请求头里选定的上传人。 */
     private static String macroHandUser(HttpServletRequest request) {
         String user = request.getHeader("X-Mps-User");
         if (user == null) {
             return "excel-macro";
         }
-        user = user.replace("\r", "").replace("\n", "").trim();
+        user = com.poi.modelprodsales.ModelProdSalesMacroUserCodec.fromHeader(user);
         if (user.length() > 64) {
             user = user.substring(0, 64).trim();
         }

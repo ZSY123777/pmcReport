@@ -585,6 +585,10 @@ public class ModelProdSalesIntegrateEngine {
         }
         ModelProdSalesStyles styles = new ModelProdSalesStyles(wb);
         for (String plantId : ModelProdSalesConstants.activeSalesForecastPlantIds()) {
+            if (ModelProdSalesConstants.isPublicTailSheet(plantId)
+                    || ModelProdSalesConstants.isPublicSheetSlot(plantId)) {
+                continue;
+            }
             String name = ModelProdSalesConstants.plantOutputSheetName(plantId);
             if (wb.getSheet(name) != null) {
                 continue;

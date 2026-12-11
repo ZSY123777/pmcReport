@@ -1110,6 +1110,15 @@ public final class ModelProdSalesSheetBuilder {
         applyColumnWidths(sheet, cols, null);
     }
 
+    /**
+     * 汇总结果里的分厂、汇总：行列组合、固定列隐藏、表头冻结与生成产销同一套。
+     * weekFoldMonth 为空时按表的月版本折历史周；有值时第三个列组合收到该月的前一周。
+     */
+    public static void applyGeneratedProdGrouping(Sheet sheet, ModelProdSalesColumnMap cols,
+                                                   java.time.YearMonth weekFoldMonth) {
+        applyColumnWidths(sheet, cols, weekFoldMonth);
+    }
+
     /** weekFoldMonth 有值时，分厂第三个列组合收到该月的前一周。 */
     private static void applyColumnWidths(Sheet sheet, ModelProdSalesColumnMap cols,
                                           java.time.YearMonth weekFoldMonth) {

@@ -5,12 +5,12 @@ import com.poi.modelprodsales.ModelProdSalesMacroSupport;
 import com.poi.modelprodsales.ModelProdSalesPercentSupport;
 import com.poi.modelprodsales.ModelProdSalesPoiBootstrap;
 import com.poi.modelprodsales.ModelProdSalesProdSalesDataSupport;
-import com.poi.modelprodsales.integrate.ModelProdSalesColumnGrouping;
 import com.poi.modelprodsales.integrate.ModelProdSalesColumnMap;
 import com.poi.modelprodsales.integrate.ModelProdSalesFinalWorkbookTrimSupport;
 import com.poi.modelprodsales.integrate.ModelProdSalesLayout;
 import com.poi.modelprodsales.integrate.ModelProdSalesProjectSheetViewSupport;
 import com.poi.modelprodsales.integrate.ModelProdSalesSheetBalanceSupport;
+import com.poi.modelprodsales.integrate.ModelProdSalesSheetBuilder;
 import com.poi.modelprodsales.integrate.ModelProdSalesSheetTabColors;
 import com.poi.modelprodsales.integrate.ModelProdSalesSheetTopTotalSupport;
 import com.poi.modelprodsales.integrate.ModelProdSalesStyles;
@@ -789,9 +789,9 @@ public final class ModelProdSalesRollupEngine {
     }
 
     /**
-     * 叠表后只重刷上部 Total 范围 + 列组合；不按所选月重写表头/周标签。
-     * <p>否则源表物理年窗会被误重算盖掉，数据还在旧列，周格就对不上。
-     * 项目表用与生成下月相同的「按表头标签折历史周」，避免第三组合按所选月历史月数错位。
+     * 叠表后重刷上部 Total 范围，分厂和汇总的行列组合与生成产销同一套。
+     * 不按所选月重写表头/周标签，避免源表年窗被盖掉、周格对不上。
+     * 项目表仍按生成产销的填写模板组合，在后面的 refreshProjectYieldAndThirdGroup 里做。
      */
     private static void applyStandardHeaderAndViews(XSSFWorkbook output, YearMonth period) {
         if (output == null || period == null) {
@@ -814,8 +814,10 @@ public final class ModelProdSalesRollupEngine {
                         ModelProdSalesSheetTopTotalSupport.writeTopTotal(
                                 sheet, cols, sharedStyles, lastDataRow0, name);
                     }
-                    // 只折列大纲，不 writeHeaders、不冲冻结
-                    ModelProdSalesColumnGrouping.applyColumnOutlinesForRollNext(sheet, cols);
+                    // 与生成产销相同：分厂折到本月前一周，汇总表按月版本折历史周，并带上部行组合
+                    java.time.YearMonth weekFold = ModelProdSalesConstants.isSummarySheetName(name)
+                            ? null : java.time.YearMonth.now();
+                    ModelProdSalesSheetBuilder.applyGeneratedProdGrouping(sheet, cols, weekFold);
                 }
                 // 项目表 Total良率 + 第三组合：落盘前 refreshProjectYieldAndThirdGroup(目标月)
             }

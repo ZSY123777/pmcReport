@@ -99,6 +99,7 @@ public final class ModelProdSalesFinalGenerateGuard {
         names.add("构建数据集");
         names.add("写入各厂别产销 Sheet");
         names.add("补齐厂别表");
+        names.add("分厂套周公式按宏写入");
         names.add("项目瓶颈物料改为 SUM 分厂");
         names.add("裁剪最终工作簿 Sheet");
         names.add("项目/集团汇总标签色 + 项目隐藏1-12行并冻结表头");
@@ -107,6 +108,7 @@ public final class ModelProdSalesFinalGenerateGuard {
             names.add("数据版：厂别表公式算值并固化为数值（汇总与集团汇总保留公式）");
         }
         names.add("厂别月强制 SUM（跳过 5001；不改 Total）");
+        names.add("PMC与产能周格留空，项目废弃公式清掉");
         names.add("分厂瓶颈>DP 条件格式（Excel 实时，无容差）");
         names.add("输出 xlsx 文件");
         names.add("按项目信息增量对齐");

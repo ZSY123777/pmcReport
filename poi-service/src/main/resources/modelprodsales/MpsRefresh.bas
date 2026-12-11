@@ -53,6 +53,8 @@ Private 只写起始行 As Long
 ' 各宏的进度都写在 Excel 左下角状态栏。完成提示先把 Excel 拉到前面再弹。
 ' ⑦排完序再跑②时先记下结果，等②结束由⑦一次弹出。
 Private 排序后刷新 As Boolean
+' 分厂套指向哪一行项目表。集团汇总按这个找同一套再相加，不比较公式原文。
+Private 厂别指向 As Object
 Private 刷新结果文字 As String
 Private 进度开着 As Boolean
 Private 进度名 As String
@@ -86,7 +88,15 @@ Private Declare PtrSafe Function ScreenToClient Lib "user32" (ByVal hWnd As Long
 Private Declare PtrSafe Function GetDC Lib "user32" (ByVal hWnd As LongPtr) As LongPtr
 Private Declare PtrSafe Function ReleaseDC Lib "user32" (ByVal hWnd As LongPtr, ByVal hdc As LongPtr) As Long
 Private Declare PtrSafe Function GetDeviceCaps Lib "gdi32" (ByVal hdc As LongPtr, ByVal nIndex As Long) As Long
+Private Declare PtrSafe Function GetWindow Lib "user32" (ByVal hWnd As LongPtr, ByVal wCmd As Long) As LongPtr
+Private Declare PtrSafe Function GetWindowTextW Lib "user32" (ByVal hWnd As LongPtr, ByVal lpString As LongPtr, ByVal cch As Long) As Long
+Private Declare PtrSafe Function TaskDialogIndirect Lib "comctl32.dll" ( _
+    ByVal pTaskConfig As LongPtr, ByRef pnButton As Long, ByRef pnRadioButton As Long, _
+    ByRef pfVerificationFlagChecked As Long) As Long
+Private Declare PtrSafe Sub 搬内存 Lib "kernel32" Alias "RtlMoveMemory" ( _
+    ByRef Destination As Any, ByRef Source As Any, ByVal Length As LongPtr)
 Private 手改钩子 As LongPtr
+Private 手改按钮已改 As Boolean
 
 Private Function 接口根() As String
     Dim raw As String
@@ -341,6 +351,7 @@ Public Sub ②刷新月格_Total_汇总_返修()
     For Each ws In ThisWorkbook.Worksheets
         If Not 是分厂表(ws) Then GoTo NextPlant
         进度一步 "正在刷新 " & ws.Name
+        If 表内有引用错误(ws) Then 写套内周公式 ws
         nFormula = nFormula + 只改不对的分厂月格(ws)
         n = n + 写分厂上部(ws)
         ws.Calculate
@@ -348,6 +359,7 @@ Public Sub ②刷新月格_Total_汇总_返修()
 NextPlant:
     Next ws
     suiteCount = 收集套(suites)
+    If 排序后刷新 Then 按映射排套 suites, suiteCount
     进度一步 "正在刷新集团汇总"
     Set groupWs = 准备集团汇总()
     If groupWs Is Nothing Then
@@ -842,7 +854,8 @@ End Sub
 
 ' 项目表和分厂表的项目信息区按套假合并：拆掉真实合并，空着的行补上等于套首行的公式，样式刷到每一行。
 ' 类别、月格、周格不动。集团汇总不动。
-Public Sub 批量统一单元格()
+' 先从宏列表藏起来。这个参数不使用；需要再开放时改回无参 Public。
+Public Sub 批量统一单元格(Optional ByVal 占位 As Byte)
     If Not 宏是最新("批量统一单元格") Then Exit Sub
     Dim ws As Worksheet
     Dim name As Variant
@@ -1103,9 +1116,15 @@ Public Sub ③提交手改()
     Set names = 项目表上的人()
     If names Is Nothing Or names.Count = 0 Then Exit Sub
     userName = 问上传给谁(names)
-    If Len(userName) = 0 Then Exit Sub
+    If Len(userName) = 0 Then
+        弹出 "已取消，没有上传到手改区。", vbInformation, "③提交手改"
+        Exit Sub
+    End If
     choice = 问上传方式(period, userName)
-    If choice = vbCancel Or choice = 0 Then Exit Sub
+    If choice <> vbYes And choice <> vbNo Then
+        弹出 "已取消，没有上传到手改区。", vbInformation, "③提交手改"
+        Exit Sub
+    End If
     alsoConfirm = (choice = vbYes)
     fileName = ThisWorkbook.Name
     If Len(fileName) = 0 Then fileName = "手改产销表.xlsm"
@@ -1234,7 +1253,7 @@ Private Function 上传手改副本(ByVal copyPath As String, ByVal fileName As 
     Set http = CreateObject("MSXML2.XMLHTTP")
     http.Open "POST", 接口根() & "/model-prod-sales/upload-rollup-source", False
     http.setRequestHeader "Content-Type", "multipart/form-data; boundary=" & boundary
-    http.setRequestHeader "X-Mps-User", userName
+    http.setRequestHeader "X-Mps-User", 头里的用户名(userName)
     http.send body
     上传手改副本 = CStr(http.Status) & vbLf & CStr(http.responseText)
 End Function
@@ -1290,7 +1309,8 @@ Private Function 问上传给谁(ByVal names As Collection) As String
     page = 1
     Do
         startAt = (page - 1) * pageSize + 1
-        prompt = "上传到哪位用户？输入序号。名单来自项目表的「RD/智禾 PC」，共 " & CStr(names.Count) & " 人。"
+        prompt = "先选上传给谁，输入序号。名单来自项目表的「RD/智禾 PC」，共 " & CStr(names.Count) & " 人。" & vbCrLf & _
+            "点确定后，下一个框才是「上传并定版」「仅上传」「取消上传」。"
         If pages > 1 Then
             prompt = prompt & " 第 " & CStr(page) & "/" & CStr(pages) & " 页，输入 0 看下一页。"
         End If
@@ -1314,22 +1334,30 @@ Private Function 问上传给谁(ByVal names As Collection) As String
     Loop
 End Function
 
-' 是 = 上传并定版，否 = 仅上传，取消 = 取消上传。按钮文字在弹出时改掉。
+' 6 = 上传并定版，7 = 仅上传，2 = 取消上传。按钮文字由任务对话框直接给出。
 Private Function 问上传方式(ByVal period As String, ByVal userName As String) As Long
     Dim prompt As String
+    Dim picked As Long
     prompt = "上传到 " & period & "，用户「" & userName & "」。" & vbCrLf & vbCrLf & _
         "上传并定版：先入手改区，再定版。" & vbCrLf & _
         "仅上传：只入手改区。" & vbCrLf & _
         "取消上传：这次不传。"
+    picked = 弹出三个按钮("③提交手改", "选择上传方式", prompt)
+    If picked = vbYes Or picked = vbNo Or picked = vbCancel Then
+        问上传方式 = picked
+        Exit Function
+    End If
     On Error Resume Next
     Application.Interactive = True
     Application.ScreenUpdating = True
     ThisWorkbook.Activate
-    AppActivate Application.Caption
     DoEvents
     On Error GoTo 问完
+    手改按钮已改 = False
     手改钩子 = SetWindowsHookEx(5, AddressOf 手改按钮钩子, 0, GetCurrentThreadId())
-    问上传方式 = MsgBox(prompt, vbYesNoCancel + vbQuestion + vbDefaultButton2, "③提交手改")
+    问上传方式 = MsgBox(prompt & vbCrLf & vbCrLf & _
+        "若按钮仍是「是 / 否 / 取消」：是=上传并定版，否=仅上传，取消=取消上传。", _
+        vbYesNoCancel + vbQuestion + vbDefaultButton2, "③提交手改")
 问完:
     If 手改钩子 <> 0 Then
         UnhookWindowsHookEx 手改钩子
@@ -1337,17 +1365,86 @@ Private Function 问上传方式(ByVal period As String, ByVal userName As Strin
     End If
 End Function
 
+' 64 位任务对话框按 1 字节对齐，不能用 VBA 的 Type。按钮号沿用是=6、否=7、取消=2。
+Private Function 弹出三个按钮(ByVal title As String, ByVal heading As String, ByVal content As String) As Long
+    Dim btns() As Byte
+    Dim cfg() As Byte
+    Dim capYes As String
+    Dim capNo As String
+    Dim capCancel As String
+    Dim button As Long
+    Dim radio As Long
+    Dim verify As Long
+    Dim hr As Long
+    capYes = "上传并定版"
+    capNo = "仅上传"
+    capCancel = "取消上传"
+    ReDim btns(0 To 35)
+    放入长 btns, 0, 6
+    放入指针 btns, 4, StrPtr(capYes)
+    放入长 btns, 12, 7
+    放入指针 btns, 16, StrPtr(capNo)
+    放入长 btns, 24, 2
+    放入指针 btns, 28, StrPtr(capCancel)
+    ReDim cfg(0 To 159)
+    放入长 cfg, 0, 160
+    放入指针 cfg, 4, Application.Hwnd
+    放入长 cfg, 20, 8
+    放入指针 cfg, 28, StrPtr(title)
+    放入指针 cfg, 44, StrPtr(heading)
+    放入指针 cfg, 52, StrPtr(content)
+    放入长 cfg, 60, 3
+    放入指针 cfg, 64, VarPtr(btns(0))
+    放入长 cfg, 72, 7
+    On Error GoTo 失败
+    hr = TaskDialogIndirect(VarPtr(cfg(0)), button, radio, verify)
+    If hr <> 0 Then Exit Function
+    弹出三个按钮 = button
+    Exit Function
+失败:
+End Function
+
+Private Sub 放入长(ByRef buf() As Byte, ByVal pos As Long, ByVal value As Long)
+    搬内存 buf(pos), value, 4
+End Sub
+
+Private Sub 放入指针(ByRef buf() As Byte, ByVal pos As Long, ByVal value As LongPtr)
+    搬内存 buf(pos), value, 8
+End Sub
+
 Private Function 手改按钮钩子(ByVal nCode As Long, ByVal wParam As LongPtr, ByVal lParam As LongPtr) As LongPtr
     Dim h As LongPtr
     h = 手改钩子
     If nCode = 5 Then
         On Error Resume Next
-        排手改按钮 wParam
-        If h <> 0 Then UnhookWindowsHookEx h
-        手改钩子 = 0
+        If 窗口标题(wParam) = "③提交手改" Then
+            排手改按钮 wParam
+            If 手改按钮已改 And h <> 0 Then
+                UnhookWindowsHookEx h
+                手改钩子 = 0
+            End If
+        End If
         On Error GoTo 0
     End If
     手改按钮钩子 = CallNextHookEx(h, nCode, wParam, lParam)
+End Function
+
+Private Function 窗口标题(ByVal hWnd As LongPtr) As String
+    Dim buf As String
+    Dim n As Long
+    If hWnd = 0 Then Exit Function
+    buf = String$(256, 0)
+    n = GetWindowTextW(hWnd, StrPtr(buf), 256)
+    If n > 0 Then 窗口标题 = Left$(buf, n)
+End Function
+
+Private Function 按钮本义(ByVal cap As String) As String
+    Dim t As String
+    Dim p As Long
+    t = Trim$(Replace$(cap, "&", ""))
+    p = InStr(t, "(")
+    If p > 1 Then t = Trim$(Left$(t, p - 1))
+    按钮本义 = t
 End Function
 
 Private Sub 排手改按钮(ByVal dlg As LongPtr)
@@ -1370,10 +1467,12 @@ Private Sub 排手改按钮(ByVal dlg As LongPtr)
     yesH = GetDlgItem(dlg, 6)
     noH = GetDlgItem(dlg, 7)
     cancelH = GetDlgItem(dlg, 2)
+    If yesH = 0 Or noH = 0 Or cancelH = 0 Then 按文字找按钮 dlg, yesH, noH, cancelH
     If yesH = 0 Or noH = 0 Or cancelH = 0 Then Exit Sub
     SetWindowTextW yesH, StrPtr("上传并定版")
     SetWindowTextW noH, StrPtr("仅上传")
     SetWindowTextW cancelH, StrPtr("取消上传")
+    手改按钮已改 = True
     scale = 1
     hdc = GetDC(0)
     If hdc <> 0 Then
@@ -1406,11 +1505,28 @@ Private Sub 排手改按钮(ByVal dlg As LongPtr)
     SetWindowPos yesH, 0, x, y, w1, h, &H4
 End Sub
 
+Private Sub 按文字找按钮(ByVal dlg As LongPtr, ByRef yesH As LongPtr, ByRef noH As LongPtr, ByRef cancelH As LongPtr)
+    Dim h As LongPtr
+    Dim plain As String
+    h = GetWindow(dlg, 5)
+    Do While h <> 0
+        plain = 按钮本义(窗口标题(h))
+        If plain = "是" Or plain = "Yes" Or plain = "上传并定版" Then
+            yesH = h
+        ElseIf plain = "否" Or plain = "No" Or plain = "仅上传" Then
+            noH = h
+        ElseIf plain = "取消" Or plain = "Cancel" Or plain = "取消上传" Then
+            cancelH = h
+        End If
+        h = GetWindow(h, 2)
+    Loop
+End Sub
+
 Private Function 定版手改(ByVal fileId As Long, ByVal userName As String) As String
     Dim http As Object
     Set http = CreateObject("MSXML2.XMLHTTP")
     http.Open "POST", 接口根() & "/model-prod-sales/confirm?fileId=" & CStr(fileId), False
-    http.setRequestHeader "X-Mps-User", userName
+    http.setRequestHeader "X-Mps-User", 头里的用户名(userName)
     http.setRequestHeader "Content-Type", "application/x-www-form-urlencoded"
     http.send "fileId=" & CStr(fileId)
     定版手改 = CStr(http.Status) & vbLf & CStr(http.responseText)
@@ -1445,6 +1561,26 @@ Private Function 抽出Json整数(ByVal raw As String, ByVal key As String) As L
     Next i
     If Len(digits) = 0 Then Exit Function
     抽出Json整数 = CLng(digits)
+End Function
+
+' 请求头只能稳妥带 ASCII。中文名先变成 UTF-8 再百分号编码。
+Private Function 头里的用户名(ByVal userName As String) As String
+    Dim bytes() As Byte
+    Dim i As Long
+    Dim b As Long
+    Dim out As String
+    If Len(userName) = 0 Then Exit Function
+    bytes = 文字成Utf8(userName)
+    For i = LBound(bytes) To UBound(bytes)
+        b = bytes(i)
+        If (b >= 48 And b <= 57) Or (b >= 65 And b <= 90) Or (b >= 97 And b <= 122) _
+            Or b = 45 Or b = 46 Or b = 95 Then
+            out = out & Chr$(b)
+        Else
+            out = out & "%" & Right$("0" & Hex$(b), 2)
+        End If
+    Next i
+    头里的用户名 = out
 End Function
 
 Private Function 文字成Utf8(ByVal text As String) As Byte()
@@ -2161,8 +2297,7 @@ Private Function 排序一张表(ByVal ws As Worksheet, ByRef keys() As String, 
     matched = 0
     For i = 1 To gCount
         weights(i) = 排序权重(keys, orders, mapCount, _
-            引用到项目的字(ws.Cells(starts(i), deptCol), 找到项目表()) & "|" & _
-            引用到项目的字(ws.Cells(starts(i), speedCol), 找到项目表()))
+            套上的部门速率(ws, starts(i), ends(i), deptCol, speedCol))
         If weights(i) < 99999 Then matched = matched + 1
     Next i
     If matched < 1 Then
@@ -2201,20 +2336,8 @@ Private Function 排序一张表(ByVal ws As Worksheet, ByRef keys() As String, 
     Err.Clear
     On Error GoTo 排序失败
     解开跨界合并 ws, blockStart, lastGroupR
-    hold = lastR + 2
-    tRow = hold
-    copied = 0
-    For i = 1 To gCount
-        rCount = ends(i) - starts(i) + 1
-        ws.Rows(CStr(starts(i)) & ":" & CStr(ends(i))).Copy Destination:=ws.Rows(tRow)
-        tRow = tRow + rCount
-        copied = copied + rCount
-    Next i
-    ws.Rows(CStr(blockStart) & ":" & CStr(lastGroupR)).Delete
-    ws.Rows(CStr(blockStart) & ":" & CStr(blockStart + totalRows - 1)).Insert
-    ws.Rows(CStr(hold) & ":" & CStr(hold + copied - 1)).Copy Destination:=ws.Rows(blockStart)
-    ws.Rows(CStr(hold) & ":" & CStr(hold + copied - 1)).Delete
-    Application.CutCopyMode = False
+    ' 不剪切、不删行。删行会把月格和周格变成 #REF!，剪切会让项目表引用跟着行号跑。
+    按原引用重排 ws, starts, ends, gCount, blockStart, lastGroupR, header
     If wasProtected Then
         On Error Resume Next
         ws.Protect Password:="", DrawingObjects:=True, Contents:=True, Scenarios:=True, UserInterfaceOnly:=False
@@ -2227,6 +2350,246 @@ Private Function 排序一张表(ByVal ws As Worksheet, ByRef keys() As String, 
     排序一张表 = "排序失败：" & Err.Description
     Err.Clear
     On Error GoTo 0
+End Function
+
+' 套内第一处同时有部门和速率的行。销售预测那行是空的时，用后面有字的行。
+Private Function 套上的部门速率(ByVal ws As Worksheet, ByVal r1 As Long, ByVal r2 As Long, _
+    ByVal deptCol As Long, ByVal speedCol As Long) As String
+    Dim r As Long
+    Dim deptText As String
+    Dim speedText As String
+    If r2 < r1 Or deptCol < 1 Or speedCol < 1 Then Exit Function
+    For r = r1 To r2
+        deptText = 排序显示字(ws.Cells(r, deptCol))
+        speedText = 排序显示字(ws.Cells(r, speedCol))
+        If Len(deptText) > 0 And Len(speedText) > 0 Then
+            套上的部门速率 = deptText & "|" & speedText
+            Exit Function
+        End If
+    Next r
+End Function
+
+' 屏幕上已经有字就用屏幕上的。空白或 #REF! 再顺着公式去项目表读。
+Private Function 排序显示字(ByVal cell As Range) As String
+    Dim shown As String
+    If cell Is Nothing Then Exit Function
+    shown = Trim$(合并格文字(cell))
+    If Len(shown) > 0 And shown <> "0" And Left$(shown, 1) <> "#" And Left$(shown, 1) <> "=" Then
+        排序显示字 = shown
+        Exit Function
+    End If
+    排序显示字 = 引用到项目的字(cell, 找到项目表())
+End Function
+
+Private Sub 按映射排套(ByRef suites() As Variant, ByVal n As Long)
+    Dim depts As Collection
+    Dim speeds As Collection
+    Dim keys() As String
+    Dim orders() As Long
+    Dim weight() As Long
+    Dim mapCount As Long
+    Dim project As Worksheet
+    Dim header As Long
+    Dim deptCol As Long
+    Dim speedCol As Long
+    Dim i As Long
+    Dim j As Long
+    Dim w As Long
+    Dim a As Variant
+    Dim b As Variant
+    Dim c As Variant
+    Dim rowNum As Long
+    If n < 2 Then Exit Sub
+    Set depts = JsonStrings(配置正文, "sortDepts")
+    Set speeds = JsonStrings(配置正文, "sortSpeeds")
+    mapCount = 排好序的键(depts, speeds, keys, orders)
+    If mapCount < 1 Then Exit Sub
+    Set project = 找到项目表()
+    If project Is Nothing Then Exit Sub
+    header = 找到表头(project)
+    deptCol = 找到列(project, header, "部门")
+    speedCol = 找到列(project, header, "速率")
+    If deptCol < 1 Or speedCol < 1 Then Exit Sub
+    ReDim weight(1 To n)
+    For i = 1 To n
+        rowNum = CLng(suites(i, 3))
+        If rowNum < 1 Then
+            weight(i) = 99999
+        Else
+            weight(i) = 排序权重(keys, orders, mapCount, _
+                排序显示字(project.Cells(rowNum, deptCol)) & "|" & _
+                排序显示字(project.Cells(rowNum, speedCol)))
+        End If
+    Next i
+    For i = 1 To n - 1
+        For j = i + 1 To n
+            If weight(j) < weight(i) Then
+                w = weight(i): weight(i) = weight(j): weight(j) = w
+                a = suites(i, 1): suites(i, 1) = suites(j, 1): suites(j, 1) = a
+                b = suites(i, 2): suites(i, 2) = suites(j, 2): suites(j, 2) = b
+                c = suites(i, 3): suites(i, 3) = suites(j, 3): suites(j, 3) = c
+            End If
+        Next j
+    Next i
+End Sub
+
+Private Function 表内有引用错误(ByVal ws As Worksheet) As Boolean
+    Dim cell As Range
+    If ws Is Nothing Then Exit Function
+    On Error Resume Next
+    Set cell = ws.Cells.Find(What:="#REF!", LookIn:=xlFormulas, LookAt:=xlPart)
+    On Error GoTo 0
+    表内有引用错误 = Not cell Is Nothing
+End Function
+
+' 先把跨表引用改成绝对地址，再按 R1C1 写回新位置。同一张表里的相对引用仍跟着套走。
+Private Sub 按原引用重排(ByVal ws As Worksheet, ByRef starts() As Long, ByRef ends() As Long, _
+    ByVal gCount As Long, ByVal blockStart As Long, ByVal lastGroupR As Long, ByVal header As Long)
+    Dim lastCol As Long
+    Dim i As Long
+    Dim dest As Long
+    Dim rCount As Long
+    Dim snaps() As Variant
+    Dim rowH() As Single
+    Dim r As Long
+    lastCol = ws.Cells(header, ws.Columns.Count).End(xlToLeft).Column
+    If lastCol < 1 Then lastCol = 1
+    解开区域合并 ws, blockStart, lastGroupR, 1, lastCol
+    跨表引用改绝对 ws, blockStart, lastGroupR, lastCol
+    ReDim snaps(1 To gCount)
+    ReDim rowH(blockStart To lastGroupR)
+    For r = blockStart To lastGroupR
+        rowH(r) = ws.Rows(r).RowHeight
+    Next r
+    For i = 1 To gCount
+        snaps(i) = ws.Range(ws.Cells(starts(i), 1), ws.Cells(ends(i), lastCol)).FormulaR1C1
+    Next i
+    dest = blockStart
+    For i = 1 To gCount
+        rCount = ends(i) - starts(i) + 1
+        ws.Range(ws.Cells(dest, 1), ws.Cells(dest + rCount - 1, lastCol)).FormulaR1C1 = snaps(i)
+        For r = 0 To rCount - 1
+            ws.Rows(dest + r).RowHeight = rowH(starts(i) + r)
+        Next r
+        dest = dest + rCount
+    Next i
+End Sub
+
+Private Sub 跨表引用改绝对(ByVal ws As Worksheet, ByVal r1 As Long, ByVal r2 As Long, ByVal lastCol As Long)
+    Dim r As Long
+    Dim c As Long
+    Dim f As String
+    Dim cell As Range
+    For r = r1 To r2
+        For c = 1 To lastCol
+            Set cell = ws.Cells(r, c)
+            If cell.HasFormula Then
+                f = CStr(cell.Formula)
+                If InStr(f, "!") > 0 And InStr(f, "#REF!") = 0 Then
+                    cell.Formula = 公式跨表改绝对(f)
+                End If
+            End If
+        Next c
+    Next r
+End Sub
+
+Private Function 公式跨表改绝对(ByVal formula As String) As String
+    Dim i As Long
+    Dim n As Long
+    Dim out As String
+    Dim inText As Boolean
+    Dim ch As String
+    Dim ref As String
+    n = Len(formula)
+    i = 1
+    Do While i <= n
+        ch = Mid$(formula, i, 1)
+        If ch = """" Then
+            out = out & ch
+            i = i + 1
+            If i <= n Then
+                If Mid$(formula, i, 1) = """" Then
+                    out = out & """"
+                    i = i + 1
+                Else
+                    inText = Not inText
+                End If
+            End If
+        ElseIf Not inText And ch = "!" Then
+            out = out & "!"
+            i = i + 1
+            ref = 绝对化引用(formula, i)
+            If Len(ref) > 0 Then out = out & ref
+        Else
+            out = out & ch
+            i = i + 1
+        End If
+    Loop
+    公式跨表改绝对 = out
+End Function
+
+Private Function 绝对化引用(ByVal formula As String, ByRef i As Long) As String
+    Dim start As Long
+    Dim one As String
+    Dim two As String
+    start = i
+    one = 读一个单元格引用(formula, i)
+    If Len(one) = 0 Then
+        i = start
+        Exit Function
+    End If
+    If i <= Len(formula) Then
+        If Mid$(formula, i, 1) = ":" Then
+            i = i + 1
+            two = 读一个单元格引用(formula, i)
+            If Len(two) = 0 Then
+                i = start
+                Exit Function
+            End If
+            绝对化引用 = one & ":" & two
+            Exit Function
+        End If
+    End If
+    绝对化引用 = one
+End Function
+
+Private Function 读一个单元格引用(ByVal formula As String, ByRef i As Long) As String
+    Dim start As Long
+    Dim n As Long
+    Dim ch As String
+    Dim letters As String
+    Dim digits As String
+    start = i
+    n = Len(formula)
+    If i <= n Then
+        If Mid$(formula, i, 1) = "$" Then i = i + 1
+    End If
+    Do While i <= n
+        ch = Mid$(formula, i, 1)
+        If (ch >= "A" And ch <= "Z") Or (ch >= "a" And ch <= "z") Then
+            letters = letters & ch
+            i = i + 1
+        Else
+            Exit Do
+        End If
+    Loop
+    If i <= n Then
+        If Mid$(formula, i, 1) = "$" Then i = i + 1
+    End If
+    Do While i <= n
+        ch = Mid$(formula, i, 1)
+        If ch >= "0" And ch <= "9" Then
+            digits = digits & ch
+            i = i + 1
+        Else
+            Exit Do
+        End If
+    Loop
+    If Len(letters) = 0 Or Len(digits) = 0 Then
+        i = start
+        Exit Function
+    End If
+    读一个单元格引用 = "$" & letters & "$" & digits
 End Function
 
 Private Function 排序权重(ByRef keys() As String, ByRef orders() As Long, ByVal mapCount As Long, ByVal key As String) As Long
@@ -2281,12 +2644,9 @@ Private Sub 返修行挪到底(ByVal ws As Worksheet, ByVal catCol As Long, ByVa
     Next r
     If repairEnd >= lastR Then GoTo 恢复保护
     dest = lastR + 2
-    On Error Resume Next
-    ws.Rows(CStr(repairStart) & ":" & CStr(repairEnd)).Copy Destination:=ws.Rows(dest)
-    If Err.Number = 0 Then ws.Rows(CStr(repairStart) & ":" & CStr(repairEnd)).Delete
-    Err.Clear
-    Application.CutCopyMode = False
-    On Error GoTo 0
+    ' 不用复制。复制会占系统剪贴板，别的程序正用着就会弹出「剪贴板错误」。
+    不经剪贴板下移 ws, repairStart, repairEnd, dest
+    ws.Rows(CStr(repairStart) & ":" & CStr(repairEnd)).Delete
 恢复保护:
     If wasProtected Then
         On Error Resume Next
@@ -2294,6 +2654,25 @@ Private Sub 返修行挪到底(ByVal ws As Worksheet, ByVal catCol As Long, ByVa
         ws.EnableSelection = xlNoRestrictions
         On Error GoTo 0
     End If
+End Sub
+
+' 只搬格子里的值，不走剪贴板。公式随后由返修重写。
+Private Sub 不经剪贴板下移(ByVal ws As Worksheet, ByVal r1 As Long, ByVal r2 As Long, ByVal dest As Long)
+    Dim n As Long
+    Dim lastCol As Long
+    Dim header As Long
+    Dim r As Long
+    If ws Is Nothing Or r2 < r1 Or dest < 1 Then Exit Sub
+    header = 找到表头(ws)
+    If header < 1 Then header = 1
+    lastCol = ws.Cells(header, ws.Columns.Count).End(xlToLeft).Column
+    If lastCol < 8 Then lastCol = 8
+    n = r2 - r1 + 1
+    ws.Range(ws.Cells(dest, 1), ws.Cells(dest + n - 1, lastCol)).Value = _
+        ws.Range(ws.Cells(r1, 1), ws.Cells(r2, lastCol)).Value
+    For r = 0 To n - 1
+        ws.Rows(dest + r).RowHeight = ws.Rows(r1 + r).RowHeight
+    Next r
 End Sub
 
 Private Function 是排序停行(ByVal text As String) As Boolean
@@ -3526,7 +3905,7 @@ Private Sub 填充分厂套(ByRef made As Long, ByRef blocks As Long, ByRef skip
     If Not 配置厂别 Is Nothing Then
         For Each plant In 配置厂别
             name = Trim$(CStr(plant))
-            If Len(name) > 0 Then
+            If Len(name) > 0 And Not 名字是五百零一(name) Then
                 If Not byPlant.Exists(name) Then
                     Set pack = New Collection
                     记入 byPlant, name, pack
@@ -3547,11 +3926,13 @@ Private Sub 填充分厂套(ByRef made As Long, ByRef blocks As Long, ByRef skip
             Else
                 For Each plant In targets.Keys
                     name = CStr(plant)
+                    If 名字是五百零一(name) Then GoTo NextTarget
                     If Not byPlant.Exists(name) Then
                         Set pack = New Collection
                         记入 byPlant, name, pack
                     End If
                     byPlant(name).Add CStr(r) & "|" & CStr(endR) & "|" & CStr(targets(name))
+NextTarget:
                 Next plant
             End If
             r = endR + 1
@@ -3632,6 +4013,7 @@ Private Function 厂表名(ByVal token As String) As String
     Dim rest As String
     name = Trim$(token)
     If Len(name) = 0 Then Exit Function
+    If 名字是五百零一(name) Then Exit Function
     If InStr(1, name, "需填写") > 0 Then Exit Function
     If 名单含(配置厂别, name) Or 名单含(配置旧厂, name) Then
         厂表名 = name
@@ -3641,6 +4023,7 @@ Private Function 厂表名(ByVal token As String) As String
         If Left$(name, Len(旧前缀)) = 旧前缀 Then
             rest = Mid$(name, Len(旧前缀) + 1)
             If 名单含(配置厂别, rest) Or 名单含(配置旧厂, rest) Then
+                If 名字是五百零一(rest) Then Exit Function
                 厂表名 = rest
                 Exit Function
             End If
@@ -3702,6 +4085,7 @@ Private Function 取或建分厂表(ByVal plantName As String, ByVal project As 
     Dim ws As Worksheet
     Dim sheetName As String
     Dim prev As Worksheet
+    If 名字是五百零一(plantName) Then Exit Function
     If 新表瓶颈来源 Is Nothing Then Set 新表瓶颈来源 = CreateObject("Scripting.Dictionary")
     Set prev = 同厂最新表(plantName)
     sheetName = 不重名的表名(plantName)
@@ -7198,6 +7582,11 @@ Private Function 是五百零一表(ByVal ws As Worksheet) As Boolean
     是五百零一表 = True
 End Function
 
+Private Function 名字是五百零一(ByVal name As String) As Boolean
+    name = Trim$(name)
+    名字是五百零一 = (StrComp(name, "5001", vbTextCompare) = 0)
+End Function
+
 Private Function 是分厂表(ByVal ws As Worksheet) As Boolean
     Dim name As String
     If 是五百零一表(ws) Then Exit Function
@@ -7978,10 +8367,9 @@ Private Sub 调整套数(ByVal ws As Worksheet, ByVal need As Long)
             ws.Rows(r & ":" & (r + 套跨度(ws) - 1)).Insert Shift:=xlDown
             ws.Cells(r, catCol).Value = 销售前缀
         Else
-            r = 套起始行(ws, headerRow, catCol, 1)
-            ws.Rows(r & ":" & (r + 套跨度(ws) - 1)).Copy
-            ws.Rows(套起始行(ws, headerRow, catCol, have) + 套跨度(ws)).Insert Shift:=xlDown
-            Application.CutCopyMode = False
+            r = 套起始行(ws, headerRow, catCol, have) + 套跨度(ws)
+            ws.Rows(CStr(r) & ":" & CStr(r + 套跨度(ws) - 1)).Insert Shift:=xlDown
+            ws.Cells(r, catCol).Value = 销售前缀
         End If
         have = have + 1
     Loop
@@ -8026,6 +8414,7 @@ Private Sub 写入集团套(ByVal ws As Worksheet, ByRef suites() As Variant, By
     Dim lastRow As Long
 
     If suiteCount <= 0 Then Exit Sub
+    准备厂别指向
     headerRow = 找到表头(ws)
     catCol = 找到列(ws, headerRow, "类别")
     If catCol = 0 Then Exit Sub
@@ -8072,8 +8461,8 @@ Private Sub 写入集团套(ByVal ws As Worksheet, ByRef suites() As Variant, By
                     formula = 月合计公式(ws, headerRow, startRow + r)
                     If Len(formula) > 0 Then 写入公式 ws.Cells(startRow + r, c), formula, False
                 ElseIf 是月列(ws, headerRow, c) Then
-                    formula = 月匹配合计(ws, headerRow, startRow + r, c, occ)
-                    If Len(formula) > 0 Then 写入动态公式 ws.Cells(startRow + r, c), formula
+                    formula = 月匹配合计(ws, headerRow, c, projectRow, occ, 第几个(配置集团套, r))
+                    If Len(formula) > 0 Then 写入公式 ws.Cells(startRow + r, c), formula, False
                 End If
 NextDataCol:
             Next c
@@ -8085,79 +8474,155 @@ NextSuite:
         If remarkCol > catCol Then lastCol = remarkCol - 1
         铺数据区边框 ws, firstRow, lastRow, catCol, lastCol
     End If
+    Set 厂别指向 = Nothing
 End Sub
 
-' 月格不写死某一格。分厂和集团汇总的项目信息都指向项目表同一格，按这个引用找同一套，再按类别把各分厂同一个月相加。
-Private Function 月匹配合计(ByVal ws As Worksheet, ByVal headerRow As Long, _
-    ByVal excelRow As Long, ByVal col As Long, ByVal occ As Long) As String
+' 先看分厂公式指向项目表的哪一行。对上项目套之后，按类别把各分厂同一个月相加。
+Private Function 月匹配合计(ByVal ws As Worksheet, ByVal headerRow As Long, ByVal col As Long, _
+    ByVal projectRow As Long, ByVal occ As Long, ByVal label As String) As String
     Dim plant As Worksheet
     Dim parts As String
     Dim n As Long
-    Dim pHeader As Long
-    Dim pLast As Long
-    Dim pData As Long
-    Dim pCat As Long
-    Dim pMonth As Long
-    Dim gCat As Long
-    Dim gKey As Long
-    Dim pKey As Long
-    Dim sheetName As String
-    Dim catRange As String
-    Dim monthRange As String
-    Dim keyRange As String
-    Dim cond As String
-    Dim one As String
-    Dim titles As Variant
-    Dim t As Long
+    Dim rowNum As Long
+    Dim monthCol As Long
     Dim monthKey As String
-    Dim keyTitle As String
-    Dim anchor As String
-    Dim quoted As String
+    Dim project As Worksheet
+    Dim key As String
     月匹配合计 = "0"
+    If projectRow < 1 Or Len(label) = 0 Then Exit Function
     monthKey = 表头文本(ws, headerRow, col)
     If Len(monthKey) <> 7 Then Exit Function
-    gCat = 找到列(ws, headerRow, "类别")
-    If gCat = 0 Then Exit Function
-    titles = Array("项目号", "机种-DP/MRP", "客户", "配置")
-    keyTitle = ""
-    anchor = ""
-    For t = LBound(titles) To UBound(titles)
-        gKey = 找到列(ws, headerRow, CStr(titles(t)))
-        If gKey = 0 Then GoTo NextAnchor
-        anchor = CStr(ws.Cells(excelRow, gKey).Formula)
-        If Left$(anchor, 1) = "=" And InStr(anchor, "!") > 0 Then
-            keyTitle = CStr(titles(t))
-            Exit For
-        End If
-        anchor = ""
-NextAnchor:
-    Next t
-    If Len(keyTitle) = 0 Or Len(anchor) = 0 Then Exit Function
-    quoted = Replace(anchor, """", """""")
+    Set project = 找到项目表()
+    key = ""
+    If Not project Is Nothing Then key = 套键(project, projectRow)
     For Each plant In ThisWorkbook.Worksheets
         If Not 是分厂表(plant) Then GoTo NextPlant
-        pHeader = 找到表头(plant)
-        If pHeader < 1 Then GoTo NextPlant
-        pCat = 找到列(plant, pHeader, "类别")
-        pKey = 找到列(plant, pHeader, keyTitle)
-        pMonth = 同月列(plant, monthKey)
-        If pCat = 0 Or pKey = 0 Or pMonth = 0 Then GoTo NextPlant
-        pLast = 数据末行(plant, pHeader, pCat)
-        pData = pHeader + 1
-        If pLast < pData Then GoTo NextPlant
-        sheetName = 引用表(plant.Name)
-        catRange = sheetName & "!" & 列字母(pCat) & pData & ":" & 列字母(pCat) & pLast
-        keyRange = sheetName & "!" & 列字母(pKey) & pData & ":" & 列字母(pKey) & pLast
-        monthRange = sheetName & "!" & 列字母(pMonth) & pData & ":" & 列字母(pMonth) & pLast
-        cond = "(" & catRange & "=" & 列字母(gCat) & excelRow & ")*(IFERROR(FORMULATEXT(" _
-            & keyRange & "),"""")=""" & quoted & """)"
-        one = "IF(COUNTIF(" & keyRange & ",""?*"")+COUNT(" & keyRange & ")=0,0,SUMPRODUCT(" & cond & "," & monthRange & "))"
-        If Len(parts) > 0 Then parts = parts & ","
-        parts = parts & one
-        n = n + 1
+        rowNum = 0
+        If Not 厂别指向 Is Nothing Then
+            If 厂别指向.Exists(plant.Name & "|" & CStr(projectRow) & "|" & label) Then
+                rowNum = CLng(厂别指向(plant.Name & "|" & CStr(projectRow) & "|" & label))
+            End If
+        End If
+        If rowNum < 1 And Len(key) > 0 Then rowNum = 厂别套中的行(plant, key, occ, label)
+        monthCol = 同月列(plant, monthKey)
+        If rowNum > 0 And monthCol > 0 Then
+            If Len(parts) > 0 Then parts = parts & ","
+            parts = parts & 引用表(plant.Name) & "!" & 列字母(monthCol) & rowNum
+            n = n + 1
+        End If
 NextPlant:
     Next plant
     If n > 0 Then 月匹配合计 = "SUM(" & parts & ")"
+End Function
+
+Private Sub 准备厂别指向()
+    Dim plant As Worksheet
+    Set 厂别指向 = CreateObject("Scripting.Dictionary")
+    For Each plant In ThisWorkbook.Worksheets
+        If 是分厂表(plant) Then 收录厂别指向 plant
+    Next plant
+End Sub
+
+Private Sub 收录厂别指向(ByVal plant As Worksheet)
+    Dim project As Worksheet
+    Dim header As Long
+    Dim catCol As Long
+    Dim lastRow As Long
+    Dim r As Long
+    Dim i As Long
+    Dim span As Long
+    Dim text As String
+    Dim label As String
+    Dim projRow As Long
+    If plant Is Nothing Then Exit Sub
+    Set project = 找到项目表()
+    If project Is Nothing Then Exit Sub
+    header = 找到表头(plant)
+    catCol = 找到列(plant, header, "类别")
+    If catCol = 0 Then catCol = 找到列(plant, header, "业务分类")
+    If header < 1 Or catCol < 1 Then Exit Sub
+    lastRow = plant.Cells(plant.Rows.Count, catCol).End(xlUp).Row
+    span = 套跨度(plant)
+    If span < 1 Then span = 1
+    For r = header + 1 To lastRow
+        text = 格子文字(plant.Cells(r, catCol))
+        If 是停词(text) Then Exit For
+        If Not 是销售起(text) Then GoTo NextStart
+        projRow = 套首指向项目行(plant, r, catCol)
+        If projRow < 1 Then GoTo NextStart
+        For i = 0 To span - 1
+            If r + i > lastRow Then Exit For
+            label = 格子文字(plant.Cells(r + i, catCol))
+            If Len(label) > 0 Then
+                记入 厂别指向, plant.Name & "|" & CStr(projRow) & "|" & label, r + i
+            End If
+        Next i
+NextStart:
+    Next r
+End Sub
+
+Private Function 套首指向项目行(ByVal plant As Worksheet, ByVal rowNum As Long, ByVal catCol As Long) As Long
+    Dim project As Worksheet
+    Dim header As Long
+    Dim titles As Variant
+    Dim t As Long
+    Dim col As Long
+    Dim projRow As Long
+    Set project = 找到项目表()
+    If project Is Nothing Or rowNum < 1 Then Exit Function
+    header = 找到表头(plant)
+    titles = Array("项目号", "机种-DP/MRP", "客户", "配置")
+    For t = LBound(titles) To UBound(titles)
+        col = 找到列(plant, header, CStr(titles(t)))
+        If col < 1 Or col >= catCol Then GoTo NextTitle
+        projRow = 公式指向项目行(CStr(plant.Cells(rowNum, col).Formula), project.Name)
+        If projRow > 0 Then
+            套首指向项目行 = projRow
+            Exit Function
+        End If
+NextTitle:
+    Next t
+End Function
+
+Private Function 公式指向项目行(ByVal formula As String, ByVal projectName As String) As Long
+    Dim t As String
+    Dim bang As Long
+    Dim sheetPart As String
+    Dim addr As String
+    Dim i As Long
+    Dim digits As String
+    Dim ch As String
+    t = Replace$(formula, "$", "")
+    t = Replace$(t, "'", "")
+    t = Trim$(t)
+    If Left$(t, 1) = "=" Then t = Mid$(t, 2)
+    bang = InStr(t, "!")
+    If bang < 2 Then Exit Function
+    sheetPart = Left$(t, bang - 1)
+    If StrComp(sheetPart, Replace$(projectName, "'", ""), vbTextCompare) <> 0 Then Exit Function
+    addr = Mid$(t, bang + 1)
+    If InStr(addr, ":") > 0 Then Exit Function
+    i = 1
+    Do While i <= Len(addr)
+        ch = Mid$(addr, i, 1)
+        If (ch >= "A" And ch <= "Z") Or (ch >= "a" And ch <= "z") Then
+            i = i + 1
+        Else
+            Exit Do
+        End If
+    Loop
+    Do While i <= Len(addr)
+        ch = Mid$(addr, i, 1)
+        If ch >= "0" And ch <= "9" Then
+            digits = digits & ch
+            i = i + 1
+        Else
+            Exit Do
+        End If
+    Loop
+    If Len(digits) = 0 Or i <= Len(addr) Then Exit Function
+    If Not IsNumeric(digits) Then Exit Function
+    公式指向项目行 = CLng(digits)
 End Function
 
 Private Function 项目月引用(ByVal projectStart As Long, ByVal label As String, ByVal monthKey As String) As String
@@ -8300,14 +8765,14 @@ Private Function 厂别套中的行(ByVal ws As Worksheet, ByVal key As String, 
     If idx.Exists(k) Then 厂别套中的行 = CLng(idx(k))
 End Function
 
-' 返回套数组：行号从 1 起，列 1=键，列 2=同键第几套，列 3=项目表套首行（没有则 0）。
+' 返回套数组：行号从 1 起，列 1=键，列 2=同键第几套，列 3=项目表套首行。
+' 套数、顺序、项目信息只认项目表。分厂多出来或对不上的套不补进来，月格再去分厂按同一套相加。
 Private Function 收集套(ByRef suites() As Variant) As Long
     Dim order() As String
     Dim occs() As Long
     Dim rows() As Long
     Dim n As Long
     Dim ws As Worksheet
-    Dim plant As Worksheet
     Dim headerRow As Long
     Dim catCol As Long
     Dim r As Long
@@ -8315,75 +8780,32 @@ Private Function 收集套(ByRef suites() As Variant) As Long
     Dim key As String
     Dim text As String
     Dim i As Long
-    Dim found As Boolean
 
     n = 0
     Set ws = 找到项目表()
-    If Not ws Is Nothing Then
-        headerRow = 找到表头(ws)
-        catCol = 找到列(ws, headerRow, "类别")
-        If catCol = 0 Then catCol = 找到列(ws, headerRow, "业务分类")
-        If headerRow > 0 And catCol > 0 Then
-            lastUsed = ws.Cells(ws.Rows.Count, catCol).End(xlUp).Row
-            For r = headerRow + 1 To lastUsed
-                text = 格子文字(ws.Cells(r, catCol))
-                If 是销售起(text) Then
-                    key = 套键(ws, r)
-                    n = n + 1
-                    ReDim Preserve order(1 To n)
-                    ReDim Preserve occs(1 To n)
-                    ReDim Preserve rows(1 To n)
-                    order(n) = key
-                    occs(n) = 同键次数(order, occs, n - 1, key) + 1
-                    rows(n) = r
-                End If
-            Next r
-        End If
+    If ws Is Nothing Then
+        收集套 = 0
+        Exit Function
     End If
-
-    ' 只留分厂上还存在的套；分厂多出来的套补在后面。
-    If n > 0 Then
-        i = 1
-        Do While i <= n
-            If Not 有这个套(order(i), occs(i)) Then
-                删除套 order, occs, rows, n, i
-            Else
-                i = i + 1
+    headerRow = 找到表头(ws)
+    catCol = 找到列(ws, headerRow, "类别")
+    If catCol = 0 Then catCol = 找到列(ws, headerRow, "业务分类")
+    If headerRow > 0 And catCol > 0 Then
+        lastUsed = ws.Cells(ws.Rows.Count, catCol).End(xlUp).Row
+        For r = headerRow + 1 To lastUsed
+            text = 格子文字(ws.Cells(r, catCol))
+            If 是销售起(text) Then
+                key = 套键(ws, r)
+                n = n + 1
+                ReDim Preserve order(1 To n)
+                ReDim Preserve occs(1 To n)
+                ReDim Preserve rows(1 To n)
+                order(n) = key
+                occs(n) = 同键次数(order, occs, n - 1, key) + 1
+                rows(n) = r
             End If
-        Loop
+        Next r
     End If
-
-    For Each plant In ThisWorkbook.Worksheets
-        If 是分厂表(plant) Then
-            headerRow = 找到表头(plant)
-            catCol = 找到列(plant, headerRow, "类别")
-            If headerRow > 0 And catCol > 0 Then
-                lastUsed = plant.Cells(plant.Rows.Count, catCol).End(xlUp).Row
-                For r = headerRow + 1 To lastUsed
-                    text = 格子文字(plant.Cells(r, catCol))
-                    If 是停词(text) Then Exit For
-                    If 是销售起(text) Then
-                        key = 套键(plant, r)
-                        If Not 列表已有(order, occs, n, key, 本行次数(plant, headerRow, catCol, r, key)) Then
-                            n = n + 1
-                            If n = 1 Then
-                                ReDim order(1 To 1)
-                                ReDim occs(1 To 1)
-                                ReDim rows(1 To 1)
-                            Else
-                                ReDim Preserve order(1 To n)
-                                ReDim Preserve occs(1 To n)
-                                ReDim Preserve rows(1 To n)
-                            End If
-                            order(n) = key
-                            occs(n) = 本行次数(plant, headerRow, catCol, r, key)
-                            rows(n) = 0
-                        End If
-                    End If
-                Next r
-            End If
-        End If
-    Next plant
 
     If n = 0 Then
         收集套 = 0
@@ -8409,17 +8831,6 @@ Private Function 本行次数(ByVal ws As Worksheet, ByVal headerRow As Long, By
     本行次数 = 1
 End Function
 
-Private Function 列表已有(ByRef order() As String, ByRef occs() As Long, ByVal n As Long, _
-    ByVal key As String, ByVal occ As Long) As Boolean
-    Dim i As Long
-    For i = 1 To n
-        If order(i) = key And occs(i) = occ Then
-            列表已有 = True
-            Exit Function
-        End If
-    Next i
-End Function
-
 Private Function 同键次数(ByRef order() As String, ByRef occs() As Long, ByVal n As Long, ByVal key As String) As Long
     Dim i As Long
     Dim m As Long
@@ -8428,36 +8839,6 @@ Private Function 同键次数(ByRef order() As String, ByRef occs() As Long, ByV
     Next i
     同键次数 = m
 End Function
-
-Private Function 有这个套(ByVal key As String, ByVal occ As Long) As Boolean
-    Dim ws As Worksheet
-    Dim idx As Object
-    For Each ws In ThisWorkbook.Worksheets
-        If 是分厂表(ws) Then
-            Set idx = 厂别行索引(ws)
-            If idx.Exists("K" & Chr$(1) & key & Chr$(1) & CStr(occ)) Then
-                有这个套 = True
-                Exit Function
-            End If
-        End If
-    Next ws
-End Function
-
-Private Sub 删除套(ByRef order() As String, ByRef occs() As Long, ByRef rows() As Long, _
-    ByRef n As Long, ByVal index As Long)
-    Dim i As Long
-    For i = index To n - 1
-        order(i) = order(i + 1)
-        occs(i) = occs(i + 1)
-        rows(i) = rows(i + 1)
-    Next i
-    n = n - 1
-    If n > 0 Then
-        ReDim Preserve order(1 To n)
-        ReDim Preserve occs(1 To n)
-        ReDim Preserve rows(1 To n)
-    End If
-End Sub
 
 ' 项目表每一套要去哪些厂。键是套首行行号。
 Private Function 项目套要去的厂(ByVal project As Worksheet, ByRef order As Collection) As Object
