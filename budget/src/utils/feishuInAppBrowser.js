@@ -164,3 +164,20 @@ export function tryOpenInSystemBrowser(url = currentPageUrl()) {
 
 export const FEISHU_UPLOAD_BLOCK_TIP =
   '本地 Excel 本身是公司加密文件：Chrome/Edge 上传时系统会自动解密，飞书内置浏览器不会。请点「用系统浏览器打开」后再上传'
+
+/**
+ * 飞书内点「上传 / 导入」：尝试外开当前页到系统浏览器；失败则复制链接。
+ * @returns {Promise<'opened'|'copied'|'failed'>}
+ */
+export async function feishuRedirectUploadToSystemBrowser(href = currentPageUrl()) {
+  const url = withFeishuJumpToBrowser(href) || String(href || '').trim()
+  if (!url) return 'failed'
+  const result = tryOpenInSystemBrowser(url)
+  if (result.opened) return 'opened'
+  try {
+    await copyPageUrlForExternalBrowser(url)
+    return 'copied'
+  } catch {
+    return 'failed'
+  }
+}

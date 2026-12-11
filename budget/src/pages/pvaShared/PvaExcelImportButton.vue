@@ -35,10 +35,8 @@
 import { ElMessage } from 'element-plus'
 import {
   FEISHU_UPLOAD_BLOCK_TIP,
-  copyPageUrlForExternalBrowser,
-  isFeishuInAppBrowser,
-  tryOpenInSystemBrowser,
-  withFeishuJumpToBrowser
+  feishuRedirectUploadToSystemBrowser,
+  isFeishuInAppBrowser
 } from '../../utils/feishuInAppBrowser'
 
 /**
@@ -80,14 +78,16 @@ export default {
     async openInSystemBrowser() {
       this.opening = true
       try {
-        const url = withFeishuJumpToBrowser(window.location.href)
-        const result = tryOpenInSystemBrowser(url)
-        if (result.opened) {
+        const mode = await feishuRedirectUploadToSystemBrowser(window.location.href)
+        if (mode === 'opened') {
           ElMessage.success('已尝试用系统浏览器打开，请在浏览器里点「Excel 导入」')
           return
         }
-        await copyPageUrlForExternalBrowser(url)
-        ElMessage.warning('无法直接外开，本页链接已复制，请粘贴到 Chrome / Edge 打开后再导入')
+        if (mode === 'copied') {
+          ElMessage.warning('无法直接外开，本页链接已复制，请粘贴到 Chrome / Edge 打开后再导入')
+          return
+        }
+        ElMessage.error(this.feishuTip)
       } catch (error) {
         ElMessage.error(error?.message || this.feishuTip)
       } finally {

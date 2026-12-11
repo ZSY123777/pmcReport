@@ -16,6 +16,7 @@
 
       <section class="toolbar">
         <el-upload
+          v-if="!feishuInApp"
           :auto-upload="false"
           :show-file-list="true"
           :limit="1"
@@ -25,10 +26,30 @@
         >
           <el-button type="primary">选择 Excel</el-button>
         </el-upload>
+        <el-tooltip
+          v-else
+          placement="bottom"
+          :show-after="200"
+          content="公司加密 Excel 在飞书内置浏览器无法解密。点这里用系统浏览器打开本页后再上传"
+        >
+          <el-button
+            type="primary"
+            :loading="openingBrowser"
+            class="pva-feishu-import-btn"
+            @click="openInSystemBrowser"
+          >
+            选择 Excel（用浏览器打开）
+          </el-button>
+        </el-tooltip>
         <el-button :loading="templateLoading" :disabled="importing || exporting" @click="doDownloadTemplate">
           下载模板
         </el-button>
-        <el-button type="success" :loading="importing" :disabled="!selectedFile" @click="doImport">
+        <el-button
+          type="success"
+          :loading="importing"
+          :disabled="!selectedFile && !feishuInApp"
+          @click="onImportClick"
+        >
           {{ importing ? '导入中…' : '上传并全表替换' }}
         </el-button>
         <el-button :loading="exporting" @click="doExport">导出 Excel</el-button>
@@ -64,11 +85,18 @@ import {
   importDemandSummaryExcel,
   readPvaError
 } from '../api/pva'
+import {
+  FEISHU_UPLOAD_BLOCK_TIP,
+  feishuRedirectUploadToSystemBrowser,
+  isFeishuInAppBrowser
+} from '../../../utils/feishuInAppBrowser'
 
 export default {
   name: 'PvaDemandSummaryHome',
   data() {
     return {
+      feishuInApp: isFeishuInAppBrowser(),
+      openingBrowser: false,
       backendOk: false,
       stats: null,
       selectedFile: null,
@@ -102,6 +130,30 @@ export default {
     },
     onFileRemove() {
       this.selectedFile = null
+    },
+    async openInSystemBrowser() {
+      this.openingBrowser = true
+      try {
+        const mode = await feishuRedirectUploadToSystemBrowser()
+        if (mode === 'opened') {
+          ElMessage.success('已尝试用系统浏览器打开，请在浏览器里选择 Excel 并上传')
+          return
+        }
+        if (mode === 'copied') {
+          ElMessage.warning('无法直接外开，本页链接已复制，请粘贴到 Chrome / Edge 打开后再上传')
+          return
+        }
+        ElMessage.error(FEISHU_UPLOAD_BLOCK_TIP)
+      } finally {
+        this.openingBrowser = false
+      }
+    },
+    onImportClick() {
+      if (this.feishuInApp) {
+        this.openInSystemBrowser()
+        return
+      }
+      this.doImport()
     },
     async doDownloadTemplate() {
       this.templateLoading = true
@@ -234,5 +286,9 @@ export default {
 
 .import-error {
   margin-top: 12px;
+}
+
+.pva-feishu-import-btn {
+  white-space: nowrap;
 }
 </style>

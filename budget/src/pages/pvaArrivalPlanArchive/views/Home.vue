@@ -27,6 +27,7 @@
     <main class="apa-main">
       <section v-if="canUpload" class="apa-toolbar">
         <el-upload
+          v-if="!feishuInApp"
           :show-file-list="false"
           :before-upload="beforeUpload"
           accept=".xlsx,.xlsm"
@@ -36,6 +37,22 @@
             {{ uploading ? `上传中 ${uploadPercent}%` : '上传 Excel 存档' }}
           </el-button>
         </el-upload>
+        <el-tooltip
+          v-else
+          placement="bottom"
+          :show-after="200"
+          content="公司加密 Excel 在飞书内置浏览器无法解密。点这里用系统浏览器打开本页后再上传"
+        >
+          <el-button
+            type="primary"
+            size="default"
+            :loading="openingBrowser"
+            class="apa-feishu-upload-btn"
+            @click="openUploadInSystemBrowser"
+          >
+            上传 Excel 存档（用浏览器打开）
+          </el-button>
+        </el-tooltip>
         <span class="apa-hint">仅支持 .xlsx / .xlsm</span>
       </section>
 
@@ -135,11 +152,19 @@ import {
 } from '../api/arrivalPlanArchive'
 import { relayoutOnlyOfficeIframe } from '../../pvaShared/onlyOfficeRelayout'
 import { createArrivalPlanOoSavePoll } from '../../pvaShared/arrivalPlanOoSavePoll'
+import {
+  FEISHU_UPLOAD_BLOCK_TIP,
+  feishuRedirectUploadToSystemBrowser,
+  isFeishuInAppBrowser
+} from '../../../utils/feishuInAppBrowser'
+import { ElMessage } from 'element-plus'
 
 export default {
   name: 'ArrivalPlanArchiveHome',
   data () {
     return {
+      feishuInApp: isFeishuInAppBrowser(),
+      openingBrowser: false,
       loading: false,
       uploading: false,
       uploadPercent: 0,
@@ -321,6 +346,23 @@ export default {
         this.errorText = readError(e)
       } finally {
         this.loading = false
+      }
+    },
+    async openUploadInSystemBrowser () {
+      this.openingBrowser = true
+      try {
+        const mode = await feishuRedirectUploadToSystemBrowser()
+        if (mode === 'opened') {
+          ElMessage.success('已尝试用系统浏览器打开，请在浏览器里点「上传 Excel 存档」')
+          return
+        }
+        if (mode === 'copied') {
+          ElMessage.warning('无法直接外开，本页链接已复制，请粘贴到 Chrome / Edge 打开后再上传')
+          return
+        }
+        ElMessage.error(FEISHU_UPLOAD_BLOCK_TIP)
+      } finally {
+        this.openingBrowser = false
       }
     },
     async beforeUpload (file) {

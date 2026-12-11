@@ -39,6 +39,7 @@
     <main class="apa-main">
       <section v-if="canUpload" class="apa-toolbar">
         <el-upload
+          v-if="!feishuInApp"
           :show-file-list="false"
           :before-upload="beforeUpload"
           accept=".xlsx,.xlsm"
@@ -48,6 +49,22 @@
             {{ uploading ? (uploadPercent > 0 && uploadPercent < 100 ? `上传中 ${uploadPercent}%` : '清洗中…') : '上传并清洗' }}
           </el-button>
         </el-upload>
+        <el-tooltip
+          v-else
+          placement="bottom"
+          :show-after="200"
+          content="公司加密 Excel 在飞书内置浏览器无法解密。点这里用系统浏览器打开本页后再上传"
+        >
+          <el-button
+            type="primary"
+            size="default"
+            :loading="openingBrowser"
+            class="apa-feishu-upload-btn"
+            @click="openUploadInSystemBrowser"
+          >
+            上传并清洗（用浏览器打开）
+          </el-button>
+        </el-tooltip>
         <span class="apa-hint">
           仅支持 .xlsx / .xlsm；公式会变成值，之后再改数字<b>不会</b>自动联动。大文件清洗会多核加速，仍可能要几分钟
         </span>
@@ -150,11 +167,19 @@ import {
   readError,
   uploadAndClean
 } from '../api/dataClean'
+import {
+  FEISHU_UPLOAD_BLOCK_TIP,
+  feishuRedirectUploadToSystemBrowser,
+  isFeishuInAppBrowser
+} from '../../../utils/feishuInAppBrowser'
+import { ElMessage } from 'element-plus'
 
 export default {
   name: 'DataCleanHome',
   data () {
     return {
+      feishuInApp: isFeishuInAppBrowser(),
+      openingBrowser: false,
       loading: false,
       uploading: false,
       uploadPercent: 0,
@@ -252,6 +277,23 @@ export default {
         this.errorText = readError(e)
       } finally {
         this.loading = false
+      }
+    },
+    async openUploadInSystemBrowser () {
+      this.openingBrowser = true
+      try {
+        const mode = await feishuRedirectUploadToSystemBrowser()
+        if (mode === 'opened') {
+          ElMessage.success('已尝试用系统浏览器打开，请在浏览器里点「上传并清洗」')
+          return
+        }
+        if (mode === 'copied') {
+          ElMessage.warning('无法直接外开，本页链接已复制，请粘贴到 Chrome / Edge 打开后再上传')
+          return
+        }
+        ElMessage.error(FEISHU_UPLOAD_BLOCK_TIP)
+      } finally {
+        this.openingBrowser = false
       }
     },
     async beforeUpload (file) {

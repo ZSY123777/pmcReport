@@ -19,7 +19,14 @@
       <span v-if="saving" class="apm-save-quiet">{{ saveHint || '正在核对…' }}</span>
       <el-button size="small" :disabled="busy" @click="reload" :loading="loading">刷新</el-button>
       <el-button size="small" type="primary" :disabled="busy" @click="exportOffline">导出 Excel</el-button>
-      <el-button size="small" :disabled="busy" @click="importOffline">导入</el-button>
+      <el-button
+        size="small"
+        :disabled="busy"
+        :loading="openingBrowser"
+        @click="importOffline"
+      >
+        {{ feishuInApp ? '导入（用浏览器打开）' : '导入' }}
+      </el-button>
       <el-button
         native-type="button"
         size="small"
@@ -65,7 +72,13 @@
   </div>
 </template>
 <script>
+import { ElMessage } from 'element-plus'
 import { softAlert } from '../pvaShared/softAlert'
+import {
+  FEISHU_UPLOAD_BLOCK_TIP,
+  feishuRedirectUploadToSystemBrowser,
+  isFeishuInAppBrowser
+} from '../../utils/feishuInAppBrowser'
 import {
   listArchives,
   readError,
@@ -100,7 +113,9 @@ export default {
       busyText: '',
       /** 在线保存进行中（转圈 + 等后端回调） */
       saving: false,
-      saveHint: ''
+      saveHint: '',
+      feishuInApp: isFeishuInAppBrowser(),
+      openingBrowser: false
     }
   },
   mounted () {
@@ -390,8 +405,29 @@ export default {
         this.busyText = ''
       }
     },
+    async openImportInSystemBrowser () {
+      this.openingBrowser = true
+      try {
+        const mode = await feishuRedirectUploadToSystemBrowser()
+        if (mode === 'opened') {
+          ElMessage.success('已尝试用系统浏览器打开，请在浏览器里点「导入」')
+          return
+        }
+        if (mode === 'copied') {
+          ElMessage.warning('无法直接外开，本页链接已复制，请粘贴到 Chrome / Edge 打开后再导入')
+          return
+        }
+        ElMessage.error(FEISHU_UPLOAD_BLOCK_TIP)
+      } finally {
+        this.openingBrowser = false
+      }
+    },
     importOffline () {
       if (this.busy) return
+      if (this.feishuInApp) {
+        this.openImportInSystemBrowser()
+        return
+      }
       const input = document.createElement('input')
       input.type = 'file'
       input.accept = '.xlsx,.xlsm'

@@ -123,22 +123,38 @@
 
       <section class="toolbar">
         <el-upload
+          v-if="!feishuInApp"
           :key="uploadKey"
           ref="uploadRef"
           :auto-upload="false"
           :show-file-list="true"
           :limit="1"
           accept=".xlsx,.xls"
-          :disabled="importing || exporting || feishuInApp"
+          :disabled="importing || exporting"
           :on-change="onFileChange"
           :on-remove="onFileRemove"
           :on-exceed="onUploadExceed"
         >
-          <el-button type="primary" :disabled="feishuInApp">选择 Excel</el-button>
+          <el-button type="primary">选择 Excel</el-button>
         </el-upload>
+        <el-tooltip
+          v-else
+          placement="bottom"
+          :show-after="200"
+          content="公司加密 Excel 在飞书内置浏览器无法解密。点这里用系统浏览器打开本页后再上传"
+        >
+          <el-button
+            type="primary"
+            :loading="openingBrowser"
+            class="pva-feishu-import-btn"
+            @click="openInSystemBrowser"
+          >
+            选择 Excel（用浏览器打开）
+          </el-button>
+        </el-tooltip>
         <el-button
           :loading="templateLoading"
-          :disabled="importing || exporting || feishuInApp"
+          :disabled="importing || exporting"
           @click="doDownloadTemplate"
         >
           下载模板
@@ -147,7 +163,7 @@
           type="success"
           :loading="importing"
           :disabled="!selectedFile || exporting || feishuInApp"
-          @click="doImport"
+          @click="onImportClick"
         >
           {{ importing ? '导入中…' : '上传并替换我的数据' }}
         </el-button>
@@ -218,8 +234,8 @@ import { assertPlainExcelFile } from '../../../utils/excelPlainCheck'
 import {
   copyPageUrlForExternalBrowser,
   currentPageUrl,
-  isFeishuInAppBrowser,
-  tryOpenInSystemBrowser
+  feishuRedirectUploadToSystemBrowser,
+  isFeishuInAppBrowser
 } from '../../../utils/feishuInAppBrowser'
 import { BN_EXPORT_RULE_SECTIONS } from '../bottleneckExportRules'
 
@@ -230,6 +246,7 @@ export default {
       rulesDialogVisible: false,
       exportRuleSections: BN_EXPORT_RULE_SECTIONS,
       feishuInApp: isFeishuInAppBrowser(),
+      openingBrowser: false,
       sopSteps: [
         {
           num: 1,
@@ -370,13 +387,29 @@ export default {
         ElMessage.error(e?.message || '复制失败，请手动复制地址栏')
       }
     },
-    openInSystemBrowser() {
-      const result = tryOpenInSystemBrowser(currentPageUrl())
-      if (result.opened) {
-        ElMessage.success('已请求用系统浏览器打开；若仍停在飞书内，请点「复制链接」')
-      } else {
-        this.copyPageLink()
+    async openInSystemBrowser() {
+      this.openingBrowser = true
+      try {
+        const mode = await feishuRedirectUploadToSystemBrowser(currentPageUrl())
+        if (mode === 'opened') {
+          ElMessage.success('已尝试用系统浏览器打开，请在浏览器里选择 Excel 并上传')
+          return
+        }
+        if (mode === 'copied') {
+          ElMessage.warning('无法直接外开，本页链接已复制，请粘贴到 Chrome / Edge 打开后再上传')
+          return
+        }
+        await this.copyPageLink()
+      } finally {
+        this.openingBrowser = false
       }
+    },
+    onImportClick() {
+      if (this.feishuInApp) {
+        this.openInSystemBrowser()
+        return
+      }
+      this.doImport()
     },
     showErrorDialog(title, message) {
       const text = message || '操作失败'

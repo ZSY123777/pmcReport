@@ -112,7 +112,14 @@
       <div class="toolbar-spacer" />
       <el-button v-if="!isTrashView" type="info" plain @click="openTrash">回收站</el-button>
       <el-button v-else type="info" plain @click="exitTrash">返回列表</el-button>
-      <el-button v-if="canUploadActive" type="primary" :loading="uploading" @click="openUpload">上传</el-button>
+      <el-button
+        v-if="canUploadActive"
+        type="primary"
+        :loading="uploading || openingBrowserForUpload"
+        @click="openUpload"
+      >
+        {{ feishuInApp ? '上传（用浏览器打开）' : '上传' }}
+      </el-button>
     </div>
 
     <div ref="tableWrapRef" class="table-wrap">
@@ -568,6 +575,11 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Search, Upload, InfoFilled } from '@element-plus/icons-vue'
 import { FileVaultAuthShell, formatApiError, isEmbedInParentFrame } from '@fileVaultAuth'
+import {
+  FEISHU_UPLOAD_BLOCK_TIP,
+  feishuRedirectUploadToSystemBrowser,
+  isFeishuInAppBrowser
+} from '../../../utils/feishuInAppBrowser'
 
 /** 管理中心 iframe 内：顶栏由 Main 提供，隐藏页内重复顶栏 */
 const showLocalHeader = !isEmbedInParentFrame()
@@ -605,6 +617,9 @@ import {
   fetchUserOptions,
   permissionLabel
 } from '../utils/fileStorage'
+
+const feishuInApp = ref(isFeishuInAppBrowser())
+const openingBrowserForUpload = ref(false)
 
 const authenticated = ref(false)
 const authIsManager = ref(false)
@@ -1174,7 +1189,30 @@ async function submitRenameCategory() {
   }
 }
 
-function openUpload() {
+async function redirectFeishuUpload(actionLabel = '上传') {
+  openingBrowserForUpload.value = true
+  try {
+    const mode = await feishuRedirectUploadToSystemBrowser()
+    if (mode === 'opened') {
+      ElMessage.success(`已尝试用系统浏览器打开，请在浏览器里继续「${actionLabel}」`)
+      return true
+    }
+    if (mode === 'copied') {
+      ElMessage.warning('无法直接外开，本页链接已复制，请粘贴到 Chrome / Edge 打开后再上传')
+      return true
+    }
+    ElMessage.error(FEISHU_UPLOAD_BLOCK_TIP)
+    return true
+  } finally {
+    openingBrowserForUpload.value = false
+  }
+}
+
+async function openUpload() {
+  if (feishuInApp.value) {
+    await redirectFeishuUpload('上传')
+    return
+  }
   uploadCategoryId.value = activeTabId.value ?? UNCATEGORIZED_ID
   uploadRemark.value = ''
   pickedFile.value = null
@@ -1355,9 +1393,13 @@ async function submitClassify() {
   }
 }
 
-function openReplace(row) {
+async function openReplace(row) {
   if (!row?.canReplace) {
     ElMessage.warning('无权覆盖此文件')
+    return
+  }
+  if (feishuInApp.value) {
+    await redirectFeishuUpload('覆盖上传')
     return
   }
   replaceTarget.value = row
