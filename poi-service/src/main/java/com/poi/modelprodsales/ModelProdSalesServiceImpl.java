@@ -2570,8 +2570,18 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
 
     @Override
     public ExcelFileWithAccess downloadRollupSplitAll(Integer fileId, String username) throws Exception {
+        return downloadRollupSplitAll(fileId, username, false);
+    }
+
+    @Override
+    public ExcelFileWithAccess downloadRollupSplitAll(Integer fileId, String username, boolean saveEachPerson)
+            throws Exception {
         requireUsername(username);
         ExcelFile rollup = loadRollupForSplit(fileId);
+        String periodKey = rollup.getSheetName() == null ? "" : rollup.getSheetName().trim();
+        if (saveEachPerson && !StringUtils.hasText(periodKey)) {
+            throw new IllegalArgumentException("这份终表没有月版本");
+        }
         List<com.poi.modelprodsales.integrate.ModelProdSalesFinalPcSplitEngine.SplitOutcome> pieces;
         try {
             pieces = com.poi.modelprodsales.integrate.ModelProdSalesFinalPcSplitEngine.splitAllLikeMacro(
@@ -2580,6 +2590,16 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
             com.poi.modelprodsales.integrate.ModelProdSalesCellReader.clearCaches();
         }
         String sourceName = StringUtils.hasText(rollup.getFileName()) ? rollup.getFileName() : "终表.xlsx";
+        List<ExcelFile> edited = java.util.Collections.emptyList();
+        org.springframework.transaction.support.TransactionTemplate tx = null;
+        if (saveEachPerson) {
+            List<ExcelFile> loaded = excelFileMapper.selectListWithoutFileDataByCategoryAndSheet(
+                    FILE_CATEGORY_EDITED, periodKey);
+            edited = loaded == null ? new ArrayList<ExcelFile>() : loaded;
+            tx = new org.springframework.transaction.support.TransactionTemplate(transactionManager);
+        }
+        final List<ExcelFile> editedRows = edited;
+        final org.springframework.transaction.support.TransactionTemplate saveTx = tx;
         java.util.zip.ZipOutputStream zip = null;
         ByteArrayOutputStream bos = new ByteArrayOutputStream();
         int ok = 0;
@@ -2599,8 +2619,32 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
                     continue;
                 }
                 long one = System.nanoTime();
-                byte[] stored = ModelProdSalesRefreshMacroInject.inject(piece.bytes);
+                byte[] stored;
+                try {
+                    stored = ModelProdSalesRefreshMacroInject.inject(piece.bytes);
+                } catch (Exception ex) {
+                    if (failed.length() > 0) {
+                        failed.append('；');
+                    }
+                    failed.append(pc).append("：").append(ex.getMessage() == null ? "写入刷新宏失败" : ex.getMessage());
+                    continue;
+                }
                 macroMs += (System.nanoTime() - one) / 1000000L;
+                if (saveEachPerson) {
+                    final String person = pc;
+                    final byte[] toStore = stored;
+                    try {
+                        saveTx.execute(status -> {
+                            persistMacroSplitPerson(rollup, person, toStore, periodKey, editedRows);
+                            return null;
+                        });
+                    } catch (RuntimeException ex) {
+                        if (failed.length() > 0) {
+                            failed.append('；');
+                        }
+                        failed.append(pc).append("：写入手改区失败");
+                    }
+                }
                 String entry = ModelProdSalesRefreshMacroInject.xlsmName(
                         "拆分_" + safeFilePart(pc) + "_" + sourceName);
                 java.util.zip.ZipEntry zipEntry = new java.util.zip.ZipEntry(uniqueZipEntry(entry, i));
@@ -2705,6 +2749,47 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
             one.put("style_note", piece.styleNote);
         }
         return one;
+    }
+
+    /** 宏①拆出的一份。上传人是「RD/智禾 PC」，同一终表同一人覆盖上一份。 */
+    private void persistMacroSplitPerson(ExcelFile rollup, String pc, byte[] stored, String periodKey,
+            List<ExcelFile> edited) {
+        String person = pc == null ? "" : pc.trim();
+        if (!StringUtils.hasText(person)) {
+            throw new IllegalArgumentException("没有「RD/智禾 PC」");
+        }
+        if (stored == null || stored.length == 0) {
+            throw new IllegalArgumentException("拆分文件为空");
+        }
+        String outName = "拆分_" + safeFilePart(person) + ".xlsm";
+        ExcelFile existing = findSplitCopy(edited, person, rollup.getId());
+        if (existing != null && existing.getId() != null) {
+            existing.setFileName(outName);
+            existing.setContentType(resolveContentType(outName));
+            existing.setFileData(stored);
+            existing.setUploadTime(LocalDateTime.now());
+            existing.setSheetName(periodKey);
+            existing.setUploaderUsername(person);
+            existing.setElapsedMs(rollup.getId());
+            excelFileMapper.updateById(existing);
+            excelFileMapper.upsertFileData(existing.getId().intValue(), stored);
+            log.warn("拆分全部入库 覆盖 pc={} fileId={}", person, existing.getId());
+            return;
+        }
+        ExcelFile row = new ExcelFile();
+        row.setFileName(outName);
+        row.setContentType(resolveContentType(outName));
+        row.setFileData(stored);
+        row.setUploadTime(LocalDateTime.now());
+        row.setFileCategory(FILE_CATEGORY_EDITED);
+        row.setUploaderUsername(person);
+        row.setSheetName(periodKey);
+        row.setElapsedMs(rollup.getId());
+        insertExcelFileWithBlob(row);
+        if (edited != null) {
+            edited.add(row);
+        }
+        log.warn("拆分全部入库 pc={} fileId={}", person, row.getId());
     }
 
     private static ExcelFile findSplitCopy(List<ExcelFile> edited, String pc, Integer rollupId) {

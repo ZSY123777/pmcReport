@@ -300,6 +300,13 @@ public interface ModelProdSalesService {
     ExcelFileWithAccess downloadRollupSplitAll(Integer fileId, String username) throws Exception;
 
     /**
+     * 与上面相同。saveEachPerson 为 true 时，每拆完一个人就写入手改区，上传人是这个「RD/智禾 PC」。
+     * 同一份终表、同一个人再拆，覆盖这一份。不改原终表。
+     */
+    ExcelFileWithAccess downloadRollupSplitAll(Integer fileId, String username, boolean saveEachPerson)
+            throws Exception;
+
+    /**
      * 单独功能：按当前配置重写分厂上部 Total，并重建「集团汇总」。
      * 另存为新终表，不改原文件，不跑拆分。
      */
