@@ -107,13 +107,17 @@ public class ModelProdSalesUserSuiteService {
 
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> save(String username, Long versionId, List<Map<String, Object>> suites) {
+        return saveLabeled(username, suites, "页面更新");
+    }
+
+    private Map<String, Object> saveLabeled(String username, List<Map<String, Object>> suites, String label) {
         String actor = requireUser(username);
         List<Suite> parsed = parseIncoming(suites);
         String gap = requiredGapOfMaps(requiredFields(), mapsOf(parsed));
         if (gap != null) {
             throw new IllegalArgumentException(gap);
         }
-        ModelProdSalesUserSuiteVersion version = insertVersion(actor, "页面更新", null, true);
+        ModelProdSalesUserSuiteVersion version = insertVersion(actor, label, null, true);
         replaceSuites(actor, version.getId(), parsed);
         Map<String, Object> meta = load(actor, version.getId());
         meta.put("name_warnings", projectNameWarnings(parsed));
@@ -171,6 +175,24 @@ public class ModelProdSalesUserSuiteService {
             return overwriteVersion(username, versionId, suites);
         }
         return save(username, null, toMaps(suites));
+    }
+
+    /**
+     * 宏把当前工作簿的项目表记成这个人项目信息区的新一版，并标成当前。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> importFromMacro(String username, byte[] data) {
+        if (data == null || data.length < 4) {
+            throw new IllegalArgumentException("文件是空的");
+        }
+        String gap = requiredGap(data);
+        if (gap != null) {
+            throw new IllegalArgumentException(gap);
+        }
+        ExcelFile file = new ExcelFile();
+        file.setFileData(data);
+        file.setFileName("项目信息.xlsm");
+        return saveLabeled(username, toMaps(readSuites(file)), "宏同步");
     }
 
     /** 覆盖已有版本的项目信息。不改「当前」；要改当前请点项目信息区「定版」。 */

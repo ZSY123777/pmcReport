@@ -502,6 +502,82 @@ export function splitFinalRollup(fileId) {
   })
 }
 
+export function listRollupSplitPeople(fileId) {
+  return poiRequest.get('/model-prod-sales/rollup/split-people', {
+    params: { fileId },
+    timeout: POI_INTEGRATE_TIMEOUT_MS
+  })
+}
+
+/** 外部 Excel 注入当前宏后下载。服务端不入库。 */
+export async function injectRefreshMacro(file, fallbackName) {
+  const fallback = (fallbackName && String(fallbackName).trim()) || '产销.xlsm'
+  const form = new FormData()
+  form.append('file', file)
+  const response = await axios.post(`${POI_BASE_URL}/model-prod-sales/macro/inject`, form, {
+    responseType: 'blob',
+    timeout: POI_INTEGRATE_TIMEOUT_MS,
+    withCredentials: true,
+    headers: authHeaders(),
+    validateStatus: () => true
+  })
+  rejectUnauthorized(response)
+  if (response.status < 200 || response.status >= 300) {
+    throw new Error(await readBlobError(response.data, `注入宏失败(${response.status})`))
+  }
+  const ct = String(response.headers?.['content-type'] || '')
+  if (ct.includes('application/json')) {
+    throw new Error(await readBlobError(response.data, '注入宏失败'))
+  }
+  return triggerBlobDownload(response.data, fallback, response.headers)
+}
+
+export async function downloadRollupSplit(fileId, pc, fallbackName) {
+  const fallback = (fallbackName && String(fallbackName).trim()) || `拆分_${pc || ''}.xlsm`
+  const response = await axios.get(`${POI_BASE_URL}/model-prod-sales/rollup/split-download`, {
+    params: { fileId, pc },
+    responseType: 'blob',
+    timeout: POI_INTEGRATE_TIMEOUT_MS,
+    withCredentials: true,
+    headers: authHeaders(),
+    validateStatus: () => true
+  })
+  rejectUnauthorized(response)
+  if (response.status < 200 || response.status >= 300) {
+    throw new Error(await readBlobError(response.data, `拆分失败(${response.status})`))
+  }
+  const ct = String(response.headers?.['content-type'] || '')
+  if (ct.includes('application/json')) {
+    throw new Error(await readBlobError(response.data, '拆分失败'))
+  }
+  return triggerBlobDownload(response.data, fallback, response.headers)
+}
+
+export async function downloadRollupSplitAll(fileId, fallbackName) {
+  const fallback = (fallbackName && String(fallbackName).trim()) || '拆分_全部.zip'
+  const response = await axios.get(`${POI_BASE_URL}/model-prod-sales/rollup/split-download-all`, {
+    params: { fileId },
+    responseType: 'blob',
+    timeout: POI_EXPORT_FINAL_TIMEOUT_MS,
+    withCredentials: true,
+    headers: authHeaders(),
+    validateStatus: () => true
+  })
+  rejectUnauthorized(response)
+  if (response.status < 200 || response.status >= 300) {
+    throw new Error(await readBlobError(response.data, `拆分失败(${response.status})`))
+  }
+  const ct = String(response.headers?.['content-type'] || '')
+  if (ct.includes('application/json')) {
+    throw new Error(await readBlobError(response.data, '拆分失败'))
+  }
+  const downloaded = triggerBlobDownload(response.data, fallback, response.headers)
+  return {
+    ...downloaded,
+    warning: parseMpsWarningHeader(response.headers)
+  }
+}
+
 export function rollupModelProdSales(period, fileIds = [], mode = 'formula') {
   const params = new URLSearchParams()
   params.set('period', period || '')

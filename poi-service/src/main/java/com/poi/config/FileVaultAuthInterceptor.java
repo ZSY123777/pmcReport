@@ -60,7 +60,7 @@ public class FileVaultAuthInterceptor implements HandlerInterceptor {
             request.setAttribute("fileVaultUsername", "macro-config");
             return true;
         }
-        // 本机 Excel「提交手改」：上传、以及上传后的定版。只放行回环，且必须带 X-Mps-User。
+        // 本机 Excel「提交手改」「同步项目信息」：只放行回环，且必须带 X-Mps-User。
         // 页面经本机代理打到同一地址，没有这个头，仍走登录会话，避免被当成宏用户。
         if (isMacroHandUpload(request) && isLoopback(request) && hasMacroUser(request)) {
             request.setAttribute("fileVaultUsername", macroHandUser(request));
@@ -157,7 +157,8 @@ public class FileVaultAuthInterceptor implements HandlerInterceptor {
         }
         String uri = normalizeUri(request);
         return "/model-prod-sales/upload-rollup-source".equals(uri)
-                || "/model-prod-sales/confirm".equals(uri);
+                || "/model-prod-sales/confirm".equals(uri)
+                || "/model-prod-sales/my-suites/import-from-macro".equals(uri);
     }
 
     /** 页面定版不带这个头；只有宏选定「RD/智禾 PC」后才带。 */
@@ -187,7 +188,10 @@ public class FileVaultAuthInterceptor implements HandlerInterceptor {
         String uri = normalizeUri(request);
         return "/model-prod-sales/macro-config".equals(uri)
                 || "/model-prod-sales/macro-source".equals(uri)
-                || "/model-prod-sales/macro-version".equals(uri);
+                || "/model-prod-sales/macro-version".equals(uri)
+                || "/model-prod-sales/macro-manifest".equals(uri)
+                || "/model-prod-sales/macro-parts".equals(uri)
+                || "/model-prod-sales/macro-patcher".equals(uri);
     }
 
     private static boolean isPublicAuthPath(HttpServletRequest request) {

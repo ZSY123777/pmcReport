@@ -375,14 +375,46 @@ public class ModelProdSalesController {
         response.setStatus(HttpServletResponse.SC_OK);
         response.setCharacterEncoding(StandardCharsets.UTF_8.name());
         response.setContentType("text/plain;charset=UTF-8");
-        response.setHeader("X-Macro-Rev", ModelProdSalesMacroLinks.revisionOf(bytes));
+        response.setHeader("X-Macro-Rev", ModelProdSalesMacroLinks.currentRevision());
         response.setContentLength(bytes.length);
         response.getOutputStream().write(bytes);
     }
 
     /**
+     * 选择外部 Excel，注入当前刷新宏后直接下载。不入库，不写审计。
+     */
+    @PostMapping("/macro/inject")
+    public void injectExternalMacro(@RequestParam("file") MultipartFile file,
+                                    HttpServletRequest request,
+                                    HttpServletResponse response) {
+        try {
+            if (username(request).isBlank()) {
+                writeDownloadError(response, HttpServletResponse.SC_UNAUTHORIZED, "请先登录");
+                return;
+            }
+            if (file == null || file.isEmpty()) {
+                writeDownloadError(response, HttpServletResponse.SC_BAD_REQUEST, "请选择 Excel");
+                return;
+            }
+            ModelProdSalesRefreshMacroInject.Named named = ModelProdSalesRefreshMacroInject.named(
+                    file.getBytes(), file.getOriginalFilename());
+            writeBinaryDownload(response, new ModelProdSalesService.ExcelFileWithAccess(
+                    named.bytes,
+                    named.fileName,
+                    "application/vnd.ms-excel.sheet.macroEnabled.12"));
+        } catch (IllegalArgumentException e) {
+            writeDownloadError(response, HttpServletResponse.SC_BAD_REQUEST,
+                    e.getMessage() == null ? "不是可嵌入宏的 Excel" : e.getMessage());
+        } catch (Exception e) {
+            log.error("注入宏失败", e);
+            writeDownloadError(response, HttpServletResponse.SC_BAD_REQUEST,
+                    e.getMessage() == null ? "注入宏失败" : e.getMessage());
+        }
+    }
+
+    /**
      * GET /poi-api/model-prod-sales/macro-version
-     * 当前宏源码的版本号。工作簿里记下的号对不上时，宏会自己重新下载。
+     * 部署时算好的版本号。查询只对比这个号，对不上才替换宏。
      */
     @GetMapping("/macro-version")
     public void macroVersion(HttpServletResponse response) throws java.io.IOException {
@@ -391,12 +423,83 @@ public class ModelProdSalesController {
             response.sendError(HttpServletResponse.SC_NOT_FOUND, "没有宏源码");
             return;
         }
-        byte[] rev = ModelProdSalesMacroLinks.revisionOf(bytes).getBytes(StandardCharsets.US_ASCII);
+        byte[] rev = ModelProdSalesMacroLinks.currentRevision().getBytes(StandardCharsets.US_ASCII);
         response.setStatus(HttpServletResponse.SC_OK);
         response.setCharacterEncoding(StandardCharsets.UTF_8.name());
         response.setContentType("text/plain;charset=UTF-8");
         response.setContentLength(rev.length);
         response.getOutputStream().write(rev);
+    }
+
+    /**
+     * GET /poi-api/model-prod-sales/macro-manifest
+     * 每个过程一个短哈希。宏用来找出改过的过程，避免整份导入。
+     */
+    @GetMapping("/macro-manifest")
+    public void macroManifest(HttpServletResponse response) throws java.io.IOException {
+        byte[] bytes = ModelProdSalesMacroLinks.currentMacroSource();
+        if (bytes == null) {
+            response.sendError(HttpServletResponse.SC_NOT_FOUND, "没有宏源码");
+            return;
+        }
+        String text = ModelProdSalesMacroParts.manifest(
+                new String(bytes, StandardCharsets.UTF_8),
+                ModelProdSalesMacroLinks.currentRevision());
+        writePlain(response, text);
+    }
+
+    /**
+     * GET /poi-api/model-prod-sales/macro-parts?name=过程名&amp;name=__header__
+     * 只返回点名的过程正文。__header__ 是模块顶部声明。
+     */
+    @GetMapping("/macro-parts")
+    public void macroParts(@RequestParam(value = "name", required = false) List<String> names,
+                           HttpServletResponse response) throws java.io.IOException {
+        byte[] bytes = ModelProdSalesMacroLinks.currentMacroSource();
+        if (bytes == null) {
+            response.sendError(HttpServletResponse.SC_NOT_FOUND, "没有宏源码");
+            return;
+        }
+        String text = ModelProdSalesMacroParts.parts(new String(bytes, StandardCharsets.UTF_8), names);
+        writePlain(response, text);
+    }
+
+    /**
+     * GET /poi-api/model-prod-sales/macro-patcher
+     * 很小的补丁模块。用来改 MpsRefresh 里少数几个过程，避免整份导入。
+     */
+    @GetMapping("/macro-patcher")
+    public void macroPatcher(HttpServletResponse response) throws java.io.IOException {
+        java.io.InputStream in = ModelProdSalesMacroLinks.class.getResourceAsStream("/modelprodsales/MpsPatch.bas");
+        if (in == null) {
+            response.sendError(HttpServletResponse.SC_NOT_FOUND, "没有补丁模块");
+            return;
+        }
+        try {
+            java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            int n;
+            while ((n = in.read(buf)) >= 0) {
+                bos.write(buf, 0, n);
+            }
+            byte[] bytes = bos.toByteArray();
+            response.setStatus(HttpServletResponse.SC_OK);
+            response.setCharacterEncoding(StandardCharsets.UTF_8.name());
+            response.setContentType("text/plain;charset=UTF-8");
+            response.setContentLength(bytes.length);
+            response.getOutputStream().write(bytes);
+        } finally {
+            in.close();
+        }
+    }
+
+    private static void writePlain(HttpServletResponse response, String text) throws java.io.IOException {
+        byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
+        response.setStatus(HttpServletResponse.SC_OK);
+        response.setCharacterEncoding(StandardCharsets.UTF_8.name());
+        response.setContentType("text/plain;charset=UTF-8");
+        response.setContentLength(bytes.length);
+        response.getOutputStream().write(bytes);
     }
 
     /**
@@ -819,6 +922,28 @@ public class ModelProdSalesController {
             return Result.error(e.getMessage());
         } catch (Exception e) {
             log.error("导入在线项目信息失败", e);
+            return Result.error(e.getMessage());
+        }
+    }
+
+    /** 本机宏把项目表同步成这个人项目信息区的新一版，并标成当前。 */
+    @PostMapping("/my-suites/import-from-macro")
+    public Result<Map<String, Object>> importMySuitesFromMacro(@RequestParam("file") MultipartFile file,
+                                                                HttpServletRequest request) {
+        try {
+            byte[] data = file == null ? null : file.getBytes();
+            Map<String, Object> meta = userSuiteService.importFromMacro(username(request), data);
+            int n = 0;
+            Object suites = meta == null ? null : meta.get("suites");
+            if (suites instanceof List) {
+                n = ((List<?>) suites).size();
+            }
+            auditOk(request, "import_my_suites_macro", "user", username(request), "宏同步项目信息", meta);
+            return Result.success("已同步到项目信息区，共 " + n + " 条。这一版已标成当前", meta);
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            log.error("宏同步项目信息失败", e);
             return Result.error(e.getMessage());
         }
     }
@@ -1345,6 +1470,53 @@ public class ModelProdSalesController {
         }
     }
 
+    @GetMapping("/rollup/split-people")
+    public Result<Map<String, Object>> listRollupSplitPeople(@RequestParam("fileId") Integer fileId,
+                                                             HttpServletRequest request) {
+        try {
+            List<String> people = modelProdSalesService.listRollupSplitPeople(fileId, username(request));
+            Map<String, Object> body = new java.util.LinkedHashMap<String, Object>();
+            body.put("people", people);
+            return Result.success("ok", body);
+        } catch (Exception e) {
+            log.error("读取拆分人选失败 fileId={}", fileId, e);
+            return Result.error(e.getMessage());
+        }
+    }
+
+    /** 与宏①拆分相同：选一个人，下载一份 xlsm。不入库，不改原终表。 */
+    @GetMapping("/rollup/split-download")
+    public void downloadRollupSplit(@RequestParam("fileId") Integer fileId,
+                                    @RequestParam("pc") String pc,
+                                    HttpServletRequest request,
+                                    HttpServletResponse response) {
+        try {
+            ModelProdSalesService.ExcelFileWithAccess file = modelProdSalesService.downloadRollupSplit(
+                    fileId, pc, username(request));
+            writeBinaryDownload(response, file);
+        } catch (Exception e) {
+            log.error("拆分下载失败 fileId={}", fileId, e);
+            writeDownloadError(response, HttpServletResponse.SC_BAD_REQUEST,
+                    e.getMessage() == null ? "拆分失败" : e.getMessage());
+        }
+    }
+
+    /** 每个人各一份，打成压缩包。终表只打开一次。不入库，不改原终表。 */
+    @GetMapping("/rollup/split-download-all")
+    public void downloadRollupSplitAll(@RequestParam("fileId") Integer fileId,
+                                       HttpServletRequest request,
+                                       HttpServletResponse response) {
+        try {
+            ModelProdSalesService.ExcelFileWithAccess file = modelProdSalesService.downloadRollupSplitAll(
+                    fileId, username(request));
+            writeBinaryDownload(response, file);
+        } catch (Exception e) {
+            log.error("拆分全部失败 fileId={}", fileId, e);
+            writeDownloadError(response, HttpServletResponse.SC_BAD_REQUEST,
+                    e.getMessage() == null ? "拆分失败" : e.getMessage());
+        }
+    }
+
     @PostMapping("/rollup/split")
     public Result<Map<String, Object>> splitFinalRollup(@RequestBody Map<String, Object> body,
                                                         HttpServletRequest request) {
@@ -1470,8 +1642,12 @@ public class ModelProdSalesController {
             writeDownloadError(response, HttpServletResponse.SC_NOT_FOUND, "文件内容为空");
             return;
         }
-        String fileName = ModelProdSalesDownloadFileNames.alignToWorkbook(file.getFileName(), fileData);
-        String contentType = contentTypeFor(fileName);
+        String requested = file.getFileName() == null ? "" : file.getFileName().trim();
+        boolean zip = requested.toLowerCase(java.util.Locale.ROOT).endsWith(".zip");
+        String fileName = zip
+                ? requested
+                : ModelProdSalesDownloadFileNames.alignToWorkbook(file.getFileName(), fileData);
+        String contentType = zip ? "application/zip" : contentTypeFor(fileName);
         response.setContentType(contentType);
         response.setContentLength(fileData.length);
         response.setHeader("Content-Disposition", buildAttachmentDisposition(fileName));

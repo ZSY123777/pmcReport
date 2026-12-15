@@ -41,7 +41,7 @@ public final class ModelProdSalesOutputReconcileSupport {
             return freshBytes;
         }
         // 旧文件上删套会把还在用的良率、厂别比例引用改成 #REF!。
-        // 再次生成不改旧表上的套：旧分厂表原样留下，这次的新表用厂别_2，瓶颈周格抄上一张。
+        // 再次生成不改旧表上的套：旧分厂表改名厂别_旧，新表仍用厂别原名，瓶颈周格抄旧表。
         XSSFWorkbook previous = null;
         XSSFWorkbook fresh = null;
         try {

@@ -2531,6 +2531,131 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
         return meta;
     }
 
+    @Override
+    public List<String> listRollupSplitPeople(Integer fileId, String username) throws Exception {
+        requireUsername(username);
+        ExcelFile rollup = loadRollupForSplit(fileId);
+        try {
+            return com.poi.modelprodsales.integrate.ModelProdSalesFinalPcSplitEngine.listPeople(
+                    rollup.getFileData());
+        } finally {
+            com.poi.modelprodsales.integrate.ModelProdSalesCellReader.clearCaches();
+        }
+    }
+
+    @Override
+    public ExcelFileWithAccess downloadRollupSplit(Integer fileId, String pc, String username)
+            throws Exception {
+        requireUsername(username);
+        ExcelFile rollup = loadRollupForSplit(fileId);
+        String person = pc == null ? "" : pc.trim();
+        if (!StringUtils.hasText(person)) {
+            throw new IllegalArgumentException("请选择一个人");
+        }
+        byte[] bytes;
+        try {
+            bytes = com.poi.modelprodsales.integrate.ModelProdSalesFinalPcSplitEngine.splitLikeMacro(
+                    rollup.getFileData(), person);
+        } finally {
+            com.poi.modelprodsales.integrate.ModelProdSalesCellReader.clearCaches();
+        }
+        String sourceName = StringUtils.hasText(rollup.getFileName()) ? rollup.getFileName() : "终表.xlsx";
+        String outName = "拆分_" + safeFilePart(person) + "_" + sourceName;
+        long macroStart = System.nanoTime();
+        ExcelFileWithAccess file = withRefreshMacros(bytes, outName, null);
+        log.warn("拆分耗时 装宏 {} {}ms", person,
+                Long.valueOf((System.nanoTime() - macroStart) / 1000000L));
+        return file;
+    }
+
+    @Override
+    public ExcelFileWithAccess downloadRollupSplitAll(Integer fileId, String username) throws Exception {
+        requireUsername(username);
+        ExcelFile rollup = loadRollupForSplit(fileId);
+        List<com.poi.modelprodsales.integrate.ModelProdSalesFinalPcSplitEngine.SplitOutcome> pieces;
+        try {
+            pieces = com.poi.modelprodsales.integrate.ModelProdSalesFinalPcSplitEngine.splitAllLikeMacro(
+                    rollup.getFileData());
+        } finally {
+            com.poi.modelprodsales.integrate.ModelProdSalesCellReader.clearCaches();
+        }
+        String sourceName = StringUtils.hasText(rollup.getFileName()) ? rollup.getFileName() : "终表.xlsx";
+        java.util.zip.ZipOutputStream zip = null;
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        int ok = 0;
+        StringBuilder failed = new StringBuilder();
+        long macroMs = 0L;
+        long packStart = System.nanoTime();
+        try {
+            zip = new java.util.zip.ZipOutputStream(bos);
+            for (int i = 0; i < pieces.size(); i++) {
+                com.poi.modelprodsales.integrate.ModelProdSalesFinalPcSplitEngine.SplitOutcome piece = pieces.get(i);
+                String pc = piece.pc == null ? "" : piece.pc;
+                if (piece.bytes == null) {
+                    if (failed.length() > 0) {
+                        failed.append('；');
+                    }
+                    failed.append(pc).append("：").append(piece.error == null ? "拆分失败" : piece.error);
+                    continue;
+                }
+                long one = System.nanoTime();
+                byte[] stored = ModelProdSalesRefreshMacroInject.inject(piece.bytes);
+                macroMs += (System.nanoTime() - one) / 1000000L;
+                String entry = ModelProdSalesRefreshMacroInject.xlsmName(
+                        "拆分_" + safeFilePart(pc) + "_" + sourceName);
+                java.util.zip.ZipEntry zipEntry = new java.util.zip.ZipEntry(uniqueZipEntry(entry, i));
+                zip.putNextEntry(zipEntry);
+                zip.write(stored);
+                zip.closeEntry();
+                ok++;
+            }
+            if (failed.length() > 0) {
+                java.util.zip.ZipEntry note = new java.util.zip.ZipEntry("失败.txt");
+                zip.putNextEntry(note);
+                zip.write(failed.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                zip.closeEntry();
+            }
+        } finally {
+            if (zip != null) {
+                zip.close();
+            }
+        }
+        long packMs = (System.nanoTime() - packStart) / 1000000L;
+        log.warn("拆分耗时 全部 人数={} 成功={} 装宏={}ms 打包={}ms",
+                Integer.valueOf(pieces.size()), Integer.valueOf(ok),
+                Long.valueOf(macroMs), Long.valueOf(packMs));
+        if (ok < 1) {
+            throw new IllegalArgumentException(failed.length() == 0 ? "没有拆出文件" : failed.toString());
+        }
+        String zipName = "拆分_全部_" + sourceName;
+        int dot = zipName.lastIndexOf('.');
+        if (dot > 0) {
+            zipName = zipName.substring(0, dot);
+        }
+        zipName = zipName + ".zip";
+        String warning = failed.length() == 0 ? null : failed.toString();
+        return new ExcelFileWithAccess(bos.toByteArray(), zipName, "application/zip", warning);
+    }
+
+    private static String uniqueZipEntry(String name, int index) {
+        String text = name == null || name.trim().isEmpty() ? ("拆分_" + index + ".xlsm") : name.trim();
+        return text.replace('\\', '_').replace('/', '_');
+    }
+
+    private ExcelFile loadRollupForSplit(Integer fileId) {
+        if (fileId == null) {
+            throw new IllegalArgumentException("请选择要拆分的终表");
+        }
+        ExcelFile rollup = excelFileMapper.selectWithDataById(fileId);
+        if (rollup == null || rollup.getFileData() == null || rollup.getFileData().length == 0) {
+            throw new IllegalArgumentException("终表不存在或内容为空");
+        }
+        if (!FILE_CATEGORY_ROLLUP.equals(rollup.getFileCategory())) {
+            throw new IllegalArgumentException("只能拆分终表");
+        }
+        return rollup;
+    }
+
     private Map<String, Object> persistOneSplitPiece(ExcelFile rollup,
             com.poi.modelprodsales.integrate.ModelProdSalesFinalPcSplitEngine.Piece piece,
             String periodKey, List<ExcelFile> edited) {

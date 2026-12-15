@@ -16,8 +16,8 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 再次生成产销：旧分厂表留在原名，这次新写的表改成厂别_2、厂别_3。
- * 新表的「瓶颈投产-物料」周格抄上一张同厂表里的数。项目表合计仍指最新这一张。
+ * 再次生成产销：旧分厂表改成厂别_旧，这次新写的表仍用厂别原名。
+ * 新表的「瓶颈投产-物料」周格抄旧表里的数。项目表合计仍指新表。
  */
 public final class ModelProdSalesPlantSheetCarry {
 
@@ -36,20 +36,23 @@ public final class ModelProdSalesPlantSheetCarry {
             if (base == null || !name.equals(base)) {
                 continue;
             }
-            String sourceName = latestOf(previous, base);
+            String sourceName = liveSheet(previous, base);
             if (sourceName == null) {
                 continue;
             }
-            String next = nextFree(base, fresh, previous);
-            if (next == null || next.equals(name)) {
-                continue;
+            String archived = oldName(base);
+            int existing = fresh.getSheetIndex(archived);
+            if (existing >= 0) {
+                fresh.removeSheetAt(existing);
             }
-            renameAndRetarget(fresh, name, next);
-            copyMissingFamily(previous, fresh, base);
-            copyBottleneckWeeks(fresh.getSheet(next), previous.getSheet(sourceName));
-            int at = fresh.getSheetIndex(next);
-            if (fresh.getSheet(base) != null && at >= 0) {
-                fresh.setSheetOrder(base, at);
+            Sheet src = previous.getSheet(sourceName);
+            Sheet dest = fresh.createSheet(archived);
+            copySheet(src, dest);
+            retarget(dest, quote(sourceName), quote(archived));
+            copyBottleneckWeeks(fresh.getSheet(base), src);
+            int at = fresh.getSheetIndex(base);
+            if (at >= 0) {
+                fresh.setSheetOrder(archived, at + 1);
             }
             changed = true;
         }
@@ -65,10 +68,13 @@ public final class ModelProdSalesPlantSheetCarry {
             return null;
         }
         int p = trimmed.lastIndexOf('_');
-        if (p > 0 && trimmed.substring(p + 1).matches("\\d+")) {
-            String head = trimmed.substring(0, p);
-            if (isPlantBase(head)) {
-                return head;
+        if (p > 0) {
+            String tail = trimmed.substring(p + 1);
+            if (tail.matches("\\d+") || "旧".equals(tail)) {
+                String head = trimmed.substring(0, p);
+                if (isPlantBase(head)) {
+                    return head;
+                }
             }
         }
         if (isPlantBase(trimmed)) {
@@ -122,20 +128,34 @@ public final class ModelProdSalesPlantSheetCarry {
                 || ModelProdSalesConstants.isActivePlantSheetName(name);
     }
 
-    private static String latestOf(Workbook wb, String base) {
-        String best = null;
-        int bestN = -1;
+    /** 上一本里要留下来的那张。厂别_2 比原名新；厂别_旧 比原名旧。 */
+    private static String liveSheet(Workbook wb, String base) {
+        String exact = null;
+        String numbered = null;
+        int bestN = 0;
         for (String name : sheetNames(wb)) {
-            if (!base.equals(baseName(name))) {
+            if (!base.equals(baseName(name)) || oldName(base).equals(name)) {
+                continue;
+            }
+            if (name.equals(base)) {
+                exact = name;
                 continue;
             }
             int n = suffix(name, base);
-            if (best == null || n > bestN) {
-                best = name;
+            if (n > bestN) {
                 bestN = n;
+                numbered = name;
             }
         }
-        return best;
+        return numbered != null ? numbered : exact;
+    }
+
+    private static String oldName(String base) {
+        return base + "_旧";
+    }
+
+    private static String quote(String sheet) {
+        return "'" + sheet.replace("'", "''") + "'!";
     }
 
     private static int suffix(String name, String base) {
@@ -151,36 +171,6 @@ public final class ModelProdSalesPlantSheetCarry {
         } catch (NumberFormatException ex) {
             return 0;
         }
-    }
-
-    private static String nextFree(String base, Workbook fresh, Workbook previous) {
-        Map<String, Boolean> used = new HashMap<String, Boolean>();
-        for (String name : sheetNames(fresh)) {
-            used.put(name, Boolean.TRUE);
-        }
-        for (String name : sheetNames(previous)) {
-            used.put(name, Boolean.TRUE);
-        }
-        for (int n = 2; n <= 50; n++) {
-            String candidate = base + "_" + n;
-            if (!used.containsKey(candidate)) {
-                return candidate;
-            }
-        }
-        return null;
-    }
-
-    private static void renameAndRetarget(Workbook wb, String from, String to) {
-        int index = wb.getSheetIndex(from);
-        if (index < 0) {
-            return;
-        }
-        String fromToken = "'" + from.replace("'", "''") + "'!";
-        String toToken = "'" + to.replace("'", "''") + "'!";
-        for (int i = 0; i < wb.getNumberOfSheets(); i++) {
-            retarget(wb.getSheetAt(i), fromToken, toToken);
-        }
-        wb.setSheetName(index, to);
     }
 
     private static void retarget(Sheet sheet, String fromToken, String toToken) {
@@ -206,17 +196,6 @@ public final class ModelProdSalesPlantSheetCarry {
                 ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(
                         cell, formula.replace(fromToken, toToken));
             }
-        }
-    }
-
-    private static void copyMissingFamily(Workbook srcWb, Workbook destWb, String base) {
-        for (String name : sheetNames(srcWb)) {
-            if (!base.equals(baseName(name)) || destWb.getSheet(name) != null) {
-                continue;
-            }
-            Sheet src = srcWb.getSheet(name);
-            Sheet dest = destWb.createSheet(name);
-            copySheet(src, dest);
         }
     }
 
