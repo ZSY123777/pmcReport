@@ -76,6 +76,8 @@ Private 按住过计算 As Boolean
 Private 按住前计算 As XlCalculation
 ' 状态栏让出控制权的那一下。这时按钮会再进一次宏，不能再去读配置，否则每张表格式化前都会先写出「正在读取产销配置」。
 Private 状态让出中 As Boolean
+' 换上新宏后排表已经读过配置。紧接着再进原来的宏时不再读第二遍。
+Private 更新后已读配置 As Boolean
 Private Type 手改矩形
     Left As Long
     Top As Long
@@ -501,6 +503,7 @@ End Sub
 ' 刷新完再写返修公式：分厂和集团汇总都补 RD返修两行。
 ' 分厂数据区的 PMC回复出货在上部算完后收成数值。上部 Total 和集团汇总的 PMC 仍是公式。
 Public Sub ⑤刷新月格_Total_汇总_返修()
+    If 状态让出中 Then Exit Sub
     If Not 宏是最新("⑤刷新月格_Total_汇总_返修") Then Exit Sub
     Dim ws As Worksheet
     Dim groupWs As Worksheet
@@ -542,6 +545,8 @@ NextPlant:
     Set groupWs = 准备集团汇总()
     If groupWs Is Nothing Then
         repairMsg = 执行返修公式()
+        进度一步 "正在把项目信息刷成一块"
+        收尾刷信息区
         结束进度
         还原计算方式 oldCalc
         Application.EnableEvents = True
@@ -556,6 +561,8 @@ NextPlant:
     写入集团套 groupWs, suites, suiteCount
     写分厂上部 groupWs
     repairMsg = 执行返修公式()
+    进度一步 "正在把项目信息刷成一块"
+    收尾刷信息区
     结束进度
     还原计算方式 oldCalc
     Application.EnableEvents = True
@@ -1855,8 +1862,231 @@ Private Function 写分厂上部(ByVal ws As Worksheet) As Long
     Next d
     清上部残留 ws, headerRow, deptLast, catCol, lastCol, totalCol, remarkCol
     清空隔行 ws, headerRow - 2, deptLast, lastCol
+    抄上部表头 ws, headerRow, lastCol
     写分厂上部 = 1
 End Function
+
+' 第 1 行是表头副本，正式表头在更下面。清掉缓存再找，避免认成第 1 行后把上部 Total 也刷掉。
+Private Function 数据区表头(ByVal ws As Worksheet) As Long
+    Dim pack As Object
+    If ws Is Nothing Then Exit Function
+    Set pack = 表包(ws)
+    On Error Resume Next
+    If pack.Exists("HR") Then pack.Remove "HR"
+    If pack.Exists("H") Then pack.Remove "H"
+    If pack.Exists("HC") Then pack.Remove "HC"
+    On Error GoTo 0
+    数据区表头 = 找到表头(ws)
+End Function
+
+' 第 5 条的最后一步。返修写完后再做，避免中途插行把合并拆开。
+' 分厂和集团汇总：先在空白列按这一套的行数合并、设好样式，再格式刷到信息区。不改公式。
+Private Sub 收尾刷信息区()
+    Dim ws As Worksheet
+    Dim alerts As Boolean
+    alerts = Application.DisplayAlerts
+    Application.DisplayAlerts = False
+    For Each ws In 本工作簿.Worksheets
+        If 是分厂表(ws) Or 是集团汇总表(ws.Name) Then 一张表信息刷成一块 ws
+    Next ws
+    Application.DisplayAlerts = alerts
+End Sub
+
+Private Sub 一张表信息刷成一块(ByVal ws As Worksheet)
+    Dim header As Long
+    Dim catCol As Long
+    Dim deptCol As Long
+    Dim lastRow As Long
+    Dim scanEnd As Long
+    Dim dataStart As Long
+    Dim r As Long
+    Dim i As Long
+    Dim n As Long
+    Dim r1 As Long
+    Dim r2 As Long
+    Dim yieldCol As Long
+    Dim c As Long
+    Dim text As String
+    Dim title As String
+    Dim starts() As Long
+    If ws Is Nothing Then Exit Sub
+    If 配置数据起 < 2 Or 配置表头行 < 4 Then 定上部行号
+    header = 配置表头行
+    catCol = 找到列(ws, header, "类别")
+    If catCol = 0 Then catCol = 找到列(ws, header, "业务分类")
+    If catCol <= 1 Then
+        header = 数据区表头(ws)
+        If header < 1 Then Exit Sub
+        catCol = 找到列(ws, header, "类别")
+        If catCol = 0 Then catCol = 找到列(ws, header, "业务分类")
+        If catCol <= 1 Then Exit Sub
+    End If
+    ' 首行是正式表头下一行里的第一套「销售预测」，不从第 1 行或上部 Total 起。
+    ' 尾行停在返修标记的前一行。返修两行的类别也是瓶颈、模块产出，不能并进上一套。
+    deptCol = 找到列(ws, header, "部门")
+    dataStart = 配置数据起
+    If dataStart <= header Then dataStart = header + 1
+    scanEnd = ws.Cells(ws.Rows.Count, catCol).End(xlUp).Row
+    If deptCol > 0 Then
+        r = ws.Cells(ws.Rows.Count, deptCol).End(xlUp).Row
+        If r > scanEnd Then scanEnd = r
+    End If
+    r = ws.Cells(ws.Rows.Count, 8).End(xlUp).Row
+    If r > scanEnd Then scanEnd = r
+    If scanEnd < dataStart Then
+        补上部横跨 ws, header
+        Exit Sub
+    End If
+    lastRow = scanEnd
+    For r = dataStart To scanEnd
+        text = 格子文字(ws.Cells(r, catCol))
+        If 是停词(text) Or 行含返修标记(ws, r, catCol, deptCol) Then
+            lastRow = r - 1
+            解开区域合并 ws, r, scanEnd, 1, catCol - 1
+            Exit For
+        End If
+    Next r
+    If lastRow < dataStart Then
+        补上部横跨 ws, header
+        Exit Sub
+    End If
+    n = 0
+    For r = dataStart To lastRow
+        text = 格子文字(ws.Cells(r, catCol))
+        If 是停词(text) Then Exit For
+        If 行含返修标记(ws, r, catCol, deptCol) Then Exit For
+        If 是销售起(text) Then
+            n = n + 1
+            ReDim Preserve starts(1 To n)
+            starts(n) = r
+        End If
+    Next r
+    If n < 1 Then
+        补上部横跨 ws, header
+        Exit Sub
+    End If
+    yieldCol = 0
+    For c = 1 To catCol - 1
+        title = 表头文本(ws, header, c)
+        If title = "Total良率" Then yieldCol = c
+    Next c
+    For i = 1 To n
+        r1 = starts(i)
+        r2 = 0
+        If i < n Then
+            r2 = starts(i + 1) - 1
+        Else
+            r2 = lastRow
+            For r = r1 + 1 To lastRow
+                text = 格子文字(ws.Cells(r, catCol))
+                If 是停词(text) Then
+                    r2 = r - 1
+                    Exit For
+                End If
+            Next r
+        End If
+        If r2 > r1 Then 假合并一段 ws, r1, r2, catCol, yieldCol, True
+    Next i
+    补上部横跨 ws, header
+End Sub
+
+' 「Total-表名」横跨信息列是上部这块直接合并，不是信息区的格式刷。
+' 信息区刷完后补一次，避免起始行偏高时把这块合并盖掉。
+Private Sub 补上部横跨(ByVal ws As Worksheet, ByVal header As Long)
+    Dim deptCol As Long
+    Dim catCol As Long
+    Dim r As Long
+    Dim r1 As Long
+    Dim lastContent As Long
+    Dim text As String
+    Dim alerts As Boolean
+    If ws Is Nothing Then Exit Sub
+    If header < 4 Then Exit Sub
+    catCol = 找到列(ws, header, "类别")
+    If catCol = 0 Then catCol = 找到列(ws, header, "业务分类")
+    deptCol = 找到列(ws, header, "部门")
+    If deptCol < 1 Or catCol <= deptCol + 1 Then Exit Sub
+    ' 表头上一行是周，再上一行是空行。上部只收到最后一个还有类别的行，不把这两行并进去。
+    lastContent = 0
+    For r = 2 To header - 1
+        text = Trim$(CStr(ws.Cells(r, catCol).Value2))
+        If text = "类别" Or text = "业务分类" Or text = "部门" Then Exit For
+        If Len(text) = 0 Then
+            If lastContent > 0 Then Exit For
+        Else
+            lastContent = r
+        End If
+    Next r
+    If lastContent < 3 Then Exit Sub
+    alerts = Application.DisplayAlerts
+    Application.DisplayAlerts = False
+    r1 = 0
+    For r = 2 To lastContent
+        text = Trim$(CStr(ws.Cells(r, deptCol).Value2))
+        If Len(text) > 0 Then
+            If r1 > 0 And r - 1 > r1 Then 上部一块横跨 ws, r1, r - 1, deptCol, catCol
+            r1 = r
+        End If
+    Next r
+    If r1 > 0 And lastContent > r1 Then 上部一块横跨 ws, r1, lastContent, deptCol, catCol
+    Application.DisplayAlerts = alerts
+End Sub
+
+Private Sub 上部一块横跨(ByVal ws As Worksheet, ByVal r1 As Long, ByVal r2 As Long, ByVal deptCol As Long, ByVal catCol As Long)
+    Dim c As Long
+    On Error Resume Next
+    For c = deptCol To catCol - 1
+        ws.Range(ws.Cells(r1, c), ws.Cells(r2, c)).UnMerge
+    Next c
+    ws.Range(ws.Cells(r1, deptCol), ws.Cells(r2, deptCol)).Merge
+    ws.Range(ws.Cells(r1, deptCol), ws.Cells(r2, deptCol)).WrapText = False
+    ws.Cells(r1, deptCol + 1).Value = "Total-" & ws.Name
+    ws.Cells(r1, deptCol + 1).Font.Bold = True
+    ws.Cells(r1, deptCol + 1).HorizontalAlignment = xlCenter
+    ws.Cells(r1, deptCol + 1).WrapText = False
+    ws.Range(ws.Cells(r1, deptCol + 1), ws.Cells(r2, catCol - 1)).Merge
+    ws.Range(ws.Cells(r1, deptCol + 1), ws.Cells(r2, catCol - 1)).WrapText = False
+    ws.Range(ws.Cells(r1, deptCol + 1), ws.Cells(r2, catCol - 1)).HorizontalAlignment = xlCenter
+    On Error GoTo 0
+End Sub
+
+' 数据区项目信息：先在空白列按这一套的行数合并并设好样式，再格式刷回来。不改公式。
+Private Sub 数据信息按套刷(ByVal ws As Worksheet, ByVal headerRow As Long, ByVal catCol As Long, _
+    ByVal dataFirst As Long, ByVal dataLast As Long)
+    Dim yieldCol As Long
+    Dim c As Long
+    Dim span As Long
+    Dim r As Long
+    Dim rEnd As Long
+    Dim title As String
+    If ws Is Nothing Or dataLast <= dataFirst Or catCol <= 1 Then Exit Sub
+    yieldCol = 0
+    For c = 1 To catCol - 1
+        title = 表头文本(ws, headerRow, c)
+        If title = "Total良率" Then yieldCol = c
+    Next c
+    span = 套跨度(ws)
+    If span < 2 Then Exit Sub
+    r = dataFirst
+    Do While r <= dataLast
+        rEnd = r + span - 1
+        If rEnd > dataLast Then Exit Do
+        假合并一段 ws, r, rEnd, catCol, yieldCol, True
+        r = rEnd + 1
+    Loop
+End Sub
+
+' 第 1 行是上部的表头副本。年月、周和其余列表头都跟正式表头同一行字。
+Private Sub 抄上部表头(ByVal ws As Worksheet, ByVal headerRow As Long, ByVal lastCol As Long)
+    Dim c As Long
+    If headerRow <= 1 Or lastCol < 1 Then Exit Sub
+    For c = 1 To lastCol
+        抄显示格式 ws.Cells(headerRow, c), ws.Cells(1, c)
+        ws.Cells(1, c).NumberFormat = "@"
+        ws.Cells(1, c).Value = 合并格文字(ws.Cells(headerRow, c))
+    Next c
+    ws.Rows(1).RowHeight = 28
+End Sub
 
 Private Sub 清上部残留(ByVal ws As Worksheet, ByVal headerRow As Long, ByVal deptLast As Long, _
     ByVal catCol As Long, ByVal lastCol As Long, ByVal totalCol As Long, ByVal remarkCol As Long)
@@ -1897,6 +2127,7 @@ Private Sub 排上部样式(ByVal ws As Worksheet, ByVal r1 As Long, ByVal r2 As
     Dim label As String
     Dim accent As Boolean
     Dim totalText As String
+    Dim alerts As Boolean
     If r2 < r1 Or r1 < 2 Or deptCol < 1 Or catCol < 1 Then Exit Sub
     On Error Resume Next
     ws.Range(ws.Cells(r1, deptCol), ws.Cells(r2, catCol)).UnMerge
@@ -1917,6 +2148,7 @@ Private Sub 排上部样式(ByVal ws As Worksheet, ByVal r1 As Long, ByVal r2 As
                 .Borders.Weight = xlThin
                 .Borders.Color = RGB(0, 0, 0)
                 If c = deptCol Or (c > deptCol And c < catCol) Then
+                    .WrapText = False
                     .HorizontalAlignment = xlCenter
                     .Interior.Pattern = xlSolid
                     .Interior.Color = RGB(255, 255, 255)
@@ -1951,11 +2183,19 @@ NextStyleCol:
         ws.Cells(r1, deptCol + 1).HorizontalAlignment = xlCenter
     End If
     If r2 > r1 Then
+        alerts = Application.DisplayAlerts
         On Error Resume Next
+        Application.DisplayAlerts = False
+        For c = deptCol To catCol - 1
+            ws.Range(ws.Cells(r1, c), ws.Cells(r2, c)).UnMerge
+        Next c
         ws.Range(ws.Cells(r1, deptCol), ws.Cells(r2, deptCol)).Merge
         If catCol > deptCol + 1 Then
             ws.Range(ws.Cells(r1, deptCol + 1), ws.Cells(r2, catCol - 1)).Merge
+            ws.Range(ws.Cells(r1, deptCol + 1), ws.Cells(r2, catCol - 1)).WrapText = False
         End If
+        ws.Range(ws.Cells(r1, deptCol), ws.Cells(r2, deptCol)).WrapText = False
+        Application.DisplayAlerts = alerts
         On Error GoTo 0
     End If
 End Sub
@@ -2486,7 +2726,7 @@ Private Sub 刷完第一套再往下刷(ByVal ws As Worksheet, ByVal header As L
         painted = False
         If destRows = srcRows And destRows > 0 Then
             On Error Resume Next
-            If 是项目表(ws) Or 是分厂表(ws) Then
+            If 是项目表(ws) Or 是分厂表(ws) Or 是集团汇总表(ws.Name) Then
                 If lastCol >= catCol Then
                     Set src = ws.Range(ws.Cells(starts(1), catCol), ws.Cells(ends(1), lastCol))
                     Set dest = ws.Range(ws.Cells(starts(i), catCol), ws.Cells(ends(i), lastCol))
@@ -2494,7 +2734,7 @@ Private Sub 刷完第一套再往下刷(ByVal ws As Worksheet, ByVal header As L
                 End If
                 Err.Clear
                 On Error GoTo 0
-                假合并一段 ws, starts(i), ends(i), catCol, yieldCol, 是分厂表(ws)
+                假合并一段 ws, starts(i), ends(i), catCol, yieldCol, 是分厂表(ws) Or 是集团汇总表(ws.Name)
                 painted = True
             Else
                 Set src = ws.Range(ws.Cells(starts(1), 1), ws.Cells(ends(1), lastCol))
@@ -2511,7 +2751,7 @@ Private Sub 刷完第一套再往下刷(ByVal ws As Worksheet, ByVal header As L
         End If
         n = n + 1
     Next i
-    If 是项目表(ws) Or 是分厂表(ws) Then 假合并一段 ws, starts(1), ends(1), catCol, yieldCol, 是分厂表(ws)
+    If 是项目表(ws) Or 是分厂表(ws) Or 是集团汇总表(ws.Name) Then 假合并一段 ws, starts(1), ends(1), catCol, yieldCol, 是分厂表(ws) Or 是集团汇总表(ws.Name)
 End Sub
 
 ' 项目表一套里，空着的、以及和套首行相同的字，写成等于套首行。已经是公式的不动。先拆开旧的真合并，否则写不进去。
@@ -2653,7 +2893,7 @@ Private Sub 刷一套信息格式(ByVal ws As Worksheet, ByVal header As Long, _
         Next c
         Exit Sub
     End If
-    假合并一段 ws, r1, r2, catCol, yieldCol, 是分厂表(ws)
+    假合并一段 ws, r1, r2, catCol, yieldCol, 是分厂表(ws) Or 是集团汇总表(ws.Name)
 End Sub
 
 ' 项目表和分厂表的项目信息区按套假合并：拆掉真实合并，空着的行补上等于套首行的公式，样式刷到每一行。
@@ -3598,6 +3838,8 @@ Private Function 写一张返修公式(ByVal ws As Worksheet, ByVal params As Ob
     Dim plant As String
     Dim wroteRepair As Boolean
     Dim addedRepair As Boolean
+    Dim topLast As Long
+    Dim deptAreaFirst As Long
 
     On Error GoTo 写返修失败
     If 是五百零一表(ws) Then
@@ -3640,10 +3882,30 @@ Private Function 写一张返修公式(ByVal ws As Worksheet, ByVal params As Ob
         End If
     Next r
     If Not groupOnly Then addedRepair = 补RD返修两行(ws, catCol, deptCol, lastR)
+    ' 集团块的部门名是「集团」，数据区没有这个部门。SUMIFS 对不上，第一套月格就是空的。
+    ' 这一套改成把下面各部门上部同一类别加起来。量产、RD、智禾仍按数据区 SUMIFS。
+    topLast = 上部末行(ws, header, catCol)
+    deptAreaFirst = 0
+    If topLast >= 2 Then
+        For r = 2 To topLast
+            If Len(合并格文字(ws.Cells(r, deptCol))) > 0 Then
+                If Trim$(合并格文字(ws.Cells(r, deptCol))) <> "集团" Then
+                    deptAreaFirst = r
+                    Exit For
+                End If
+            End If
+        Next r
+    End If
     For r = 2 To header - 1
-        If 上部要汇总(ws, r, catCol) Then
+        If Not 上部要汇总(ws, r, catCol) Then GoTo NextUpperSum
+        If Trim$(合并格文字(ws.Cells(r, deptCol))) = "集团" Then
+            If deptAreaFirst > 0 And topLast >= deptAreaFirst Then
+                写集团块月汇总 ws, r, catCol, months, monthN, deptAreaFirst, topLast
+            End If
+        Else
             写上部月汇总 ws, r, catCol, deptCol, months, monthN, dataStart, lastR
         End If
+NextUpperSum:
     Next r
     If groupOnly Then
         写一张返修公式 = "只写了上部汇总"
@@ -3722,6 +3984,24 @@ Private Sub 清这些月格(ByVal ws As Worksheet, ByVal rowNum As Long, ByRef m
         Set cell = ws.Cells(rowNum, months(i))
         If cell.MergeCells Then cell.MergeArea.UnMerge
         ws.Cells(rowNum, months(i)).ClearContents
+    Next i
+End Sub
+
+' 集团块不加数据区。数据区部门是量产、RD、智禾，没有「集团」，SUMIFS 会对成 0。
+Private Sub 写集团块月汇总(ByVal ws As Worksheet, ByVal rowNum As Long, ByVal catCol As Long, _
+    ByRef months() As Long, ByVal monthN As Long, ByVal deptFirst As Long, ByVal deptLast As Long)
+    Dim i As Long
+    Dim colLetter As String
+    Dim catLetter As String
+    Dim catAddr As String
+    If deptLast < deptFirst Or monthN < 1 Then Exit Sub
+    catLetter = 列字母(catCol)
+    catAddr = 锚点地址(ws.Cells(rowNum, catCol))
+    清这些月格 ws, rowNum, months, monthN
+    For i = 1 To monthN
+        colLetter = 列字母(months(i))
+        ws.Cells(rowNum, months(i)).Formula = "=SUMIF(" & catLetter & deptFirst & ":" & catLetter & deptLast & "," _
+            & catAddr & "," & colLetter & deptFirst & ":" & colLetter & deptLast & ")"
     Next i
 End Sub
 
@@ -5596,6 +5876,11 @@ Private Function 读取配置(Optional ByVal 重新读 As Boolean) As Boolean
         读取配置 = True
         Exit Function
     End If
+    If 重新读 And 更新后已读配置 And 配置已读 Then
+        更新后已读配置 = False
+        读取配置 = True
+        Exit Function
+    End If
     On Error Resume Next
     Set http = CreateObject("MSXML2.XMLHTTP")
     On Error GoTo Fail
@@ -6901,6 +7186,7 @@ Private Sub 更新后排表()
     Dim project As Worksheet
     On Error Resume Next
     If Not 读取配置(True) Then Exit Sub
+    更新后已读配置 = True
     Set project = 找到项目表()
     If project Is Nothing Then Exit Sub
     排分厂顺序 project, Nothing
@@ -7093,7 +7379,7 @@ Private Sub 刷项目信息格式(ByVal src As Worksheet, ByVal srcRow As Long, 
     Do While r <= r2
         rEnd = r + span - 1
         If rEnd > r2 Then rEnd = r2
-        假合并一段 dest, r, rEnd, catCol, yieldCol
+        假合并一段 dest, r, rEnd, catCol, yieldCol, 是集团汇总表(dest.Name)
         r = rEnd + 1
     Loop
     Application.CutCopyMode = False
@@ -10286,8 +10572,9 @@ Private Function 部门合计公式(ByVal colLetter As String, ByVal catLetter A
     deptRange = deptLetter & firstRow & ":" & deptLetter & lastRow
     suiteDept = "IFERROR(LOOKUP(ROW(" & catRange & "),ROW(" & deptRange & ")/(" _
         & deptRange & "<>"""")," & deptRange & "),"""")"
+    ' 数据区的「-」和错误值按 0 加进去。直接乘那一列时，一个文本就会让整格合计变成 #VALUE!。
     部门合计公式 = "IF(COUNTIF(" & deptRange & ",""?*"")=0,0,SUMPRODUCT((" & catRange & "=" _
-        & catLetter & excelRow & ")*(" & suiteDept & "=" & deptLetter & deptAnchor & ")*(" & valRange & ")))"
+        & catLetter & excelRow & ")*(" & suiteDept & "=" & deptLetter & deptAnchor & ")*IFERROR(" & valRange & "+0,0)))"
 End Function
 
 Private Sub 写入公式(ByVal cell As Range, ByVal body As String, ByVal asArray As Boolean)

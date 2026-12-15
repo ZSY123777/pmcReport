@@ -705,7 +705,7 @@
                                 type="button"
                                 class="paper-btn mps-row-btn paper-btn--soft"
                                 :disabled="isRunningHistoryRow(row) || splittingRollupFileId === row.file_id"
-                                title="按一个人拆出项目和分厂，下载。不改这份终表"
+                                title="选一个人只下载。选全部时每个人写入手改产销表，上传人是这个人。不改这份终表"
                                 @click="splitRollupLikeMacro(row)"
                               >{{ splittingRollupFileId === row.file_id ? '拆分中' : '拆分' }}</button>
                               <button
@@ -1104,7 +1104,7 @@
                       type="button"
                       class="paper-btn mps-row-btn paper-btn--soft"
                       :disabled="splittingRollupFileId === row.file_id"
-                      title="按一个人拆出项目和分厂，下载。不改这份终表"
+                      title="选一个人只下载。选全部时每个人写入手改产销表，上传人是这个人。不改这份终表"
                       @click="splitRollupLikeMacro(row)"
                     >{{ splittingRollupFileId === row.file_id ? '拆分中' : '拆分' }}</button>
                     <button v-if="showSheetChecks" type="button" class="paper-btn mps-row-btn mps-row-btn--compare" @click="runSheetCheck(row, 'project')">对比项目</button>
@@ -6994,7 +6994,7 @@ async function askSplitPerson(people) {
   let picked = people[0]
   await ElMessageBox({
     title: '拆给谁',
-    message: '<div>选一个人，或选「全部」。全部会给每个人各出一份，打成一个压缩包。只留下这个人的项目和分厂，上部合计和返修会清空。</div><select id="mps-split-pc" style="margin-top:12px;width:100%;height:32px">' + options + '</select>',
+    message: '<div>选一个人，或选「全部」。全部会给每个人各出一份，写入手改产销表，上传人是这个人，并打成压缩包。只留下这个人的项目和分厂，上部合计和返修会清空。</div><select id="mps-split-pc" style="margin-top:12px;width:100%;height:32px">' + options + '</select>',
     dangerouslyUseHTMLString: true,
     confirmButtonText: '下载',
     cancelButtonText: '取消',
@@ -7031,11 +7031,25 @@ async function splitRollupLikeMacro(row) {
     splittingRollupFileId.value = row.file_id
     if (pc === '__ALL__') {
       const fallback = `拆分_全部_${row.file_name || '终表.zip'}`
-      const result = await downloadRollupSplitAll(row.file_id, fallback)
-      if (result && result.warning) {
-        mpsTip('warning', result.warning)
-      } else {
-        mpsTip('success', '已开始下载')
+      try {
+        const result = await downloadRollupSplitAll(row.file_id, fallback)
+        await refreshStepRollup().catch(() => {})
+        if (result && result.warning) {
+          mpsTip('warning', result.warning)
+        } else {
+          mpsTip('success', '已按人写入手改产销表，并开始下载')
+        }
+      } catch (error) {
+        await refreshStepRollup().catch(() => {})
+        const msg = typeof error === 'string' ? error : (error && error.message) || ''
+        if (msg === 'cancel' || msg === 'close') {
+          return
+        }
+        if (/504|timeout|超时|network|abort|中断|断开/i.test(msg)) {
+          mpsTip('info', '页面等待已断开。已经拆完的人在手改产销表，上传人是各自的「RD/智禾 PC」')
+          return
+        }
+        throw error
       }
       return
     }

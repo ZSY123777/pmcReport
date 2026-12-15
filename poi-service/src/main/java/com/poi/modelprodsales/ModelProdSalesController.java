@@ -1501,14 +1501,14 @@ public class ModelProdSalesController {
         }
     }
 
-    /** 每个人各一份，打成压缩包。终表只打开一次。不入库，不改原终表。 */
+    /** 每个人各一份：先写入手改区（上传人是这个人），再打成压缩包。终表只打开一次，不改原终表。 */
     @GetMapping("/rollup/split-download-all")
     public void downloadRollupSplitAll(@RequestParam("fileId") Integer fileId,
                                        HttpServletRequest request,
                                        HttpServletResponse response) {
         try {
             ModelProdSalesService.ExcelFileWithAccess file = modelProdSalesService.downloadRollupSplitAll(
-                    fileId, username(request));
+                    fileId, username(request), true);
             writeBinaryDownload(response, file);
         } catch (Exception e) {
             log.error("拆分全部失败 fileId={}", fileId, e);
