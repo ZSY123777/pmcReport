@@ -332,19 +332,14 @@ public class ArrivalPlanOwnerViewService {
     }
 
     /**
-     * 打开/下载只读缓存，<b>绝不在当前请求里生成</b>。
+     * 打开/下载只读缓存，<b>绝不在这次请求里生成或改写</b>。
      *
-     * <p>缓存在上传、总表保存、本人保存之后由后台线程写好。
-     * 这里对得上就直接返回；对不上就先把已有文件发出去（避免打开被卡住），
-     * 同时丢到后台重做。一份都没有才返回 null。</p>
+     * <p>视图只在三处落盘：上传（汇总 + 每个采购）、本人保存到料计划
+     * （自己的个人视图 + 汇总视图）、汇总页有权限的人保存（全部个人 + 汇总）。
+     * 打开、重启、发版都不重做。磁盘上有就原样下发；没有才返回 null。</p>
      */
     public byte[] openFromCache(String archiveId, String viewer, boolean seeAll) {
         String ownerKey = seeAll ? "_all" : ArrivalPlanArchiveFilter.plainName(viewer);
-        if (!isViewReady(archiveId, viewer, seeAll)) {
-            log.info("个人视图缓存未对齐，改由后台生成 id={} viewer={}", archiveId, ownerKey);
-            warmAsync(archiveId, viewer, seeAll);
-            return null;
-        }
         return sheetCache.getOwnerView(archiveId, ownerKey);
     }
 
@@ -453,8 +448,8 @@ public class ArrivalPlanOwnerViewService {
      * 总表写完之后在后台对齐缓存，不在保存请求里生成。
      *
      * <ul>
-     *   <li>采购保存：只重做他自己的个人表。其他人的表不动，只把时间戳跟上，避免被误判过期。</li>
-     *   <li>总表整表更新（管理员）：后台重做全部采购缓存。</li>
+     *   <li>本人保存到料计划：只重做他自己的个人视图，以及汇总视图（总表里已含他刚写入的行）。其他人的个人视图不动。</li>
+     *   <li>汇总页保存（管理员/上传人）：重做汇总视图和全部个人视图。</li>
      * </ul>
      */
     public void refreshAfterSave(String archiveId, String viewer, boolean seeAll) {
@@ -463,35 +458,29 @@ public class ArrivalPlanOwnerViewService {
         }
         warmPool.submit(() -> {
             try {
-                invalidateCompacted(archiveId);
-                if (seeAll) {
-                    ensureOnlineView(archiveId, viewer, true);
-                    int n = warmAllProcurementDistributed(archiveId);
-                    log.info("总表整表更新，已重做全部个人缓存 id={} 人数={}", archiveId, n);
-                } else {
-                    ensureOnlineView(archiveId, viewer, false);
-                    long mtime = store.masterLastModifiedMs(archiveId);
-                    String me = ArrivalPlanArchiveFilter.plainName(viewer);
-                    for (String who : sheetCache.listOwnerViews(archiveId)) {
-                        if ("_all".equals(who) || who.equals(me)) {
-                            continue;
-                        }
-                        synchronized (lockFor(archiveId, who)) {
-                            long now = masterMtimeSafe(archiveId);
-                            if (now != mtime) {
-                                break;
-                            }
-                            sheetCache.stampOwnerMeta(archiveId, who, mtime);
-                        }
-                    }
-                    log.info("已写回总表并更新本人缓存 id={} viewer={}，其他人缓存未重做",
-                            archiveId, me);
-                }
+                refreshAfterSaveNow(archiveId, viewer, seeAll);
             } catch (Exception e) {
                 log.warn("保存后对齐个人缓存失败 id={} viewer={}: {}",
                         archiveId, viewer, e.getMessage());
             }
         });
+    }
+
+    /**
+     * 在保存锁里同步做完：先有新总表，再生成视图，下一个人才能基于这份新文件往下合。
+     */
+    public void refreshAfterSaveNow(String archiveId, String viewer, boolean seeAll) throws IOException {
+        invalidateCompacted(archiveId);
+        if (seeAll) {
+            ensureOnlineView(archiveId, viewer, true);
+            int n = warmAllProcurementDistributed(archiveId);
+            log.info("汇总页保存，已重做汇总视图和全部个人视图 id={} 人数={}", archiveId, n);
+        } else {
+            ensureOnlineView(archiveId, viewer, false);
+            ensureOnlineView(archiveId, viewer, true);
+            log.info("本人保存到料计划，已更新个人视图和汇总视图 id={} viewer={}",
+                    archiveId, ArrivalPlanArchiveFilter.plainName(viewer));
+        }
     }
 
     public void warmAsync(String archiveId, String viewer, boolean seeAll) {

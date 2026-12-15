@@ -69,7 +69,9 @@ public class ArrivalPlanWarmupRunner implements ApplicationRunner {
 
     @Override
     public void run(ApplicationArguments args) {
-        pool.submit(this::warmupAll);
+        // 视图只在三处生成：上传、本人保存到料计划、汇总页保存。
+        // 重启如果按「缓存过期」重做，会改掉上次上传/保存留下的文件，打开时反而下载失败。
+        log.info("启动不生成到料视图，沿用磁盘上上次上传或保存写下的文件");
     }
 
     private void warmupAll() {

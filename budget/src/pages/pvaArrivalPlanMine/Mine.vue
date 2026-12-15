@@ -17,7 +17,7 @@
       <el-tag v-if="rowScope" size="small" type="info" effect="plain">{{ rowScope }}</el-tag>
       <span class="apm-spacer"></span>
       <span v-if="saving" class="apm-save-quiet">{{ saveHint || '正在核对…' }}</span>
-      <el-button size="small" :disabled="busy" @click="reload" :loading="loading">刷新</el-button>
+      <el-button size="small" :disabled="busy" @click="reload(true)" :loading="loading">刷新</el-button>
       <el-button size="small" type="primary" :disabled="busy" @click="exportOffline">导出 Excel</el-button>
       <el-button
         size="small"
@@ -285,10 +285,18 @@ export default {
           if (changed) {
             this.frameSrc = ''
             if (force) {
-              // 强制刷新才改 t，让 DS 重新拉取最新文件
+              // 强制刷新才改 t，让 DS 重新拉取最新文件。
+              // 下载失败会被记在旧钥匙上，不换钥匙再开还是同一句报错。
               this.refreshKey = Date.now()
             }
-            this.buildFrame()
+            this.loadPhase = '正在确认个人视图…'
+            const ready = await this.waitOwnerView(latest.id)
+            if (!ready) {
+              this.errorText = '个人视图还在生成，请稍后再点刷新'
+              this.frameSrc = ''
+            } else {
+              this.buildFrame()
+            }
           }
         }
       } catch (e) {
@@ -319,6 +327,19 @@ export default {
       }
       return best
     },
+    /** 上传后的个人视图还在写盘时先等，避免编辑器去拉一个还不存在的文件。 */
+    async waitOwnerView (id) {
+      const deadline = Date.now() + 60000
+      while (Date.now() < deadline) {
+        try {
+          const st = await getMyViewReady(id, true)
+          if (st.data?.data?.ready) return true
+        } catch (e) { /* 下一轮再问 */ }
+        this.loadPhase = '正在生成个人视图，完成后自动打开…'
+        await new Promise(resolve => setTimeout(resolve, 1500))
+      }
+      return false
+    },
     /** iframe 指向 aps-oo（ONLYOFFICE）；身份由后端会话决定。 */
     buildFrame () {
       if (!this.activeId) {
@@ -333,7 +354,7 @@ export default {
       // 个人入口：管理员也只看本人采购行（汇总页再开全表）
       q.set('personal', '1')
       // 只用来让浏览器拉到新的 aps-oo.html，不参与 document.key（key 只认 t）
-      q.set('oo', 'v26')
+      q.set('oo', 'v27')
       // 不要加 Date.now() 之类的时间戳：它会参与 documentKey 计算，
       // 导致 DS 每次都把同一份文件当新文档重新解析（打开慢的主因）。
       // 需要强制刷新时，用 refreshKey 手动递增即可。
@@ -660,7 +681,8 @@ export default {
         } catch (e) { /* 跨域忽略 */ }
         await forceSaveOnlyOffice(this.activeId, {
           documentKey: docKey,
-          bust: this.frameBustToken()
+          bust: this.frameBustToken(),
+          personal: '1'
         })
       } catch (e) {
         /* 失败不打扰用户：编辑器自己的 forcesave 仍会回传，只是要多等一轮 */
@@ -692,7 +714,8 @@ export default {
       } catch (e) { /* 忽略 */ }
       forceSaveOnlyOffice(this.activeId, {
         documentKey: docKey,
-        bust: this.frameBustToken()
+        bust: this.frameBustToken(),
+        personal: '1'
       }).catch(() => {})
       setTimeout(() => { this._saveRequesting = false }, 1500)
     },

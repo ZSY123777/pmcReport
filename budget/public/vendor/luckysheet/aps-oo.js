@@ -61,6 +61,9 @@
   function fail(msg) {
     elMask.classList.remove('hidden');
     elMask.innerHTML = '<div class="err">' + msg + '</div>';
+    // 文档服务器会把「下载失败」记在当前 document.key 上，同一把钥匙再打开不会重新下载。
+    // 告诉父页面换一把钥匙再开一次。
+    notifyParent({ type: 'pva-oo-download-failed', message: msg || '' });
   }
 
   function tip(text) {

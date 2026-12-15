@@ -1,8 +1,11 @@
 package com.pva.config;
 
 import lombok.Data;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
+
+import javax.annotation.PostConstruct;
 
 /**
  * ONLYOFFICE Document Server 连接配置。
@@ -15,6 +18,7 @@ import org.springframework.stereotype.Component;
  * （{@code /web-apps/}、{@code /sdkjs/}、{@code /doc/}、{@code /coauthoring/}…）
  * 反代到 {@code 127.0.0.1:19000}。这样用户只访问 80，不用单独放行 19000。</p>
  */
+@Slf4j
 @Data
 @Component
 @ConfigurationProperties(prefix = "pva.onlyoffice")
@@ -64,4 +68,38 @@ public class OnlyOfficeProperties {
 
     /** 是否允许在编辑器里编辑（false = 只读预览） */
     private boolean editingEnabled = true;
+
+    @org.springframework.beans.factory.annotation.Value("${spring.profiles.active:}")
+    private String activeProfile;
+
+    /**
+     * 本地和正式的回访地址不能混用。
+     * 本地必须是 /pva-dev（隧道 19080 → 本机 8082）。
+     * 正式必须是服务器 nginx（/pva-api → 服务器 8082），不能带 /pva-dev。
+     */
+    @PostConstruct
+    public void separateLocalAndProdCallback() {
+        String profile = activeProfile == null ? "" : activeProfile;
+        boolean dev = profile.contains("dev");
+        String cb = callbackBaseUrl == null ? "" : callbackBaseUrl.trim();
+        while (cb.endsWith("/")) {
+            cb = cb.substring(0, cb.length() - 1);
+        }
+        if (dev) {
+            if (!cb.contains("/pva-dev")) {
+                log.error("本地 ONLYOFFICE 回调写成了正式地址 {}，已改回隧道 /pva-dev → 本机 8082", cb);
+                cb = "http://10.162.122.141/pva-dev";
+            }
+            log.info("ONLYOFFICE 本地：编辑器 {} ，拉文件 {} （nginx /pva-dev → 隧道 19080 → 本机 8082）",
+                    serverUrl, cb);
+        } else {
+            if (cb.contains("/pva-dev") || cb.contains(":19080")) {
+                log.error("正式 ONLYOFFICE 回调写成了本地隧道 {}，已改回服务器 nginx → 8082", cb);
+                cb = "http://10.162.122.141";
+            }
+            log.info("ONLYOFFICE 正式：编辑器 {} ，拉文件 {} （nginx 80 → 服务器 8082）",
+                    serverUrl, cb);
+        }
+        this.callbackBaseUrl = cb;
+    }
 }
