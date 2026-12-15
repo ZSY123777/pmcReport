@@ -65,6 +65,23 @@
               >
                 逻辑说明
                     </button>
+              <button
+                v-if="authenticated"
+                type="button"
+                class="mps-flow-config-btn"
+                :title="feishuInAppUploadBlocked ? FEISHU_UPLOAD_BLOCK_TIP : '选择本机 Excel，注入宏后下载。不保存记录'"
+                :disabled="backendOnline === false || macroInjecting || feishuInAppUploadBlocked"
+                @click="pickMacroInjectFile"
+              >
+                {{ macroInjecting ? '注入中...' : '注入宏' }}
+              </button>
+              <input
+                ref="macroInjectInputRef"
+                type="file"
+                accept=".xlsx,.xlsm,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel.sheet.macroEnabled.12"
+                style="display: none"
+                @change="onMacroInjectFile"
+              />
               <ul class="mps-color-legend mps-color-legend--side">
                 <li>
                   <span class="mps-swatch mps-swatch--yellow" aria-hidden="true"></span>
@@ -669,7 +686,7 @@
                         :row-class-name="historyRowClassName"
                         empty-text="暂无终表"
                       >
-                        <el-table-column label="操作" width="650" align="left">
+                        <el-table-column label="操作" width="720" align="left">
                           <template #default="{ row }">
                             <div class="mps-row-ops">
                               <button
@@ -679,6 +696,13 @@
                                 :title="isRunningHistoryRow(row) ? '生成中，完成后可下载' : '下载'"
                                 @click="downloadMetaFile(row)"
                               >下载</button>
+                              <button
+                                type="button"
+                                class="paper-btn mps-row-btn paper-btn--soft"
+                                :disabled="isRunningHistoryRow(row) || splittingRollupFileId === row.file_id"
+                                title="按一个人拆出项目和分厂，下载。不改这份终表"
+                                @click="splitRollupLikeMacro(row)"
+                              >{{ splittingRollupFileId === row.file_id ? '拆分中' : '拆分' }}</button>
                               <button
                                 v-if="showExcelPreview"
                                 type="button"
@@ -1067,10 +1091,17 @@
               </template>
             </div>
             <el-table border class="paper-table" size="small" :height="drawerTableHeight" :data="rollupHistoryRows" empty-text="暂无终表">
-              <el-table-column label="操作" width="280">
+              <el-table-column label="操作" width="360">
                 <template #default="{ row }">
                   <div class="mps-row-ops">
                     <button type="button" class="paper-btn mps-row-btn mps-row-btn--download" @click="downloadMetaFile(row)">下载</button>
+                    <button
+                      type="button"
+                      class="paper-btn mps-row-btn paper-btn--soft"
+                      :disabled="splittingRollupFileId === row.file_id"
+                      title="按一个人拆出项目和分厂，下载。不改这份终表"
+                      @click="splitRollupLikeMacro(row)"
+                    >{{ splittingRollupFileId === row.file_id ? '拆分中' : '拆分' }}</button>
                     <button v-if="showSheetChecks" type="button" class="paper-btn mps-row-btn mps-row-btn--compare" @click="runSheetCheck(row, 'project')">对比项目</button>
                     <button v-if="showSheetChecks" type="button" class="paper-btn mps-row-btn mps-row-btn--check" @click="runSheetCheck(row, 'group')">校验汇总</button>
                     <button v-if="showSheetChecks" type="button" class="paper-btn mps-row-btn mps-row-btn--check" @click="runSheetCheck(row, 'review')">校验审核</button>
@@ -2391,6 +2422,10 @@ import {
   checkPoiServiceHealth,
   deleteModelProdSalesFile,
   downloadModelProdSalesFile,
+  downloadRollupSplit,
+  downloadRollupSplitAll,
+  injectRefreshMacro,
+  listRollupSplitPeople,
   downloadFillMacroDateTemplate,
   downloadModelProdSalesMasterTemplate,
   downloadModelProdSalesPublicTemplate,
@@ -6854,6 +6889,117 @@ async function downloadMetaFile(meta, options = {}) {
     }
   } catch (error) {
     mpsTip('error', error.message || '下载失败')
+  }
+}
+
+const splittingRollupFileId = ref(null)
+const macroInjecting = ref(false)
+const macroInjectInputRef = ref(null)
+
+function pickMacroInjectFile() {
+  if (feishuInAppUploadBlocked.value) {
+    mpsTip('warning', FEISHU_UPLOAD_BLOCK_TIP)
+    return
+  }
+  const input = macroInjectInputRef.value
+  if (!input) return
+  input.value = ''
+  input.click()
+}
+
+async function onMacroInjectFile(event) {
+  const file = event.target && event.target.files ? event.target.files[0] : null
+  if (event.target) event.target.value = ''
+  if (!file) return
+  const name = String(file.name || '')
+  if (!/\.(xlsx|xlsm)$/i.test(name)) {
+    mpsTip('warning', '请选择 xlsx 或 xlsm')
+    return
+  }
+  const base = name.replace(/\.(xlsx|xlsm)$/i, '') || '产销'
+  macroInjecting.value = true
+  try {
+    await injectRefreshMacro(file, `${base}.xlsm`)
+    mpsTip('success', '已下载，未保存记录')
+  } catch (error) {
+    mpsTip('error', error.message || '注入宏失败')
+  } finally {
+    macroInjecting.value = false
+  }
+}
+
+function escapeSplitName(text) {
+  return String(text)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+}
+
+async function askSplitPerson(people) {
+  const options = ['<option value="__ALL__">全部</option>'].concat(people.map((name) => {
+    const safe = escapeSplitName(name)
+    return `<option value="${safe}">${safe}</option>`
+  })).join('')
+  let picked = people[0]
+  await ElMessageBox({
+    title: '拆给谁',
+    message: '<div>选一个人，或选「全部」。全部会给每个人各出一份，打成一个压缩包。只留下这个人的项目和分厂，上部合计和返修会清空。</div><select id="mps-split-pc" style="margin-top:12px;width:100%;height:32px">' + options + '</select>',
+    dangerouslyUseHTMLString: true,
+    confirmButtonText: '下载',
+    cancelButtonText: '取消',
+    distinguishCancelAndClose: true,
+    beforeClose: (action, instance, done) => {
+      if (action === 'confirm') {
+        const el = document.getElementById('mps-split-pc')
+        picked = el && el.value ? el.value : people[0]
+      }
+      done()
+    }
+  })
+  return picked
+}
+
+async function splitRollupLikeMacro(row) {
+  if (!row?.file_id) {
+    mpsTip('warning', '没有可拆分的终表')
+    return
+  }
+  if (splittingRollupFileId.value) {
+    return
+  }
+  splittingRollupFileId.value = row.file_id
+  try {
+    const res = await listRollupSplitPeople(row.file_id)
+    const people = (res && res.data && res.data.people) || []
+    if (!people.length) {
+      mpsTip('warning', '这份终表里没有 RD/智禾 PC')
+      return
+    }
+    splittingRollupFileId.value = null
+    const pc = await askSplitPerson(people)
+    splittingRollupFileId.value = row.file_id
+    if (pc === '__ALL__') {
+      const fallback = `拆分_全部_${row.file_name || '终表.zip'}`
+      const result = await downloadRollupSplitAll(row.file_id, fallback)
+      if (result && result.warning) {
+        mpsTip('warning', result.warning)
+      } else {
+        mpsTip('success', '已开始下载')
+      }
+      return
+    }
+    const fallback = `拆分_${pc}_${row.file_name || '终表.xlsm'}`
+    await downloadRollupSplit(row.file_id, pc, fallback)
+    mpsTip('success', '已开始下载')
+  } catch (error) {
+    const msg = typeof error === 'string' ? error : (error && error.message) || ''
+    if (msg === 'cancel' || msg === 'close') {
+      return
+    }
+    mpsTip('error', msg || '拆分失败')
+  } finally {
+    splittingRollupFileId.value = null
   }
 }
 

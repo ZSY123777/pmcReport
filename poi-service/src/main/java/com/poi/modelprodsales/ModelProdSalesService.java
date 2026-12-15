@@ -284,6 +284,21 @@ public interface ModelProdSalesService {
      */
     Map<String, Object> splitRollupToEdited(Integer fileId, String username) throws Exception;
 
+    /** 终表上的人，供页面拆分时选择。与宏①问人用同一列。 */
+    List<String> listRollupSplitPeople(Integer fileId, String username) throws Exception;
+
+    /**
+     * 按宏①拆给一个人：只留项目和分厂，清空上部合计和返修，下载 xlsm。
+     * 不写入手改区，不改原终表。
+     */
+    ExcelFileWithAccess downloadRollupSplit(Integer fileId, String pc, String username) throws Exception;
+
+    /**
+     * 按宏①给终表上的每个人各拆一份，打成一个压缩包下载。
+     * 不写入手改区，不改原终表。
+     */
+    ExcelFileWithAccess downloadRollupSplitAll(Integer fileId, String username) throws Exception;
+
     /**
      * 单独功能：按当前配置重写分厂上部 Total，并重建「集团汇总」。
      * 另存为新终表，不改原文件，不跑拆分。

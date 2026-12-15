@@ -16,23 +16,29 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ModelProdSalesPlantSheetCarryTest {
 
     @Test
-    void secondGenerate_keepsOldPlantAndCopiesBottleneckOntoNumberedSheet() throws Exception {
+    void secondGenerate_renamesOldPlantAndCopiesBottleneckOntoNewSheet() throws Exception {
         byte[] previous = workbookBytes(7d, false);
         byte[] fresh = workbookBytes(99d, true);
         byte[] out = ModelProdSalesOutputReconcileSupport.reconcile(previous, fresh);
         try (XSSFWorkbook wb = new XSSFWorkbook(new java.io.ByteArrayInputStream(out))) {
-            assertNotNull(wb.getSheet("1000"));
-            XSSFSheet numbered = wb.getSheet("1000_2");
-            assertNotNull(numbered);
+            XSSFSheet current = wb.getSheet("1000");
+            XSSFSheet archived = wb.getSheet("1000_旧");
+            assertNotNull(current);
+            assertNotNull(archived);
+            assertTrue(wb.getSheet("1000_2") == null);
             int data0 = ModelProdSalesLayout.rowDataStart() - 1;
             int week = weekCol();
-            Cell bn = numbered.getRow(data0 + ModelProdSalesLayout.ITEM_BOTTLENECK_MATERIAL).getCell(week);
+            Cell bn = current.getRow(data0 + ModelProdSalesLayout.ITEM_BOTTLENECK_MATERIAL).getCell(week);
             assertEquals(7d, bn.getNumericCellValue(), 0.001d);
-            Cell sales = numbered.getRow(data0).getCell(week);
+            Cell sales = current.getRow(data0).getCell(week);
             assertEquals(99d, sales.getNumericCellValue(), 0.001d);
             String formula = ModelProdSalesExcelFormula.getCellFormulaPreservingNewlines(
                     wb.getSheet("项目").getRow(0).getCell(0));
-            assertTrue(formula.contains("'1000_2'!"), formula);
+            assertTrue(formula.contains("'1000'!"), formula);
+            assertTrue(!formula.contains("1000_旧"), formula);
+            String archivedFormula = ModelProdSalesExcelFormula.getCellFormulaPreservingNewlines(
+                    archived.getRow(0).getCell(0));
+            assertTrue(archivedFormula.contains("'1000_旧'!"), archivedFormula);
         }
     }
 
@@ -44,6 +50,10 @@ class ModelProdSalesPlantSheetCarryTest {
                         project.createRow(0).createCell(0), "'1000'!A1");
             }
             XSSFSheet plant = wb.createSheet("1000");
+            if (!withProjectFormula) {
+                ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(
+                        plant.createRow(0).createCell(0), "'1000'!A1");
+            }
             int header0 = ModelProdSalesLayout.rowHeader() - 1;
             int data0 = ModelProdSalesLayout.rowDataStart() - 1;
             String[] fixed = ModelProdSalesHeaderCatalog.plantFixedHeaders();

@@ -19,10 +19,14 @@ public class ModelProdSalesMacroLinks {
     public static final String LOCAL_BASE = "http://127.0.0.1:8081/poi-api";
 
     private static volatile String configured = LOCAL_BASE;
+    private static volatile byte[] preparedSource;
+    private static volatile String preparedRev;
+    private static final Object PREPARED = new Object();
 
     public ModelProdSalesMacroLinks(
             @Value("${model-prod-sales.macro-api-base:http://127.0.0.1:8081/poi-api}") String base) {
         configured = normalize(base);
+        currentMacroSource();
     }
 
     public static String currentBase() {
@@ -33,9 +37,31 @@ public class ModelProdSalesMacroLinks {
         return value;
     }
 
-    /** 本机宏将要装上的源码。接口根换成当前环境后再算版本。 */
+    /**
+     * 部署启动后读一次源码并算好版本号。之后查询只返回这份，不再读文件、不再重算。
+     */
     public static byte[] currentMacroSource() {
-        return sourceFor(currentBase());
+        byte[] hit = preparedSource;
+        if (hit != null) {
+            return hit;
+        }
+        synchronized (PREPARED) {
+            if (preparedSource == null) {
+                byte[] loaded = sourceFor(currentBase());
+                if (loaded != null) {
+                    preparedSource = loaded;
+                    preparedRev = revisionOf(loaded);
+                }
+            }
+            return preparedSource;
+        }
+    }
+
+    public static String currentRevision() {
+        if (preparedRev == null) {
+            currentMacroSource();
+        }
+        return preparedRev == null ? "" : preparedRev;
     }
 
     /** 按下载时所在环境替换接口根后的宏源码。版本号用这份字节计算。 */

@@ -343,7 +343,7 @@ public final class ModelProdSalesSheetBalanceSupport {
      * 分厂和集团汇总底部两行，和宏②的返修一致。
      * 类别是「瓶颈投产-物料」「模块产出」。H 列写「RD返修」，部门写「RD」。
      * 物料月格只加返修标记以上的同类别、同部门，再乘 (1-拆解率*返修率)。
-     * 模块产出从第二个月起，等于上个月物料月格乘良率。1000_2 用 1000 的系数。
+     * 模块产出从第二个月起，等于上个月物料月格乘良率。1000_旧 用 1000 的系数。
      * keptStarts 仍保留给旧调用，公式按整段数据区，不逐格相加。
      */
     public static void writeRdRepair(Sheet sheet, List<Integer> keptStarts) {
@@ -388,7 +388,7 @@ public final class ModelProdSalesSheetBalanceSupport {
         paintRepairRow(sheet, header0, module0, catCol, deptCol);
     }
 
-    /** 生成产销收尾：分厂、1000_2 这类分表、集团汇总写返修。不写对账。 */
+    /** 生成产销收尾：分厂和集团汇总写返修。不写对账。厂别_旧不重写。 */
     public static void writeRepairOnOutputSheets(Workbook wb) {
         if (wb == null) {
             return;
@@ -482,7 +482,7 @@ public final class ModelProdSalesSheetBalanceSupport {
         }
     }
 
-    /** 1000_2 用 1000。集团汇总和没列进表的厂用默认系数。 */
+    /** 1000_旧 用 1000。集团汇总和没列进表的厂用默认系数。 */
     private static String[] rdRepairRates(String sheetName) {
         String plant = coeffPlant(sheetName);
         String packed = plant == null ? null : RD_REPAIR_RATES.get(plant);
@@ -501,17 +501,20 @@ public final class ModelProdSalesSheetBalanceSupport {
             return name;
         }
         int p = name.lastIndexOf('_');
-        if (p > 0 && name.substring(p + 1).matches("\\d+")) {
-            String head = name.substring(0, p);
-            if (RD_REPAIR_RATES.containsKey(head)) {
-                return head;
+        if (p > 0) {
+            String tail = name.substring(p + 1);
+            if (tail.matches("\\d+") || "旧".equals(tail)) {
+                String head = name.substring(0, p);
+                if (RD_REPAIR_RATES.containsKey(head)) {
+                    return head;
+                }
             }
         }
         return null;
     }
 
     private static boolean repairTarget(String name) {
-        if (name == null || name.trim().isEmpty()) {
+        if (name == null || name.trim().isEmpty() || name.trim().endsWith("_旧")) {
             return false;
         }
         if (ModelProdSalesConstants.isPublicSheetSlot(name)) {

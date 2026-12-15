@@ -7,12 +7,17 @@ import com.poi.modelprodsales.ModelProdSalesProdSalesDataSupport;
 import com.poi.modelprodsales.ModelProdSalesWorkbookFinish;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellType;
+import org.apache.poi.ss.usermodel.Name;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.Workbook;
 import org.apache.poi.ss.util.CellRangeAddress;
 import org.apache.poi.ss.util.CellReference;
+import org.apache.poi.xssf.usermodel.XSSFRow;
+import org.apache.poi.xssf.usermodel.XSSFSheet;
+import org.apache.poi.xssf.usermodel.XSSFTable;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import org.openxmlformats.schemas.spreadsheetml.x2006.main.CTWorksheet;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -690,6 +695,716 @@ public final class ModelProdSalesFinalPcSplitEngine {
             }
         }
         return -1;
+    }
+
+    /** 一个人拆出来的文件，或这个人失败的原因。 */
+    public static final class SplitOutcome {
+        public final String pc;
+        public final byte[] bytes;
+        public final String error;
+
+        public SplitOutcome(String pc, byte[] bytes, String error) {
+            this.pc = pc;
+            this.bytes = bytes;
+            this.error = error;
+        }
+    }
+
+    /**
+     * 页面「拆分」走宏①：只留项目和分厂，清空上部合计和返修，删掉别人的套，重写项目瓶颈合计。
+     * 不入库，不改原文件。
+     */
+    public static byte[] splitLikeMacro(byte[] source, String person) throws Exception {
+        String pc = person == null ? "" : person.trim();
+        if (pc.isEmpty()) {
+            throw new IllegalArgumentException("请选择一个人");
+        }
+        if (source == null || source.length == 0) {
+            throw new IllegalArgumentException("终表内容为空");
+        }
+        SplitClock clock = new SplitClock();
+        XSSFWorkbook wb = new XSSFWorkbook(new ByteArrayInputStream(source));
+        clock.step("打开");
+        try {
+            prepareSplitWorkbook(wb, clock);
+            byte[] bytes = applyPerson(wb, pc, clock);
+            clock.log(pc);
+            return bytes;
+        } catch (RuntimeException ex) {
+            clock.step("失败");
+            clock.log(pc);
+            throw ex;
+        } finally {
+            wb.close();
+        }
+    }
+
+    /**
+     * 全部的人各拆一份。终表只打开一次，丢掉不进副本的表并去掉筛选后做成快照，
+     * 再按人各写一份。一个人失败不取消其他人。
+     */
+    public static List<SplitOutcome> splitAllLikeMacro(byte[] source) throws Exception {
+        if (source == null || source.length == 0) {
+            throw new IllegalArgumentException("终表内容为空");
+        }
+        SplitClock prepare = new SplitClock();
+        byte[] snapshot;
+        List<String> people;
+        XSSFWorkbook wb = new XSSFWorkbook(new ByteArrayInputStream(source));
+        prepare.step("打开");
+        try {
+            prepareSplitWorkbook(wb, prepare);
+            people = peopleOn(wb);
+            if (people.isEmpty()) {
+                throw new IllegalArgumentException("终表里没有可拆的「RD/智禾 PC」");
+            }
+            ByteArrayOutputStream snap = new ByteArrayOutputStream();
+            wb.write(snap);
+            snapshot = snap.toByteArray();
+            prepare.step("快照");
+        } finally {
+            wb.close();
+        }
+        prepare.log("准备 人数=" + people.size());
+        List<SplitOutcome> out = new ArrayList<SplitOutcome>();
+        for (int i = 0; i < people.size(); i++) {
+            String pc = people.get(i);
+            SplitClock clock = new SplitClock();
+            XSSFWorkbook one = new XSSFWorkbook(new ByteArrayInputStream(snapshot));
+            clock.step("打开快照");
+            try {
+                byte[] bytes = applyPerson(one, pc, clock);
+                clock.log(pc);
+                out.add(new SplitOutcome(pc, bytes, null));
+            } catch (Exception ex) {
+                clock.step("失败");
+                clock.log(pc);
+                String reason = ex.getMessage() == null ? "拆分失败" : ex.getMessage();
+                out.add(new SplitOutcome(pc, null, reason));
+            } finally {
+                one.close();
+            }
+        }
+        return out;
+    }
+
+    private static void prepareSplitWorkbook(XSSFWorkbook wb, SplitClock clock) {
+        com.poi.bottleneck.BottleneckExcelUtils.removeXssfCalculationChainSafely(wb);
+        for (int i = wb.getNumberOfSheets() - 1; i >= 0; i--) {
+            if (!macroKeepsSheet(wb.getSheetName(i))) {
+                wb.removeSheetAt(i);
+            }
+        }
+        clock.step("去表");
+        clearFilters(wb);
+        clock.step("去筛选");
+    }
+
+    private static byte[] applyPerson(XSSFWorkbook wb, String pc, SplitClock clock) throws Exception {
+        Sheet project = ModelProdSalesConstants.findProjectSummarySheet(wb);
+        if (project == null) {
+            throw new IllegalArgumentException("副本里没有项目表。");
+        }
+        for (int i = 0; i < wb.getNumberOfSheets(); i++) {
+            Sheet sheet = wb.getSheetAt(i);
+            if (sheet != null && macroPlantSheet(sheet.getSheetName())) {
+                clearPlantUpper(sheet);
+            }
+        }
+        clock.step("清上部");
+        for (int i = 0; i < wb.getNumberOfSheets(); i++) {
+            Sheet sheet = wb.getSheetAt(i);
+            if (sheet != null && macroPlantSheet(sheet.getSheetName())) {
+                clearPlantRepair(sheet);
+            }
+        }
+        clock.step("清返修");
+        for (int i = 0; i < wb.getNumberOfSheets(); i++) {
+            Sheet sheet = wb.getSheetAt(i);
+            if (sheet == null || !macroPlantSheet(sheet.getSheetName())) {
+                continue;
+            }
+            requirePcColumn(sheet);
+            List<int[]> cuts = cutsDroppingOtherPc(sheet, pc, null);
+            if (!cuts.isEmpty()) {
+                ModelProdSalesSheetRowDelete.deleteRanges(wb, sheet, cuts,
+                        ModelProdSalesFinalPcSplitEngine::macroKeepsSheet);
+            }
+        }
+        clock.step("删分厂套");
+        requirePcColumn(project);
+        int kept = 0;
+        for (Suite suite : scanSuites(project)) {
+            if (pc.equals(suite.pc)) {
+                kept++;
+            }
+        }
+        List<int[]> projectCuts = cutsDroppingOtherPc(project, pc, null);
+        if (!projectCuts.isEmpty()) {
+            ModelProdSalesSheetRowDelete.deleteRanges(wb, project, projectCuts,
+                    ModelProdSalesFinalPcSplitEngine::macroKeepsSheet);
+        }
+        clock.step("删项目套");
+        if (kept < 1) {
+            throw new IllegalArgumentException("没有留下这个人的套。");
+        }
+        refreshProjectBottleneck(wb);
+        clock.step("瓶颈");
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        ModelProdSalesWorkbookFinish.write(wb, bos);
+        clock.step("写出");
+        return bos.toByteArray();
+    }
+
+    private static List<String> peopleOn(XSSFWorkbook wb) {
+        LinkedHashMap<String, Boolean> names = new LinkedHashMap<String, Boolean>();
+        List<Sheet> projects = new ArrayList<Sheet>();
+        List<Sheet> plants = new ArrayList<Sheet>();
+        for (int i = 0; i < wb.getNumberOfSheets(); i++) {
+            Sheet sheet = wb.getSheetAt(i);
+            if (sheet == null) {
+                continue;
+            }
+            String name = sheet.getSheetName();
+            if (ModelProdSalesConstants.isProjectSummarySheetName(name)) {
+                projects.add(sheet);
+            } else if (macroPlantSheet(name)) {
+                plants.add(sheet);
+            }
+        }
+        collectPeople(projects, names);
+        collectPeople(plants, names);
+        return new ArrayList<String>(names.keySet());
+    }
+
+    private static final class SplitClock {
+        private final long origin = System.nanoTime();
+        private long mark = origin;
+        private final StringBuilder text = new StringBuilder();
+
+        void step(String name) {
+            long now = System.nanoTime();
+            if (text.length() > 0) {
+                text.append(' ');
+            }
+            text.append(name).append('=').append((now - mark) / 1000000L).append("ms");
+            mark = now;
+        }
+
+        void log(String who) {
+            long total = (System.nanoTime() - origin) / 1000000L;
+            LOG.warn("拆分耗时 {} {} 合计={}ms", who, text, Long.valueOf(total));
+        }
+    }
+
+    /** 项目表和分厂表上出现过的「RD/智禾 PC」，顺序与宏问人一致。 */
+    public static List<String> listPeople(byte[] source) throws Exception {
+        if (source == null || source.length == 0) {
+            throw new IllegalArgumentException("终表内容为空");
+        }
+        XSSFWorkbook wb = new XSSFWorkbook(new ByteArrayInputStream(source));
+        SplitClock clock = new SplitClock();
+        clock.step("打开");
+        try {
+            LinkedHashMap<String, Boolean> names = new LinkedHashMap<String, Boolean>();
+            List<Sheet> projects = new ArrayList<Sheet>();
+            List<Sheet> plants = new ArrayList<Sheet>();
+            for (int i = 0; i < wb.getNumberOfSheets(); i++) {
+                Sheet sheet = wb.getSheetAt(i);
+                if (sheet == null) {
+                    continue;
+                }
+                String name = sheet.getSheetName();
+                if (ModelProdSalesConstants.isProjectSummarySheetName(name)) {
+                    projects.add(sheet);
+                } else if (macroPlantSheet(name)) {
+                    plants.add(sheet);
+                }
+            }
+            collectPeople(projects, names);
+            collectPeople(plants, names);
+            clock.step("列人");
+            List<String> people = new ArrayList<String>(names.keySet());
+            clock.log("列人 人数=" + people.size());
+            return people;
+        } finally {
+            wb.close();
+        }
+    }
+
+    private static void collectPeople(List<Sheet> sheets, LinkedHashMap<String, Boolean> names) {
+        if (sheets == null || names == null) {
+            return;
+        }
+        for (int i = 0; i < sheets.size(); i++) {
+            Sheet sheet = sheets.get(i);
+            for (Suite suite : scanSuites(sheet)) {
+                if (suite.pc == null || suite.pc.isEmpty() || UNASSIGNED.equals(suite.pc)) {
+                    continue;
+                }
+                names.put(suite.pc, Boolean.TRUE);
+            }
+        }
+    }
+
+    private static void requirePcColumn(Sheet sheet) {
+        int header = findHeaderRow(sheet);
+        if (header < 0 || columnOf(sheet, header, PC_HEADER) < 0) {
+            String name = sheet == null ? "" : sheet.getSheetName();
+            throw new IllegalArgumentException("「" + name + "」找不到「RD/智禾 PC」列。");
+        }
+    }
+
+    /** 项目表，或分厂表（含 1000_2，不含 1000_旧、集团汇总、5001）。 */
+    private static boolean macroKeepsSheet(String name) {
+        return ModelProdSalesConstants.isProjectSummarySheetName(name) || macroPlantSheet(name);
+    }
+
+    private static boolean macroPlantSheet(String name) {
+        if (name == null) {
+            return false;
+        }
+        String trimmed = name.trim();
+        if (trimmed.endsWith("_旧")) {
+            return false;
+        }
+        if (ModelProdSalesConstants.isActivePlantSheetName(trimmed)) {
+            return true;
+        }
+        int p = trimmed.lastIndexOf('_');
+        if (p < 1 || p >= trimmed.length() - 1) {
+            return false;
+        }
+        String tail = trimmed.substring(p + 1);
+        if (!tail.matches("\\d+")) {
+            return false;
+        }
+        return ModelProdSalesConstants.isActivePlantSheetName(trimmed.substring(0, p));
+    }
+
+    /** 去掉项目表和分厂表上的筛选，并把筛选藏起来的行显示出来。 */
+    private static void clearFilters(XSSFWorkbook wb) {
+        if (wb == null) {
+            return;
+        }
+        for (int i = 0; i < wb.getNumberOfSheets(); i++) {
+            Sheet sheet = wb.getSheetAt(i);
+            if (sheet instanceof XSSFSheet && macroKeepsSheet(sheet.getSheetName())) {
+                clearOneSheetFilter(wb, (XSSFSheet) sheet);
+            }
+        }
+    }
+
+    private static void clearOneSheetFilter(XSSFWorkbook wb, XSSFSheet sheet) {
+        CTWorksheet ct = sheet.getCTWorksheet();
+        List<CellRangeAddress> ranges = new ArrayList<CellRangeAddress>();
+        if (ct.isSetAutoFilter()) {
+            addFilterRange(ranges, ct.getAutoFilter().getRef());
+            ct.unsetAutoFilter();
+        }
+        List<XSSFTable> tables = sheet.getTables();
+        for (int i = 0; i < tables.size(); i++) {
+            XSSFTable table = tables.get(i);
+            if (table == null || table.getCTTable() == null || !table.getCTTable().isSetAutoFilter()) {
+                continue;
+            }
+            String ref = table.getCTTable().getAutoFilter().getRef();
+            if (ref == null || ref.isEmpty()) {
+                ref = table.getCTTable().getRef();
+            }
+            addFilterRange(ranges, ref);
+            table.getCTTable().unsetAutoFilter();
+        }
+        int sheetIndex = wb.getSheetIndex(sheet);
+        List<Name> names = new ArrayList<Name>(wb.getAllNames());
+        for (int i = names.size() - 1; i >= 0; i--) {
+            Name name = names.get(i);
+            if (name == null || name.getSheetIndex() != sheetIndex) {
+                continue;
+            }
+            String title = name.getNameName();
+            if (title != null && title.endsWith("FilterDatabase")) {
+                wb.removeName(name);
+            }
+        }
+        for (int i = 0; i < ranges.size(); i++) {
+            CellRangeAddress range = ranges.get(i);
+            int last = sheet.getLastRowNum();
+            int from = Math.max(0, range.getFirstRow());
+            int to = Math.min(last, range.getLastRow());
+            for (int r = from; r <= to; r++) {
+                Row row = sheet.getRow(r);
+                if (row instanceof XSSFRow && row.getZeroHeight()) {
+                    row.setZeroHeight(false);
+                }
+            }
+        }
+    }
+
+    private static void addFilterRange(List<CellRangeAddress> ranges, String ref) {
+        if (ranges == null || ref == null || ref.trim().isEmpty()) {
+            return;
+        }
+        try {
+            ranges.add(CellRangeAddress.valueOf(ref.trim()));
+        } catch (RuntimeException ignored) {
+            // 筛选区域写坏时只去掉筛选，不挡这次拆分
+        }
+    }
+
+    private static void clearPlantUpper(Sheet sheet) {
+        int header = findHeaderRow(sheet);
+        if (header < 3) {
+            return;
+        }
+        int lastCol = headerLastCol(sheet, header);
+        if (lastCol < 0) {
+            return;
+        }
+        clearContents(sheet, 0, header - 3, 0, lastCol);
+    }
+
+    private static void clearPlantRepair(Sheet sheet) {
+        int header = findHeaderRow(sheet);
+        if (header < 1) {
+            return;
+        }
+        int catCol = categoryColumn(sheet, header);
+        if (catCol < 0) {
+            catCol = columnOf(sheet, header, "业务分类");
+        }
+        int deptCol = columnOf(sheet, header, "部门");
+        int dataStart = header + 1;
+        int configured = ModelProdSalesLayout.rowDataStart() - 1;
+        if (configured > dataStart) {
+            dataStart = configured;
+        }
+        int lastCol = headerLastCol(sheet, header);
+        int lastRow = sheet.getLastRowNum();
+        if (lastRow > dataStart + 30000) {
+            lastRow = dataStart + 30000;
+        }
+        if (lastRow < dataStart) {
+            return;
+        }
+        int start = -1;
+        for (int r = dataStart; r <= lastRow; r++) {
+            if (rowHasRepairMark(sheet, r, catCol, deptCol, lastCol)) {
+                start = r;
+                break;
+            }
+        }
+        if (start < 0) {
+            return;
+        }
+        clearContents(sheet, start, lastRow, 0, Math.max(lastCol, 0));
+    }
+
+    private static boolean rowHasRepairMark(Sheet sheet, int row0, int catCol, int deptCol, int lastCol) {
+        if (textHasRepair(pcText(sheet, row0, 7))) {
+            return true;
+        }
+        if (deptCol >= 0 && textHasRepair(pcText(sheet, row0, deptCol))) {
+            return true;
+        }
+        if (catCol >= 0 && textHasRepair(pcText(sheet, row0, catCol))) {
+            return true;
+        }
+        int end = Math.max(lastCol, Math.max(deptCol, catCol));
+        for (int c = 0; c <= end; c++) {
+            if (textHasRepair(pcText(sheet, row0, c))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean textHasRepair(String text) {
+        return text != null && text.contains("返修");
+    }
+
+    private static void clearContents(Sheet sheet, int r1, int r2, int c1, int c2) {
+        for (int r = r1; r <= r2; r++) {
+            Row row = sheet.getRow(r);
+            if (row == null) {
+                continue;
+            }
+            for (int c = c1; c <= c2; c++) {
+                if (!mergeOrigin(sheet, r, c)) {
+                    continue;
+                }
+                Cell cell = row.getCell(c);
+                if (cell == null) {
+                    continue;
+                }
+                try {
+                    cell.setBlank();
+                } catch (RuntimeException ignored) {
+                    // 合并格非左上角清不掉，跳过
+                }
+            }
+        }
+    }
+
+    private static boolean mergeOrigin(Sheet sheet, int row, int col) {
+        int n = sheet.getNumMergedRegions();
+        for (int i = 0; i < n; i++) {
+            CellRangeAddress region = sheet.getMergedRegion(i);
+            if (region != null && region.isInRange(row, col)) {
+                return region.getFirstRow() == row && region.getFirstColumn() == col;
+            }
+        }
+        return true;
+    }
+
+    private static int headerLastCol(Sheet sheet, int header) {
+        Row row = sheet == null ? null : sheet.getRow(header);
+        if (row == null || row.getLastCellNum() <= 0) {
+            return -1;
+        }
+        return row.getLastCellNum() - 1;
+    }
+
+    /** 项目「瓶颈物料」周、月改成 SUM(各分厂最新表的「瓶颈投产-物料」)。 */
+    private static void refreshProjectBottleneck(XSSFWorkbook wb) {
+        Sheet project = ModelProdSalesConstants.findProjectSummarySheet(wb);
+        if (project == null) {
+            return;
+        }
+        int header = findHeaderRow(project);
+        int catCol = categoryColumn(project, header);
+        if (header < 0 || catCol < 0) {
+            return;
+        }
+        Map<Integer, Integer> projectOcc = occurrenceByStart(project, header);
+        Map<String, List<PlantBn>> plantRows = new LinkedHashMap<String, List<PlantBn>>();
+        List<Sheet> plants = latestPlantSheets(wb);
+        for (int i = 0; i < plants.size(); i++) {
+            Sheet plant = plants.get(i);
+            int plantHeader = findHeaderRow(plant);
+            int plantCat = categoryColumn(plant, plantHeader);
+            if (plantHeader < 0 || plantCat < 0) {
+                continue;
+            }
+            Map<Integer, Integer> occ = occurrenceByStart(plant, plantHeader);
+            for (Suite suite : scanSuites(plant)) {
+                Integer n = occ.get(Integer.valueOf(suite.start));
+                if (n == null) {
+                    continue;
+                }
+                int bnRow = -1;
+                for (int r = suite.start; r <= suite.end; r++) {
+                    if ("瓶颈投产-物料".equals(categoryText(plant, r, plantCat))) {
+                        bnRow = r;
+                        break;
+                    }
+                }
+                if (bnRow < 0) {
+                    continue;
+                }
+                String id = suiteKey(plant, plantHeader, suite.start) + "\u0001" + n.intValue();
+                List<PlantBn> list = plantRows.get(id);
+                if (list == null) {
+                    list = new ArrayList<PlantBn>();
+                    plantRows.put(id, list);
+                }
+                list.add(new PlantBn(plant, bnRow));
+            }
+        }
+        int lastCol = headerLastCol(project, header);
+        int lastRow = project.getLastRowNum();
+        for (int r = header + 1; r <= lastRow; r++) {
+            if (!isProjectBottleneck(categoryText(project, r, catCol))) {
+                continue;
+            }
+            int suiteRow = salesStartAbove(project, r, catCol);
+            if (suiteRow < 0) {
+                continue;
+            }
+            Integer occ = projectOcc.get(Integer.valueOf(suiteRow));
+            if (occ == null) {
+                continue;
+            }
+            String id = suiteKey(project, header, suiteRow) + "\u0001" + occ.intValue();
+            List<PlantBn> hits = plantRows.get(id);
+            if (hits == null || hits.isEmpty()) {
+                continue;
+            }
+            for (int c = 0; c <= lastCol; c++) {
+                String label = headerLabel(project, header, c);
+                if (!isWeekOrMonth(label)) {
+                    continue;
+                }
+                StringBuilder parts = new StringBuilder();
+                for (int h = 0; h < hits.size(); h++) {
+                    PlantBn hit = hits.get(h);
+                    int plantHeader = findHeaderRow(hit.sheet);
+                    int plantCol = columnOf(hit.sheet, plantHeader, label);
+                    if (plantCol < 0) {
+                        continue;
+                    }
+                    if (parts.length() > 0) {
+                        parts.append(',');
+                    }
+                    parts.append("IFERROR('")
+                            .append(hit.sheet.getSheetName().replace("'", "''"))
+                            .append("'!")
+                            .append(CellReference.convertNumToColString(plantCol))
+                            .append(hit.row0 + 1)
+                            .append(",0)");
+                }
+                if (parts.length() == 0) {
+                    continue;
+                }
+                Row row = project.getRow(r);
+                if (row == null) {
+                    row = project.createRow(r);
+                }
+                Cell cell = row.getCell(c);
+                if (cell == null) {
+                    cell = row.createCell(c);
+                }
+                cell.setCellFormula("SUM(" + parts + ")");
+            }
+        }
+    }
+
+    private static boolean isProjectBottleneck(String text) {
+        if (text == null) {
+            return false;
+        }
+        String trimmed = text.trim();
+        return trimmed.contains("瓶颈物料") && !trimmed.contains("投产");
+    }
+
+    private static boolean isWeekOrMonth(String label) {
+        if (label == null || label.isEmpty()) {
+            return false;
+        }
+        if (ModelProdSalesProjectBottleneckRollupSupport.isWeekLabel(label)) {
+            return true;
+        }
+        return label.matches("\\d{4}-\\d{2}");
+    }
+
+    private static String headerLabel(Sheet sheet, int header, int col) {
+        String text = ModelProdSalesCellReader.read(sheet, header, col);
+        return text == null ? "" : text.trim();
+    }
+
+    private static int salesStartAbove(Sheet sheet, int row0, int catCol) {
+        for (int r = row0; r >= 0; r--) {
+            if (isSuiteStart(sheet, catCol, r)) {
+                return r;
+            }
+        }
+        return -1;
+    }
+
+    private static Map<Integer, Integer> occurrenceByStart(Sheet sheet, int header) {
+        Map<Integer, Integer> out = new LinkedHashMap<Integer, Integer>();
+        Map<String, Integer> seen = new LinkedHashMap<String, Integer>();
+        for (Suite suite : scanSuites(sheet)) {
+            String key = suiteKey(sheet, header, suite.start);
+            Integer n = seen.get(key);
+            int next = n == null ? 1 : n.intValue() + 1;
+            seen.put(key, Integer.valueOf(next));
+            out.put(Integer.valueOf(suite.start), Integer.valueOf(next));
+        }
+        return out;
+    }
+
+    private static String suiteKey(Sheet sheet, int header, int row0) {
+        String[] titles = new String[] { "项目号", "机种-DP/MRP", "客户", "配置" };
+        StringBuilder parts = new StringBuilder();
+        boolean any = false;
+        for (int i = 0; i < titles.length; i++) {
+            int col = columnOf(sheet, header, titles[i]);
+            String text = col < 0 ? "" : pcText(sheet, row0, col);
+            parts.append('|').append(text);
+            if (!text.isEmpty()) {
+                any = true;
+            }
+        }
+        if (!any) {
+            return "|row" + (row0 + 1);
+        }
+        return parts.toString();
+    }
+
+    private static List<Sheet> latestPlantSheets(XSSFWorkbook wb) {
+        LinkedHashMap<String, Sheet> best = new LinkedHashMap<String, Sheet>();
+        LinkedHashMap<String, Integer> rank = new LinkedHashMap<String, Integer>();
+        for (int i = 0; i < wb.getNumberOfSheets(); i++) {
+            Sheet sheet = wb.getSheetAt(i);
+            if (sheet == null || !macroPlantSheet(sheet.getSheetName())) {
+                continue;
+            }
+            String base = plantBase(sheet.getSheetName());
+            if (base.isEmpty()) {
+                continue;
+            }
+            int n = plantRank(sheet.getSheetName(), base);
+            Integer prev = rank.get(base);
+            if (prev == null || n > prev.intValue()) {
+                best.put(base, sheet);
+                rank.put(base, Integer.valueOf(n));
+            }
+        }
+        return new ArrayList<Sheet>(best.values());
+    }
+
+    private static String plantBase(String name) {
+        if (name == null) {
+            return "";
+        }
+        String trimmed = name.trim();
+        if (ModelProdSalesConstants.isActivePlantSheetName(trimmed)) {
+            return trimmed;
+        }
+        int p = trimmed.lastIndexOf('_');
+        if (p < 1) {
+            return "";
+        }
+        String head = trimmed.substring(0, p);
+        String tail = trimmed.substring(p + 1);
+        if (ModelProdSalesConstants.isActivePlantSheetName(head)
+                && (tail.matches("\\d+") || "旧".equals(tail))) {
+            return head;
+        }
+        return "";
+    }
+
+    private static int plantRank(String name, String base) {
+        if (name == null || base == null) {
+            return 0;
+        }
+        if (name.trim().equalsIgnoreCase(base)) {
+            return 0;
+        }
+        int p = name.lastIndexOf('_');
+        if (p < 1) {
+            return 0;
+        }
+        String tail = name.substring(p + 1);
+        if ("旧".equals(tail)) {
+            return -1;
+        }
+        try {
+            return Integer.parseInt(tail);
+        } catch (NumberFormatException ex) {
+            return 0;
+        }
+    }
+
+    private static final class PlantBn {
+        final Sheet sheet;
+        final int row0;
+
+        PlantBn(Sheet sheet, int row0) {
+            this.sheet = sheet;
+            this.row0 = row0;
+        }
     }
 
     private static void clearThreadLocals() {
