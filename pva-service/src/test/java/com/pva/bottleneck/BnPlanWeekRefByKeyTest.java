@@ -40,18 +40,19 @@ class BnPlanWeekRefByKeyTest {
         assertTrue(f.contains("MATCH(1,INDEX"), f);
         assertTrue(f.contains("SEARCH"), "机种应做包含匹配: " + f);
         assertTrue(f.contains("投产计划"), f);
-        // 取该周整列区间 + MATCH 行号，而不是钉死 G$17
-        assertTrue(f.contains("INDEX(投产计划!G$5:$G$40,MATCH"), f);
+        assertTrue(f.contains("INDEX(投产计划!$H$5:$CB$40,MATCH"), f);
+        assertTrue(f.contains("MATCH(W$2,投产计划!$H$4:$CB$4,0)"), "应用本表第2行日期对投产计划表头: " + f);
         assertTrue(balanced(f), f);
         assertTrue(f.length() < 8192, "公式不能超长: " + f.length());
     }
 
-    /** 找不到时回退到导出时算出的行，避免整列空白。 */
+    /** 投产计划删掉这一周时对不上，填 0，不再指回原来的固定列。 */
     @Test
-    void fallsBackToOriginalRow() {
+    void missingDateIsZero() {
         String f = BnFormulaBuilder.planWeekRefByKey(ctx(), "\"机种A\"", "$O5", 17, 1);
-        assertTrue(f.startsWith("IFERROR("), "外层 IFERROR 直接兜到回退行: " + f);
-        assertTrue(f.endsWith(",投产计划!G$17)"), "回退应指回原行: " + f);
+        assertTrue(f.startsWith("IFERROR("), f);
+        assertTrue(f.endsWith(",0)"), "对不上日期应为 0: " + f);
+        assertFalse(f.contains("投产计划!H$17"), f);
     }
 
     /** 不套 LET：只算一次 MATCH，不需要中间变量。 */
@@ -79,8 +80,8 @@ class BnPlanWeekRefByKeyTest {
     void weekColumnFollowsWeekIndex() {
         String f1 = BnFormulaBuilder.planWeekRefByKey(ctx(), "\"机种A\"", "$O5", 17, 1);
         String f2 = BnFormulaBuilder.planWeekRefByKey(ctx(), "\"机种A\"", "$O5", 17, 3);
-        assertTrue(f1.contains("INDEX(投产计划!G$5:$G$40,"), f1);
-        assertTrue(f2.contains("INDEX(投产计划!I$5:$I$40,"), "第3周应取 I 列: " + f2);
+        assertTrue(f1.contains("MATCH(W$2,投产计划!$H$4:$CB$4,0)"), f1);
+        assertTrue(f2.contains("MATCH(Y$2,投产计划!$H$4:$CB$4,0)"), "第3周应看本列第2行日期: " + f2);
         assertFalse(f1.equals(f2));
     }
 }

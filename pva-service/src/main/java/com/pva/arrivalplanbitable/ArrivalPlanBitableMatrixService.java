@@ -113,7 +113,7 @@ public class ArrivalPlanBitableMatrixService {
 
         try (XSSFWorkbook wb = new XSSFWorkbook();
              ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
-            Sheet sheet = wb.createSheet("到料计划");
+            Sheet sheet = wb.createSheet(ArrivalPlanBitableExportLayout.SHEET_NAME);
             XSSFCellStyle header = headerStyle(wb);
             XSSFCellStyle monthHeader = monthHeaderStyle(wb);
             XSSFCellStyle textBody = bodyTextStyle(wb);

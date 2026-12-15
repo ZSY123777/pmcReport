@@ -22,8 +22,8 @@ class ArrivalPlanBitableExportNamesTest {
 
     @Test
     void baseNameFormat() {
-        assertEquals("到料计划2026120401", ArrivalPlanBitableExportNames.baseName(LocalDate.of(2026, 12, 4), 1));
-        assertEquals("到料计划2026120402.xlsx",
+        assertEquals("到料明细-结果2026120401", ArrivalPlanBitableExportNames.baseName(LocalDate.of(2026, 12, 4), 1));
+        assertEquals("到料明细-结果2026120402.xlsx",
                 ArrivalPlanBitableExportNames.xlsxName(LocalDate.of(2026, 12, 4), 2));
     }
 }

@@ -255,6 +255,14 @@ final class BnStyledRawPrefetch {
         List<BnPeriodCol> rdPeriods = rdPeriodFuture.join();
         List<BnPeriodCol> arrivalPeriods = BnPeriodCol.arrivalExportPeriods(
                 arrPeriodFuture.join(), prodPeriods, rdPeriods, arrOrphanLabelFuture.join());
+        Map<String, BigDecimal> arrivalQty = arrQtyFuture.join();
+        List<Map<String, Object>> arrivalBaseRows = arrBaseFuture.join();
+        BnArrivalFromBitable.Filled fromBitable = BnArrivalFromBitable.tryFill(jdbc, prodPeriods);
+        if (fromBitable != null) {
+            arrivalPeriods = fromBitable.periods;
+            arrivalQty = fromBitable.qty;
+            arrivalBaseRows = fromBitable.rows;
+        }
 
         return new BnStyledRawPrefetch(
 
@@ -262,9 +270,9 @@ final class BnStyledRawPrefetch {
 
                 bomFuture.join(), matFuture.join(), rdPeriods, rdQtyFuture.join(), rdBaseFuture.join(),
 
-                invFuture.join(), invBlockFuture.join(), arrivalPeriods, arrQtyFuture.join(),
+                invFuture.join(), invBlockFuture.join(), arrivalPeriods, arrivalQty,
 
-                arrBaseFuture.join(), locFuture.join(), prodCapFuture.join());
+                arrivalBaseRows, locFuture.join(), prodCapFuture.join());
 
     }
 

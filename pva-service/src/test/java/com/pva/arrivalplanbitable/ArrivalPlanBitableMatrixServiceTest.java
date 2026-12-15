@@ -116,7 +116,8 @@ class ArrivalPlanBitableMatrixServiceTest {
         assertTrue(monthSummaryCol > 0, "矩阵应包含首月汇总列");
 
         try (XSSFWorkbook wb = new XSSFWorkbook(new ByteArrayInputStream(xlsx))) {
-            Sheet sheet = wb.getSheetAt(0);
+            Sheet sheet = wb.getSheet(ArrivalPlanBitableExportLayout.SHEET_NAME);
+            assertNotNull(sheet);
             Row headerRow = sheet.getRow(1);
             Cell hc = headerRow.getCell(monthSummaryCol);
             assertNotNull(hc);

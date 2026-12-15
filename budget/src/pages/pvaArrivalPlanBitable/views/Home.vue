@@ -29,7 +29,7 @@
         <span class="apb-manual-kicker">手工提取</span>
         <p>从飞书<strong>全量拉取</strong>料号 / 年份 / 归属时间 / 到料数量；数量写入表内<strong>归属时间</strong>对应周列（如 4/15~4/21）；归属时间为空时才按到料日期推算。</p>
         <p class="apb-manual-meta">
-          自动：每天 08:00、12:00 全量同步；仅 08:00 成功后向群推送 Excel（到料计划yyyyMMdd01.xlsx）。
+          自动：每天 08:00、12:00 全量同步；仅 08:00 成功后向群推送 Excel（到料明细-结果yyyyMMdd01.xlsx）。
         </p>
       </div>
       <div class="apb-manual-actions">
@@ -259,7 +259,7 @@ export default {
         const a = document.createElement('a')
         a.href = url
         const cd = res.headers && (res.headers['content-disposition'] || res.headers['Content-Disposition'])
-        let dl = '到料计划.xlsx'
+        let dl = '到料明细-结果.xlsx'
         if (cd) {
           const m = /filename\*=UTF-8''([^;]+)/i.exec(cd) || /filename="([^"]+)"/i.exec(cd)
           if (m && m[1]) dl = decodeURIComponent(m[1])
