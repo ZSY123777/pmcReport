@@ -558,11 +558,12 @@ public class OnlyOfficeEditorController {
             writeJsonAndFlush(response, ack);
             // 先落一个「处理中」状态：前端第一次轮询就能看到 saving=true，
             // 好立刻显示「正在写回总表」而不是傻等。
-            rememberSave(id, viewer, "checking", 0, 0, null, null, null);
+            // 「queued」= 已收到编辑器文件、排队等锁，不在页面上挂「提交中」。
+            rememberSave(id, viewer, "queued", 0, 0, null, null, null);
             // 同一份存档进公平队列：上一个人把行写进总表并生成新视图之后，下一个人再合。
             savePool.submit(() -> {
                 try {
-                    rememberSave(id, viewer, "saving", 0, 0, null, null, null);
+                    rememberSave(id, viewer, "processing", 0, 0, null, null, null);
                     runMergeAndWrite(id, viewer, entry, raw, fetched,
                             seeAll, allowInsertRows, tAck);
                 } catch (Exception e) {
@@ -754,9 +755,8 @@ public class OnlyOfficeEditorController {
         m.put("skipped", skipped == null ? new ArrayList<String>() : skipped);
         m.put("at", System.currentTimeMillis());
         lastSaveByArchive.put(id, m);
-        // "saving" 只是瞬时的「处理中」握手，不落盘：
-        // 万一后台线程异常退出，重启后不会永远显示「保存中」。
-        if ("saving".equals(type)) {
+        // 排队/落盘中的握手状态不落盘，避免重启后永远显示「处理中」。
+        if ("processing".equals(type) || "saving".equals(type)) {
             return;
         }
         try {

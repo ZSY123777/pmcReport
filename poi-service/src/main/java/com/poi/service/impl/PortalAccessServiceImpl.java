@@ -570,7 +570,7 @@ public class PortalAccessServiceImpl implements PortalAccessService {
         return false;
     }
 
-    /** 系统用户表里没有这个姓名。飞书未对上人时不落用户，因此没有角色、也没有页面。 */
+    /** 系统用户表里没有这个登录名（含飞书自动建号前的无账号会话）。 */
     private boolean portalUserExists(String username) {
         if (!StringUtils.hasText(username) || fileVaultUserMapper == null) {
             return false;

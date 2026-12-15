@@ -153,6 +153,7 @@ feishu:
     # 必须与飞书开发者后台「安全设置 > 重定向 URL」完全一致
     redirect-uri: ${FEISHU_OAUTH_REDIRECT_URI:http://127.0.0.1:8091/poi-api/file-vault/auth/feishu/callback}
     frontend-success-url: ${FEISHU_OAUTH_FRONTEND_SUCCESS_URL:http://127.0.0.1:8091/main/}
+    auto-create-vault-user: ${FEISHU_OAUTH_AUTO_CREATE_VAULT_USER:true}
   screenshot:
     directory: ./data/feishu-screenshots
   # Agent 导出成功后自动推飞书群（可用 FEISHU_AGENT_PUSH_ENABLED=false 临时关闭）

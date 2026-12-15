@@ -2,6 +2,7 @@ package com.pva.bottleneck;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
 
@@ -89,6 +90,64 @@ public final class BnRiskEvaluator {
 
     private static boolean isNegative(BigDecimal gap) {
         return gap != null && gap.compareTo(BigDecimal.ZERO) < 0;
+    }
+
+    /**
+     * 与 Sheet 上 {@link BnRiskFormulaLogic#riskLevel} 公式<b>逐条等价</b>的判定。
+     *
+     * <p>公式用的是「天数行」累计天数：第 i 列天数 = 第 i 列结束日 − 首列开始日 + 1。
+     * 三档分别是：周列且 {@code 天数<=30} → 紧急停线；周列且 {@code 天数<=L/T} → 高风险；
+     * 月列且 {@code 天数<=L/T} → 潜在风险（按此优先级取第一个命中）。</p>
+     *
+     * <p><b>为什么需要这一个</b>：瓶颈汇总是否收某个料号，原先用另一套「L/T 覆盖列」口径判断，
+     * 与 Sheet 公式的「累计天数」口径并不等价。两边不一致时，就会出现
+     * 「有底色、没文字」或「进了瓶颈汇总但备注为空」。用同一口径即可根除。</p>
+     */
+    static String evaluateLikeSheetFormula(List<String> periodLabels, Map<String, BigDecimal> gapByPeriod,
+                                           Integer ltDays) {
+        return evaluateLikeSheetFormula(periodLabels, gapByPeriod, ltDays, LocalDate.now());
+    }
+
+    static String evaluateLikeSheetFormula(List<String> periodLabels, Map<String, BigDecimal> gapByPeriod,
+                                           Integer ltDays, LocalDate today) {
+        if (periodLabels == null || periodLabels.isEmpty() || gapByPeriod == null || gapByPeriod.isEmpty()) {
+            return "";
+        }
+        int lt = ltDays == null ? 0 : Math.max(0, ltDays);
+        long cumulativeDays = 0;
+        boolean emergency = false;
+        boolean high = false;
+        boolean potential = false;
+        for (String label : periodLabels) {
+            String hdr = exportHdr(label);
+            BnPeriodRange range = BnPeriodRange.ofLabel(hdr, today);
+            if (range == null) {
+                continue;
+            }
+            boolean week = BnPeriodUtil.isWeekRangeLabel(hdr);
+            boolean month = !week && BnPeriodUtil.isMonthLabel(hdr);
+            cumulativeDays += ChronoUnit.DAYS.between(range.start, range.end) + 1;
+            if (!isNegative(gapByPeriod.get(label))) {
+                continue;
+            }
+            if (week) {
+                if (cumulativeDays <= 30) {
+                    emergency = true;
+                }
+                if (cumulativeDays <= lt) {
+                    high = true;
+                }
+            } else if (month && cumulativeDays <= lt) {
+                potential = true;
+            }
+        }
+        if (emergency) {
+            return "紧急停线风险";
+        }
+        if (high) {
+            return "高风险预警";
+        }
+        return potential ? "潜在风险监控" : "";
     }
 
     private static String exportHdr(String label) {

@@ -143,4 +143,90 @@ class BnRiskEvaluatorTest {
 
         assertEquals("高风险预警", BnRiskEvaluator.evaluate(periods, gaps, 281, today));
     }
+
+    /** 分配后全程不缺（缺口均 >= 0）→ 空串，不得生成瓶颈汇总行。 */
+    @Test
+    void likeSheetFormulaEmptyWhenNoNegativeGap() {
+        LocalDate today = LocalDate.of(2026, 12, 14);
+        List<String> periods = List.of("12/1`12/7", "12/8`12/14", "1月-27");
+        Map<String, BigDecimal> gaps = new LinkedHashMap<>();
+        gaps.put("12/1`12/7", BigDecimal.valueOf(10));
+        gaps.put("12/8`12/14", BigDecimal.valueOf(5));
+        gaps.put("1月-27", BigDecimal.ZERO);
+
+        assertEquals("", BnRiskEvaluator.evaluateLikeSheetFormula(periods, gaps, 60, today));
+    }
+
+    /**
+     * 公式与旧口径的真实分叉点：表格从过去某周开始时，「30 天」是按<b>从首列累计的天数</b>算的，
+     * 而不是从今天算。缺口为负的列累计天数 14（≤30）→ 公式判紧急停线；
+     * 旧口径按「该周是否与今天~+30 天相交」→ 判高风险。两边不一致就会出现「有底色、没文字」。
+     */
+    @Test
+    void likeSheetFormulaCountsDaysFromFirstColumnNotToday() {
+        LocalDate today = LocalDate.of(2026, 12, 14);
+        List<String> periods = List.of("11/1`11/7", "12/1`12/7");
+        Map<String, BigDecimal> gaps = new LinkedHashMap<>();
+        gaps.put("11/1`11/7", BigDecimal.valueOf(100));
+        gaps.put("12/1`12/7", BigDecimal.valueOf(-1));
+
+        // 公式口径：累计 14 天 ≤ 30 → 紧急停线
+        assertEquals("紧急停线风险", BnRiskEvaluator.evaluateLikeSheetFormula(periods, gaps, 60, today));
+        // 旧口径：12/1`12/7 已过去，不与今天~+30 天相交 → 只会判到高风险
+        assertEquals("高风险预警", BnRiskEvaluator.evaluate(periods, gaps, 60, today));
+    }
+
+    /**
+     * 公式里「紧急停线」只用累计天数 {@code <=30}，<b>完全不看 L/T</b>：
+     * 所以即使 L/T 很小，前面几周累计天数仍 ≤30，缺口为负就判紧急停线。
+     * Java 必须照抄这个语义，否则又会与备注文字分叉。
+     */
+    @Test
+    void likeSheetFormulaEmergencyIgnoresLt() {
+        LocalDate today = LocalDate.of(2026, 12, 14);
+        List<String> periods = List.of("12/1`12/7", "12/8`12/14");
+        Map<String, BigDecimal> gaps = new LinkedHashMap<>();
+        gaps.put("12/1`12/7", BigDecimal.valueOf(100));
+        gaps.put("12/8`12/14", BigDecimal.valueOf(-5));
+
+        // 累计天数 14 <= 30 → 紧急停线，与 L/T=7 无关
+        assertEquals("紧急停线风险", BnRiskEvaluator.evaluateLikeSheetFormula(periods, gaps, 7, today));
+    }
+
+    /** 累计天数 ≤ 30 的周列缺口为负 → 紧急停线；与公式 daysR<=30 一致。 */
+    @Test
+    void likeSheetFormulaEmergencyWithinCumulative30Days() {
+        LocalDate today = LocalDate.of(2026, 12, 14);
+        List<String> periods = List.of("12/1`12/7", "12/8`12/14");
+        Map<String, BigDecimal> gaps = new LinkedHashMap<>();
+        gaps.put("12/1`12/7", BigDecimal.valueOf(10));
+        gaps.put("12/8`12/14", BigDecimal.valueOf(-1));
+
+        assertEquals("紧急停线风险", BnRiskEvaluator.evaluateLikeSheetFormula(periods, gaps, 281, today));
+    }
+
+    /** 月列缺口为负且累计天数在 L/T 内 → 潜在风险；周列都已回正。 */
+    @Test
+    void likeSheetFormulaPotentialForNegativeMonth() {
+        LocalDate today = LocalDate.of(2026, 12, 14);
+        List<String> periods = List.of("12/1`12/7", "1月-27");
+        Map<String, BigDecimal> gaps = new LinkedHashMap<>();
+        gaps.put("12/1`12/7", BigDecimal.valueOf(100));
+        gaps.put("1月-27", BigDecimal.valueOf(-1));
+
+        assertEquals("潜在风险监控", BnRiskEvaluator.evaluateLikeSheetFormula(periods, gaps, 281, today));
+    }
+
+    /** 缺口为负，但累计天数已超过 30 且超过 L/T → 空串（公式三个分支都不成立）。 */
+    @Test
+    void likeSheetFormulaEmptyWhenNegativeBeyondLtAnd30Days() {
+        LocalDate today = LocalDate.of(2026, 12, 14);
+        List<String> periods = List.of("12/1`12/20", "12/21`1/10");
+        Map<String, BigDecimal> gaps = new LinkedHashMap<>();
+        gaps.put("12/1`12/20", BigDecimal.valueOf(100));
+        gaps.put("12/21`1/10", BigDecimal.valueOf(-5));
+
+        // 累计天数 41 > 30（非紧急）、> L/T=7（非高风险）→ 空串
+        assertEquals("", BnRiskEvaluator.evaluateLikeSheetFormula(periods, gaps, 7, today));
+    }
 }

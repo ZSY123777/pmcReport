@@ -29,10 +29,10 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 飞书授权码登录：换 token → 落档案 → <b>对齐已有系统账号</b> → 签发与密码登录同一套会话。
- * <p>不自动建号。同一人按飞书工号（user_id，如 E259C4）和姓名一起判定，不按 open_id。
- * 姓名前的 ★ 忽略，与系统本名视为同一人。
- * 工号和姓名对不上时仍然放行，把异常写入登录日志并私信赖金荣。
- * 对不上任何人时仍允许登录，不分配角色，因此看不到任何页面。</p>
+ * <p>未匹配到已有账号时，若开启 {@code feishu.oauth.auto-create-vault-user}（默认开），
+ * 自动写入 file_vault_user 并绑定飞书档案，门户走「全员默认」可见页，可在权限矩阵继续授权；
+ * 仅在建号失败或显式关闭自动建号时签发无用户会话。
+ * 同一人按飞书工号（user_id）和姓名一起判定对齐；姓名前的 ★ 忽略。</p>
  */
 @Slf4j
 @Service
@@ -136,6 +136,18 @@ public class FeishuOauthLoginService {
         StringBuilder remark = new StringBuilder("飞书授权登录成功");
         StringBuilder alert = new StringBuilder();
         FileVaultUser vaultUser = resolveAlignedVaultUser(profile, remark, alert);
+        if (vaultUser == null && oauthConfig().isAutoCreateVaultUser()) {
+            FileVaultUser created = fileVaultAuthService.provisionVaultUserFromFeishu(profile, request);
+            if (created != null) {
+                vaultUser = created;
+                bindProfileToVault(profile, vaultUser);
+                if (remark != null) {
+                    remark.setLength(0);
+                    remark.append("飞书授权登录成功，已自动创建系统账号");
+                }
+                log.info("飞书登录自动建号并完成绑定：{}", created.getUsername());
+            }
+        }
         if (alert.length() > 0) {
             String who = vaultUser != null ? vaultUser.getUsername() : unboundSessionName(profile);
             try {

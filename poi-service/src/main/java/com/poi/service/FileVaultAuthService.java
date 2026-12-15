@@ -1,5 +1,6 @@
 package com.poi.service;
 
+import com.poi.entity.FeishuOauthUser;
 import com.poi.entity.FileVaultUser;
 
 import javax.servlet.http.HttpServletRequest;
@@ -26,10 +27,17 @@ public interface FileVaultAuthService {
                                             boolean rejectIfDisabled);
 
     /**
-     * 飞书已认证、但系统里没有对应账号：签发会话，不建用户。
+     * 飞书已认证、但系统里没有对应账号：签发会话，不建用户（auto-create-vault-user 关闭或无法建号时）。
      * 可见页面由门户按「无此用户」返回空。
      */
     Map<String, Object> issueSessionForUnboundIdentity(String username, HttpServletRequest request, String auditRemark);
+
+    /**
+     * 飞书首次登录且姓名未对上已有账号时，按飞书规范名自动建 file_vault_user（不写 portal_user_role，走全员默认页集合）。
+     *
+     * @return 新建或已存在的账号；无法建号时返回 null
+     */
+    FileVaultUser provisionVaultUserFromFeishu(FeishuOauthUser profile, HttpServletRequest request);
 
     /**
      * 飞书等外部登录在签发会话前失败。独立事务写入，避免被外层回滚一起抹掉。

@@ -96,7 +96,8 @@
               <td>
                 周期列区域<strong>第 1 行</strong>（周/月表头上方的分组行）须与<strong>RD需求汇总</strong>一致，按列填写
                 <code>瓶颈分配-物料</code> 或 <code>光学投产-DP</code>（与RD需求汇总该列分组名相同）。
-                已上传 RD需求汇总 后，导出分机种周需求、投产/订单缺口及 A/B 列风险均固定取<strong>瓶颈分配-物料</strong>（分配后）。
+                导出后分机种<strong>机型行</strong>周需求 = 本表制程组头该周数量 × 本行用量（不乘超领）；
+                <strong>其他机种行</strong>才按 <code>瓶颈分配-物料</code> 去 RD 表 SUMIFS 汇总。
               </td>
             </tr>
           </tbody>

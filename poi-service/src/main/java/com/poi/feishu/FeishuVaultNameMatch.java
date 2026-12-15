@@ -1,11 +1,13 @@
 package com.poi.feishu;
 
+import com.poi.entity.FeishuOauthUser;
 import com.poi.entity.FileVaultUser;
 import com.poi.mapper.FileVaultUserMapper;
 import org.springframework.util.StringUtils;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.regex.Pattern;
@@ -14,7 +16,8 @@ import java.util.regex.Pattern;
  * 飞书姓名 ↔ 系统用户（file_vault_user.username）对齐。
  * <p>
  * 规则：飞书姓名与系统登录名一致（或去掉首尾装饰符号如 {@code ★}、去掉历史冲突后缀 {@code #十六进制}
- * 后一致）则视为同一人；<b>绝不</b>因飞书登录新建孤立账号。
+ * 后一致）则视为同一人。首次飞书登录且对不上已有账号时，由 {@link com.poi.service.FileVaultAuthService#provisionVaultUserFromFeishu}
+ * 按 {@link #provisionUsernameCandidates} 自动写入系统用户表，供权限矩阵授权。
  * </p>
  */
 public final class FeishuVaultNameMatch {
@@ -228,5 +231,46 @@ public final class FeishuVaultNameMatch {
             return preferred;
         }
         return current;
+    }
+
+    /**
+     * 飞书首次登录自动建号时的登录名候选（按优先级）。优先中文规范名，其次英文名、工号，最后 open_id 派生名。
+     */
+    public static List<String> provisionUsernameCandidates(FeishuOauthUser profile) {
+        LinkedHashSet<String> ordered = new LinkedHashSet<>();
+        if (profile == null) {
+            return List.of();
+        }
+        String canon = canonicalName(profile.getName());
+        if (StringUtils.hasText(canon)) {
+            ordered.add(canon);
+        }
+        String en = canonicalName(profile.getEnName());
+        if (StringUtils.hasText(en)) {
+            ordered.add(en);
+        }
+        String job = firstJobNo(profile);
+        if (StringUtils.hasText(job) && job.length() >= 2) {
+            ordered.add(job);
+        }
+        if (StringUtils.hasText(profile.getOpenId())) {
+            String oid = profile.getOpenId().trim();
+            String tail = oid.length() > 16 ? oid.substring(oid.length() - 12) : oid;
+            ordered.add("fs_" + tail);
+        }
+        return new ArrayList<>(ordered);
+    }
+
+    private static String firstJobNo(FeishuOauthUser profile) {
+        if (profile == null) {
+            return "";
+        }
+        if (StringUtils.hasText(profile.getUserId())) {
+            return profile.getUserId().trim();
+        }
+        if (StringUtils.hasText(profile.getEmployeeNo())) {
+            return profile.getEmployeeNo().trim();
+        }
+        return "";
     }
 }

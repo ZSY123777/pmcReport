@@ -1640,6 +1640,21 @@ public final class BnFormulaBuilder {
     }
 
     /**
+     * 分机种机型行周需求（<b>不乘超领</b>）：{@code AK$3*$V6}。
+     *
+     * <p>组头那行的周量本身就是投产计划的分机种投产数（已含该机种的计划量），
+     * 机型行只需按本机种用量换算成这颗料的用量，<b>不再乘 (1+超领)</b>。</p>
+     *
+     * <p>锁定方式与 {@link #mainWeekQty} 一致：组头列不锁、行锁（{@code AK$3}），
+     * 用量锁列、行不锁（{@code $V6}）。</p>
+     */
+    public static String mainWeekQtyNoOver(int groupHdrRow, int qtyRow, int outCol) {
+        String hdr = BnExcelRef.colLetter(outCol) + "$" + groupHdrRow;
+        String qty = "$" + BnExcelRef.colLetter(BnOutLayout.COL_QTY) + qtyRow;
+        return hdr + "*" + qty;
+    }
+
+    /**
      * 投产缺口：SUM(RD 三列块内行) + 缺口专用 MFG（DO+生产工厂厂区）+ 累计到料计划
      * − 机型/其他机种周需求累加。
      *

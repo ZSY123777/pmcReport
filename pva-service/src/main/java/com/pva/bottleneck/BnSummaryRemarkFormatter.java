@@ -2,15 +2,15 @@ package com.pva.bottleneck;
 
 import org.apache.poi.ss.usermodel.ConditionalFormattingRule;
 import org.apache.poi.ss.usermodel.PatternFormatting;
-import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.SheetConditionalFormatting;
 import org.apache.poi.ss.util.CellRangeAddress;
 import org.apache.poi.xssf.usermodel.DefaultIndexedColorMap;
 import org.apache.poi.xssf.usermodel.XSSFColor;
+import org.apache.poi.xssf.usermodel.XSSFSheet;
 import org.apache.poi.xssf.usermodel.XSSFConditionalFormattingRule;
 import org.apache.poi.xssf.usermodel.XSSFPatternFormatting;
 
-/** 瓶颈汇总备注列：按风险等级着色（须在 SXSSF flush 之后调用）。 */
+/** 瓶颈汇总备注列：按单元格文字自动上色（须在 SXSSF flush 之后、作用于底层 XSSFSheet）。 */
 final class BnSummaryRemarkFormatter {
 
     private static final String[] LABELS = {
@@ -27,7 +27,7 @@ final class BnSummaryRemarkFormatter {
     private BnSummaryRemarkFormatter() {
     }
 
-    static void apply(Sheet sheet, int lastDataRow) {
+    static void apply(XSSFSheet sheet, int lastDataRow) {
         if (sheet == null || lastDataRow < BnSummaryLayout.ROW_DATA_START) {
             return;
         }

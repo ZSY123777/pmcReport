@@ -749,29 +749,44 @@ export default {
         }
         const blocked = d.blockedInserts || []
         const saveType = String(d.type || '')
-        if (saveType === 'checking') {
-          if (!this._awaitingSaveAck && at != null && at + 2000 >= (this._watchStartedAt || 0)) {
-            this.beginSaveWait()
-          }
-          return
-        }
-        const isSuccess = saveType === 'merged' || saveType === 'all'
-        // 核对通过，或轮询时已经写成合并完成：都只弹一次，和 Ctrl+S 相同。
-        if (saveType === 'saving' || isSuccess) {
-          if (this._saveAnnounced || this._lastSuccessPopupAt === at) {
-            if (this._awaitingSaveAck) this.finishSavingUi()
+        const accepted = saveType === 'queued' || saveType === 'checking'
+          || saveType === 'processing' || saveType === 'saving'
+        if (accepted) {
+          if (!this._awaitingSaveAck || this._saveAnnounced || this._lastSuccessPopupAt === at) {
+            if (this._awaitingSaveAck) this.closeSavingOverlay()
             return
           }
           this._saveAnnounced = true
           this._lastKnownSaveAt = at
           this._lastNotifiedSaveAt = at
           this._lastSuccessPopupAt = at
-          this.finishSavingUi()
+          this.closeSavingOverlay()
           await this.showSaveResultAlert(
-            '您的到料计划已提交保存。\n\n请点击「确定」。',
-            '保存已完成',
+            '您的改动已提交。\n\n'
+            + '后台正在排队写入总表（无需在本页等待）；若校验未通过会再提示。\n\n'
+            + '请点击「确定」。',
+            '已提交',
             'success'
           )
+          return
+        }
+        const isSuccess = saveType === 'merged' || saveType === 'all'
+        if (isSuccess) {
+          if (this._awaitingSaveAck) {
+            if (!this._saveAnnounced) {
+              this._saveAnnounced = true
+              this._lastKnownSaveAt = at
+              this._lastNotifiedSaveAt = at
+              this._lastSuccessPopupAt = at
+              this.closeSavingOverlay()
+              await this.showSaveResultAlert(
+                '您的到料计划已写入总表。\n\n请点击「确定」。',
+                '保存已完成',
+                'success'
+              )
+            }
+            this.finishSavingUi()
+          }
           return
         }
         const isThisAttempt = this.isSaveResultForThisAttempt(at)

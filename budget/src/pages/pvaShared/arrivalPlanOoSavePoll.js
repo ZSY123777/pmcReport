@@ -19,15 +19,19 @@ export function createArrivalPlanOoSavePoll (ctx) {
     return typeof ctx.getArchiveId === 'function' ? ctx.getArchiveId() : null
   }
 
+  function clearSavingOverlay () {
+    if (typeof ctx.onSavingChange === 'function') {
+      ctx.onSavingChange(false, '')
+    }
+  }
+
   function finish () {
     state.awaiting = false
     if (state.deadlineTimer) {
       clearTimeout(state.deadlineTimer)
       state.deadlineTimer = null
     }
-    if (typeof ctx.onSavingChange === 'function') {
-      ctx.onSavingChange(false, '')
-    }
+    clearSavingOverlay()
   }
 
   function isThisAttempt (at) {
@@ -97,24 +101,29 @@ export function createArrivalPlanOoSavePoll (ctx) {
 
       const blocked = d.blockedInserts || []
       const saveType = String(d.type || '')
-      if (saveType === 'checking') {
-        if (typeof ctx.onSavingChange === 'function') {
-          ctx.onSavingChange(true, '正在核对…')
-        }
-        return
-      }
-      if (saveType === 'saving') {
-        if (state.lastNotifiedAt === at) return
+      const accepted = saveType === 'queued' || saveType === 'checking'
+        || saveType === 'processing' || saveType === 'saving'
+      if (accepted) {
+        if (!state.awaiting || state.lastNotifiedAt === at) return
         markNotified(at)
-        finish()
+        clearSavingOverlay()
         await softAlert(
-          '您的到料计划已提交保存。\n\n请点击「确定」。',
-          '保存已完成',
+          '您的改动已提交。\n\n'
+          + '后台正在排队写入总表（无需在本页等待）；若校验未通过会再提示。\n\n'
+          + '请点击「确定」。',
+          '已提交',
           'info'
         )
         return
       }
       const isSuccess = saveType === 'merged' || saveType === 'all'
+
+      if (saveType === 'modelRejected') {
+        markNotified(at)
+        finish()
+        await alertBlockedModelEdits(d.blockedModelEdits || [])
+        return
+      }
 
       if (saveType === 'rejected' || blocked.length) {
         markNotified(at)
@@ -125,7 +134,7 @@ export function createArrivalPlanOoSavePoll (ctx) {
       }
 
       if (isSuccess && state.awaiting) {
-        markNotified(at)
+        if (state.lastNotifiedAt !== at) markNotified(at)
         finish()
       }
     } catch (e) {

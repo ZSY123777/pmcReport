@@ -92,6 +92,11 @@ public class FeishuProperties {
          * 本地默认 /main/；生产可配完整 URL。
          */
         private String frontendSuccessUrl = "/main/";
+        /**
+         * 飞书登录未匹配到系统账号时，按飞书姓名（规范名）自动写入 file_vault_user。
+         * 角色走「全员默认」（portal_user_role 为空时门户按 default 角色解析可见页）。
+         */
+        private boolean autoCreateVaultUser = true;
     }
 
     @Data

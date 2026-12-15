@@ -118,7 +118,7 @@
 
           <div v-show="mainTab === 'users'" v-loading="usersLoading" class="fm-pane">
             <p class="fm-ops-tip">
-              运维说明：飞书登录必须绑定系统用户后才能进菜单权限；登录成功会把 open_id 写入系统用户，供推送/@人私信。改名以绑定为准，勿依赖同名。
+              运维说明：首次飞书登录会自动创建并绑定系统账号（权限矩阵可搜姓名授权）；登录成功会把 open_id 写入系统用户，供推送/@人私信。未绑定成功时可在本页「按姓名自动绑定」或账号管理手工开号。
             </p>
             <div class="fm-toolbar">
               <el-input
