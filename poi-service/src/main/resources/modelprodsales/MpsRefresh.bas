@@ -3838,6 +3838,8 @@ Private Function 写一张返修公式(ByVal ws As Worksheet, ByVal params As Ob
     Dim plant As String
     Dim wroteRepair As Boolean
     Dim addedRepair As Boolean
+    Dim topLast As Long
+    Dim deptAreaFirst As Long
 
     On Error GoTo 写返修失败
     If 是五百零一表(ws) Then
@@ -3880,10 +3882,30 @@ Private Function 写一张返修公式(ByVal ws As Worksheet, ByVal params As Ob
         End If
     Next r
     If Not groupOnly Then addedRepair = 补RD返修两行(ws, catCol, deptCol, lastR)
+    ' 集团块的部门名是「集团」，数据区没有这个部门。SUMIFS 对不上，第一套月格就是空的。
+    ' 这一套改成把下面各部门上部同一类别加起来。量产、RD、智禾仍按数据区 SUMIFS。
+    topLast = 上部末行(ws, header, catCol)
+    deptAreaFirst = 0
+    If topLast >= 2 Then
+        For r = 2 To topLast
+            If Len(合并格文字(ws.Cells(r, deptCol))) > 0 Then
+                If Trim$(合并格文字(ws.Cells(r, deptCol))) <> "集团" Then
+                    deptAreaFirst = r
+                    Exit For
+                End If
+            End If
+        Next r
+    End If
     For r = 2 To header - 1
-        If 上部要汇总(ws, r, catCol) Then
+        If Not 上部要汇总(ws, r, catCol) Then GoTo NextUpperSum
+        If Trim$(合并格文字(ws.Cells(r, deptCol))) = "集团" Then
+            If deptAreaFirst > 0 And topLast >= deptAreaFirst Then
+                写集团块月汇总 ws, r, catCol, months, monthN, deptAreaFirst, topLast
+            End If
+        Else
             写上部月汇总 ws, r, catCol, deptCol, months, monthN, dataStart, lastR
         End If
+NextUpperSum:
     Next r
     If groupOnly Then
         写一张返修公式 = "只写了上部汇总"
@@ -3962,6 +3984,24 @@ Private Sub 清这些月格(ByVal ws As Worksheet, ByVal rowNum As Long, ByRef m
         Set cell = ws.Cells(rowNum, months(i))
         If cell.MergeCells Then cell.MergeArea.UnMerge
         ws.Cells(rowNum, months(i)).ClearContents
+    Next i
+End Sub
+
+' 集团块不加数据区。数据区部门是量产、RD、智禾，没有「集团」，SUMIFS 会对成 0。
+Private Sub 写集团块月汇总(ByVal ws As Worksheet, ByVal rowNum As Long, ByVal catCol As Long, _
+    ByRef months() As Long, ByVal monthN As Long, ByVal deptFirst As Long, ByVal deptLast As Long)
+    Dim i As Long
+    Dim colLetter As String
+    Dim catLetter As String
+    Dim catAddr As String
+    If deptLast < deptFirst Or monthN < 1 Then Exit Sub
+    catLetter = 列字母(catCol)
+    catAddr = 锚点地址(ws.Cells(rowNum, catCol))
+    清这些月格 ws, rowNum, months, monthN
+    For i = 1 To monthN
+        colLetter = 列字母(months(i))
+        ws.Cells(rowNum, months(i)).Formula = "=SUMIF(" & catLetter & deptFirst & ":" & catLetter & deptLast & "," _
+            & catAddr & "," & colLetter & deptFirst & ":" & colLetter & deptLast & ")"
     Next i
 End Sub
 
