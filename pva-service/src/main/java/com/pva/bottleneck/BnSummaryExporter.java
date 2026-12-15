@@ -85,6 +85,18 @@ public final class BnSummaryExporter {
         BnSummarySheetTheme.fitModelColumn(sheet, BnSummaryLayout.ROW_DATA_START, last);
         applyHeaderAutoFilter(sheet, ctx.weekCount(), last);
         BnExportFreeze.summary(sheet);
+        // 备注列底色由「同一格文字」驱动（与分机种 A/B 风险列一致）：公式算出什么等级，就涂什么色。
+        // 必须作用在底层 XSSFSheet 上，SXSSF 的 getSheetConditionalFormatting 写不出 <dxfs>。
+        BnSummaryRemarkFormatter.apply(unwrapSummaryXssf(sheet), last);
+    }
+
+    private static org.apache.poi.xssf.usermodel.XSSFSheet unwrapSummaryXssf(Sheet sheet) {
+        if (sheet instanceof org.apache.poi.xssf.streaming.SXSSFSheet) {
+            org.apache.poi.xssf.streaming.SXSSFSheet sx = (org.apache.poi.xssf.streaming.SXSSFSheet) sheet;
+            return sx.getWorkbook().getXSSFWorkbook().getSheet(sx.getSheetName());
+        }
+        return sheet instanceof org.apache.poi.xssf.usermodel.XSSFSheet
+                ? (org.apache.poi.xssf.usermodel.XSSFSheet) sheet : null;
     }
 
     private static String resolveBlockRisk(BnExportContext ctx, BnIntegrateValues values,
@@ -93,10 +105,19 @@ public final class BnSummaryExporter {
                                            BnSummaryModelPartition partition) {
         String pn = mat.materialNo;
         List<String> altMembers = values.altGroupMembersForSummary(pn);
-        int ltDays = BnMaterialLt.resolveDays(values, pn, altMembers);
-        return BnSummaryRiskSupport.evaluateProdGapRisk(
+        // 块首行 D 列的料号：大替代组时是竖排第一颗（altMembers.get(0)），否则是主料。
+        // Sheet 上备注公式引用 $H$<块首行>，就是这一行写下的 L/T，必须取同一个料号，
+        // 否则 Java 与公式口径分叉 → 「有底色没文字」或「进了汇总但备注空」。
+        boolean altGroupSiblings = values.hasAltGroupSiblings(pn);
+        String blockFirstPn = altGroupSiblings && !altMembers.isEmpty() ? altMembers.get(0) : pn;
+        // H 列公式 = N(主数据交期)+N(来料检验)，与 BnMaterialLt.mainDays 同源；
+        // 不能用 resolveDays（它会退而取其它替代料的 L/T，与公式不一致）。
+        int ltDays = BnMaterialLt.mainDays(values, blockFirstPn);
+        Map<String, BigDecimal> gapByPeriod = BnSummaryGapCalculator.gapAfterByPeriod(
                 values, demandSummary, periodQty, pn, mat.processOrPcba, partition.allModels(),
-                ctx.periodLabels(), ltDays);
+                ctx.periodLabels(), altMembers);
+        // 与备注列公式（BnRiskFormulaLogic）同口径：算出空串 = 没瓶颈 = 不进瓶颈汇总表
+        return BnRiskEvaluator.evaluateLikeSheetFormula(ctx.periodLabels(), gapByPeriod, ltDays);
     }
 
     public void export(SXSSFWorkbook wb, BnExportContext ctx, BnIntegrateValues values,
@@ -296,9 +317,9 @@ public final class BnSummaryExporter {
                 gapBefore, gapAfter, ordBefore, ordAfter);
         // 备注风险写成公式：与分机种表同一套判定，改周量/缺口后自动重算
         boolean riskFormula = writeRemarkRiskFormula(sheet, theme, ctx, blockFirst, gapAfter);
-        // ② 框线：A~K 块外框；L/M 组内无横线，备注风险仅首行填色。
-        BnSummaryBorderPainter.paintBlock(sheet, blockFirst, blockEnd, theme, riskLevel, !altGroupSiblings,
-                riskFormula);
+        // ② 框线：A~K 块外框；L/M 组内无横线。
+        // 备注列不在这里涂色 —— 底色由 BnSummaryRemarkFormatter 按同一格文字上色（与分机种一致）。
+        BnSummaryBorderPainter.paintBlock(sheet, blockFirst, blockEnd, theme, !altGroupSiblings);
         lastDataRow = Math.max(lastDataRow, blockEnd);
     }
 

@@ -32,6 +32,27 @@ class BnFormulaBuilderTest {
                 "用量行不应锁死，否则整块复制后仍指向原行: " + f);
     }
 
+    /**
+     * 分机种机型行周需求：{@code AK$3*$V6} —— 组头 × 用量，<b>不乘超领</b>，也不跨表取数。
+     */
+    @Test
+    void mainWeekQtyNoOverIsHeaderTimesQtyOnly() {
+        // mainWeekQtyNoOver(组头行, 用量行, 输出列)：列 37 = AK
+        String f = BnFormulaBuilder.mainWeekQtyNoOver(3, 6, 37);
+        String expected = "AK$3*$" + BnExcelRef.colLetter(BnOutLayout.COL_QTY) + "6";
+        assertEquals(expected, f);
+
+        // 不得乘超领，也不得出现任何跨表引用
+        assertFalse(f.contains("(1+N("), "机型行不应乘超领: " + f);
+        assertFalse(f.contains("RD总需求"), "机型行不应跨表取数: " + f);
+        assertFalse(f.contains("SUMIFS"), "机型行应是简单乘法: " + f);
+        assertEquals(1, f.chars().filter(ch -> ch == '*').count(), "应当只有一次乘法: " + f);
+        // 组头锁行不锁列、用量锁列不锁行
+        assertTrue(f.contains("AK$3"), f);
+        assertFalse(f.contains("$AK$3"), f);
+        assertTrue(f.contains("$" + BnExcelRef.colLetter(BnOutLayout.COL_QTY) + "6"), f);
+    }
+
     @Test
     void modelSheetQtyAlignsWithSummaryForNonPcba() {
         BnExportContext ctx = BnFormulaBuilderTestSupport.stubContext();

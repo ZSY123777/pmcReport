@@ -539,17 +539,12 @@ public final class BnIntegrateExporter {
             String periodLabel = periodLabels.get(w - 1);
             for (int i = 0; i < modelCount; i++) {
                 int modelRow = baseRow + i;
-                if (demandFromSummary) {
-                    String modelAddr = BnExcelRef.addrAbsCol(BnOutLayout.COL_ITEM, modelRow);
-                    writeWeekOrDash(sheet, modelRow, outCol,
-                            BnFormulaBuilder.modelDemandWeekAllocAfter(ctx, demandSummary, outCol,
-                                    BnOutLayout.ROW_HDR, modelAddr, pnAddr, periodLabel),
-                            theme);
-                } else {
-                    int hdrRow = groupHdrRows[Math.min(i, groupHdrRows.length - 1)];
-                    BnExportCells.formula(sheet, modelRow, outCol,
-                            BnFormulaBuilder.mainWeekQty(hdrRow, modelRow, mainRow, outCol), theme.weekFormula);
-                }
+                // 机型行永远取「上方制程组头（PCBA/BOSA…）× 本行用量」= AK$3*$V6，不乘超领。
+                // 不走 RD需求汇总：组头那行已经是投产计划的分机种周量，再跨表 SUMIFS 会取成
+                // 「瓶颈分配-物料」全机种合计，同一颗料在多个机种页上会拿到相同数值，机种区分就丢了。
+                int hdrRow = groupHdrRows[Math.min(i, groupHdrRows.length - 1)];
+                BnExportCells.formula(sheet, modelRow, outCol,
+                        BnFormulaBuilder.mainWeekQtyNoOver(hdrRow, modelRow, outCol), theme.weekFormula);
             }
             if (demandFromSummary) {
                 writeWeekOrDash(sheet, otherRow, outCol,

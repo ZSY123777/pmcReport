@@ -77,6 +77,7 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
   private static final String ACTION_ADMIN_UPDATE = "admin_update_user";
   private static final String ACTION_ADMIN_REVOKE_TOKEN = "admin_revoke_token";
   private static final String ACTION_ALIGN = "align_replace";
+  private static final String ACTION_FEISHU_AUTO_PROVISION = "feishu_auto_provision_user";
 
   @Autowired
   private FileVaultUserMapper userMapper;
@@ -436,6 +437,64 @@ public class FileVaultAuthServiceImpl implements FileVaultAuthService {
     String remark = StringUtils.hasText(auditRemark) ? auditRemark.trim() : "飞书登录未匹配系统用户";
     writeLoginLog(null, name, ACTION_LOGIN_SUCCESS, true, token, ip, ua, uri, remark);
     return buildAuthResponse(name, token, now, ip, false);
+  }
+
+  @Override
+  @Transactional(rollbackFor = Exception.class)
+  public FileVaultUser provisionVaultUserFromFeishu(FeishuOauthUser profile, HttpServletRequest request) {
+    if (profile == null) {
+      return null;
+    }
+    String chosen = null;
+    for (String candidate : FeishuVaultNameMatch.provisionUsernameCandidates(profile)) {
+      if (!StringUtils.hasText(candidate)) {
+        continue;
+      }
+      String name = candidate.trim();
+      if (isReservedUsername(name)) {
+        continue;
+      }
+      FileVaultUser existing = userMapper.selectByUsername(name);
+      if (existing != null) {
+        log.info("飞书自动建号：登录名「{}」已存在，绑定到该账号", existing.getUsername());
+        return existing;
+      }
+      chosen = name;
+      break;
+    }
+    if (chosen == null) {
+      log.warn("飞书自动建号失败：无可用登录名 open_id={} name={}", profile.getOpenId(), profile.getName());
+      return null;
+    }
+    String ip = HttpRequestUtils.clientIp(request);
+    String ua = HttpRequestUtils.userAgent(request);
+    String uri = request == null ? null : request.getRequestURI();
+    LocalDateTime now = LocalDateTime.now();
+    FileVaultUser user = new FileVaultUser();
+    user.setUsername(chosen);
+    user.setPassword(PasswordHashes.hash(UUID.randomUUID().toString()));
+    user.setMustChangePassword(false);
+    user.setEnabled(true);
+    String display = FeishuVaultNameMatch.canonicalName(profile.getName());
+    user.setRemark(StringUtils.hasText(display)
+        ? "飞书首次登录自动创建（" + display + "）"
+        : "飞书首次登录自动创建");
+    user.setLoginCount(0);
+    user.setCreatedAt(now);
+    user.setUpdatedAt(now);
+    userMapper.insert(user);
+    log.info("飞书自动建号：「{}」id={} open_id尾={}", chosen, user.getId(), tailOpenId(profile.getOpenId()));
+    writeLoginLog(user.getId(), user.getUsername(), ACTION_FEISHU_AUTO_PROVISION, true, null, ip, ua, uri,
+        "飞书首次登录自动创建系统账号");
+    return user;
+  }
+
+  private static String tailOpenId(String openId) {
+    if (!StringUtils.hasText(openId)) {
+      return "";
+    }
+    String t = openId.trim();
+    return t.length() <= 8 ? t : t.substring(t.length() - 8);
   }
 
   @Override

@@ -17,14 +17,15 @@ public final class BnSheetLayout {
     public static final class ProdPlan {
         public static final int HEADER_ROW = 4;
         public static final int DATA_START_ROW = 5;
-        /** 对齐瓶颈明细导出模板：A 项目辅助、B 备注、C Sheet 名称、D 生产工厂、E 机种、F 制程端、G+ 周期 */
+        /** A 项目辅助、B 备注、C Sheet 名称、D 生产工厂、E 机种、F 制程端、G 良率（不参与周期）、H+ 周期 */
         public static final int COL_PROJECT_AUX = 1;
         public static final int COL_REMARK = 2;
         public static final int COL_SHEET_TITLE = 3;
         public static final int COL_FACTORY = 4;
         public static final int COL_MODEL = 5;
         public static final int COL_PROCESS = 6;
-        public static final int FIRST_PERIOD_COL = 7;
+        /** 周期从 H 起；G 留给良率等手填，不参与分机种取数。 */
+        public static final int FIRST_PERIOD_COL = 8;
         public static final int MAX_PERIOD_COL = 80;
     }
 

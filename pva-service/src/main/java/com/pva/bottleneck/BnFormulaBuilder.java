@@ -427,42 +427,45 @@ public final class BnFormulaBuilder {
     }
 
     /**
-     * 制程组头周量：按「机种 + 制程端」到投产计划里现场找行，再取该周列。
+     * 制程组头周量：行按机种 + 制程找，列用本表第 2 行日期去对投产计划第 4 行。
      *
-     * <p>不在导出时固化行号——用户在投产计划里插/删行（如 BOSA 上方插 10 行）后，
-     * 投产计划的数据整体下移，公式仍能按机种+制程重新定位到正确行。</p>
+     * <p>投产计划删掉某一周后，剩下的日期仍按文字/日期对上，不会整行错位；
+     * 对不上（这周已经删了）则为 0。</p>
      *
-     * <p>制程匹配要容两写：投产计划 F 列可能是 {@code PCBA} 也可能是 {@code 504-xxxx}，
-     * 而组头「项目」列显示的是规范化后的 {@code PCBA}，因此 PCBA 段用「F 列以 504- 开头
-     * 或等于 PCBA」判定；其它制程按文本相等。</p>
+     * <p>制程匹配要容两写：投产计划 F 列可能是 {@code PCBA} 也可能是 {@code 504-xxxx}。</p>
      *
      * @param modelExpr   机种（字面值或单元格地址）
-     * @param procExpr    制程（组头行「项目」列单元格，规范化后的显示值）
-     * @param fallbackRow 找不到时回退的投产计划行号（导出时算出的行）
+     * @param procExpr    制程（组头行「项目」列单元格）
+     * @param fallbackRow 保留参数，不再回退到固定列（删列后固定列会对错周）
      */
     public static String planWeekRefByKey(BnExportContext ctx, String modelExpr, String procExpr,
                                           int fallbackRow, int weekIndex) {
-        int planCol = BnSourceCols.PLAN_WEEK_START + weekIndex - 1;
-        String colLet = BnExcelRef.colLetter(planCol);
+        int outCol = BnOutLayout.COL_WEEK_START + weekIndex - 1;
+        String hdr = BnExcelRef.addrRowLock(outCol, BnOutLayout.ROW_HDR);
         String sh = shPlan(ctx);
         int from = BnSourceCols.PLAN_DATA_START;
         int to = Math.max(ctx.bounds().planEnd, from);
+        int c1 = BnSheetLayout.ProdPlan.FIRST_PERIOD_COL;
+        int c2 = BnSheetLayout.ProdPlan.MAX_PERIOD_COL;
+        int dateRow = BnSheetLayout.ProdPlan.HEADER_ROW;
+        String c1Let = BnExcelRef.colLetter(c1);
+        String c2Let = BnExcelRef.colLetter(c2);
         String modelR = BnExcelRef.colRange(sh, BnSourceCols.PLAN_MODEL, from, to);
         String procR = BnExcelRef.colRange(sh, BnSourceCols.PLAN_PROC, from, to);
-        // 机种「包含」匹配（投产计划机种可能带前后缀）；制程：PCBA 段含 504-* 写法，其余等值
         String pcbaLit = BnExcelRef.lit(BnOutLayout.ITEM_PCBA);
         String procHit = "((" + procExpr + "=" + pcbaLit + ")*((" + procR + "=" + pcbaLit
                 + ")+(LEFT(" + procR + ",4)=\"504-\")>0)"
                 + "+(" + procExpr + "<>" + pcbaLit + ")*(" + procR + "=" + procExpr + "))";
-        String hit = "MATCH(1,INDEX((ISNUMBER(SEARCH(" + modelExpr + "," + modelR + ")))*("
+        String rowHit = "MATCH(1,INDEX((ISNUMBER(SEARCH(" + modelExpr + "," + modelR + ")))*("
                 + procHit + ">0),0),0)";
-        String value = sh + "!" + colLet + "$" + from + ":$" + colLet + "$" + to;
-        // 命中直接用 INDEX 取周量；未命中回退导出时算出的行（合成一个 IFERROR，省掉 LET 与 r<1 判断）
-        return "IFERROR(INDEX(" + value + "," + hit + ")," + sh + "!" + colLet + "$" + fallbackRow + ")";
+        String dates = sh + "!$" + c1Let + "$" + dateRow + ":$" + c2Let + "$" + dateRow;
+        String colHit = "MATCH(" + hdr + "," + dates + ",0)";
+        String data = sh + "!$" + c1Let + "$" + from + ":$" + c2Let + "$" + to;
+        return "IFERROR(INDEX(" + data + "," + rowHit + "," + colHit + "),0)";
     }
 
     /**
-     * 制程组头周量（固定行号版本）：投产计划!G$17 —— 列不锁、行锁。
+     * 制程组头周量（固定行号版本）：投产计划!H$17 —— 列不锁、行锁。G 列为良率，不取数。
      * 锁列会给整行周列钉死同一列，删列后也没法从左边拖着补。
      */
     public static String planWeekRef(BnExportContext ctx, int planExcelRow, int weekIndex) {
@@ -1637,6 +1640,21 @@ public final class BnFormulaBuilder {
      */
     public static String mainWeekQty(int groupHdrRow, int qtyRow, int scrapRow, int outCol) {
         return BnExcelRef.colLetter(outCol) + "$" + groupHdrRow + "*" + qtyTimesOver(qtyRow, scrapRow);
+    }
+
+    /**
+     * 分机种机型行周需求（<b>不乘超领</b>）：{@code AK$3*$V6}。
+     *
+     * <p>组头那行的周量本身就是投产计划的分机种投产数（已含该机种的计划量），
+     * 机型行只需按本机种用量换算成这颗料的用量，<b>不再乘 (1+超领)</b>。</p>
+     *
+     * <p>锁定方式与 {@link #mainWeekQty} 一致：组头列不锁、行锁（{@code AK$3}），
+     * 用量锁列、行不锁（{@code $V6}）。</p>
+     */
+    public static String mainWeekQtyNoOver(int groupHdrRow, int qtyRow, int outCol) {
+        String hdr = BnExcelRef.colLetter(outCol) + "$" + groupHdrRow;
+        String qty = "$" + BnExcelRef.colLetter(BnOutLayout.COL_QTY) + qtyRow;
+        return hdr + "*" + qty;
     }
 
     /**

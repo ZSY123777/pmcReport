@@ -15,20 +15,12 @@ final class BnSummaryBorderPainter {
     }
 
     static void paintBlock(Sheet sheet, int blockFirst, int blockEnd, BnSummarySheetTheme theme,
-                           String risk, boolean mergePn) {
-        paintBlock(sheet, blockFirst, blockEnd, theme, risk, mergePn, false);
-    }
-
-    /**
-     * @param remarkIsFormula 备注格已写风险公式：只套底色，不覆盖值
-     */
-    static void paintBlock(Sheet sheet, int blockFirst, int blockEnd, BnSummarySheetTheme theme,
-                           String risk, boolean mergePn, boolean remarkIsFormula) {
+                           boolean mergePn) {
         if (sheet == null || theme == null || blockEnd < blockFirst) {
             return;
         }
         paintMergedIdentityGrid(sheet, blockFirst, blockEnd, theme, mergePn);
-        paintRemarkModelTypeGrid(sheet, blockFirst, blockEnd, theme, risk, remarkIsFormula);
+        paintRemarkModelTypeGrid(sheet, blockFirst, blockEnd, theme);
     }
 
     /** A~K：合并区框线（列间竖线 + 块顶/块底横线；块内行无内横线）。 */
@@ -47,33 +39,21 @@ final class BnSummaryBorderPainter {
     }
 
     /**
-     * L/M：组内无横线；备注风险仅首行填色。
-     * <p>备注格可能是<b>公式</b>（{@link BnSummaryFormulaBuilder#riskRemarkFormula}），
-     * 此时不能改值，只套底色样式；{@code risk} 为空但仍写了公式时按「高风险」底色兜底，
-     * 让公式重算出风险后颜色也可见。</p>
+     * L/M：组内无横线。<b>备注列不在这里刷任何底色</b>。
+     *
+     * <p>备注文字由 {@link BnSummaryFormulaBuilder#riskRemarkFormula} 计算，底色由
+     * {@link BnSummaryRemarkFormatter} 的条件格式按同一格文字上色 —— 与分机种 Sheet 完全一致。
+     * 这里若按 Java 算出的 {@code risk} 预涂底色，会出现「有底色、没文字」：
+     * Java 的判定窗与 Excel 公式的判定窗不完全等价时，两者就会打架。</p>
      */
     private static void paintRemarkModelTypeGrid(Sheet sheet, int blockFirst, int blockEnd,
-                                                 BnSummarySheetTheme theme, String risk,
-                                                 boolean remarkIsFormula) {
-        boolean hasRisk = risk != null && !risk.isEmpty();
-        String styleRisk = hasRisk ? risk : (remarkIsFormula ? BnSummaryLayout.RISK_HIGH_FALLBACK : null);
+                                                 BnSummarySheetTheme theme) {
         for (int r = blockFirst; r <= blockEnd; r++) {
             int edges = BnSummaryBorderSupport.blockEdges(r, blockFirst, blockEnd);
             for (int c = BnSummaryLayout.COL_REMARK; c <= BnSummaryLayout.COL_MODEL_TYPE; c++) {
                 Cell cell = ensureCell(sheet, r, c);
                 if (r > blockFirst) {
                     cell.setBlank();
-                }
-                if (c == BnSummaryLayout.COL_REMARK && r == blockFirst) {
-                    if (remarkIsFormula) {
-                        cell.setCellStyle(theme.riskRemarkBorder(styleRisk, edges));
-                        continue;
-                    }
-                    if (hasRisk) {
-                        cell.setCellValue(risk);
-                        cell.setCellStyle(theme.riskRemarkBorder(risk, edges));
-                        continue;
-                    }
                 }
                 cell.setCellStyle(theme.remarkBorder(edges));
             }

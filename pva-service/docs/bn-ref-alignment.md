@@ -27,10 +27,10 @@
 
 | 行 | 参考 xlsm | PVA |
 |----|-----------|-----|
-| 机型 | 制程组头周列 × 用量 × (1+超领)（投产计划，非 RD 表） | `BnFormulaBuilder.mainWeekQty` |
+| 机型 | 制程组头周列 × 用量（**不乘超领**，如 `AK$3*$V6`；投产计划，非 RD 表） | `BnFormulaBuilder.mainWeekQtyNoOver` |
 | 其他机种 | `SUMIFS(RD总需求!周列, …)`（RD 已含用量，**不再乘用量**） | `BnFormulaBuilder.rdOtherWeekForMaterial` |
 | 到料计划 | 单料号 `INDEX+MATCH($I4)`；大替代组 **各替代料到料相加** | `arrivalWeekForModelBlock` / 汇总 `arrivalWeekSumForMembers` |
-| 投产缺口 | 库存+到料 − 累计周需求 | 有需求汇总时机型/其他机种周列固定瓶颈分配-物料，再 `gapProdCumulative` |
+| 投产缺口 | 库存+到料 − 累计周需求（机型行取本表组头×用量，其他机种取 RD 表） | `gapProdCumulative` |
 | 订单缺口 | 库存+未清+OPR − 累计周需求 | 周需求口径同投产；`gapOrdCumulative` |
 
 ## 分机种投产/订单缺口（生产工厂）

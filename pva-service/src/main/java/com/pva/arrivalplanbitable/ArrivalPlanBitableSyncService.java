@@ -129,7 +129,7 @@ public class ArrivalPlanBitableSyncService {
                 && triggeredBy.endsWith("08:00");
     }
 
-    /** 同步成功后：生成矩阵 xlsx 并发到群（文件名到料计划yyyyMMdd01）。 */
+    /** 同步成功后：生成矩阵 xlsx 并发到群（文件名到料明细-结果yyyyMMdd01）。 */
     private String maybeNotifySuccess(int stored, int skipped, int sequenceOfDay) {
         ArrivalPlanBitableProperties.Notify n = properties.getNotify();
         if (!n.isEnabled() || !org.springframework.util.StringUtils.hasText(n.getChatId())) {
