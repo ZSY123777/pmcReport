@@ -26,7 +26,15 @@ public final class PvaPageCatalog {
             "pvaProdDemandPlanPersonal",
             "pvaMpBomMaintain",
             "pvaMpDemandSummary",
-            "pvaMpAltGroupLarge"
+            "pvaMpAltGroupLarge",
+            "pvaMrpRun",
+            "pvaMrpResult",
+            "pvaMrpDemand",
+            "pvaMrpSupply",
+            "pvaMrpNetting",
+            "pvaMrpException",
+            "pvaMrpPurchase",
+            "pvaMrpProduction"
     ));
 
     private PvaPageCatalog() {
@@ -57,6 +65,14 @@ public final class PvaPageCatalog {
         add(list, "pvaMpBomMaintain", "BOM维护", "物料计划", "/pvaMpBomMaintain/");
         add(list, "pvaMpDemandSummary", "光学投产汇总", "物料计划", "/pvaMpDemandSummary/");
         add(list, "pvaMpAltGroupLarge", "大替代组维护", "物料计划", "/pvaMpAltGroupLarge/");
+        add(list, "pvaMrpRun", "MRP 运算触发", "研发 MRP", "/pvaMrpRun/");
+        add(list, "pvaMrpResult", "运算结果与缺口", "研发 MRP", "/pvaMrpResult/");
+        add(list, "pvaMrpDemand", "需求明细", "研发 MRP", "/pvaMrpDemand/");
+        add(list, "pvaMrpSupply", "供给明细", "研发 MRP", "/pvaMrpSupply/");
+        add(list, "pvaMrpNetting", "净需求扣减", "研发 MRP", "/pvaMrpNetting/");
+        add(list, "pvaMrpException", "例外信息", "研发 MRP", "/pvaMrpException/");
+        add(list, "pvaMrpPurchase", "采购建议", "研发 MRP", "/pvaMrpPurchase/");
+        add(list, "pvaMrpProduction", "生产建议", "研发 MRP", "/pvaMrpProduction/");
         return Collections.unmodifiableList(list);
     }
 

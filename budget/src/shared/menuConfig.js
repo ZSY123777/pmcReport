@@ -431,6 +431,56 @@ const GROUP_CATALOG = new Map(MENU_DEFAULT.map((g) => [g.id, g]))
  * 注意：这里登记的项不会自动出现在侧边栏，必须由库表 menu_config 显式挂载。
  */
 export const PAGE_REGISTRY = {
+  pvaMrpRun: {
+    path: '/pvaMrpRun/',
+    pageKey: 'pvaMrpRun',
+    label: '选择版本与计划期，手动执行一次运算批次',
+    desc: '运算触发',
+    hint: '计算在 Python 引擎，可长达数分钟'
+  },
+  pvaMrpResult: {
+    path: '/pvaMrpResult/',
+    pageKey: 'pvaMrpResult',
+    label: '按批次查看物料周度缺口',
+    desc: '运算结果',
+    hint: '默认只显示有缺口的行'
+  },
+  pvaMrpDemand: {
+    path: '/pvaMrpDemand/',
+    pageKey: 'pvaMrpDemand',
+    label: 'BOM 展开后的需求明细',
+    desc: '需求明细'
+  },
+  pvaMrpSupply: {
+    path: '/pvaMrpSupply/',
+    pageKey: 'pvaMrpSupply',
+    label: '库存与在途供给明细',
+    desc: '供给明细'
+  },
+  pvaMrpNetting: {
+    path: '/pvaMrpNetting/',
+    pageKey: 'pvaMrpNetting',
+    label: '逐周滚动扣减过程',
+    desc: '净需求扣减'
+  },
+  pvaMrpException: {
+    path: '/pvaMrpException/',
+    pageKey: 'pvaMrpException',
+    label: '缺 BOM、需求逾期等例外',
+    desc: '例外信息'
+  },
+  pvaMrpPurchase: {
+    path: '/pvaMrpPurchase/',
+    pageKey: 'pvaMrpPurchase',
+    label: '外购件缺口的建议下单',
+    desc: '采购建议'
+  },
+  pvaMrpProduction: {
+    path: '/pvaMrpProduction/',
+    pageKey: 'pvaMrpProduction',
+    label: '自制件缺口的建议投产',
+    desc: '生产建议'
+  },
   orgChart: {
     path: '/orgChart/',
     pageKey: 'orgChart',

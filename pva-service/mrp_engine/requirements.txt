@@ -1,0 +1,12 @@
+# MRP 计算引擎依赖（pva-service/mrp_engine）
+#
+# 安装：
+#   cd pva-service/mrp_engine
+#   python -m pip install -r requirements.txt
+#
+# 说明：
+#   * 不依赖 pandas —— 全部用 pyodbc + openpyxl 直连，与 pva-service 的 .venv 兼容
+#   * pyodbc 需要系统已装 ODBC 驱动（Windows 自带「SQL Server」，建议装 17 或 18）
+
+pyodbc>=5.0
+openpyxl>=3.1

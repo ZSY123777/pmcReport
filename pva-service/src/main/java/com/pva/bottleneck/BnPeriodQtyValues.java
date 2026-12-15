@@ -152,6 +152,39 @@ public final class BnPeriodQtyValues {
         }
     }
 
+    /**
+     * 飞书共享到料（{@link BnArrivalFromBitable}）替换上传到料后，缺口/风险计算改用同一份。
+     * 与表内「到料计划」Sheet 必须同源，否则「进了瓶颈汇总但备注公式算不出风险」。
+     *
+     * @param arrivalRows     RowNo + MaterialNo 行映射
+     * @param arrivalQty      「RowNo\t周期标签」→ 数量
+     */
+    void overrideArrival(List<Map<String, Object>> arrivalRows, Map<String, BigDecimal> arrivalQty) {
+        if (arrivalRows == null || arrivalQty == null) {
+            return;
+        }
+        Map<Integer, String> pnByRowNo = new HashMap<>();
+        for (Map<String, Object> row : arrivalRows) {
+            String pn = str(row.get("MaterialNo"));
+            if (!pn.isEmpty()) {
+                pnByRowNo.put(intVal(row.get("RowNo")), pn);
+            }
+        }
+        arrivalByKey.clear();
+        for (Map.Entry<String, BigDecimal> e : arrivalQty.entrySet()) {
+            String key = e.getKey();
+            int tab = key.indexOf('\t');
+            if (tab <= 0) {
+                continue;
+            }
+            String pn = pnByRowNo.get(intVal(key.substring(0, tab)));
+            if (pn == null || pn.isEmpty()) {
+                continue;
+            }
+            putArrivalAliases(pn, key.substring(tab + 1), e.getValue());
+        }
+    }
+
     private void loadRdOther(JdbcTemplate jdbc, String user) {
         List<Map<String, Object>> rows = BnUserDataScope.queryForList(jdbc,
                 "SELECT ModelName, BomMaterialNo, PeriodLabel, QtyValue FROM dbo.BN_RdDemand "

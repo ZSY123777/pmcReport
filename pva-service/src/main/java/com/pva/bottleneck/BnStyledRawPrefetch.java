@@ -56,6 +56,9 @@ final class BnStyledRawPrefetch {
 
     final Map<Integer, BnProdPlanPeriodCaption> prodPeriodCaptions;
 
+    /** 到料已换成飞书共享数据（BnArrivalFromBitable 生效）时为 true。 */
+    final boolean arrivalShared;
+
 
 
     private BnStyledRawPrefetch(List<Map<String, Object>> altGroupRows,
@@ -80,7 +83,9 @@ final class BnStyledRawPrefetch {
 
                                 List<Map<String, Object>> locationRows,
 
-                                Map<Integer, BnProdPlanPeriodCaption> prodPeriodCaptions) {
+                                Map<Integer, BnProdPlanPeriodCaption> prodPeriodCaptions,
+
+                                boolean arrivalShared) {
 
         this.altGroupRows = altGroupRows;
 
@@ -114,6 +119,19 @@ final class BnStyledRawPrefetch {
 
         this.prodPeriodCaptions = prodPeriodCaptions;
 
+        this.arrivalShared = arrivalShared;
+
+    }
+
+    /**
+     * Java 侧缺口/风险计算与表内「到料计划」Sheet 必须同源。
+     * 飞书共享到料生效时，把同一份数据灌进 {@code periodQty}；
+     * 否则会出现「进了瓶颈汇总但备注公式算不出风险」（两边到料口径不一致）。
+     */
+    void applySharedArrivalTo(BnPeriodQtyValues periodQty) {
+        if (arrivalShared) {
+            periodQty.overrideArrival(arrivalBaseRows, arrivalQty);
+        }
     }
 
 
@@ -272,7 +290,7 @@ final class BnStyledRawPrefetch {
 
                 invFuture.join(), invBlockFuture.join(), arrivalPeriods, arrivalQty,
 
-                arrivalBaseRows, locFuture.join(), prodCapFuture.join());
+                arrivalBaseRows, locFuture.join(), prodCapFuture.join(), fromBitable != null);
 
     }
 

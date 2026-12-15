@@ -16,12 +16,14 @@ final class BnRiskFormulaLogic {
      * 不能用 {@code IFERROR(FIND(...),0)>0} —— 那样会把整个区域压成一个标量，导致结果恒为 0。</p>
      *
      * <ol>
-     *   <li><b>紧急停线风险</b>：周列缺口 &lt; 0，且该周与 [今天, 今天+30天] 相交</li>
-     *   <li><b>高风险预警</b>：周列缺口 &lt; 0，且 天数行 ≤ L/T（在备料窗口内）</li>
-     *   <li><b>潜在风险监控</b>：月列缺口 &lt; 0，且 天数行 ≤ L/T</li>
+     *   <li><b>紧急停线风险</b>：周列缺口 &lt; 0，且累计天数 ≤ 30（不看 L/T）</li>
+     *   <li><b>高风险预警</b>：其余周列缺口 &lt; 0（拆周缺料，不看 L/T）。L/T 很短、L/T 内没有缺口时仍算拆周</li>
+     *   <li><b>潜在风险监控</b>：月列缺口 &lt; 0，且累计天数 ≤ L/T</li>
      * </ol>
      *
-     * @param ltDaysRow 第 1 行「天数」累计行（随日期重算，作 L/T 闸门）
+     * <p>优先级：一个月内 &gt; 拆周 &gt; L/T。同一周不会同时报两档。</p>
+     *
+     * @param ltDaysRow 天数累计行。30 天闸门和高风险不看 L/T；潜在风险仍用它和 L/T 比较
      */
     static String riskLevel(int ltRow, int ltCol, int gapRow, int hdrRow, int ltDaysRow,
                             int weekStartCol, int lastWeekCol) {
@@ -36,11 +38,11 @@ final class BnRiskFormulaLogic {
         String isMonth = "ISNUMBER(" + hdrR + ")";
         String neg = "(" + gapR + "<0)";
         String inLt = "(" + daysR + "<=" + lt + ")";
-        // 紧急停线：周列、缺口<0、且落在未来 30 天内（天数行 ≤ 30）
+        // 紧急停线：周列、缺口<0、累计天数 ≤ 30。不看 L/T
         String emergency = "SUMPRODUCT(" + isWeek + "*" + neg + "*(" + daysR + "<=30))>0";
-        // 高风险：周列、缺口<0、且在 L/T 备料窗口内
-        String high = "SUMPRODUCT(" + isWeek + "*" + neg + "*" + inLt + ")>0";
-        // 潜在风险：月列、缺口<0、且在 L/T 备料窗口内
+        // 拆周缺料：周列缺口<0 即高风险，不看 L/T。30 天内的周由上面的 IF 先判成紧急停线
+        String high = "SUMPRODUCT(" + isWeek + "*" + neg + ")>0";
+        // 潜在风险：月列、缺口<0、且累计天数 ≤ L/T
         String potential = "SUMPRODUCT(" + isMonth + "*" + neg + "*" + inLt + ")>0";
         return "IFERROR(IF(" + emergency + ",\"紧急停线风险\",IF(" + high + ",\"高风险预警\",IF(" + potential
                 + ",\"潜在风险监控\",\"\"))),\"\")";
@@ -61,7 +63,7 @@ final class BnRiskFormulaLogic {
         String ltDate = "TODAY()+" + lt;
         String emergency = "SUMPRODUCT(" + week + "*(" + gapR + "<0)*(" + endD + ">=TODAY())*("
                 + startD + "<=TODAY()+30))>0";
-        String high = "SUMPRODUCT(" + week + "*(" + gapR + "<0)*(" + startD + "<=" + ltDate + "))>0";
+        String high = "SUMPRODUCT(" + week + "*(" + gapR + "<0))>0";
         String potential = "SUMPRODUCT((ISNUMBER(" + hdrR + "))*(" + gapR + "<0)*(DATE(YEAR(" + hdrR
                 + "),MONTH(" + hdrR + "),1)<=" + ltDate + ")*(EOMONTH(" + hdrR + ",0)>=" + ltDate + "))>0";
         return "IFERROR(IF(" + emergency + ",\"紧急停线风险\",IF(" + high + ",\"高风险预警\",IF(" + potential

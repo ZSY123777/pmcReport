@@ -72,11 +72,16 @@ public class BottleneckStyledExporter {
             BnExportSession.recordRawSheetsMs(System.currentTimeMillis() - tRawWrite);
             long tIntegrateWait = System.currentTimeMillis();
             BnIntegrateValues values = await(valuesFuture, "integrateValues");
+            BnPeriodQtyValues periodQty = await(periodFuture, "periodQty");
+            // 表内「到料计划」Sheet 已换成飞书共享数据时，Java 的缺口/风险计算必须用同一份
+            //（已按投产计划表头逐列对齐：每个时间段只在周列或月列取一次，不会重复累加），
+            // 否则「进了瓶颈汇总但备注公式算不出风险」。
+            raw.applySharedArrivalTo(periodQty);
             BnIntegrateExportData integrateData = BnIntegrateExportData.assemble(
                     await(ctxFuture, "exportContext"),
                     values,
                     await(demandFuture, "demandSummary"),
-                    await(periodFuture, "periodQty"),
+                    periodQty,
                     await(extrasFuture, "sheetExtras"));
             BnExportSession.recordIntegratePrefetchWaitMs(System.currentTimeMillis() - tIntegrateWait);
             long tIntegrateWrite = System.currentTimeMillis();

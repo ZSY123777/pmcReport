@@ -45,6 +45,12 @@ pva:
 
   # 数据清洗：上传 → 公式断链转纯值（样式全保留）→ 下载。
   # 一次性工具，产物只保留 30 天，每天 03:10 扫一次删过期文件。
+  mrp:
+    engine-dir: mrp_engine
+    python: python
+    run-timeout-ms: 600000
+    admin-timeout-ms: 120000
+
   data-clean:
     directory: ${DATA_CLEAN_DIR:./data/data-clean}
     # 587MB 的「RD物料总需求」要能传，给到 1GB（与 multipart 上限一致）

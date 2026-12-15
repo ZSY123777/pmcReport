@@ -1,0 +1,76 @@
+<template>
+  <div class="mp-page">
+    <div class="mp-shell">
+      <header class="mp-header">
+        <div>
+          <h1 class="mp-title">MRP 运算触发</h1>
+          <p class="mp-sub">在此手动触发运算批次；下方链接打开各查询页（按批次只读）。</p>
+        </div>
+        <el-tag :type="backendOk ? 'success' : 'danger'" effect="plain">{{ backendOk ? '已连接' : '未连接' }}</el-tag>
+      </header>
+      <el-alert v-if="lastError" type="error" :title="lastError" show-icon closable @close="lastError = ''" />
+      <el-alert v-if="lastSuccess" type="success" :title="lastSuccess" show-icon closable @close="lastSuccess = ''" />
+      <section class="mrp-card">
+        <el-form label-width="100px">
+          <el-form-item label="运算版本">
+            <el-select v-model="form.calcVersion" style="width:300px">
+              <el-option v-for="v in calcVersions" :key="v" :label="v" :value="v" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="快照日"><el-date-picker v-model="form.snapshotDate" type="date" value-format="YYYY-MM-DD" /></el-form-item>
+          <el-form-item label="计划起"><el-date-picker v-model="form.scopeStart" type="date" value-format="YYYY-MM-DD" /></el-form-item>
+          <el-form-item label="计划止"><el-date-picker v-model="form.scopeEnd" type="date" value-format="YYYY-MM-DD" /></el-form-item>
+          <el-form-item>
+            <el-button type="primary" size="large" :loading="running" @click="onRun">执行 MRP 运算</el-button>
+            <el-button @click="reloadRuns">刷新批次</el-button>
+          </el-form-item>
+        </el-form>
+      </section>
+      <section class="mrp-card mrp-links">
+        <a href="/pvaMrpResult/" target="_blank">运算结果</a>
+        <a href="/pvaMrpDemand/" target="_blank">需求</a>
+        <a href="/pvaMrpSupply/" target="_blank">供给</a>
+        <a href="/pvaMrpNetting/" target="_blank">净需求</a>
+        <a href="/pvaMrpException/" target="_blank">例外</a>
+        <a href="/pvaMrpPurchase/" target="_blank">采购建议</a>
+        <a href="/pvaMrpProduction/" target="_blank">生产建议</a>
+      </section>
+      <el-table :data="runs" border size="small" v-loading="runsLoading">
+        <el-table-column prop="run_no" label="批次" width="140" />
+        <el-table-column prop="calc_version" label="版本" width="130" />
+        <el-table-column prop="status" label="状态" width="80" />
+        <el-table-column prop="finished_at" label="完成时间" />
+      </el-table>
+    </div>
+  </div>
+</template>
+<script>
+import { fetchMrpMeta, fetchMrpRuns, runMrp, readMrpError } from '../../pvaMrpShared/mrpApi'
+function monday() { const d = new Date(); const w = d.getDay()||7; d.setDate(d.getDate()-w+1); return d.toISOString().slice(0,10) }
+export default {
+  data() {
+    const s = monday()
+    const e = new Date(s); e.setMonth(e.getMonth()+12)
+    return { backendOk:false, lastError:'', lastSuccess:'', calcVersions:[], form:{ calcVersion:'6+6 组合执行版', snapshotDate:'', scopeStart:s, scopeEnd:e.toISOString().slice(0,10) }, running:false, runs:[], runsLoading:false }
+  },
+  async mounted() {
+    const y = new Date(); y.setDate(y.getDate()-1); this.form.snapshotDate = y.toISOString().slice(0,10)
+    try { const m = await fetchMrpMeta(); this.backendOk=true; this.calcVersions=m.calcVersions||[]; if(m.defaultCalcVersion) this.form.calcVersion=m.defaultCalcVersion } catch(e){ this.lastError=readMrpError(e) }
+    await this.reloadRuns()
+  },
+  methods: {
+    async reloadRuns() { this.runsLoading=true; try{ this.runs=(await fetchMrpRuns(1,30)).rows||[] } catch(e){ this.lastError=readMrpError(e) } finally{ this.runsLoading=false } },
+    async onRun() {
+      this.running=true; this.lastError=''; this.lastSuccess=''
+      try {
+        const out = await runMrp({ calcVersion:this.form.calcVersion, snapshotDate:this.form.snapshotDate, scopeStart:this.form.scopeStart, scopeEnd:this.form.scopeEnd, runType:'全量' })
+        this.lastSuccess = '完成 ' + (out.runNo||'')
+        await this.reloadRuns()
+      } catch(e){ this.lastError=readMrpError(e) } finally { this.running=false }
+    }
+  }
+}
+</script>
+<style scoped>
+.mp-page{padding:20px;background:#f5f7fa;min-height:100vh}.mp-title{font-size:22px;font-weight:600}.mp-sub{font-size:13px;color:#666;margin-top:6px}.mrp-card{background:#fff;padding:16px;margin:12px 0;border-radius:8px}.mrp-links{display:flex;flex-wrap:wrap;gap:12px}.mrp-links a{color:#409eff}
+</style>

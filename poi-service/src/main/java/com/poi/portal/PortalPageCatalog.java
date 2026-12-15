@@ -111,7 +111,15 @@ public final class PortalPageCatalog {
                 "pvaOpoEdit",
                 "pvaMpBomMaintain",
                 "pvaMpDemandSummary",
-                "pvaMpAltGroupLarge"
+                "pvaMpAltGroupLarge",
+                "pvaMrpRun",
+                "pvaMrpResult",
+                "pvaMrpDemand",
+                "pvaMrpSupply",
+                "pvaMrpNetting",
+                "pvaMrpException",
+                "pvaMrpPurchase",
+                "pvaMrpProduction"
         );
     }
 

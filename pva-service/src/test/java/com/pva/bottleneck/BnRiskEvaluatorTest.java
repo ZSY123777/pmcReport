@@ -217,16 +217,36 @@ class BnRiskEvaluatorTest {
         assertEquals("潜在风险监控", BnRiskEvaluator.evaluateLikeSheetFormula(periods, gaps, 281, today));
     }
 
-    /** 缺口为负，但累计天数已超过 30 且超过 L/T → 空串（公式三个分支都不成立）。 */
+    /**
+     * 287-0136 这类：L/T 很短，L/T 内的周不缺，拆周后面的周缺口为负。
+     * 累计天数已超过 30，所以不是紧急停线；周列不看 L/T，判高风险（拆周缺料）。
+     */
     @Test
-    void likeSheetFormulaEmptyWhenNegativeBeyondLtAnd30Days() {
-        LocalDate today = LocalDate.of(2026, 12, 14);
-        List<String> periods = List.of("12/1`12/20", "12/21`1/10");
+    void likeSheetFormulaSplitWeekBeyondShortLtIsHigh() {
+        LocalDate today = LocalDate.of(2026, 12, 15);
+        List<String> periods = List.of("12/8`12/14", "12/15`12/21", "12/22`12/31", "1/1`1/11", "2/2`2/8");
         Map<String, BigDecimal> gaps = new LinkedHashMap<>();
-        gaps.put("12/1`12/20", BigDecimal.valueOf(100));
-        gaps.put("12/21`1/10", BigDecimal.valueOf(-5));
+        gaps.put("12/8`12/14", BigDecimal.valueOf(100));
+        gaps.put("12/15`12/21", BigDecimal.valueOf(50));
+        gaps.put("12/22`12/31", BigDecimal.valueOf(20));
+        gaps.put("1/1`1/11", BigDecimal.valueOf(10));
+        gaps.put("2/2`2/8", BigDecimal.valueOf(-5));
 
-        // 累计天数 41 > 30（非紧急）、> L/T=7（非高风险）→ 空串
-        assertEquals("", BnRiskEvaluator.evaluateLikeSheetFormula(periods, gaps, 7, today));
+        // 2 月这列累计天数已超过 30，也超过 L/T=14，但仍是拆周周列 → 高风险
+        assertEquals("高风险预警", BnRiskEvaluator.evaluateLikeSheetFormula(periods, gaps, 14, today));
+        assertEquals("高风险预警", BnRiskEvaluator.evaluate(periods, gaps, 14, today));
+    }
+
+    /** 只有月列缺口、且累计天数已超过 L/T → 空串。L/T 闸门只留在月份列。 */
+    @Test
+    void likeSheetFormulaMonthBeyondLtStaysEmpty() {
+        LocalDate today = LocalDate.of(2026, 12, 15);
+        List<String> periods = List.of("12/8`12/14", "6月-27");
+        Map<String, BigDecimal> gaps = new LinkedHashMap<>();
+        gaps.put("12/8`12/14", BigDecimal.valueOf(100));
+        gaps.put("6月-27", BigDecimal.valueOf(-5));
+
+        assertEquals("", BnRiskEvaluator.evaluateLikeSheetFormula(periods, gaps, 14, today));
+        assertEquals("", BnRiskEvaluator.evaluate(periods, gaps, 14, today));
     }
 }

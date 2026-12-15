@@ -7,10 +7,10 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 分机种/汇总风险：只看投产缺口（分配后总缺口），且只看 L/T 覆盖到的列（列开始日不晚于今天+L/T）。
- * 1. 这类列里，与 [今天, 今天+30天] 相交的周为负 → 紧急停线
- * 2. 否则其余周为负 → 高风险预警
- * 3. 否则月份列为负 → 潜在风险监控（同一 L/T、同一处开始为负，结果相同）
+ * 分机种/汇总风险：只看投产缺口（分配后总缺口）。
+ * 1. 与 [今天, 今天+30天] 相交的周为负 → 紧急停线（不看 L/T）
+ * 2. 否则其余周为负 → 高风险预警（拆周缺料，不看 L/T）
+ * 3. 否则月份列为负且落在今天+L/T 内 → 潜在风险监控
  */
 public final class BnRiskEvaluator {
 
@@ -64,13 +64,20 @@ public final class BnRiskEvaluator {
         return "";
     }
 
-    /** 投产缺口为负，且该列没有整段落在今天+L/T 之后。 */
+    /**
+     * 周列：缺口为负即计入（拆周不看 L/T）。
+     * 月列：缺口为负，且该列没有整段落在今天+L/T 之后。
+     */
     private static boolean countsForRisk(String label, Map<String, BigDecimal> gapByPeriod,
                                          LocalDate today, LocalDate ltHorizon) {
         if (!isNegative(gapByPeriod.get(label))) {
             return false;
         }
-        return columnReachesLt(exportHdr(label), today, ltHorizon);
+        String hdr = exportHdr(label);
+        if (BnPeriodUtil.isWeekRangeLabel(hdr)) {
+            return true;
+        }
+        return columnReachesLt(hdr, today, ltHorizon);
     }
 
     private static boolean columnReachesLt(String hdr, LocalDate today, LocalDate ltHorizon) {
@@ -96,7 +103,7 @@ public final class BnRiskEvaluator {
      * 与 Sheet 上 {@link BnRiskFormulaLogic#riskLevel} 公式<b>逐条等价</b>的判定。
      *
      * <p>公式用的是「天数行」累计天数：第 i 列天数 = 第 i 列结束日 − 首列开始日 + 1。
-     * 三档分别是：周列且 {@code 天数<=30} → 紧急停线；周列且 {@code 天数<=L/T} → 高风险；
+     * 三档分别是：周列且 {@code 天数<=30} → 紧急停线；其余周列为负 → 高风险（拆周，不看 L/T）；
      * 月列且 {@code 天数<=L/T} → 潜在风险（按此优先级取第一个命中）。</p>
      *
      * <p><b>为什么需要这一个</b>：瓶颈汇总是否收某个料号，原先用另一套「L/T 覆盖列」口径判断，
@@ -134,9 +141,8 @@ public final class BnRiskEvaluator {
                 if (cumulativeDays <= 30) {
                     emergency = true;
                 }
-                if (cumulativeDays <= lt) {
-                    high = true;
-                }
+                // 拆周：周列缺口为负即高风险，L/T 很短也不丢掉
+                high = true;
             } else if (month && cumulativeDays <= lt) {
                 potential = true;
             }

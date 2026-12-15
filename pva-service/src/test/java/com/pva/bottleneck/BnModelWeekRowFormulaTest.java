@@ -47,5 +47,19 @@ class BnModelWeekRowFormulaTest {
         assertTrue(f.contains("\"PN-A\""), f);
         assertTrue(f.contains("\"PN-B\""), f);
         assertTrue(f.contains("+"), f);
+        assertTrue(f.contains(BnExcelRef.addrAbsCol(weekCol, BnOutLayout.ROW_HDR)), f);
+    }
+
+    /** 需求汇总表头在第 7 行。对第 2 行会 MATCH 空单元格，三颗料到料加总变成 0。 */
+    @Test
+    void summaryArrivalSumsMembersAgainstHeaderRow() {
+        int weekCol = BnSummaryLayout.COL_WEEK_START;
+        String f = BnFormulaBuilder.arrivalWeekSumForMembers(java.util.List.of("140-1473", "140-1694", "140-1319"),
+                weekCol, 8, BnSummaryLayout.ROW_HDR);
+        assertTrue(f.contains("\"140-1473\""), f);
+        assertTrue(f.contains("\"140-1694\""), f);
+        assertTrue(f.contains("\"140-1319\""), f);
+        assertTrue(f.contains(BnExcelRef.addrAbsCol(weekCol, BnSummaryLayout.ROW_HDR)), f);
+        assertFalse(f.contains(BnExcelRef.addrAbsCol(weekCol, BnOutLayout.ROW_HDR)), f);
     }
 }

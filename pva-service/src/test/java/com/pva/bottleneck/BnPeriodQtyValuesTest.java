@@ -48,4 +48,27 @@ class BnPeriodQtyValuesTest {
         BnPeriodQtyValues qty = BnPeriodQtyValues.load(jdbc, "u");
         assertEquals(0, BigDecimal.ZERO.compareTo(qty.planWeek("M1", "PCBA", "W1")));
     }
+
+    /** 飞书共享到料替换后：周列、月列各取一次，同一份数据不重复累加。 */
+    @Test
+    void overrideArrivalUsesBitableRowsOncePerColumn() {
+        JdbcTemplate jdbc = new JdbcTemplate() {
+            @Override
+            public List<Map<String, Object>> queryForList(String sql, Object... args) {
+                return List.of();
+            }
+        };
+        BnPeriodQtyValues qty = BnPeriodQtyValues.load(jdbc, "u");
+        // 上传到料的旧值，替换后不应再可见
+        qty.overrideArrival(
+                List.of(Map.of("RowNo", 1, "MaterialNo", "100-0001"),
+                        Map.of("RowNo", 2, "MaterialNo", "100-0002")),
+                Map.of("1\t12/8`12/14", BigDecimal.valueOf(100),
+                        "1\t3月-27", BigDecimal.valueOf(50),
+                        "2\t3月-27", BigDecimal.valueOf(30)));
+        assertEquals(0, BigDecimal.valueOf(100).compareTo(qty.arrival("100-0001", "12/8`12/14")));
+        assertEquals(0, BigDecimal.valueOf(50).compareTo(qty.arrival("100-0001", "3月-27")));
+        assertEquals(0, BigDecimal.valueOf(30).compareTo(qty.arrival("100-0002", "3月-27")));
+        assertEquals(0, BigDecimal.ZERO.compareTo(qty.arrival("100-0001", "12/15`12/21")));
+    }
 }

@@ -1190,8 +1190,12 @@ public final class BnFormulaBuilder {
         String pnR = rdColRange(ctx, rd.pnCol, dataStart, rdEnd);
         String modelR = rdColRange(ctx, rd.modelCol, dataStart, rdEnd);
         // 料号条件可能是单格（$N5）也可能整组区域（$N5:$N9）：
-        // 区域时 SUMIFS 返回数组，外套 SUM 统一求和（单格时就是对 1 个数求和，结果不变）
-        return "LET(g," + groupExpr + ",c," + colIdx + ",IF(c<1,0,IFERROR(SUM(SUMIFS(INDEX(" + qtyRange + ",0,c),"
+        // 区域时 SUMIFS 返回数组求和。必须用 SUMPRODUCT 而不是 SUM 包住——
+        // SUM 下 Excel 打开文件会给料号区域加隐式交叉 @（@$N39:$N42 只剩一行，
+        // 其他机种抓不全料号）。SUMPRODUCT 是数组上下文，与汇总表同款写法，不会加 @。
+        // 单格时 SUMPRODUCT 也只对 1 个数求和，结果不变，但保持 SUM 减少数组开销。
+        String agg = pnExpr != null && pnExpr.indexOf(':') >= 0 ? "SUMPRODUCT" : "SUM";
+        return "LET(g," + groupExpr + ",c," + colIdx + ",IF(c<1,0,IFERROR(" + agg + "(SUMIFS(INDEX(" + qtyRange + ",0,c),"
                 + pnR + "," + pnExpr + "," + modelR + "," + modelCriteria + ")),0)))";
     }
 
@@ -1335,18 +1339,20 @@ public final class BnFormulaBuilder {
         String pnR = rdColRange(ctx, rd.pnCol, dataStart, rdEnd);
         String modelR = rdColRange(ctx, rd.modelCol, dataStart, rdEnd);
         // 料号条件可能是单格（$N5）也可能是整组区域（$N5:$N9）。
-        // SUMIFS 遇到区域条件会逐值返回数组，外套 SUM 统一求和：单格时 SUM 只对 1 个数求和，
-        // 区域时把各替代料的结果相加 —— 两种情形都只需要 1 段 SUMIFS。
+        // 区域时必须用 SUMPRODUCT 包住 SUMIFS：SUM 会被 Excel 加隐式交叉 @（@$N39:$N42），
+        // 其他机种抓不全料号；SUMPRODUCT 是数组上下文，与汇总表同款写法。单格保持 SUM。
+        String agg = pnExpr != null && pnExpr.indexOf(':') >= 0 ? "SUMPRODUCT" : "SUM";
         StringBuilder body = new StringBuilder();
-        body.append("SUM(SUMIFS(INDEX(").append(qtyRange).append(",0,c),").append(pnR).append(',')
+        body.append(agg).append("(SUMIFS(INDEX(").append(qtyRange).append(",0,c),").append(pnR).append(',')
                 .append(pnExpr).append("))");
         if (subtractModelAddrs != null) {
             for (String modelAddr : subtractModelAddrs) {
                 if (modelAddr == null || modelAddr.isEmpty()) {
                     continue;
                 }
-                body.append("-SUM(SUMIFS(INDEX(").append(qtyRange).append(",0,c),").append(pnR).append(',')
-                        .append(pnExpr).append(',').append(modelR).append(',').append(modelAddr).append("))");
+                body.append('-').append(agg).append("(SUMIFS(INDEX(").append(qtyRange).append(",0,c),").append(pnR)
+                        .append(',').append(pnExpr).append(',').append(modelR).append(',').append(modelAddr)
+                        .append("))");
             }
         }
         return letWrap("c," + colIdx + ",IF(c<1,0,IFERROR(" + body + ",0))");
@@ -1549,13 +1555,22 @@ public final class BnFormulaBuilder {
         return arrivalWeekSumForMembers(altMembers, weekCol, weekCount);
     }
 
-    /** 瓶颈汇总到料行：大替代组各替代料到料周量相加（料号竖排不在连续行时用 literal）。 */
+    /** 分机种到料：表头在第 2 行。 */
     public static String arrivalWeekSumForMembers(java.util.List<String> members, int weekCol, int weekCount) {
+        return arrivalWeekSumForMembers(members, weekCol, weekCount, BnOutLayout.ROW_HDR);
+    }
+
+    /**
+     * 大替代组各料到料相加。
+     * 分机种表头在第 2 行；需求汇总/瓶颈汇总表头在第 7 行，必须传入对应行，否则 MATCH 对空行，整行到料变成 0。
+     */
+    public static String arrivalWeekSumForMembers(java.util.List<String> members, int weekCol, int weekCount,
+                                                  int hdrRow) {
         if (members == null || members.isEmpty()) {
             return "0";
         }
         if (members.size() == 1) {
-            return arrivalWeekForPnLiteral(members.get(0), weekCol, weekCount);
+            return arrivalWeekForPnLiteral(members.get(0), weekCol, weekCount, hdrRow);
         }
         StringBuilder sum = new StringBuilder();
         for (String member : members) {
@@ -1565,15 +1580,19 @@ public final class BnFormulaBuilder {
             if (sum.length() > 0) {
                 sum.append('+');
             }
-            sum.append('(').append(arrivalWeekForPnLiteral(member.trim(), weekCol, weekCount)).append(')');
+            sum.append('(').append(arrivalWeekForPnLiteral(member.trim(), weekCol, weekCount, hdrRow)).append(')');
         }
         return sum.length() == 0 ? "0" : sum.toString();
     }
 
     private static String arrivalWeekForPnLiteral(String pn, int weekCol, int weekCount) {
+        return arrivalWeekForPnLiteral(pn, weekCol, weekCount, BnOutLayout.ROW_HDR);
+    }
+
+    private static String arrivalWeekForPnLiteral(String pn, int weekCol, int weekCount, int hdrRow) {
         int lastPeriod = resolveArrivalLastPeriodCol(weekCount);
         String pnLit = formulaLit(pn);
-        String hdrAddr = BnExcelRef.addrAbsCol(weekCol, BnOutLayout.ROW_HDR);
+        String hdrAddr = BnExcelRef.addrAbsCol(weekCol, hdrRow);
         return arrivalWeekCore(pnLit, hdrAddr, lastPeriod);
     }
 

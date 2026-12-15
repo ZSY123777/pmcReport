@@ -345,6 +345,62 @@ const allPages = {
     title: '大替代组维护',
     chunks: ['chunk-vendors', 'chunk-common', 'pvaMpAltGroupLarge']
   },
+  pvaMrpRun: {
+    entry: 'src/pages/pvaMrpRun/main.js',
+    template: 'public/index.html',
+    filename: 'pvaMrpRun/index.html',
+    title: 'MRP 运算触发',
+    chunks: ['chunk-vendors', 'chunk-common', 'pvaMrpRun']
+  },
+  pvaMrpResult: {
+    entry: 'src/pages/pvaMrpResult/main.js',
+    template: 'public/index.html',
+    filename: 'pvaMrpResult/index.html',
+    title: 'MRP 运算结果',
+    chunks: ['chunk-vendors', 'chunk-common', 'pvaMrpResult']
+  },
+  pvaMrpDemand: {
+    entry: 'src/pages/pvaMrpDemand/main.js',
+    template: 'public/index.html',
+    filename: 'pvaMrpDemand/index.html',
+    title: 'MRP 需求明细',
+    chunks: ['chunk-vendors', 'chunk-common', 'pvaMrpDemand']
+  },
+  pvaMrpSupply: {
+    entry: 'src/pages/pvaMrpSupply/main.js',
+    template: 'public/index.html',
+    filename: 'pvaMrpSupply/index.html',
+    title: 'MRP 供给明细',
+    chunks: ['chunk-vendors', 'chunk-common', 'pvaMrpSupply']
+  },
+  pvaMrpNetting: {
+    entry: 'src/pages/pvaMrpNetting/main.js',
+    template: 'public/index.html',
+    filename: 'pvaMrpNetting/index.html',
+    title: 'MRP 净需求扣减',
+    chunks: ['chunk-vendors', 'chunk-common', 'pvaMrpNetting']
+  },
+  pvaMrpException: {
+    entry: 'src/pages/pvaMrpException/main.js',
+    template: 'public/index.html',
+    filename: 'pvaMrpException/index.html',
+    title: 'MRP 例外信息',
+    chunks: ['chunk-vendors', 'chunk-common', 'pvaMrpException']
+  },
+  pvaMrpPurchase: {
+    entry: 'src/pages/pvaMrpPurchase/main.js',
+    template: 'public/index.html',
+    filename: 'pvaMrpPurchase/index.html',
+    title: 'MRP 采购建议',
+    chunks: ['chunk-vendors', 'chunk-common', 'pvaMrpPurchase']
+  },
+  pvaMrpProduction: {
+    entry: 'src/pages/pvaMrpProduction/main.js',
+    template: 'public/index.html',
+    filename: 'pvaMrpProduction/index.html',
+    title: 'MRP 生产建议',
+    chunks: ['chunk-vendors', 'chunk-common', 'pvaMrpProduction']
+  },
   pvaProdDemandPlan: {
     entry: 'src/pages/pvaProdDemandPlan/main.js',
     template: 'public/index.html',
@@ -535,6 +591,14 @@ module.exports = defineConfig({
         { from: /^\/pvaMpAltGroupLarge/, to: '/pvaMpAltGroupLarge/index.html' },
         { from: /^\/pvaMpDemandSummary/, to: '/pvaMpDemandSummary/index.html' },
         { from: /^\/pvaMpBomMaintain/, to: '/pvaMpBomMaintain/index.html' },
+        { from: /^\/pvaMrpRun/, to: '/pvaMrpRun/index.html' },
+        { from: /^\/pvaMrpResult/, to: '/pvaMrpResult/index.html' },
+        { from: /^\/pvaMrpDemand/, to: '/pvaMrpDemand/index.html' },
+        { from: /^\/pvaMrpSupply/, to: '/pvaMrpSupply/index.html' },
+        { from: /^\/pvaMrpNetting/, to: '/pvaMrpNetting/index.html' },
+        { from: /^\/pvaMrpException/, to: '/pvaMrpException/index.html' },
+        { from: /^\/pvaMrpPurchase/, to: '/pvaMrpPurchase/index.html' },
+        { from: /^\/pvaMrpProduction/, to: '/pvaMrpProduction/index.html' },
         { from: /^\/arrivePlanFill/, to: '/arrivePlanFill/index.html' }
       ]
     },

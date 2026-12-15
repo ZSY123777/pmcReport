@@ -35,8 +35,8 @@ class BnAltGroupRangeFormulaTest {
         // 料号用区域：$H5:$H9
         assertTrue(f.contains("$" + BnExcelRef.colLetter(BnOutLayout.COL_PN) + "5:$"
                 + BnExcelRef.colLetter(BnOutLayout.COL_PN) + "9"), "料号应为整组区域: " + f);
-        // 单段 SUMIFS + 外层 SUM 处理区域条件
-        assertTrue(f.contains("SUM(SUMIFS("), f);
+        // 单段 SUMIFS；区域条件用 SUMPRODUCT 包住（SUM 会被 Excel 加隐式交叉 @，抓不全料号）
+        assertTrue(f.contains("SUMPRODUCT(SUMIFS("), f);
         assertTrue(f.length() < 8192, "公式不能超长: " + f.length());
     }
 

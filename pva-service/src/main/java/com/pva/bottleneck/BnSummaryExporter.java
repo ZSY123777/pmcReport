@@ -275,7 +275,8 @@ public final class BnSummaryExporter {
             String arrivalWeek = altMembers.size() <= 1
                     ? BnFormulaBuilder.arrivalWeekIndexed(blockFirst, outCol, ctx.weekCount(),
                     BnSummaryLayout.COL_PN, BnSummaryLayout.ROW_HDR)
-                    : BnFormulaBuilder.arrivalWeekSumForMembers(altMembers, outCol, ctx.weekCount());
+                    : BnFormulaBuilder.arrivalWeekSumForMembers(altMembers, outCol, ctx.weekCount(),
+                    BnSummaryLayout.ROW_HDR);
             BnExportCells.formula(sheet, arrival, outCol, arrivalWeek, theme.weekArrival);
             int inventorySumEndRow = blockEnd;
             BnExportCells.formula(sheet, gapBefore, outCol,
