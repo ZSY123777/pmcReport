@@ -17,6 +17,9 @@ Private Const 返修参数 As String = _
     "5000|量产|0.985|0.93|0.57;5000|RD|0.985|0.90|0.57;5000|智禾|0.985|0.92|0.57;" & _
     "6000|量产|1.00|1.00|0.57;6000|RD|1.00|1.00|0.57;6000|智禾|1.00|1.00|0.57;" & _
     "HA|量产|0.975|0.91|0.57;HA|RD|0.975|0.91|0.57;HA|智禾|1.00|1.00|0.57"
+' 扫描/刷格式硬上限：假合并样例曾写到表底百万行，会把 UsedRange 撑爆。
+Private Const 扫描行上限 As Long = 5000
+Private Const 扫描列上限 As Long = 256
 Private 配置正文 As String
 Private 配置厂别 As Collection
 Private 配置旧厂 As Collection
@@ -561,6 +564,13 @@ Public Sub 生成汇总(Optional ByVal 占位 As Byte)
     Dim oldCalc As XlCalculation
     Dim msg As String
     Dim repairMsg As String
+    Dim fmtMsg As String
+    Dim tAll As Single
+    Dim t0 As Single
+    Dim tPlant As Single
+    Dim 耗时串 As String
+    Dim 分厂明细 As String
+    Dim resultBody As String
 
     If Not 读取配置(True) Then Exit Sub
     准备快查
@@ -570,6 +580,8 @@ Public Sub 生成汇总(Optional ByVal 占位 As Byte)
     Application.ScreenUpdating = False
     Application.EnableEvents = False
     Application.Calculation = xlCalculationManual
+    tAll = Timer
+    t0 = Timer
     For Each ws In 本工作簿.Worksheets
         If 是分厂表(ws) Then nTodo = nTodo + 1
     Next ws
@@ -577,48 +589,60 @@ Public Sub 生成汇总(Optional ByVal 占位 As Byte)
     For Each ws In 本工作簿.Worksheets
         If Not 是分厂表(ws) Then GoTo NextPlant
         进度一步 "正在刷新 " & ws.Name
+        tPlant = Timer
         If 表内有引用错误(ws) Then 写套内周公式 ws
         nFormula = nFormula + 只改不对的分厂月格(ws)
         n = n + 写分厂上部(ws)
         ws.Calculate
         nPmc = nPmc + 分厂PMC月格改数值(ws)
+        If Len(分厂明细) > 0 Then 分厂明细 = 分厂明细 & " "
+        分厂明细 = 分厂明细 & ws.Name & "=" & Format$(格式耗时秒(tPlant), "0.0") & "s"
 NextPlant:
     Next ws
+    记格式步骤 "生成汇总", "分厂", t0, 耗时串
     suiteCount = 收集套(suites)
     If 排序后刷新 Then 按映射排套 suites, suiteCount
     进度一步 "正在刷新集团汇总"
     Set groupWs = 准备集团汇总()
     If groupWs Is Nothing Then
+        记格式步骤 "生成汇总", "集团", t0, 耗时串
         repairMsg = 执行返修公式()
+        记格式步骤 "生成汇总", "返修", t0, 耗时串
         进度说 "正在刷上部与集团汇总样式"
         ⑤刷上部与集团汇总样式
+        记格式步骤 "生成汇总", "上部样式", t0, 耗时串
         进度说 "正在统一格式"
-        执行批量统一格式 False
+        fmtMsg = 执行批量统一格式(False)
+        记格式步骤 "生成汇总", "统一格式", t0, 耗时串
         结束进度
         还原计算方式 oldCalc
         Application.EnableEvents = True
         Application.ScreenUpdating = True
-        msg = "已重写 " & n & " 张分厂表的上部公式。没有项目表，集团汇总未生成。" & vbCrLf & _
+        resultBody = "已重写 " & n & " 张分厂表的上部公式。没有项目表，集团汇总未生成。" & vbCrLf & _
             月格结果句(nFormula, nPmc) & vbCrLf & vbCrLf & repairMsg
-        交出刷新提示 msg, vbExclamation
+        交出刷新提示 汇总耗时报告(耗时串, tAll, 分厂明细, fmtMsg, resultBody), vbExclamation
         Exit Sub
     End If
     铺集团版式 groupWs, 找到项目表()
     调整套数 groupWs, suiteCount
     写入集团套 groupWs, suites, suiteCount
     写分厂上部 groupWs
+    记格式步骤 "生成汇总", "集团", t0, 耗时串
     repairMsg = 执行返修公式()
+    记格式步骤 "生成汇总", "返修", t0, 耗时串
     进度说 "正在刷上部与集团汇总样式"
     ⑤刷上部与集团汇总样式
+    记格式步骤 "生成汇总", "上部样式", t0, 耗时串
     进度说 "正在统一格式"
-    执行批量统一格式 False
+    fmtMsg = 执行批量统一格式(False)
+    记格式步骤 "生成汇总", "统一格式", t0, 耗时串
     结束进度
     还原计算方式 oldCalc
     Application.EnableEvents = True
     Application.ScreenUpdating = True
-    msg = "已重写 " & n & " 张分厂表的上部公式，并刷新「" & groupWs.Name & "」，共 " & suiteCount & " 套。" & vbCrLf & _
+    resultBody = "已重写 " & n & " 张分厂表的上部公式，并刷新「" & groupWs.Name & "」，共 " & suiteCount & " 套。" & vbCrLf & _
         月格结果句(nFormula, nPmc) & vbCrLf & vbCrLf & repairMsg
-    交出刷新提示 msg, vbInformation
+    交出刷新提示 汇总耗时报告(耗时串, tAll, 分厂明细, fmtMsg, resultBody), vbInformation
     Exit Sub
 Clean:
     只写起始行 = 0
@@ -628,6 +652,20 @@ Clean:
     Application.ScreenUpdating = True
     交出刷新提示 "生成汇总失败：" & Err.Description, vbExclamation
 End Sub
+
+' 弹窗最前面先出耗时：阶段合计 → 分厂各表 → 统一格式各表分项 → 再写业务结果。
+Private Function 汇总耗时报告(ByVal 耗时串 As String, ByVal tAll As Single, _
+    ByVal 分厂明细 As String, ByVal fmtMsg As String, ByVal resultBody As String) As String
+    Dim head As String
+    head = "【耗时】" & 耗时串 & "｜共" & Format$(格式耗时秒(tAll), "0.0") & "s"
+    If Len(分厂明细) > 0 Then
+        head = head & vbCrLf & "分厂明细：" & 分厂明细
+    End If
+    If Len(fmtMsg) > 0 Then
+        head = head & vbCrLf & vbCrLf & fmtMsg
+    End If
+    汇总耗时报告 = head & vbCrLf & vbCrLf & "【结果】" & vbCrLf & resultBody
+End Function
 
 Private Sub 交出刷新提示(ByVal msg As String, ByVal buttons As VbMsgBoxStyle)
     If 排序后刷新 Then
@@ -2755,6 +2793,54 @@ Private Function 格式耗时秒(ByVal t0 As Single) As Single
     格式耗时秒 = sec
 End Function
 
+' 表头行从右找末列，超过扫描列上限则压住。
+Private Function 有限末列(ByVal ws As Worksheet, ByVal headerRow As Long) As Long
+    Dim lastCol As Long
+    If ws Is Nothing Or headerRow < 1 Then Exit Function
+    lastCol = ws.Cells(headerRow, ws.Columns.Count).End(xlToLeft).Column
+    If lastCol < 1 Then Exit Function
+    If lastCol > 扫描列上限 Then lastCol = 扫描列上限
+    有限末列 = lastCol
+End Function
+
+' 从底部 End(xlUp) 找末行；若已被表底样例撑到上限外，改从「上限行」往上找。
+Private Function 有限向上末行(ByVal ws As Worksheet, ByVal col As Long, ByVal floorRow As Long) As Long
+    Dim r As Long
+    Dim cap As Long
+    If ws Is Nothing Or col < 1 Then Exit Function
+    If floorRow < 1 Then floorRow = 1
+    cap = floorRow + 扫描行上限
+    If cap > ws.Rows.Count Then cap = ws.Rows.Count
+    r = ws.Cells(ws.Rows.Count, col).End(xlUp).Row
+    If r > cap Then r = ws.Cells(cap, col).End(xlUp).Row
+    If r < floorRow Then r = floorRow
+    有限向上末行 = r
+End Function
+
+' 假合并旧样例写在百万行底，UsedRange 会卡住；开刷前清掉远列底部残留。
+Private Sub 清旧表底样例残留(ByVal ws As Worksheet)
+    Dim cols As Variant
+    Dim i As Long
+    Dim c As Long
+    Dim r1 As Long
+    Dim area As Range
+    If ws Is Nothing Then Exit Sub
+    r1 = ws.Rows.Count - 120
+    If r1 < 1 Then Exit Sub
+    cols = Array(999, 1000, 1040)
+    On Error Resume Next
+    For i = LBound(cols) To UBound(cols)
+        c = CLng(cols(i))
+        Set area = ws.Range(ws.Cells(r1, c), ws.Cells(ws.Rows.Count, c + 24))
+        If Not area Is Nothing Then
+            If area.MergeCells Then area.UnMerge
+            area.Clear
+        End If
+    Next i
+    Err.Clear
+    On Error GoTo 0
+End Sub
+
 Private Function 统一一张表格式(ByVal ws As Worksheet) As String
     Dim header As Long
     Dim catCol As Long
@@ -2801,7 +2887,7 @@ Private Function 统一一张表格式(ByVal ws As Worksheet) As String
     If totalCol < 1 And Len(配置分厂合计名) > 0 Then totalCol = 找到列(ws, header, 配置分厂合计名)
     remarkCol = 找到列(ws, header, "备注")
     If remarkCol < 1 And Len(配置分厂备注名) > 0 Then remarkCol = 找到列(ws, header, 配置分厂备注名)
-    lastCol = ws.Cells(header, ws.Columns.Count).End(xlToLeft).Column
+    lastCol = 有限末列(ws, header)
     If lastCol < catCol Then lastCol = catCol
     dataStart = header + 1
     onProject = 是项目表(ws)
@@ -2818,9 +2904,10 @@ Private Function 统一一张表格式(ByVal ws As Worksheet) As String
         If header >= 5 And upperEnd > header - 4 Then upperEnd = header - 4
         If upperEnd < 2 Then upperEnd = 0
     End If
-    lastR = ws.Cells(ws.Rows.Count, catCol).End(xlUp).Row
-    If lastR > dataStart + 30000 Then lastR = dataStart + 30000
+    lastR = 有限向上末行(ws, catCol, dataStart)
+    If lastR > dataStart + 扫描行上限 Then lastR = dataStart + 扫描行上限
     wasProtected = ws.ProtectContents
+    清旧表底样例残留 ws
     On Error Resume Next
     ws.Unprotect ""
     ws.Unprotect
@@ -3282,40 +3369,46 @@ Private Sub 刷分厂集团表头内容样式(ByVal ws As Worksheet, ByVal heade
     If header > 2 Then combo = header - 1
     fixedFill = RGB(232, 240, 248)
     borderColor = RGB(220, 220, 220)
-    firstYear = 表头最早年(ws, header, lastCol)
     On Error Resume Next
     If header > 1 Then ws.Rows(header).RowHeight = 28
     If combo > 0 Then ws.Rows(combo).RowHeight = 18
     Err.Clear
     On Error GoTo 0
-    ' 正式表头：月/周分区提示后比对规范字（月 yyyy-MM，周 yy/m/d）。
+    ' 正式表头：按位置套自己的标准格式。月区 yyyy-MM，周区 yy/m/d；现字不对才改，不看格子里填了啥来猜。
+    firstYear = 按位置对齐月周表头(ws, header, catCol, lastCol, totalCol, remarkCol)
+    清表头字缓存 ws
     For c = 1 To lastCol
         Set target = 可刷格(ws.Cells(header, c))
         If target Is Nothing Then GoTo NextPlantHead
         fill = fixedFill
-        hint = 0
-        If totalCol > 0 And c > catCol And c < totalCol Then hint = 1
-        If remarkCol > 0 And c > remarkCol Then hint = 2
-        If remarkCol < 1 And totalCol > 0 And c > totalCol Then hint = 2
-        kind = 规范一格月周表头(target, hint, yy, mm, dd)
-        title = Trim$(CStr(target.Text))
-        If Len(title) = 0 Then title = Trim$(CStr(target.Value2))
-        If kind = 1 Then
-            fill = 年表头底色(yy - firstYear)
-        ElseIf kind = 2 Then
-            fill = 月周表头底色(mm)
-        ElseIf c = totalCol Or c = remarkCol Or title = "Total" Or title = "备注" _
-            Or (Len(配置分厂合计名) > 0 And title = 配置分厂合计名) _
-            Or (Len(配置分厂备注名) > 0 And title = 配置分厂备注名) Then
-            fill = fixedFill
-        ElseIf c > catCol And Len(title) = 0 Then
-            fill = RGB(255, 255, 255)
+        hint = 月周区位置提示(c, catCol, totalCol, remarkCol)
+        title = 表头文本(ws, header, c)
+        kind = 0
+        If hint = 1 Then
+            If 解析年月(title, yy, mm) Then
+                kind = 1
+                fill = 年表头底色(yy - firstYear)
+            End If
+        ElseIf hint = 2 Then
+            If 解析周表头(title, yy, mm, dd) Then
+                kind = 2
+                fill = 月周表头底色(mm)
+            End If
+        End If
+        If kind = 0 Then
+            If c = totalCol Or c = remarkCol Or title = "Total" Or title = "备注" _
+                Or (Len(配置分厂合计名) > 0 And title = 配置分厂合计名) _
+                Or (Len(配置分厂备注名) > 0 And title = 配置分厂备注名) Then
+                fill = fixedFill
+            ElseIf c > catCol And Len(title) = 0 Then
+                fill = RGB(255, 255, 255)
+            End If
         End If
         刷表头一格样式 target, fill, borderColor, 10, True, False
 NextPlantHead:
     Next c
     清表头字缓存 ws
-    ' 组合行
+    ' 组合行：月区写年份并按年合并；周区写 Jan-yy（都跟正式表头标准字走）。
     If combo > 0 Then
         alerts = Application.DisplayAlerts
         Application.DisplayAlerts = False
@@ -3328,13 +3421,17 @@ NextPlantHead:
             If target Is Nothing Then GoTo NextPlantCombo
             title = 表头文本(ws, header, c)
             fill = fixedFill
-            If 是周列(ws, header, c) Then
+            hint = 月周区位置提示(c, catCol, totalCol, remarkCol)
+            If hint = 2 Then
                 If 解析周表头(title, yy, mm, dd) Then
                     写入表头纯文本 target, 月期标签(yy, mm)
                 End If
                 fill = RGB(255, 255, 255)
                 刷表头一格样式 target, fill, borderColor, 8, False, False
-            ElseIf 是月列(ws, header, c) Then
+            ElseIf hint = 1 Then
+                If 解析年月(title, yy, mm) Then
+                    写入表头纯文本 target, CStr(yy)
+                End If
                 刷表头一格样式 target, fill, borderColor, 8, False, False
             ElseIf c > catCol And Len(title) = 0 Then
                 fill = RGB(255, 255, 255)
@@ -3344,7 +3441,7 @@ NextPlantHead:
             End If
 NextPlantCombo:
         Next c
-        合并组合行同期标签 ws, combo, header, lastCol, False
+        合并组合行同期标签 ws, combo, header, lastCol, True
         Application.DisplayAlerts = alerts
     End If
     ' 第 1 行：一律复制正式表头（字+样式）。
@@ -3472,7 +3569,152 @@ Private Function 规范一格月周表头(ByVal cell As Range, ByVal hint As Lon
     If now <> want Or fmt <> "@" Then 写入表头纯文本 cell, want
 End Function
 
+' 分厂列位置：1=月区（类别后～Total前）2=周区（备注后，或无备注时 Total后）0=不定。
+Private Function 月周区位置提示(ByVal col As Long, ByVal catCol As Long, _
+    ByVal totalCol As Long, ByVal remarkCol As Long) As Long
+    If col < 1 Then Exit Function
+    If totalCol > 0 And col > catCol And col < totalCol Then
+        月周区位置提示 = 1
+        Exit Function
+    End If
+    If remarkCol > 0 And col > remarkCol Then
+        月周区位置提示 = 2
+        Exit Function
+    End If
+    If remarkCol < 1 And totalCol > 0 And col > totalCol Then
+        月周区位置提示 = 2
+        Exit Function
+    End If
+End Function
+
+' 对齐 Java yearsCoveringRollingWindow：返回厂别两个自然年的起始年。
+Private Function 厂别标准起始年() As Long
+    Dim y As Long
+    Dim m As Long
+    y = Year(Date)
+    m = Month(Date)
+    If m = 1 Or y >= 2027 Then
+        厂别标准起始年 = y - 1
+    Else
+        厂别标准起始年 = y
+    End If
+End Function
+
+Private Function 周序日(ByVal weekIndex As Long) As Long
+    Select Case weekIndex
+        Case 0: 周序日 = 1
+        Case 1: 周序日 = 8
+        Case 2: 周序日 = 15
+        Case 3: 周序日 = 22
+        Case Else: 周序日 = 1
+    End Select
+End Function
+
+Private Function 表头格现字(ByVal cell As Range) As String
+    Dim t As String
+    If cell Is Nothing Then Exit Function
+    On Error Resume Next
+    t = Trim$(CStr(cell.Text))
+    If Len(t) = 0 Then t = Trim$(CStr(cell.Value2))
+    Err.Clear
+    On Error GoTo 0
+    表头格现字 = t
+End Function
+
+' 现字不等于标准字（或不是纯文本）才改；对的不动。
+Private Sub 若不对则写标准表头(ByVal cell As Range, ByVal want As String)
+    Dim now As String
+    Dim fmt As String
+    If cell Is Nothing Or Len(want) = 0 Then Exit Sub
+    On Error Resume Next
+    now = 表头格现字(cell)
+    fmt = CStr(cell.NumberFormat)
+    Err.Clear
+    On Error GoTo 0
+    If now <> want Or fmt <> "@" Then 写入表头纯文本 cell, want
+End Sub
+
+' 去掉区段两端空白隔列，返回是否有列。
+Private Function 区段非空起止(ByVal ws As Worksheet, ByVal header As Long, _
+    ByRef firstCol As Long, ByRef lastCol As Long) As Boolean
+    Dim title As String
+    If ws Is Nothing Or header < 1 Or lastCol < firstCol Then Exit Function
+    Do While firstCol <= lastCol
+        title = 表头格现字(ws.Cells(header, firstCol))
+        If Len(title) > 0 Then Exit Do
+        firstCol = firstCol + 1
+    Loop
+    Do While lastCol >= firstCol
+        title = 表头格现字(ws.Cells(header, lastCol))
+        If Len(title) > 0 Then Exit Do
+        lastCol = lastCol - 1
+    Loop
+    区段非空起止 = (lastCol >= firstCol)
+End Function
+
+' 按位置对齐月/周标准字。返回月区起始年（刷底色用）。
+Private Function 按位置对齐月周表头(ByVal ws As Worksheet, ByVal header As Long, _
+    ByVal catCol As Long, ByVal lastCol As Long, ByVal totalCol As Long, ByVal remarkCol As Long) As Long
+    Dim baseYear As Long
+    Dim firstCol As Long
+    Dim endCol As Long
+    Dim n As Long
+    Dim i As Long
+    Dim c As Long
+    Dim yy As Long
+    Dim mm As Long
+    Dim w As Long
+    Dim want As String
+    Dim target As Range
+    baseYear = 厂别标准起始年()
+    按位置对齐月周表头 = baseYear
+    If ws Is Nothing Or header < 1 Then Exit Function
+    ' 月区：类别后～Total 前，标准 yyyy-MM，按列序一年 12 月。
+    If totalCol > catCol + 1 Then
+        firstCol = catCol + 1
+        endCol = totalCol - 1
+        If 区段非空起止(ws, header, firstCol, endCol) Then
+            n = endCol - firstCol + 1
+            For i = 0 To n - 1
+                yy = baseYear + (i \ 12)
+                mm = (i Mod 12) + 1
+                want = 月表头规范字(yy, mm)
+                Set target = 可刷格(ws.Cells(header, firstCol + i))
+                若不对则写标准表头 target, want
+            Next i
+        End If
+    End If
+    ' 周区：备注后（或无备注时 Total 后），标准 yy/m/d，每月 1/8/15/22。
+    firstCol = 0
+    If remarkCol > 0 Then
+        firstCol = remarkCol + 1
+    ElseIf totalCol > 0 Then
+        firstCol = totalCol + 1
+    End If
+    If firstCol > 0 And firstCol <= lastCol Then
+        endCol = lastCol
+        If 区段非空起止(ws, header, firstCol, endCol) Then
+            n = endCol - firstCol + 1
+            i = 0
+            yy = baseYear
+            Do While i < n
+                For mm = 1 To 12
+                    For w = 0 To 3
+                        If i >= n Then Exit Do
+                        want = 周表头规范字(yy, mm, 周序日(w))
+                        Set target = 可刷格(ws.Cells(header, firstCol + i))
+                        若不对则写标准表头 target, want
+                        i = i + 1
+                    Next w
+                Next mm
+                yy = yy + 1
+            Loop
+        End If
+    End If
+End Function
+
 ' 从表头格认出月或周（含 2026001、日期序列、缺零月字）。
+' hint 位置优先：1=月区绝不写成周；2=周区只写周；0=只认明确字，日期序列不改（防误收成周）。
 Private Function 识别表头月周(ByVal cell As Range, ByVal hint As Long, _
     ByRef yy As Long, ByRef mm As Long, ByRef dd As Long) As Long
     Dim t As String
@@ -3488,45 +3730,57 @@ Private Function 识别表头月周(ByVal cell As Range, ByVal hint As Long, _
     On Error GoTo 0
     raw = t
     If Len(raw) = 0 And IsNumeric(v) Then raw = CStr(CLng(v))
-    ' 先认明确月字，避免把月格误收成周。
+    ' 明确月字。
     If 解析月表头(raw, yy, mm) Then
         dd = 1
         识别表头月周 = 1
         Exit Function
     End If
-    ' 7 位年+日序：一定是周。
+    ' 7 位年+日序：月区不当周；位置不明也不改成周。
     If 解析日序腐坏周字(raw, yy, mm, dd) Then
-        识别表头月周 = 2
+        If hint = 2 Then
+            识别表头月周 = 2
+        ElseIf hint = 1 Then
+            dd = 1
+            识别表头月周 = 1
+        End If
         Exit Function
     End If
     If IsNumeric(v) Then
         n = CDbl(v)
         If n >= 2000001# And n <= 2100366# Then
             If 解析日序腐坏周字(CStr(CLng(n)), yy, mm, dd) Then
-                识别表头月周 = 2
+                If hint = 2 Then
+                    识别表头月周 = 2
+                ElseIf hint = 1 Then
+                    dd = 1
+                    识别表头月周 = 1
+                End If
                 Exit Function
             End If
         End If
     End If
-    ' 斜杠周字（含 26/01/01 → 再规范成 26/1/1）。
+    ' 斜杠字：周区→周；月区忽略（月区已按位置重写）；不明→仅短周字 ##/#/# 才认周。
     If 解析周表头(raw, yy, mm, dd) Then
-        识别表头月周 = 2
+        If hint = 2 Then
+            识别表头月周 = 2
+            Exit Function
+        End If
+        If hint = 1 Then Exit Function
+        If raw Like "##/#/#" Or raw Like "##/##/#" Or raw Like "##/#/##" Or raw Like "##/##/##" Then
+            识别表头月周 = 2
+        End If
         Exit Function
     End If
-    ' Excel 日期序列：分厂月区(hint=1)收成 yyyy-MM，其余按周 yy/m/d。
-    If IsNumeric(v) Then
+    ' Excel 日期序列：仅周区收成周；月区/不明不改（月区靠按位置重写）。
+    If hint = 2 And IsNumeric(v) Then
         n = CDbl(v)
         If n > 20000# And n < 80000# Then
             d = CDate(n)
             yy = Year(d)
             mm = Month(d)
             dd = Day(d)
-            If hint = 1 Then
-                dd = 1
-                识别表头月周 = 1
-            Else
-                识别表头月周 = 2
-            End If
+            识别表头月周 = 2
         End If
     End If
 End Function
@@ -8638,8 +8892,8 @@ Private Function 上部做出样例合并(ByVal ws As Worksheet, ByVal n As Long
     Dim alerts As Boolean
     Dim r0 As Long
     If ws Is Nothing Or n < 1 Then Exit Function
-    r0 = ws.Rows.Count - n + 1
-    If r0 < 1 Then r0 = 1
+    ' 远列顶部做样例，禁止写到表底百万行（会撑爆 UsedRange）。
+    r0 = 1
     ' 用 999 列，避开数据区假合并的 1000 列样例位。
     Set sample = ws.Range(ws.Cells(r0, 999), ws.Cells(r0 + n - 1, 999))
     On Error Resume Next
@@ -8884,7 +9138,8 @@ Private Function 做出样例合并(ByVal ws As Worksheet, ByVal n As Long, ByVa
     End If
 End Function
 
-' 样例放在表底空列。多列时每一列各自竖向 Merge（不要整块横跨合并），贴过去仍是「每列一块」。
+' 样例放在远列顶部（勿用表底：Rows.Count 会把 UsedRange 撑到百万行）。
+' 多列时每一列各自竖向 Merge（不要整块横跨合并），贴过去仍是「每列一块」。
 Private Function 做出样例合并块(ByVal ws As Worksheet, ByVal n As Long, ByVal nCols As Long, _
     ByVal yield As Boolean, ByVal startCol As Long) As Range
     Dim sample As Range
@@ -8893,8 +9148,7 @@ Private Function 做出样例合并块(ByVal ws As Worksheet, ByVal n As Long, B
     Dim r0 As Long
     Dim c As Long
     If ws Is Nothing Or n < 1 Or nCols < 1 Or startCol < 1 Then Exit Function
-    r0 = ws.Rows.Count - n + 1
-    If r0 < 1 Then r0 = 1
+    r0 = 1
     Set sample = ws.Range(ws.Cells(r0, startCol), ws.Cells(r0 + n - 1, startCol + nCols - 1))
     On Error Resume Next
     For c = 1 To nCols
@@ -12290,7 +12544,15 @@ Private Function 数据末行(ByVal ws As Worksheet, ByVal headerRow As Long, By
     Dim text As String
     Dim lastStart As Long
     Dim last As Long
-    lastUsed = ws.UsedRange.Row + ws.UsedRange.Rows.Count - 1
+    Dim cap As Long
+    lastUsed = 有限向上末行(ws, catCol, headerRow + 1)
+    On Error Resume Next
+    cap = ws.UsedRange.Row + ws.UsedRange.Rows.Count - 1
+    Err.Clear
+    On Error GoTo 0
+    If cap > lastUsed Then lastUsed = cap
+    If lastUsed > headerRow + 扫描行上限 Then lastUsed = headerRow + 扫描行上限
+    If lastUsed < headerRow Then lastUsed = headerRow
     lastStart = 0
     last = headerRow
     For r = headerRow + 1 To lastUsed
