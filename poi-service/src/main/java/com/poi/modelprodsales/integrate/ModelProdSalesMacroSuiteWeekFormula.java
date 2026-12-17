@@ -572,12 +572,17 @@ public final class ModelProdSalesMacroSuiteWeekFormula {
         return "((" + pos + ")-1)*" + gap;
     }
 
+    /**
+     * 数量取格：真数原样；空/"-" 按 0；其余非数直接 VALUE（非法报错，不 IFERROR 吞掉）。
+     * 不用 N()（文本数字会被收成 0）。越界仍按 0。
+     */
     private static String takeNumber(String cellAnchor, String pos, int nWeek, int gap) {
         if (cellAnchor == null || cellAnchor.isEmpty() || gap < 1) {
             return "0";
         }
-        return "IF(OR((" + pos + ")<1,(" + pos + ")>" + nWeek + "),0,N(OFFSET("
-                + cellAnchor + ",0," + weekOffset(pos, gap) + ")))";
+        return "IF(OR((" + pos + ")<1,(" + pos + ")>" + nWeek + "),0,LET(格,OFFSET("
+                + cellAnchor + ",0," + weekOffset(pos, gap)
+                + "),IF(ISNUMBER(格),格,IF(OR(格=\"\",格=\"-\"),0,VALUE(格)))))";
     }
 
     private static String takeYield(String cellAnchor, String pos, int nWeek, int gap) {
@@ -588,11 +593,13 @@ public final class ModelProdSalesMacroSuiteWeekFormula {
                 + cellAnchor + ",0," + weekOffset(pos, gap) + "),IF(ISNUMBER(格),格,1)))";
     }
 
+    /** 按周序取数（同 {@link #takeNumber}：非法 VALUE 报错）。 */
     private static String atPos(String cellAnchor, String pos) {
         if (cellAnchor == null || cellAnchor.isEmpty()) {
             return "0";
         }
-        return "IF((" + pos + ")<1,0,N(OFFSET(" + cellAnchor + ",0,(" + pos + ")-1)))";
+        return "IF((" + pos + ")<1,0,LET(格,OFFSET(" + cellAnchor + ",0,(" + pos
+                + ")-1),IF(ISNUMBER(格),格,IF(OR(格=\"\",格=\"-\"),0,VALUE(格)))))";
     }
 
     private static String numOr0(String ref) {

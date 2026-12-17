@@ -499,3 +499,7 @@ mvn test -DskipTests=false -Dtest=ModelProdSalesPlantBottleneckDpValidateSupport
 | 2026-12-17 | 拆分后「公式当字显示」：写入前去掉文本格式；拆分收尾扫 `=…` 文本改回真公式 |
 | 2026-12-17 | 拆分「清空上部合计」勿清正式表头；手改校验表头空时回退查找，提示带表名与行号 |
 | 2026-12-17 | ⑩按「类别」行刷百分比：光学/Module 良率、投产厂别/投产比例；从类别右侧整段刷，不依赖周表头解析；不只改 Total良率列 |
+| 2026-12-17 | 样式格式刷数据区月周底色增两条：瓶颈投产-物料→淡紫 RGB(246,240,250)，模块投入→淡青 RGB(240,250,246)；只盖月/周格（盖过暖底），类别列/Total/备注/表头色板/假合并不动；重编 `vbaProject-refresh.bin` |
+| 2026-12-17 | 销售预测/瓶颈物料（及分厂瓶颈投产-物料）月周强制数值格式，文本数字收成数值：样式格式刷 `刷表数字格式` + 生成产销收尾/填写模板写出；宏生成产销与后端同步；重编 `vbaProject-refresh.bin` |
+| 2026-12-17 | 投产计划-DP / 模块投入等周公式取数不用 `N(OFFSET)`：真数原样，空/`-` 按 0，其余非数直接 `VALUE`（非法报错，不 IFERROR）；宏与 Java 同步；重编 `vbaProject-refresh.bin` |
+| 2026-12-17 | 生成产销收尾强制计算方式=自动：宏 `计算方式设为自动`；后端 `MacroGenerateFinish.ensureCalcAutomatic`（calcMode=auto + 打开全量重算）；重编 `vbaProject-refresh.bin` |

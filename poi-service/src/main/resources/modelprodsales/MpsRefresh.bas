@@ -127,6 +127,10 @@ Private Declare PtrSafe Sub 搬内存 Lib "kernel32" Alias "RtlMoveMemory" ( _
     ByRef Destination As Any, ByRef Source As Any, ByVal Length As LongPtr)
 Private 手改钩子 As LongPtr
 Private 手改按钮已改 As Boolean
+' 提交手改确认窗回传（窗体按钮代码会写这里）。
+Public 手改窗选择 As Long
+Public 手改窗月份 As String
+Public 手改窗用户 As String
 
 ' 优先用这份工程里的 ThisWorkbook。它若是注入带来的空壳，就改认带着宏版本号的那本工作簿。
 Private Function 本工作簿() As Workbook
@@ -4031,7 +4035,8 @@ End Function
 ' 按「类别」行认：Optics/光学良率、Module 良率、Optics/Module 投产厂别（或投产比例）。
 ' 按格选用 0% / 0.0% / 0.00%（不用 0.##%，避免 85.%）；最多两位，无小数则收起小数点。
 ' 百分比行从类别列右侧逐格刷；Total良率列同样按格。
-' 项目表另：信息列 @、其它月周 General；分厂/集团数量行保持月周样式（千分），只盖百分比行。
+' 项目表另：信息列 @、其它月周 General；销售预测/瓶颈物料（及分厂瓶颈投产-物料）月周强制数值并收文本数。
+' 分厂/集团其余数量行保持月周样式（千分），只盖百分比行。
 Private Sub 刷表数字格式(ByVal ws As Worksheet, ByVal header As Long, ByVal catCol As Long, _
     ByVal dataStart As Long, ByVal lastR As Long, ByVal lastCol As Long, ByVal onProject As Boolean)
     Dim infoCols() As Long
@@ -4095,6 +4100,10 @@ Private Sub 刷表数字格式(ByVal ws As Worksheet, ByVal header As Long, ByVa
                 刷百分比行按格 ws, r, catCol + 1, lastCol
             End If
             GoTo NextNumRow
+        ElseIf 是数量文本兼容行(label) Then
+            ' 销售预测 / 瓶颈物料：月周必须数值；文本数字收成 Double。
+            刷数量行数值兼容 ws, r, periodCols, nPeriod
+            GoTo NextNumRow
         ElseIf onProject Then
             fmt = "General"
         Else
@@ -4112,6 +4121,63 @@ NextNumRow:
     Next r
     Err.Clear
     On Error GoTo 0
+End Sub
+
+' 销售预测（含括号厂别）、瓶颈物料、分厂瓶颈投产-物料：月周不可是文本。
+Private Function 是数量文本兼容行(ByVal label As String) As Boolean
+    Dim t As String
+    t = Trim$(label)
+    If Len(t) = 0 Then Exit Function
+    If Left$(t, 4) = "销售预测" Then
+        是数量文本兼容行 = True
+        Exit Function
+    End If
+    If t = "瓶颈物料" Then
+        是数量文本兼容行 = True
+        Exit Function
+    End If
+    If t = "瓶颈投产-物料" Then
+        是数量文本兼容行 = True
+        Exit Function
+    End If
+End Function
+
+' 月周格：去掉 @，刷数量格式，把「看起来像数」的文本收成数值。公式格不动。
+Private Sub 刷数量行数值兼容(ByVal ws As Worksheet, ByVal rowNum As Long, _
+    ByRef periodCols() As Long, ByVal nPeriod As Long)
+    Dim i As Long
+    Dim cell As Range
+    Dim raw As Variant
+    Dim text As String
+    Const qtyFmt As String = "#,##0;-#,##0;""-"""
+    If ws Is Nothing Or rowNum < 1 Or nPeriod < 1 Then Exit Sub
+    For i = 1 To nPeriod
+        Set cell = ws.Cells(rowNum, periodCols(i))
+        格子去掉文本格式 cell
+        On Error Resume Next
+        cell.NumberFormat = qtyFmt
+        Err.Clear
+        On Error GoTo 0
+        If cell.HasFormula Then GoTo NextQtyCell
+        raw = cell.Value2
+        If IsEmpty(raw) Then GoTo NextQtyCell
+        If IsNumeric(raw) And Not IsError(raw) Then
+            If VarType(raw) = vbString Then
+                text = Replace(Replace(Trim$(CStr(raw)), ",", ""), "，", "")
+                If Len(text) = 0 Or text = "-" Then GoTo NextQtyCell
+                If IsNumeric(text) Then
+                    cell.Value2 = CDbl(text)
+                End If
+            End If
+            GoTo NextQtyCell
+        End If
+        text = Replace(Replace(Trim$(CStr(raw)), ",", ""), "，", "")
+        If Len(text) = 0 Or text = "-" Then GoTo NextQtyCell
+        If IsNumeric(text) Then
+            cell.Value2 = CDbl(text)
+        End If
+NextQtyCell:
+    Next i
 End Sub
 
 ' Optics良率 / Module 良率 / 光学良率；Optics/Module 投产厂别 (xxxx)；以及「投产比例」别名。
@@ -4407,12 +4473,11 @@ Public Sub 生成产销(Optional ByVal 占位 As Byte)
     Dim n As Long
     Dim nPlant As Long
     Dim ws As Worksheet
-    Dim oldCalc As XlCalculation
     Dim msg As String
     Dim nRef As Long
 
     If 生成进行中 Then
-        还原计算方式 Application.Calculation
+        计算方式设为自动
         Exit Sub
     End If
     生成进行中 = True
@@ -4423,7 +4488,6 @@ Public Sub 生成产销(Optional ByVal 占位 As Byte)
     End If
     准备快查
     On Error GoTo Clean
-    oldCalc = Application.Calculation
     Application.ScreenUpdating = False
     Application.EnableEvents = False
     Application.Calculation = xlCalculationManual
@@ -4451,7 +4515,8 @@ Public Sub 生成产销(Optional ByVal 占位 As Byte)
     进度说 "正在统一格式"
     执行批量统一格式 False
     结束进度
-    还原计算方式 oldCalc
+    ' 收尾强制自动计算（不还原成进宏前的手动），公式立刻重算可见。
+    计算方式设为自动
     Application.EnableEvents = True
     Application.ScreenUpdating = True
     msg = "已新建分厂 " & made & " 张，写入 " & blocks & " 套。" & vbCrLf & _
@@ -4471,7 +4536,7 @@ Clean:
     生成进行中 = False
     只写起始行 = 0
     结束进度
-    还原计算方式 oldCalc
+    计算方式设为自动
     Application.EnableEvents = True
     Application.ScreenUpdating = True
     弹出 "生成产销失败：" & Err.Description & vbCrLf & "停在：" & 最后一步, vbExclamation, "生成产销"
@@ -4546,7 +4611,8 @@ Clean:
 End Sub
 
 ' 把当前工作簿按网页「上传手改」入库。不改格子，不把公式收成数值。
-' 先确认月份，再从项目表「RD/智禾 PC」里选上传人。上传并定版会在入手改区之后再定版。
+' 一个确认窗：用户（可下拉）、月份输入框（默认本月）、说明、三个按钮。
+' 若本机不能建窗体，再退回「选人 / 填月份 / 三按钮」旧流程。上传并定版会在入手改区之后再定版。
 Public Sub 提交手改实现(Optional ByVal 占位 As Byte)
     If Not 宏是最新("提交手改实现") Then Exit Sub
     Dim period As String
@@ -4562,24 +4628,19 @@ Public Sub 提交手改实现(Optional ByVal 占位 As Byte)
     Dim fileId As Long
     Dim confirmAnswer As String
 
-    period = Trim$(InputBox("上传到哪个月？按年-两位月填写。2027年1月填 2027-01。", "提交手改实现", Format$(Date, "yyyy-mm")))
-    If Len(period) = 0 Then Exit Sub
-    period = 规范年月(period)
-    If Len(period) = 0 Then
-        弹出 "月份格式不对。2027年1月请填 2027-01。", vbExclamation, "提交手改实现"
-        Exit Sub
-    End If
     If Not 读取配置(True) Then Exit Sub
     Set names = 项目表上的人()
     If names Is Nothing Or names.Count = 0 Then Exit Sub
-    userName = 问上传给谁(names)
-    If Len(userName) = 0 Then
+    period = Format$(Date, "yyyy-mm")
+    userName = ""
+    choice = 弹出提交手改确认(names, period, userName)
+    If choice <> vbYes And choice <> vbNo Then
         弹出 "已取消，没有上传到手改区。", vbInformation, "提交手改实现"
         Exit Sub
     End If
-    choice = 问上传方式(period, userName)
-    If choice <> vbYes And choice <> vbNo Then
-        弹出 "已取消，没有上传到手改区。", vbInformation, "提交手改实现"
+    period = 规范年月(period)
+    If Len(period) = 0 Or Len(userName) = 0 Then
+        弹出 "月份或用户不对。月份请按年-月填写，例如 2026-12。", vbExclamation, "提交手改实现"
         Exit Sub
     End If
     alsoConfirm = (choice = vbYes)
@@ -4782,6 +4843,140 @@ Private Function 项目表上的人(Optional ByVal 标题 As String) As Collecti
     End If
 End Function
 
+' 一个确认窗：用户下拉、月份输入框（默认本月）、说明、三按钮。
+' 需信任「VBA 工程对象模型」；做不到时退回旧的选人+月份+三按钮。
+Private Function 弹出提交手改确认(ByVal names As Collection, ByRef period As String, ByRef userName As String) As Long
+    Dim proj As Object
+    Dim comp As Object
+    Dim code As Object
+    Dim ctl As Object
+    Dim uf As Object
+    Dim formName As String
+    Dim i As Long
+    Dim n As Long
+    Dim lines As String
+    Dim ok As Boolean
+
+    弹出提交手改确认 = vbCancel
+    手改窗选择 = vbCancel
+    手改窗月份 = period
+    手改窗用户 = ""
+    If names Is Nothing Or names.Count = 0 Then Exit Function
+    On Error GoTo FallBack
+    Set proj = 本工作簿.VBProject
+    formName = "MpsHand" & Format$((CLng(Timer * 100) Mod 100000), "00000")
+    Set comp = proj.VBComponents.Add(3)
+    comp.Name = formName
+    On Error GoTo CleanForm
+    With comp.Properties
+        .Item("Caption").Value = "确认提交手改"
+        .Item("Width").Value = 340
+        .Item("Height").Value = 176
+    End With
+    Set ctl = comp.Designer.Controls.Add("Forms.Label.1", "lblUser", True)
+    ctl.Caption = "用户："
+    ctl.Left = 12: ctl.Top = 10: ctl.Width = 300: ctl.Height = 16
+    ctl.Font.Name = "微软雅黑": ctl.Font.Size = 10
+    Set ctl = comp.Designer.Controls.Add("Forms.ComboBox.1", "cboUser", True)
+    ctl.Left = 12: ctl.Top = 28: ctl.Width = 300: ctl.Height = 20
+    ctl.Font.Name = "微软雅黑": ctl.Font.Size = 10
+    Set ctl = comp.Designer.Controls.Add("Forms.Label.1", "lblPeriod", True)
+    ctl.Caption = "上传月份（年-月，可改，例如 2026-12）："
+    ctl.Left = 12: ctl.Top = 56: ctl.Width = 300: ctl.Height = 16
+    ctl.Font.Name = "微软雅黑": ctl.Font.Size = 10
+    Set ctl = comp.Designer.Controls.Add("Forms.TextBox.1", "txtPeriod", True)
+    ctl.Left = 12: ctl.Top = 74: ctl.Width = 160: ctl.Height = 22
+    ctl.Font.Name = "微软雅黑": ctl.Font.Size = 11
+    ctl.Text = period
+    Set ctl = comp.Designer.Controls.Add("Forms.CommandButton.1", "btnYes", True)
+    ctl.Caption = "上传并定版"
+    ctl.Left = 12: ctl.Top = 110: ctl.Width = 96: ctl.Height = 28
+    ctl.Font.Name = "微软雅黑": ctl.Font.Size = 9
+    Set ctl = comp.Designer.Controls.Add("Forms.CommandButton.1", "btnNo", True)
+    ctl.Caption = "仅上传"
+    ctl.Left = 116: ctl.Top = 110: ctl.Width = 96: ctl.Height = 28
+    ctl.Font.Name = "微软雅黑": ctl.Font.Size = 9
+    Set ctl = comp.Designer.Controls.Add("Forms.CommandButton.1", "btnCancel", True)
+    ctl.Caption = "取消上传"
+    ctl.Left = 220: ctl.Top = 110: ctl.Width = 96: ctl.Height = 28
+    ctl.Font.Name = "微软雅黑": ctl.Font.Size = 9
+    lines = _
+        "Private Sub btnYes_Click()" & vbCrLf & _
+        "    MpsRefresh.手改窗选择 = 6" & vbCrLf & _
+        "    MpsRefresh.手改窗月份 = Trim$(Me.Controls(""txtPeriod"").Text)" & vbCrLf & _
+        "    MpsRefresh.手改窗用户 = CStr(Me.Controls(""cboUser"").Text)" & vbCrLf & _
+        "    Me.Hide" & vbCrLf & _
+        "End Sub" & vbCrLf & _
+        "Private Sub btnNo_Click()" & vbCrLf & _
+        "    MpsRefresh.手改窗选择 = 7" & vbCrLf & _
+        "    MpsRefresh.手改窗月份 = Trim$(Me.Controls(""txtPeriod"").Text)" & vbCrLf & _
+        "    MpsRefresh.手改窗用户 = CStr(Me.Controls(""cboUser"").Text)" & vbCrLf & _
+        "    Me.Hide" & vbCrLf & _
+        "End Sub" & vbCrLf & _
+        "Private Sub btnCancel_Click()" & vbCrLf & _
+        "    MpsRefresh.手改窗选择 = 2" & vbCrLf & _
+        "    Me.Hide" & vbCrLf & _
+        "End Sub" & vbCrLf & _
+        "Private Sub UserForm_QueryClose(Cancel As Integer, CloseMode As Integer)" & vbCrLf & _
+        "    If CloseMode = 0 Then" & vbCrLf & _
+        "        Cancel = True" & vbCrLf & _
+        "        MpsRefresh.手改窗选择 = 2" & vbCrLf & _
+        "        Me.Hide" & vbCrLf & _
+        "    End If" & vbCrLf & _
+        "End Sub"
+    Set code = comp.CodeModule
+    n = code.CountOfLines
+    code.InsertLines n + 1, lines
+    Set uf = VBA.UserForms.Add(formName)
+    For i = 1 To names.Count
+        uf.Controls("cboUser").AddItem CStr(names(i))
+    Next i
+    uf.Controls("cboUser").ListIndex = 0
+    If names.Count = 1 Then uf.Controls("cboUser").Enabled = False
+    uf.Controls("txtPeriod").Text = period
+    uf.Show
+    ok = True
+    period = 手改窗月份
+    userName = 手改窗用户
+    弹出提交手改确认 = 手改窗选择
+CleanForm:
+    On Error Resume Next
+    If Not uf Is Nothing Then
+        Unload uf
+    End If
+    If Not comp Is Nothing Then
+        proj.VBComponents.Remove comp
+    End If
+    Err.Clear
+    On Error GoTo 0
+    If ok Then Exit Function
+FallBack:
+    On Error Resume Next
+    If Not comp Is Nothing Then
+        If Not proj Is Nothing Then proj.VBComponents.Remove comp
+    End If
+    Err.Clear
+    On Error GoTo 0
+    If names.Count = 1 Then
+        userName = CStr(names(1))
+    Else
+        userName = 问上传给谁(names)
+        If Len(userName) = 0 Then
+            弹出提交手改确认 = vbCancel
+            Exit Function
+        End If
+    End If
+    period = Trim$(InputBox( _
+        "用户：" & userName & vbCrLf & vbCrLf & _
+        "请确认或修改上传月份（年-月，如 2026-12）。", _
+        "确认提交手改", period))
+    If Len(period) = 0 Then
+        弹出提交手改确认 = vbCancel
+        Exit Function
+    End If
+    弹出提交手改确认 = 问上传方式(period, userName)
+End Function
+
 ' 一页只列十来个。0 翻到下一页，取消则不上传。标题和说明空着时，仍是提交手改那一句。
 Private Function 问上传给谁(ByVal names As Collection, Optional ByVal 标题 As String, Optional ByVal 说明 As String) As String
     Dim page As Long
@@ -4829,10 +5024,12 @@ Private Function 问上传给谁(ByVal names As Collection, Optional ByVal 标�
 End Function
 
 ' 6 = 上传并定版，7 = 仅上传，2 = 取消上传。按钮文字由任务对话框直接给出。
+' 月份已在上一框确认；这里只选怎么传。
 Private Function 问上传方式(ByVal period As String, ByVal userName As String) As Long
     Dim prompt As String
     Dim picked As Long
-    prompt = "上传到 " & period & "，用户「" & userName & "」。" & vbCrLf & vbCrLf & _
+    prompt = "月份：" & period & vbCrLf & _
+        "用户：" & userName & vbCrLf & vbCrLf & _
         "上传并定版：先入手改区，再定版。" & vbCrLf & _
         "仅上传：只入手改区。" & vbCrLf & _
         "取消上传：这次不传。"
@@ -4851,7 +5048,7 @@ Private Function 问上传方式(ByVal period As String, ByVal userName As Strin
     手改钩子 = SetWindowsHookEx(5, AddressOf 手改按钮钩子, 0, GetCurrentThreadId())
     问上传方式 = MsgBox(prompt & vbCrLf & vbCrLf & _
         "若按钮仍是「是 / 否 / 取消」：是=上传并定版，否=仅上传，取消=取消上传。", _
-        vbYesNoCancel + vbQuestion + vbDefaultButton2, "提交手改实现")
+        vbYesNoCancel + vbQuestion + vbDefaultButton2, "选择上传方式")
 问完:
     If 手改钩子 <> 0 Then
         UnhookWindowsHookEx 手改钩子
@@ -6559,6 +6756,9 @@ Private Function 拆一份给人(ByRef copyWb As Workbook, ByVal person As Strin
     Set project = 工作簿里的项目表(copyWb)
     If project Is Nothing Then Err.Raise vbObjectError + 514, , "副本里没有项目表。"
     去掉这些表的筛选 copyWb
+    ' 与页面终表拆分一致：项目+分厂先整表解合并，再清上部/返修、删别人套，避免「无法对合并单元格执行此操作」。
+    进度说 "正在解开合并"
+    拆分解开相关合并 copyWb
     进度一步 "正在清空分厂上部 Total"
     For i = 1 To copyWb.Worksheets.Count
         Set ws = copyWb.Worksheets(i)
@@ -6797,11 +6997,27 @@ Private Sub 断开副本外部链接(ByVal wb As Workbook)
     Err.Clear
 End Sub
 
+' 页面终表拆分会先解合并；宏侧清内容/删行前也要对项目+分厂整表解合并。
+Private Sub 拆分解开相关合并(ByVal wb As Workbook)
+    Dim ws As Worksheet
+    If wb Is Nothing Then Exit Sub
+    Application.DisplayAlerts = False
+    For Each ws In wb.Worksheets
+        If 名单含(配置项目表, Trim$(ws.Name)) Or 是分厂表(ws) Then
+            On Error Resume Next
+            ws.Cells.UnMerge
+            Err.Clear
+            On Error GoTo 0
+        End If
+    Next ws
+End Sub
+
 Private Sub 清空上部合计(ByVal ws As Worksheet)
     Dim header As Long
     Dim found As Long
     Dim topEnd As Long
     Dim lastCol As Long
+    Dim area As Range
     If ws Is Nothing Then Exit Sub
     ' 以配置表头行为准；找到表头若偏大，ClearContents 会连带清掉正式表头，提交手改就会报「找不到可用的表头」。
     header = 0
@@ -6819,7 +7035,12 @@ Private Sub 清空上部合计(ByVal ws As Worksheet)
     If lastCol < 1 Then lastCol = ws.Cells(header, ws.Columns.Count).End(xlToLeft).Column
     If lastCol < 1 Then Exit Sub
     Application.ScreenUpdating = False
-    ws.Range(ws.Cells(1, 1), ws.Cells(topEnd, lastCol)).ClearContents
+    Set area = ws.Range(ws.Cells(1, 1), ws.Cells(topEnd, lastCol))
+    On Error Resume Next
+    area.UnMerge
+    Err.Clear
+    On Error GoTo 0
+    area.ClearContents
 End Sub
 
 Private Sub 清空返修公式(ByVal ws As Worksheet)
@@ -6831,6 +7052,7 @@ Private Sub 清空返修公式(ByVal ws As Worksheet)
     Dim r As Long
     Dim startR As Long
     Dim lastCol As Long
+    Dim area As Range
     If ws Is Nothing Or 是五百零一表(ws) Then Exit Sub
     header = 找到表头(ws)
     If header < 2 Then Exit Sub
@@ -6858,7 +7080,12 @@ Private Sub 清空返修公式(ByVal ws As Worksheet)
     lastCol = 表头列数(ws)
     If lastCol < 1 Then lastCol = 1
     Application.ScreenUpdating = False
-    ws.Range(ws.Cells(startR, 1), ws.Cells(lastR, lastCol)).ClearContents
+    Set area = ws.Range(ws.Cells(startR, 1), ws.Cells(lastR, lastCol))
+    On Error Resume Next
+    area.UnMerge
+    Err.Clear
+    On Error GoTo 0
+    area.ClearContents
 End Sub
 
 ' 没选中的套按行范围直接删。上下相连的并成一段，从下往上各删一次。
@@ -6872,6 +7099,7 @@ Private Sub 整批删行(ByVal ws As Worksheet, ByRef starts() As Long, ByRef en
     Dim b1() As Long
     Dim b2() As Long
     Dim calcOn As Boolean
+    Dim why As String
     If ws Is Nothing Or nBlock < 1 Then Exit Sub
     header = 找到表头(ws)
     floor = header + 1
@@ -6906,10 +7134,20 @@ NextBlock:
     ws.EnableCalculation = False
     If Err.Number <> 0 Then calcOn = False
     Err.Clear
+    ' 再整表解一次，防止跨套合并仍卡在删行范围外。
+    ws.Cells.UnMerge
+    Err.Clear
     For i = m To 1 Step -1
         ws.Rows(CStr(b1(i)) & ":" & CStr(b2(i))).UnMerge
         Err.Clear
         ws.Rows(CStr(b1(i)) & ":" & CStr(b2(i))).Delete
+        If Err.Number <> 0 Then
+            why = Err.Description
+            If calcOn Then ws.EnableCalculation = True
+            On Error GoTo 0
+            If Len(why) = 0 Then why = "删行失败"
+            Err.Raise vbObjectError + 514, , "「" & ws.Name & "」" & why
+        End If
         Err.Clear
     Next i
     If calcOn Then ws.EnableCalculation = True
@@ -7302,6 +7540,15 @@ Private Sub 还原计算方式(ByVal oldCalc As XlCalculation)
         back = oldCalc
     End If
     Application.Calculation = back
+End Sub
+
+' 生成产销收尾专用：一律改回自动，不按进宏前的手动/半自动还原。
+Private Sub 计算方式设为自动()
+    On Error Resume Next
+    按住过计算 = False
+    Application.Calculation = xlCalculationAutomatic
+    Err.Clear
+    On Error GoTo 0
 End Sub
 
 Private Function 状态栏句柄() As LongPtr
@@ -9434,7 +9681,8 @@ Private Sub 填项目样式(ByVal st As Style, ByVal yield As Boolean)
 End Sub
 
 ' 固定列四边细黑。月周区（类别右边到最后一列）套内灰边，套的外缘黑边。
-' 光学差异及之后的类别、月周格用浅暖底。类别/月周：居中、自动换行。
+' 光学差异及之后的类别、月周格用浅暖底；瓶颈投产-物料月周淡紫、模块投入月周淡青（盖过暖底）。
+' 类别/月周：居中、自动换行。Total/备注仍跟白/暖，不吃这两条特殊色。
 Private Sub 铺数据区边框(ByVal ws As Worksheet, ByVal r1 As Long, ByVal r2 As Long, _
     ByVal catCol As Long, ByVal lastCol As Long)
     Dim span As Long
@@ -9463,8 +9711,11 @@ Private Sub 铺一套边框(ByVal ws As Worksheet, ByVal r1 As Long, ByVal r2 As
     Dim label As String
     Dim box As Range
     Dim onProject As Boolean
+    Dim header As Long
+    Dim specialFill As Long
     If r2 < r1 Then Exit Sub
     onProject = 是项目表(ws)
+    header = 0
     For r = r1 To r2
         label = 格子文字(ws.Cells(r, catCol))
         If onProject Then
@@ -9507,15 +9758,48 @@ Private Sub 铺一套边框(ByVal ws As Worksheet, ByVal r1 As Long, ByVal r2 As
                 补月周边 ws, r, c1 + 1, c2 - 1, (maskM And 1) <> 0, (maskM And 2) <> 0, False, False
             End If
         End If
+        ' 物料淡紫 / 模块投入淡青：只盖月周格，盖过暖底；类别列、Total、备注不动。
+        specialFill = 数据区月周特殊底色(label)
+        If specialFill <> 0 Then
+            If header < 1 Then
+                header = 找到表头(ws)
+                If header < 1 And 配置表头行 > 1 Then header = 配置表头行
+            End If
+            If header >= 1 Then 刷行月周特殊底色 ws, header, r, c1, c2, specialFill
+        End If
     Next r
     ' 再按整块收一次套缘，避免基底或格式刷把最上/最下行的黑边冲掉。
     Set box = ws.Range(ws.Cells(r1, c1), ws.Cells(r2, c2))
-    一边 box.Borders(xlEdgeTop), True
-    一边 box.Borders(xlEdgeBottom), True
-    一边 box.Borders(xlEdgeLeft), True
-    一边 box.Borders(xlEdgeRight), True
-    If r2 > r1 Then 一边 box.Borders(xlInsideHorizontal), False
-    If c2 > c1 Then 一边 box.Borders(xlInsideVertical), False
+    一边 box.borders(xlEdgeTop), True
+    一边 box.borders(xlEdgeBottom), True
+    一边 box.borders(xlEdgeLeft), True
+    一边 box.borders(xlEdgeRight), True
+    If r2 > r1 Then 一边 box.borders(xlInsideHorizontal), False
+    If c2 > c1 Then 一边 box.borders(xlInsideVertical), False
+End Sub
+
+' 与月周表头色板同档：淡紫 idx5、淡青 idx4。0=无特殊色，走原白/暖。
+Private Function 数据区月周特殊底色(ByVal label As String) As Long
+    If label = "瓶颈投产-物料" Then
+        数据区月周特殊底色 = RGB(246, 240, 250)
+    ElseIf label = "模块投入" Then
+        数据区月周特殊底色 = RGB(240, 250, 246)
+    End If
+End Function
+
+' 只改类别右边的月列、周列底色；Total / 备注列跳过。
+Private Sub 刷行月周特殊底色(ByVal ws As Worksheet, ByVal header As Long, ByVal rowNum As Long, _
+    ByVal c1 As Long, ByVal c2 As Long, ByVal fill As Long)
+    Dim c As Long
+    If ws Is Nothing Or header < 1 Or rowNum < 1 Or c2 < c1 Or fill = 0 Then Exit Sub
+    For c = c1 To c2
+        If 是月列(ws, header, c) Or 是周列(ws, header, c) Then
+            With ws.Cells(rowNum, c).Interior
+                .Pattern = xlSolid
+                .Color = fill
+            End With
+        End If
+    Next c
 End Sub
 
 Private Sub 补月周边(ByVal ws As Worksheet, ByVal rowNum As Long, ByVal c1 As Long, ByVal c2 As Long, _
@@ -10671,13 +10955,15 @@ Private Function 周偏移(ByVal pos As String, ByVal gap As Long) As String
     End If
 End Function
 
-' 越界或空按 0。格子只写一次。
+' 越界按 0。格子只写一次。
+' 不用 N()：文本数字会被收成 0。真数原样；空/"-" 按 0；其余非数直接 VALUE（非法报错，不 IFERROR 吞掉）。
 Private Function 取数(ByVal anchor As String, ByVal pos As String, ByVal nWeek As Long, ByVal gap As Long) As String
     If Len(anchor) = 0 Or gap < 1 Then
         取数 = "0"
         Exit Function
     End If
-    取数 = "IF(OR((" & pos & ")<1,(" & pos & ")>" & CStr(nWeek) & "),0,N(OFFSET(" & anchor & ",0," & 周偏移(pos, gap) & ")))"
+    取数 = "IF(OR((" & pos & ")<1,(" & pos & ")>" & CStr(nWeek) & "),0,LET(格,OFFSET(" & _
+        anchor & ",0," & 周偏移(pos, gap) & "),IF(ISNUMBER(格),格,IF(OR(格="""",格=""-""),0,VALUE(格)))))"
 End Function
 
 ' 越界、空或横线按 1。写了 0 仍是 0。格子只写一次。
@@ -10689,12 +10975,14 @@ Private Function 取良(ByVal anchor As String, ByVal pos As String, ByVal nWeek
     取良 = "IF(OR((" & pos & ")<1,(" & pos & ")>" & CStr(nWeek) & "),1,LET(格,OFFSET(" & anchor & ",0," & 周偏移(pos, gap) & "),IF(ISNUMBER(格),格,1)))"
 End Function
 
+' 同取数：非法 VALUE 报错，不用 N()。
 Private Function 按位取数(ByVal anchor As String, ByVal pos As String) As String
     If Len(anchor) = 0 Then
         按位取数 = "0"
         Exit Function
     End If
-    按位取数 = "IF((" & pos & ")<1,0,N(OFFSET(" & anchor & ",0,(" & pos & ")-1)))"
+    按位取数 = "IF((" & pos & ")<1,0,LET(格,OFFSET(" & anchor & ",0,(" & pos & _
+        ")-1),IF(ISNUMBER(格),格,IF(OR(格="""",格=""-""),0,VALUE(格)))))"
 End Function
 
 Private Function 投产周公式(ByVal project As Worksheet, ByVal target As Long, ByVal nWeek As Long, _

@@ -385,6 +385,7 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
 
             applyColumnWidths(sheet, cols, bizCol);
             ModelProdSalesTemplateFormats.applyTextColumnDefaults(sheet, 0, cols.fixedCount);
+            com.poi.modelprodsales.integrate.ModelProdSalesQuantityNumericSupport.applySheet(sheet);
             com.poi.modelprodsales.integrate.ModelProdSalesProjectSheetViewSupport.applyHideAndFreeze(sheet);
             com.poi.modelprodsales.integrate.ModelProdSalesProjectInfoLinkSupport.applyFillTemplate(sheet, cols.anchor);
 
@@ -579,6 +580,7 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
         }
         applyColumnWidths(sheet, cols, bizCol);
         ModelProdSalesTemplateFormats.applyTextColumnDefaults(sheet, 0, cols.fixedCount);
+        com.poi.modelprodsales.integrate.ModelProdSalesQuantityNumericSupport.applySheet(sheet);
     }
 
     private static List<String> readHeaderLabels(Sheet sheet, int headerRow0) {
@@ -676,6 +678,7 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
 
             applyColumnWidths(sheet, cols, bizCol);
             ModelProdSalesTemplateFormats.applyTextColumnDefaults(sheet, 0, cols.fixedCount);
+            com.poi.modelprodsales.integrate.ModelProdSalesQuantityNumericSupport.applySheet(sheet);
             com.poi.modelprodsales.integrate.ModelProdSalesProjectSheetViewSupport.applyHideAndFreeze(sheet);
             com.poi.modelprodsales.integrate.ModelProdSalesProjectInfoLinkSupport.applyFillTemplate(sheet, cols.anchor);
             ModelProdSalesWorkbookFinish.writePlain(wb, bos);
