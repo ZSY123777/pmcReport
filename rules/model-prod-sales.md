@@ -4,4 +4,6 @@
 
 全页索引：[`docs/dev-handbooks/README.md`](../docs/dev-handbooks/README.md)
 
-速查：[`docs/rules/model-prod-sales.md`](../docs/rules/model-prod-sales.md)
+速查：[`docs/model-prod-sales/model-prod-sales.md`](../docs/model-prod-sales/model-prod-sales.md)
+
+产销文档目录：[`docs/model-prod-sales/`](../docs/model-prod-sales/README.md)

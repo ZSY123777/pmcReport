@@ -291,6 +291,25 @@ class ModelProdSalesRollupHeaderValidatorTest {
         }
     }
 
+    @Test
+    void emptyPlantHeaderRowReportsSheetAndRow() throws Exception {
+        try (XSSFWorkbook wb = new XSSFWorkbook()) {
+            Sheet project = wb.createSheet(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME);
+            writeHeaders(project, ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW - 1,
+                    ModelProdSalesRollupHeaderValidator.expectedProjectActiveHeaders(PERIOD));
+            wb.createSheet("1000"); // 正式表头行空
+
+            List<ModelProdSalesRollupHeaderIssues> issues =
+                    ModelProdSalesRollupHeaderValidator.validate(wb, "拆分后.xlsx", PERIOD);
+            assertEquals(1, issues.size());
+            assertEquals("1000", issues.get(0).getSheetName());
+            assertTrue(issues.get(0).getNote().contains("没有可用的表头"), issues.get(0).getNote());
+            String msg = new ModelProdSalesRollupHeaderException(issues, PERIOD, null).getMessage();
+            assertTrue(msg.contains("1000"), msg);
+            assertTrue(msg.contains("没有可用的表头") || msg.contains("找不到可用的表头"), msg);
+        }
+    }
+
     private static void writeHeaders(Sheet sheet, int rowIndex, List<String> headers) {
         Row row = sheet.createRow(rowIndex);
         for (int i = 0; i < headers.size(); i++) {

@@ -181,7 +181,7 @@ public class AgentBusinessService {
                         "（Phase2）料号-RD / 查询研发 OPR / 去#版 / 导出 / PMC 推送 — 尚未接入"),
                 "前台应用执行：会抢占本机鼠标、键盘与剪贴板。执行期间请勿使用该电脑；建议单独时段或无人值守机运行。",
                 "Phase1：登录 SAP → 打开 ZPPR041（查询/导出未接）",
-                "本阶段仅做到打开 ZPPR041 查询页。流程：SAP Logon 双击 in office → SUNJ 登录（若多次登录弹窗则 OCR 选第2项「不结束其他登录」并复核后点绿勾；识别失败则截图停止；仍失败再试 LIUHX）→ 轻松访问左侧「生产综合报表查询」→ ZPPR041-物料库存综合查询。步骤与截图见 desktop-agent/AGENT_SAP_ZPPR041_STEPS.md。",
+                "本阶段仅做到打开 ZPPR041 查询页。流程：SAP Logon 双击 in office → SUNJ 登录（若多次登录弹窗则 OCR 选第2项「不结束其他登录」并复核后点绿勾；识别失败则截图停止；仍失败再试 LIUHX）→ 轻松访问左侧「生产综合报表查询」→ ZPPR041-物料库存综合查询。步骤与截图见 docs/desktop-agent/AGENT_SAP_ZPPR041_STEPS.md。",
                 now));
 
         insert(biz(6, "", "bom_download", "BOM下载",

@@ -276,21 +276,23 @@
                     </div>
                     <div class="paper-result mps-result mps-history">
                       <div v-if="outputHistoryRows.length" class="paper-result-bar">
-                        <span class="mps-history-count">{{ outputHistoryRows.length }} 条</span>
+                        <span class="mps-history-count">{{ historyVisibleCountLabel }}</span>
                       </div>
                       <div class="mps-result-body mps-result-body--flush">
                         <div class="mps-table-block mps-table-block--tight">
                           <el-table
+                            ref="historyOutputTableRef"
                             border
                             v-loading="historyLoading || panelOutputRefreshing"
                             class="paper-table mps-history-table"
                             size="small"
-                            :max-height="140"
+                            :height="MPS_OUTPUT_TABLE_HEIGHT"
                             :data="pagedHistoryRows"
                             :row-class-name="historyRowClassName"
                             empty-text="这个月还没有你的生成记录"
+                            @filter-change="onHistoryTableFilterChange"
                           >
-                            <el-table-column label="操作" :width="480" class-name="mps-col-ops" align="left">
+                            <el-table-column label="操作" :width="outputOpsColWidth" class-name="mps-col-ops" align="left">
                               <template #default="{ row }">
                                 <div class="mps-row-ops">
                                   <button
@@ -376,28 +378,59 @@
                                 </div>
                               </template>
                             </el-table-column>
-                            <el-table-column prop="upload_time" label="生成时间" width="168" show-overflow-tooltip>
+                            <el-table-column
+                              prop="upload_time"
+                              label="生成时间"
+                              column-key="upload_day"
+                              width="168"
+                              show-overflow-tooltip
+                              :filters="historyUploadDayFilterOptions"
+                              filter-placement="bottom-end"
+                            >
                               <template #default="{ row }">
                                 <span>{{ formatUploadTime(row.upload_time) }}</span>
                                   <span v-if="isRunningHistoryRow(row)" class="mps-file-cell-tag mps-file-cell-tag--running">生成中</span>
                               </template>
                             </el-table-column>
-                            <el-table-column prop="uploader_username" label="生成人" width="80" show-overflow-tooltip>
+                            <el-table-column
+                              prop="uploader_username"
+                              label="生成人"
+                              column-key="uploader"
+                              width="96"
+                              show-overflow-tooltip
+                              :filters="historyUploaderFilterOptions"
+                              filter-placement="bottom-end"
+                            >
                               <template #default="{ row }">{{ row.uploader_username || '—' }}</template>
                             </el-table-column>
-                            <el-table-column label="类型" width="88" align="center">
+                            <el-table-column
+                              label="类型"
+                              column-key="type"
+                              width="100"
+                              align="center"
+                              :filters="historyTypeFilterOptions"
+                              filter-placement="bottom-end"
+                            >
                               <template #default="{ row }">
                                 <span class="mps-type-chip" :class="historyTypeChipClass(row)">{{ historyTypeLabel(row) }}</span>
                               </template>
                             </el-table-column>
-                            <el-table-column prop="file_name" label="文件名" min-width="180" show-overflow-tooltip />
+                            <el-table-column
+                              prop="file_name"
+                              label="文件名"
+                              column-key="file_name"
+                              min-width="180"
+                              show-overflow-tooltip
+                              :filters="historyFileNameFilterOptions"
+                              filter-placement="bottom-end"
+                            />
                           </el-table>
                           <div class="mps-table-pager">
                             <el-pagination
                               v-model:current-page="historyTablePage"
                               v-model:page-size="historyTablePageSize"
                               :page-sizes="MPS_TABLE_PAGE_SIZES"
-                              :total="outputHistoryRows.length"
+                              :total="filteredHistoryRows.length"
                               layout="total, sizes, prev, pager, next"
                               small
                               background
@@ -436,20 +469,22 @@
                     </div>
                     <div class="paper-result mps-result mps-history">
                       <div v-if="editedSourceRows.length" class="paper-result-bar">
-                        <span class="mps-history-count">{{ editedSourceRows.length }} 条</span>
+                        <span class="mps-history-count">{{ editedVisibleCountLabel }}</span>
                       </div>
                       <div class="mps-result-body mps-result-body--flush">
                         <div class="mps-table-block mps-table-block--tight">
                           <el-table
+                            ref="editedOutputTableRef"
                             border
                             v-loading="rollupUploading || panelOutputRefreshing"
                             class="paper-table mps-history-table"
                             size="small"
-                            :max-height="140"
-                            :data="editedSourceRows"
+                            :height="MPS_OUTPUT_TABLE_HEIGHT"
+                            :data="filteredEditedSourceRows"
                             empty-text="可选手改后回传"
+                            @filter-change="onEditedTableFilterChange"
                           >
-                            <el-table-column label="操作" :width="480" class-name="mps-col-ops" align="left">
+                            <el-table-column label="操作" :width="outputOpsColWidth" class-name="mps-col-ops" align="left">
                               <template #default="{ row }">
                                 <div class="mps-row-ops">
                                   <button
@@ -535,11 +570,35 @@
                                 </div>
                               </template>
                             </el-table-column>
-                            <el-table-column prop="file_name" label="文件" min-width="140" show-overflow-tooltip />
-                            <el-table-column prop="upload_time" label="上传时间" width="148" show-overflow-tooltip>
+                            <el-table-column
+                              prop="file_name"
+                              label="文件"
+                              column-key="file_name"
+                              min-width="140"
+                              show-overflow-tooltip
+                              :filters="editedFileNameFilterOptions"
+                              filter-placement="bottom-end"
+                            />
+                            <el-table-column
+                              prop="upload_time"
+                              label="上传时间"
+                              column-key="upload_day"
+                              width="148"
+                              show-overflow-tooltip
+                              :filters="editedUploadDayFilterOptions"
+                              filter-placement="bottom-end"
+                            >
                               <template #default="{ row }">{{ formatUploadTime(row.upload_time) }}</template>
                             </el-table-column>
-                            <el-table-column prop="uploader_username" label="上传人" width="120" show-overflow-tooltip>
+                            <el-table-column
+                              prop="uploader_username"
+                              label="上传人"
+                              column-key="uploader"
+                              width="120"
+                              show-overflow-tooltip
+                              :filters="editedUploaderFilterOptions"
+                              filter-placement="bottom-end"
+                            >
                               <template #default="{ row }">
                                 <span>{{ row.uploader_username || '—' }}</span>
                                 <span
@@ -549,7 +608,14 @@
                                 >拆分</span>
                               </template>
                             </el-table-column>
-                            <el-table-column label="来源" min-width="160" show-overflow-tooltip>
+                            <el-table-column
+                              label="来源"
+                              column-key="source"
+                              min-width="160"
+                              show-overflow-tooltip
+                              :filters="editedSourceFilterOptions"
+                              filter-placement="bottom-end"
+                            >
                               <template #default="{ row }">{{ editedSourceDisplay(row) }}</template>
                             </el-table-column>
                           </el-table>
@@ -3645,10 +3711,16 @@ const lastResult = ref(null)
 const historyRows = ref([])
 /** 个人上传 / 生成产销表 共用分页规格 */
 const MPS_TABLE_PAGE_SIZES = [5, 10, 20, 50]
+/** 第三步存储表固定可视高度：约为原先 140 的 1.5 倍 */
+const MPS_OUTPUT_TABLE_HEIGHT = 210
 const collectTablePage = ref(1)
 const collectTablePageSize = ref(5)
 const historyTablePage = ref(1)
-const historyTablePageSize = ref(5)
+const historyTablePageSize = ref(10)
+const historyColumnFilters = ref({})
+const editedColumnFilters = ref({})
+const historyOutputTableRef = ref(null)
+const editedOutputTableRef = ref(null)
 const rollupHistoryRows = ref([])
 const rollupHistoryLoading = ref(false)
 const panelRollupRefreshing = ref(false)
@@ -3997,11 +4069,97 @@ function clampTablePage(pageRef, pageSizeRef, total) {
   if (pageRef.value < 1) pageRef.value = 1
 }
 
+function buildColumnFilterOptions(values) {
+  const seen = new Set()
+  const out = []
+  for (const raw of values) {
+    const text = String(raw ?? '').trim() || '—'
+    if (seen.has(text)) continue
+    seen.add(text)
+    out.push({ text, value: text })
+  }
+  return out.sort((a, b) => a.text.localeCompare(b.text, 'zh-CN'))
+}
+
+function uploadTimeDayLabel(row) {
+  const formatted = formatUploadTime(row?.upload_time)
+  if (!formatted || formatted === '—') return '—'
+  return formatted.slice(0, 10)
+}
+
+function historyRowFilterValue(row, key) {
+  if (key === 'upload_day') return uploadTimeDayLabel(row)
+  if (key === 'uploader') return String(row?.uploader_username || '').trim() || '—'
+  if (key === 'type') return historyTypeLabel(row)
+  if (key === 'file_name') return String(row?.file_name || '').trim() || '—'
+  return ''
+}
+
+function editedRowFilterValue(row, key) {
+  if (key === 'upload_day') return uploadTimeDayLabel(row)
+  if (key === 'uploader') return String(row?.uploader_username || '').trim() || '—'
+  if (key === 'source') return editedSourceDisplay(row)
+  if (key === 'file_name') return String(row?.file_name || '').trim() || '—'
+  return ''
+}
+
+function rowMatchesColumnFilters(row, filters, valueOf) {
+  const map = filters || {}
+  for (const [key, selected] of Object.entries(map)) {
+    if (!Array.isArray(selected) || !selected.length) continue
+    if (!selected.includes(valueOf(row, key))) return false
+  }
+  return true
+}
+
+function onHistoryTableFilterChange(filters) {
+  historyColumnFilters.value = filters || {}
+  historyTablePage.value = 1
+}
+
+function onEditedTableFilterChange(filters) {
+  editedColumnFilters.value = filters || {}
+}
+
+function resetOutputTableFilters() {
+  historyColumnFilters.value = {}
+  editedColumnFilters.value = {}
+  historyOutputTableRef.value?.clearFilter?.()
+  editedOutputTableRef.value?.clearFilter?.()
+}
+
+const historyUploadDayFilterOptions = computed(() =>
+  buildColumnFilterOptions(outputHistoryRows.value.map(row => historyRowFilterValue(row, 'upload_day')))
+)
+const historyUploaderFilterOptions = computed(() =>
+  buildColumnFilterOptions(outputHistoryRows.value.map(row => historyRowFilterValue(row, 'uploader')))
+)
+const historyTypeFilterOptions = computed(() =>
+  buildColumnFilterOptions(outputHistoryRows.value.map(row => historyRowFilterValue(row, 'type')))
+)
+const historyFileNameFilterOptions = computed(() =>
+  buildColumnFilterOptions(outputHistoryRows.value.map(row => historyRowFilterValue(row, 'file_name')))
+)
+
+const filteredHistoryRows = computed(() =>
+  outputHistoryRows.value.filter(row =>
+    rowMatchesColumnFilters(row, historyColumnFilters.value, historyRowFilterValue)
+  )
+)
+
+const historyVisibleCountLabel = computed(() => {
+  const total = outputHistoryRows.value.length
+  const shown = filteredHistoryRows.value.length
+  if (!total) return '0 条'
+  if (shown === total) return `${total} 条`
+  return `${shown} / ${total} 条`
+})
+
 const pagedPeriodOverviewRows = computed(() =>
   sliceTablePage(periodOverviewRows.value, collectTablePage.value, collectTablePageSize.value)
 )
 const pagedHistoryRows = computed(() =>
-  sliceTablePage(outputHistoryRows.value, historyTablePage.value, historyTablePageSize.value)
+  sliceTablePage(filteredHistoryRows.value, historyTablePage.value, historyTablePageSize.value)
 )
 const pagedRollupHistoryRows = computed(() =>
   sliceTablePage(rollupHistoryRows.value, rollupTablePage.value, rollupTablePageSize.value)
@@ -4072,6 +4230,33 @@ function editedSourceDisplay(row) {
   }
   return row.source_label || '手改上传'
 }
+
+const editedUploadDayFilterOptions = computed(() =>
+  buildColumnFilterOptions(editedSourceRows.value.map(row => editedRowFilterValue(row, 'upload_day')))
+)
+const editedUploaderFilterOptions = computed(() =>
+  buildColumnFilterOptions(editedSourceRows.value.map(row => editedRowFilterValue(row, 'uploader')))
+)
+const editedSourceFilterOptions = computed(() =>
+  buildColumnFilterOptions(editedSourceRows.value.map(row => editedRowFilterValue(row, 'source')))
+)
+const editedFileNameFilterOptions = computed(() =>
+  buildColumnFilterOptions(editedSourceRows.value.map(row => editedRowFilterValue(row, 'file_name')))
+)
+
+const filteredEditedSourceRows = computed(() =>
+  editedSourceRows.value.filter(row =>
+    rowMatchesColumnFilters(row, editedColumnFilters.value, editedRowFilterValue)
+  )
+)
+
+const editedVisibleCountLabel = computed(() => {
+  const total = editedSourceRows.value.length
+  const shown = filteredEditedSourceRows.value.length
+  if (!total) return '0 条'
+  if (shown === total) return `${total} 条`
+  return `${shown} / ${total} 条`
+})
 
 /** 第六步汇总弹窗：仅已确认 */
 const rollupConfirmedSourceRows = computed(() =>
@@ -4309,7 +4494,7 @@ watch(periodOverviewRows, (rows) => {
   clampTablePage(collectTablePage, collectTablePageSize, rows.length)
 })
 
-watch(outputHistoryRows, (rows) => {
+watch(filteredHistoryRows, (rows) => {
   clampTablePage(historyTablePage, historyTablePageSize, rows.length)
 })
 
@@ -4322,7 +4507,7 @@ watch(collectTablePageSize, () => {
 })
 
 watch(historyTablePageSize, () => {
-  clampTablePage(historyTablePage, historyTablePageSize, outputHistoryRows.value.length)
+  clampTablePage(historyTablePage, historyTablePageSize, filteredHistoryRows.value.length)
 })
 
 watch(rollupTablePageSize, () => {
@@ -4914,6 +5099,7 @@ function onCollectPeriodChange() {
   collectTablePage.value = 1
   historyTablePage.value = 1
   rollupTablePage.value = 1
+  resetOutputTableFilters()
   // 目标月变了，个人上传指纹要重取基线
   if (pageRevisionBaseline.value) {
     pageRevisionBaseline.value = {
@@ -7021,6 +7207,15 @@ async function splitRollupLikeMacro(row) {
 const showExcelPreview = false
 const showCapacityFill = false
 const showSheetChecks = false
+
+/** 第三步操作列：按当前露出的按钮收紧宽度，避免叠到下一列 */
+const outputOpsColWidth = computed(() => {
+  // 定版 + 下载 + 生成下月 + 删除 + 间距/内边距
+  let width = 228
+  if (showExcelPreview) width += 48
+  if (showCapacityFill) width += 72
+  return width
+})
 
 function openExcelPreview(meta, options = {}) {
   if (!meta?.file_id) {
@@ -9384,6 +9579,13 @@ label.paper-btn.is-disabled {
   text-overflow: ellipsis;
 }
 
+/* 第三步存储表：表头筛选图标在收紧行高里仍可点 */
+.mps-page .el-table.mps-history-table .el-table__column-filter-trigger {
+  margin-left: 2px;
+  line-height: 16px;
+  vertical-align: middle;
+}
+
 .mps-page .el-table.paper-table .el-table__body td.el-table__cell,
 .mps-page .el-table.mps-history-table .el-table__body td.el-table__cell,
 .mps-flow-drawer .el-table.paper-table .el-table__body td.el-table__cell,
@@ -10537,16 +10739,16 @@ label.paper-btn.is-disabled {
   border: none !important;
 }
 
+/* 操作列宽度由列 width 决定；禁止溢出叠到文件名 */
 .mps-history-table :deep(th.mps-col-ops),
 .mps-history-table :deep(td.mps-col-ops) {
-  width: 390px !important;
-  max-width: 390px !important;
+  white-space: nowrap !important;
 }
 
 .mps-history-table :deep(th.mps-col-ops .cell),
 .mps-history-table :deep(td.mps-col-ops .cell) {
   padding: 0 6px !important;
-  overflow: visible;
+  overflow: hidden;
   white-space: nowrap !important;
 }
 

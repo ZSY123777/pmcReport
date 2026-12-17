@@ -44,6 +44,9 @@
 ## 5. 相关文档
 
 - [项目架构入门](../项目架构入门.md)
+- [Desktop Agent 文档目录](../desktop-agent/README.md)
+- [对接契约 BACKEND_HOOK](../desktop-agent/BACKEND_HOOK.md)
+- [ops-workbench-ui](./ops-workbench-ui.md)（与定时任务页统一）
 - 页内操作说明 / 泳道图（若有）
 
 ---

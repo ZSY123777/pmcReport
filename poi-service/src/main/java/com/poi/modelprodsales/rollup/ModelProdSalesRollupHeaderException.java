@@ -52,9 +52,10 @@ public final class ModelProdSalesRollupHeaderException extends IllegalArgumentEx
             if (note != null && (note.contains("项目汇总") || note.contains("缺少「项目」")
                     || note.contains("工作簿为空")
                     || note.contains("找不到可用的表头")
-                    || note.contains("表头不一致"))) {
-                return note.startsWith("表头不对") ? note.replaceFirst("表头不对：?", "").trim()
-                        : note;
+                    || note.contains("表头不一致")
+                    || note.contains("没有可用的表头"))) {
+                // 带上文件名、表名，避免只剩一句「找不到可用的表头」
+                return issue.describe();
             }
         }
         String fileLabel = issues.get(0).getFileLabel();

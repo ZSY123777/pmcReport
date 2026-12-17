@@ -771,7 +771,7 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
                 // 周期：蓝底；Module 投产厂别：浅紫底（同周期行机制，仅颜色不同）
                 cell.setCellStyle(styles.periodCell(percent, edges, cycleRow, modulePlantRow));
                 if (percent) {
-                    // 良率、投产厂别都显示整数百分比，不改底层小数
+                    // 良率、投产厂别按格 0%/0.0%/0.00%，不改底层小数
                     ModelProdSalesPercentSupport.applyYieldIntegerDisplay(cell);
                 }
             }

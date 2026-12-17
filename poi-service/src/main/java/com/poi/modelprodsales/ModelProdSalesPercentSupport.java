@@ -2,6 +2,7 @@ package com.poi.modelprodsales;
 
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellStyle;
+import org.apache.poi.ss.usermodel.CellType;
 import org.apache.poi.ss.usermodel.DataFormat;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
@@ -12,15 +13,18 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * 良率、投产厂别百分比：Excel 百分比格底层是 0.8，显示为 80%。
+ * 良率、投产厂别百分比：Excel 百分比格底层是 0.85，显示为 85%。
  * <p>
- * 显示一律 {@code 0%}（看起来是整数）。底层小数有几位就留几位，不截断、不按两位收。
+ * 显示约定（定稿）：底层小数原样保留；显示百分比；最多两位小数，末尾 0 不显示，
+ * 且小数点后没有数字时小数点也收起（不用 {@code 0.##%}，避免出现 {@code 85.%}）。
+ * 例：0.85→85%，0.851→85.1%，0.8512→85.12%，0.85123→85.12%，1→100%。
+ * 按数值选用 {@code 0%} / {@code 0.0%} / {@code 0.00%}。
  * 公式和抓取用 {@link Cell#getNumericCellValue()}，不要用 DataFormatter 的显示文本再 parse。
  * </p>
  */
 public final class ModelProdSalesPercentSupport {
 
-    /** 良率、投产厂别显示：整数百分比。不改单元格里的小数。 */
+    /** 空格/默认：整数百分比。有数格请用 {@link #yieldDisplayFormatFor(double)}。 */
     public static final String YIELD_DISPLAY_FORMAT = "0%";
 
     private ModelProdSalesPercentSupport() {
@@ -42,9 +46,33 @@ public final class ModelProdSalesPercentSupport {
         return biz != null && biz.contains("良率");
     }
 
-    /** 良率或投产厂别比例行：周/月列统一用百分比格式（含空格） */
+    /**
+     * 良率或投产厂别/投产比例行：周/月列统一用百分比格式（含空格）。
+     * 认 Optics/光学良率、Module 良率，以及「投产厂别」「投产比例」写法。
+     */
     public static boolean isPercentBiz(String biz) {
-        return isYieldBiz(biz) || (biz != null && biz.contains("投产厂别"));
+        if (biz == null) {
+            return false;
+        }
+        return isYieldBiz(biz) || biz.contains("投产厂别") || biz.contains("投产比例");
+    }
+
+    /**
+     * 按底层小数选显示格式：整百分数 {@code 0%}，一位 {@code 0.0%}，两位 {@code 0.00%}。
+     * 避免 {@code 0.##%} 留下 {@code 85.%}。
+     */
+    public static String yieldDisplayFormatFor(double fraction) {
+        if (Double.isNaN(fraction) || Double.isInfinite(fraction)) {
+            return YIELD_DISPLAY_FORMAT;
+        }
+        long hundredths = Math.round(fraction * 10000.0);
+        if (hundredths % 100L == 0L) {
+            return "0%";
+        }
+        if (hundredths % 10L == 0L) {
+            return "0.0%";
+        }
+        return "0.00%";
     }
 
     /**
@@ -103,30 +131,37 @@ public final class ModelProdSalesPercentSupport {
     }
 
     /**
-     * 空单元格/默认样式：整数百分比 {@code 0%}。
-     * 手填 100 显示成 100%。不用 {@code 0.00%}，也不用 {@code 0.##%}（会显示成 80.%）。
+     * 空单元格/默认样式：{@code 0%}。有数值时请用 {@link #yieldDisplayFormatFor(double)}。
      */
     public static short percentDataFormat(DataFormat formats) {
         return formats.getFormat(YIELD_DISPLAY_FORMAT);
     }
 
     /**
-     * 良率、投产厂别格显示成整数百分比（{@code 0%}），不改底层数值。空格也套上，之后手填仍按整数显示。
+     * 良率、投产厂别格按数值套百分比显示格式，不改底层数值。空格套 {@code 0%}。
      */
     public static void applyYieldIntegerDisplay(Cell cell) {
         applyYieldIntegerDisplay(cell, null);
     }
 
-    public static void applyYieldIntegerDisplay(Cell cell, Map<Short, CellStyle> cache) {
+    public static void applyYieldIntegerDisplay(Cell cell, Map<String, CellStyle> cache) {
         if (cell == null) {
             return;
         }
+        String fmt = YIELD_DISPLAY_FORMAT;
+        CellType type = cell.getCellType();
+        if (type == CellType.FORMULA) {
+            type = cell.getCachedFormulaResultType();
+        }
+        if (type == CellType.NUMERIC) {
+            fmt = yieldDisplayFormatFor(cell.getNumericCellValue());
+        }
         Workbook wb = cell.getSheet().getWorkbook();
         CellStyle old = cell.getCellStyle();
-        if (old != null && YIELD_DISPLAY_FORMAT.equals(old.getDataFormatString())) {
+        if (old != null && fmt.equals(old.getDataFormatString())) {
             return;
         }
-        Short key = old == null ? null : Short.valueOf(old.getIndex());
+        String key = (old == null ? "_" : String.valueOf(old.getIndex())) + "|" + fmt;
         if (cache != null && cache.containsKey(key)) {
             cell.setCellStyle(cache.get(key));
             return;
@@ -135,7 +170,7 @@ public final class ModelProdSalesPercentSupport {
         if (old != null) {
             neu.cloneStyleFrom(old);
         }
-        neu.setDataFormat(wb.createDataFormat().getFormat(YIELD_DISPLAY_FORMAT));
+        neu.setDataFormat(wb.createDataFormat().getFormat(fmt));
         if (cache != null) {
             cache.put(key, neu);
         }
@@ -143,14 +178,14 @@ public final class ModelProdSalesPercentSupport {
     }
 
     /**
-     * 项目汇总上的良率、投产厂别：显示改为整数百分比，数值和公式不动。
+     * 项目汇总上的良率、投产厂别：按格套百分比显示，数值和公式不动。
      * 供生成后的滚动、以及多份确认表叠成最终汇总时使用。
      */
     public static void applyYieldIntegerDisplay(Workbook workbook) {
         if (workbook == null) {
             return;
         }
-        Map<Short, CellStyle> cache = new HashMap<Short, CellStyle>();
+        Map<String, CellStyle> cache = new HashMap<String, CellStyle>();
         for (int i = 0; i < workbook.getNumberOfSheets(); i++) {
             Sheet sheet = workbook.getSheetAt(i);
             if (sheet == null || !ModelProdSalesConstants.isProjectSummarySheetName(sheet.getSheetName())) {
@@ -160,7 +195,7 @@ public final class ModelProdSalesPercentSupport {
         }
     }
 
-    public static void applyYieldIntegerDisplay(Sheet sheet, Map<Short, CellStyle> cache) {
+    public static void applyYieldIntegerDisplay(Sheet sheet, Map<String, CellStyle> cache) {
         if (sheet == null) {
             return;
         }

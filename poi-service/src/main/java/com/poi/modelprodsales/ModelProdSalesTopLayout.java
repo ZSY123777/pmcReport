@@ -190,16 +190,17 @@ public final class ModelProdSalesTopLayout {
         return 2 + rows;
     }
 
+    /** 上部末行之下两行空白，再组合行。 */
     public int weekGroupExcel() {
-        return reconcileExcel() + 1;
-    }
-
-    public int headerExcel() {
         return reconcileExcel() + 2;
     }
 
-    public int dataStartExcel() {
+    public int headerExcel() {
         return reconcileExcel() + 3;
+    }
+
+    public int dataStartExcel() {
+        return reconcileExcel() + 4;
     }
 
     /** 0-based。第 d 个部门块的第一行。 */

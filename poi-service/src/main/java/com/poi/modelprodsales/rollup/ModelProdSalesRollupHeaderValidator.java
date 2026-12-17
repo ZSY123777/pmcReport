@@ -81,14 +81,25 @@ public final class ModelProdSalesRollupHeaderValidator {
             }
             // 分厂、汇总有才验；没有不报错。
             List<String> expected = expectedPlantHeaders(period);
-            int headerRow = ModelProdSalesLayout.rowHeader() - 1;
+            int expectedExcelRow = ModelProdSalesLayout.rowHeader();
+            int headerRow = expectedExcelRow - 1;
             Row row = sheet.getRow(headerRow);
-            if (row == null || readNonEmptyHeaders(row).isEmpty()) {
+            List<String> actual = readNonEmptyHeaders(row);
+            if (actual.isEmpty()) {
+                // 配置行空时回退扫描（拆分若误清正式表头，或表头行有偏移）
+                int found = findPlantHeaderRow0(sheet);
+                if (found >= 0) {
+                    headerRow = found;
+                    row = sheet.getRow(headerRow);
+                    actual = readNonEmptyHeaders(row);
+                }
+            }
+            if (actual.isEmpty()) {
                 issues.add(ModelProdSalesRollupHeaderIssues.sheetNote(fileLabel, name,
-                        "找不到可用的表头，请确认文件是否为产销表"));
+                        "第 " + expectedExcelRow + " 行没有可用的表头（拆分后常见于上部被清过头）。"
+                                + "请确认该分厂表正式表头仍在，或从拆分前的源表重新拆一份再上传"));
                 continue;
             }
-            List<String> actual = readNonEmptyHeaders(row);
             List<String> missing = missingExpected(expected, actual);
             List<String> unexpected = unexpectedHeaders(actual, expected, new LinkedHashSet<String>());
             if (!missing.isEmpty() || !unexpected.isEmpty()) {
@@ -396,6 +407,43 @@ public final class ModelProdSalesRollupHeaderValidator {
             }
         }
         return actual;
+    }
+
+    /**
+     * 分厂/汇总：在前 120 行里找同时有「类别/业务分类」和「部门|项目号|RD/智禾 PC」的行。
+     * 有多行时取最后一行（第 1 行常是表头副本）。
+     */
+    static int findPlantHeaderRow0(Sheet sheet) {
+        if (sheet == null) {
+            return -1;
+        }
+        int last = Math.min(sheet.getLastRowNum(), 119);
+        int found = -1;
+        for (int r = 0; r <= last; r++) {
+            Row row = sheet.getRow(r);
+            if (row == null) {
+                continue;
+            }
+            List<String> cells = readNonEmptyHeaders(row);
+            if (cells.isEmpty()) {
+                continue;
+            }
+            boolean hasCat = false;
+            boolean hasKey = false;
+            for (String raw : cells) {
+                String t = raw == null ? "" : raw.trim();
+                if ("类别".equals(t) || "业务分类".equals(t)) {
+                    hasCat = true;
+                }
+                if ("部门".equals(t) || "项目号".equals(t) || "RD/智禾 PC".equals(t)) {
+                    hasKey = true;
+                }
+            }
+            if (hasCat && hasKey) {
+                found = r;
+            }
+        }
+        return found;
     }
 
     private static List<String> missingExpected(List<String> expected, List<String> actual) {
