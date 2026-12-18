@@ -503,3 +503,4 @@ mvn test -DskipTests=false -Dtest=ModelProdSalesPlantBottleneckDpValidateSupport
 | 2026-12-17 | 销售预测/瓶颈物料（及分厂瓶颈投产-物料）月周强制数值格式，文本数字收成数值：样式格式刷 `刷表数字格式` + 生成产销收尾/填写模板写出；宏生成产销与后端同步；重编 `vbaProject-refresh.bin` |
 | 2026-12-17 | 投产计划-DP / 模块投入等周公式取数不用 `N(OFFSET)`：真数原样，空/`-` 按 0，其余非数直接 `VALUE`（非法报错，不 IFERROR）；宏与 Java 同步；重编 `vbaProject-refresh.bin` |
 | 2026-12-17 | 生成产销收尾强制计算方式=自动：宏 `计算方式设为自动`；后端 `MacroGenerateFinish.ensureCalcAutomatic`（calcMode=auto + 打开全量重算）；重编 `vbaProject-refresh.bin` |
+| 2026-12-18 | 新宏「⑪修复项目_瓶颈物料」（弹窗标题「⑪修复项目-瓶颈物料」）：独立写公式，不调用生成产销/拆分的刷新项目瓶颈合计；只改项目表瓶颈物料周/月；重编 `vbaProject-refresh.bin` |

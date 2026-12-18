@@ -1,6 +1,7 @@
 Attribute VB_Name = "MpsRefresh"
-' 宏列表顺序：①拆分 ②项目增删 ③提交手改 ④生成产销模板 ⑤刷新月格 ⑥映射排序 ⑦校验 ⑧去掉底色 ⑨同步项目信息 ⑩批量统一格式。
+' 宏列表顺序：①拆分 ②项目增删 ③提交手改 ④生成产销模板 ⑤刷新月格 ⑥映射排序 ⑦校验 ⑧去掉底色 ⑨同步项目信息 ⑩批量统一格式 ⑪修复项目-瓶颈物料。
 ' ⑩批量统一格式刷列宽、字体、边框和项目信息样式，不改格子里的数。
+' ⑪修复项目-瓶颈物料：独立写公式（不调用刷新项目瓶颈合计）；只改项目表瓶颈物料周/月，其它表/行不动。
 ' ②数值版与⑤算法相同，但月格、上部、返修写成数。⑤本身仍写公式。数值版和重新下载不出现在宏列表。
 ' 各宏开始时自己核对版本。旧表认源码仍靠 Sub ①生成产销模板 这几个字，不认宏自己的编号。
 ' 格式只交给「样式格式刷」（及逻辑宏收尾调用的同一套）。其它宏只写数/公式/增删行，不中途假合并、不铺数据区边框。
@@ -500,6 +501,12 @@ End Sub
 
 Public Sub ⑩批量统一格式()
     样式格式刷
+End Sub
+
+' Alt+F8：⑪修复项目_瓶颈物料（过程名不能写「-」，用下划线；弹窗标题仍写「⑪修复项目-瓶颈物料」）。
+' 只重写「项目」瓶颈物料周/月合计。各分厂按当前表头同名列取「瓶颈投产-物料」，行按套对齐。
+Public Sub ⑪修复项目_瓶颈物料()
+    修复项目瓶颈物料实现
 End Sub
 
 ' 这个参数不使用。写成 Byte 后，宏列表里不显示；重新下载结束时仍会调用。
@@ -11619,6 +11626,186 @@ Private Function 顶层切开(ByVal text As String, ByRef args() As String) As L
     ReDim Preserve args(1 To n)
     args(n) = Mid$(text, startAt)
     顶层切开 = n
+End Function
+
+' ⑪专用：只改「项目」表类别=瓶颈物料的周/月格公式。不调用生成产销/拆分共用的刷新项目瓶颈合计。
+' 不写分厂、集团汇总、销售预测、其它业务行；不改格式/保护/删行。
+Public Sub 修复项目瓶颈物料实现(Optional ByVal 占位 As Byte)
+    If Not 宏是最新("修复项目瓶颈物料实现") Then Exit Sub
+    Dim n As Long
+    Dim oldCalc As XlCalculation
+    Dim project As Worksheet
+
+    If Not 读取配置(True) Then Exit Sub
+    准备快查
+    Set project = 找到项目表()
+    If project Is Nothing Then
+        弹出 "没有项目表。", vbExclamation, "⑪修复项目-瓶颈物料"
+        Exit Sub
+    End If
+    On Error GoTo Clean
+    oldCalc = Application.Calculation
+    Application.ScreenUpdating = False
+    Application.EnableEvents = False
+    Application.Calculation = xlCalculationManual
+    开始进度 "⑪修复项目-瓶颈物料", 1
+    进度说 "正在按各分厂表头重写项目瓶颈物料"
+    n = 修复写项目瓶颈合计(本工作簿, project)
+    结束进度
+    还原计算方式 oldCalc
+    Application.EnableEvents = True
+    Application.ScreenUpdating = True
+    If n = 0 Then
+        弹出 "没有改写任何格子。" & vbCrLf & _
+            "请确认项目表有「瓶颈物料」行，且分厂表有同项目的「瓶颈投产-物料」。", _
+            vbInformation, "⑪修复项目-瓶颈物料"
+    Else
+        弹出 "已重写 " & n & " 个「瓶颈物料」周/月格。" & vbCrLf & _
+            "公式按各分厂当前表头同名列 SUM「瓶颈投产-物料」。" & vbCrLf & _
+            "其它表、其它行都没有改。", _
+            vbInformation, "⑪修复项目-瓶颈物料"
+    End If
+    Exit Sub
+Clean:
+    结束进度
+    还原计算方式 oldCalc
+    Application.EnableEvents = True
+    Application.ScreenUpdating = True
+    弹出 "⑪修复项目-瓶颈物料失败：" & Err.Description, vbExclamation, "⑪修复项目-瓶颈物料"
+End Sub
+
+' ⑪专用写公式。与下面的「刷新项目瓶颈合计」互不调用。
+Private Function 修复写项目瓶颈合计(ByVal wb As Workbook, ByVal project As Worksheet) As Long
+    Dim headerRow As Long
+    Dim catCol As Long
+    Dim lastCol As Long
+    Dim lastRow As Long
+    Dim r As Long
+    Dim c As Long
+    Dim text As String
+    Dim n As Long
+    Dim formula As String
+    Dim bnName As String
+    Dim suiteRow As Long
+    Dim key As String
+    Dim occ As Long
+    Dim latest As Object
+    If wb Is Nothing Or project Is Nothing Then Exit Function
+    headerRow = 找到表头(project)
+    catCol = 找到列(project, headerRow, "类别")
+    If catCol = 0 Then catCol = 找到列(project, headerRow, "业务分类")
+    If headerRow <= 0 Or catCol = 0 Then Exit Function
+    bnName = 项目瓶颈名
+    If Len(bnName) = 0 Then bnName = "瓶颈物料"
+    Set latest = 修复各厂最新表(wb)
+    lastCol = project.Cells(headerRow, project.Columns.Count).End(xlToLeft).Column
+    lastRow = project.Cells(project.Rows.Count, catCol).End(xlUp).Row
+    For r = headerRow + 1 To lastRow
+        text = 格子文字(project.Cells(r, catCol))
+        If text <> bnName Then GoTo NextFixBnRow
+        suiteRow = 修复向上销售预测(project, r, catCol)
+        If suiteRow <= 0 Then GoTo NextFixBnRow
+        key = 套键(project, suiteRow)
+        occ = 本行次数(project, headerRow, catCol, suiteRow, key)
+        For c = 1 To lastCol
+            If Not 是周列(project, headerRow, c) And Not 是月列(project, headerRow, c) Then GoTo NextFixBnCol
+            formula = 修复套物料格合计(wb, latest, key, occ, 表头文本(project, headerRow, c))
+            If Len(formula) > 0 Then
+                写入公式 project.Cells(r, c), formula, False
+                n = n + 1
+            End If
+NextFixBnCol:
+        Next c
+NextFixBnRow:
+    Next r
+    修复写项目瓶颈合计 = n
+End Function
+
+Private Function 修复套物料格合计(ByVal wb As Workbook, ByVal latest As Object, _
+    ByVal key As String, ByVal occ As Long, ByVal headerText As String) As String
+    Dim plant As Worksheet
+    Dim plantRow As Long
+    Dim plantCol As Long
+    Dim parts As String
+    Dim ref As String
+    Dim label As String
+    Dim base As Variant
+    If wb Is Nothing Or latest Is Nothing Or Len(headerText) = 0 Then Exit Function
+    label = 分厂瓶颈名
+    If Len(label) = 0 Then label = "瓶颈投产-物料"
+    For Each base In latest.Keys
+        Set plant = Nothing
+        On Error Resume Next
+        Set plant = wb.Worksheets(CStr(latest(base)))
+        On Error GoTo 0
+        If Not plant Is Nothing Then
+            plantRow = 厂别套中的行(plant, key, occ, label)
+            plantCol = 修复厂表头列(plant, headerText)
+            If plantRow > 0 And plantCol > 0 Then
+                ref = "IFERROR(" & 引用表(plant.Name) & "!" & 列字母(plantCol) & CStr(plantRow) & ",0)"
+                If Len(parts) > 0 Then parts = parts & ","
+                parts = parts & ref
+            End If
+        End If
+    Next base
+    If Len(parts) = 0 Then Exit Function
+    修复套物料格合计 = "SUM(" & parts & ")"
+End Function
+
+Private Function 修复各厂最新表(ByVal wb As Workbook) As Object
+    Dim dict As Object
+    Dim rank As Object
+    Dim plant As Worksheet
+    Dim base As String
+    Dim n As Long
+    Set dict = CreateObject("Scripting.Dictionary")
+    Set rank = CreateObject("Scripting.Dictionary")
+    Set 修复各厂最新表 = dict
+    If wb Is Nothing Then Exit Function
+    For Each plant In wb.Worksheets
+        If 是分厂表(plant) Then
+            base = 厂别本名(plant.Name)
+            n = 厂表序号(plant.Name)
+            If Len(base) > 0 Then
+                If Not dict.Exists(base) Or n > CLng(rank(base)) Then
+                    If dict.Exists(base) Then
+                        dict(base) = plant.Name
+                        rank(base) = n
+                    Else
+                        记入 dict, base, plant.Name
+                        记入 rank, base, n
+                    End If
+                End If
+            End If
+        End If
+    Next plant
+End Function
+
+Private Function 修复向上销售预测(ByVal ws As Worksheet, ByVal rowNum As Long, ByVal catCol As Long) As Long
+    Dim r As Long
+    For r = rowNum To 1 Step -1
+        If 是销售起(格子文字(ws.Cells(r, catCol))) Then
+            修复向上销售预测 = r
+            Exit Function
+        End If
+    Next r
+End Function
+
+' ⑪专用：按表头原文找列，不走生成产销用的「表头找到」缓存键。
+Private Function 修复厂表头列(ByVal ws As Worksheet, ByVal title As String) As Long
+    Dim headerRow As Long
+    Dim c As Long
+    Dim lastCol As Long
+    If ws Is Nothing Or Len(title) = 0 Then Exit Function
+    headerRow = 找到表头(ws)
+    If headerRow <= 0 Then Exit Function
+    lastCol = ws.Cells(headerRow, ws.Columns.Count).End(xlToLeft).Column
+    For c = 1 To lastCol
+        If 表头文本(ws, headerRow, c) = title Then
+            修复厂表头列 = c
+            Exit Function
+        End If
+    Next c
 End Function
 
 Private Function 刷新项目瓶颈合计(ByVal wb As Workbook) As Long
