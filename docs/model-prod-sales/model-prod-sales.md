@@ -4,6 +4,8 @@
 
 全页手册索引：[../dev-handbooks/README.md](../dev-handbooks/README.md)
 
+产销文档目录：[README.md](./README.md)
+
 ## Excel 合并例外
 
 - 默认（其它导出）：**禁止 Merge Cells**，用重复填充 + 边框做视觉分组。

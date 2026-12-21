@@ -226,6 +226,12 @@ public interface ModelProdSalesService {
      */
     List<Map<String, Object>> listRollupSources(String period, String username);
 
+    /**
+     * 同 {@link #listRollupSources(String, String)}。
+     * {@code skipConfirm=true} 时列出第三步产销表存储（公式/数据/手改），不要求第四步定版。
+     */
+    List<Map<String, Object>> listRollupSources(String period, String username, boolean skipConfirm);
+
     /** 当前用户在该月可确认的候选（直接生成 + 手改） */
     List<Map<String, Object>> listConfirmCandidates(String period, String username);
 
@@ -272,6 +278,14 @@ public interface ModelProdSalesService {
      */
     Map<String, Object> rollupProdSalesAndSave(String period, List<Integer> selectedFileIds, String username,
                                                String mode)
+            throws Exception;
+
+    /**
+     * 同 {@link #rollupProdSalesAndSave(String, List, String, String)}。
+     * {@code skipConfirm=true} 时允许第三步 formula/data/edited，仍须管理用户。
+     */
+    Map<String, Object> rollupProdSalesAndSave(String period, List<Integer> selectedFileIds, String username,
+                                               String mode, boolean skipConfirm)
             throws Exception;
 
     /** 管理用户把一份 Excel 直接存成当月终表，不改表内公式。 */

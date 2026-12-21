@@ -1,5 +1,5 @@
-# 把 MpsRefresh.bas 编成单独的 vbaProject-refresh.bin。
-# 不要覆盖排序宏、填写模板宏、公式转数值宏。xlsm 扩展名会被本机加密，所以存成 .zip。
+﻿# Build vbaProject-refresh.bin from MpsRefresh.bas.
+# Keep AddFromString (stable size). Procedure names must not use fullwidth parentheses.
 $here = $PSScriptRoot
 if ([string]::IsNullOrWhiteSpace($here)) {
     $here = Split-Path -Parent $MyInvocation.MyCommand.Definition
@@ -11,6 +11,15 @@ $bas = Join-Path $here 'MpsRefresh.bas'
 $zipPath = Join-Path $env:TEMP 'mps_refresh_seed.zip'
 $code = [System.IO.File]::ReadAllText($bas, [System.Text.Encoding]::UTF8)
 $code = $code -replace '(?m)^Attribute VB_Name = "MpsRefresh"\r?\n', ''
+if ($code -match 'Public Sub \S+（') {
+    throw 'MpsRefresh.bas still has fullwidth-paren in Public Sub name'
+}
+if ($code -match 'Public Sub [0-9]') {
+    throw 'MpsRefresh.bas Public Sub cannot start with ASCII digit (VBA rejects; Alt+F8 missing)'
+}
+if ($code -match '(?m)^Public Sub[^\r\n]*⑪') {
+    throw 'MpsRefresh.bas Public Sub contains ⑪ (not in GBK; becomes ? in bin / inject)'
+}
 
 $sec = 'HKCU:\Software\Microsoft\Office\16.0\Excel\Security'
 if (-not (Test-Path $sec)) { New-Item -Path $sec -Force | Out-Null }
@@ -25,6 +34,8 @@ try {
     $comp = $wb.VBProject.VBComponents.Add(1)
     $comp.Name = 'MpsRefresh'
     $comp.CodeModule.AddFromString($code)
+    $lines = $comp.CodeModule.CountOfLines
+    if ($lines -lt 1000) { throw ("MpsRefresh too small after AddFromString: lines=" + $lines) }
     if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
     $wb.SaveAs($zipPath, 52)
     $wb.Close($false)
@@ -49,4 +60,7 @@ try {
         try { $src.CopyTo($fs) } finally { $src.Close() }
     } finally { $fs.Close() }
 } finally { $zip.Dispose() }
-Write-Output ("BIN " + (Get-Item $out).Length)
+
+$len = (Get-Item $out).Length
+if ($len -lt 500000) { throw ("bin too small: " + $len) }
+Write-Output ("BIN " + $len)

@@ -97,5 +97,6 @@ docs/dev-handbooks/<pageKey>.md
 ## 相关
 
 - [项目架构入门](../项目架构入门.md)
-- 机种产销速查：[rules/model-prod-sales.md](../rules/model-prod-sales.md)（指向本目录正式手册）
+- 机种产销文档目录：[model-prod-sales/](../model-prod-sales/README.md)
+- 机种产销速查：[model-prod-sales/model-prod-sales.md](../model-prod-sales/model-prod-sales.md)（指向本目录正式手册）
 - Cursor 规则：`.cursor/rules/page-dev-handbook.mdc`

@@ -1305,12 +1305,13 @@ public class ModelProdSalesController {
     @GetMapping("/rollup-sources")
     public Result<List<Map<String, Object>>> listRollupSources(
             @RequestParam("period") String period,
+            @RequestParam(value = "skipConfirm", required = false, defaultValue = "false") boolean skipConfirm,
             HttpServletRequest request) {
         try {
             return Result.success("查询成功",
-                    modelProdSalesService.listRollupSources(period, username(request)));
+                    modelProdSalesService.listRollupSources(period, username(request), skipConfirm));
         } catch (Exception e) {
-            log.error("查询产销汇总可选源失败 period={}", period, e);
+            log.error("查询产销汇总可选源失败 period={} skipConfirm={}", period, skipConfirm, e);
             return Result.error(e.getMessage());
         }
     }
@@ -1441,16 +1442,18 @@ public class ModelProdSalesController {
             @RequestParam("period") String period,
             @RequestParam("fileIds") List<Integer> fileIds,
             @RequestParam(value = "mode", required = false, defaultValue = "formula") String mode,
+            @RequestParam(value = "skipConfirm", required = false, defaultValue = "false") boolean skipConfirm,
             HttpServletRequest request) {
         try {
             Map<String, Object> meta = modelProdSalesService.rollupProdSalesAndSave(
-                    period, fileIds, username(request), mode);
+                    period, fileIds, username(request), mode, skipConfirm);
             String label = meta != null && meta.get("mode_label") != null
                     ? String.valueOf(meta.get("mode_label")) : "产销汇总";
             auditOk(request, "rollup", "period", period, label + " period=" + period, meta);
             return Result.success(label + "完成", meta);
         } catch (Exception e) {
-            log.error("产销汇总失败 period={} fileIds={} mode={}", period, fileIds, mode, e);
+            log.error("产销汇总失败 period={} fileIds={} mode={} skipConfirm={}",
+                    period, fileIds, mode, skipConfirm, e);
             return Result.error(e.getMessage());
         }
     }

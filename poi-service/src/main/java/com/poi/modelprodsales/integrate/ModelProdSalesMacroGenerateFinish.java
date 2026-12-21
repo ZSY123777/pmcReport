@@ -11,14 +11,20 @@ import org.apache.poi.ss.usermodel.Workbook;
 import org.apache.poi.ss.util.CellRangeAddress;
 import org.apache.poi.xssf.usermodel.XSSFCellStyle;
 import org.apache.poi.xssf.usermodel.XSSFColor;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import org.openxmlformats.schemas.spreadsheetml.x2006.main.CTCalcPr;
+import org.openxmlformats.schemas.spreadsheetml.x2006.main.CTWorkbook;
+import org.openxmlformats.schemas.spreadsheetml.x2006.main.STCalcMode;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
 /**
- * 生成产销收尾里和宏①对齐的两处：
- * PMC 和两行产能的周格留空；项目表里含 #REF! 的公式，能从 SUM 里摘掉就摘掉，否则清空。
+ * 生成产销收尾里和宏对齐：
+ * PMC 和两行产能的周格留空；项目表里含 #REF! 的公式，能从 SUM 里摘掉就摘掉，否则清空；
+ * 销售预测/瓶颈物料（及分厂瓶颈投产-物料）月周强制数量数值格式（与宏样式格式刷一致）；
+ * 落盘前把工作簿计算方式标成自动（与宏收尾 Application.Calculation=Automatic 对齐）。
  */
 public final class ModelProdSalesMacroGenerateFinish {
 
@@ -31,11 +37,33 @@ public final class ModelProdSalesMacroGenerateFinish {
         }
         int blanked = blankCapacityWeeks(wb);
         int cleared = clearDeadProjectFormulas(wb);
+        int qtyFixed = ModelProdSalesQuantityNumericSupport.applyWorkbook(wb);
+        ensureCalcAutomatic(wb);
         if (log != null) {
-            log.info("PMC 与两行产能周格已留空 " + blanked + "，项目废弃公式已处理 " + cleared);
+            log.info("PMC 与两行产能周格已留空 " + blanked + "，项目废弃公式已处理 " + cleared
+                    + "，销售预测/瓶颈物料文本数已收 " + qtyFixed + "，计算方式已标自动");
             log.stat("macro_blank_capacity_weeks", blanked);
             log.stat("macro_dead_formulas", cleared);
+            log.stat("macro_qty_numeric_fixed", qtyFixed);
         }
+    }
+
+    /** 与宏「计算方式设为自动」对齐：calcMode=auto，打开时全量重算。 */
+    static void ensureCalcAutomatic(Workbook wb) {
+        if (wb == null) {
+            return;
+        }
+        wb.setForceFormulaRecalculation(true);
+        if (!(wb instanceof XSSFWorkbook)) {
+            return;
+        }
+        CTWorkbook ct = ((XSSFWorkbook) wb).getCTWorkbook();
+        if (ct == null) {
+            return;
+        }
+        CTCalcPr calcPr = ct.isSetCalcPr() ? ct.getCalcPr() : ct.addNewCalcPr();
+        calcPr.setCalcMode(STCalcMode.AUTO);
+        calcPr.setFullCalcOnLoad(true);
     }
 
     /** SUM 里丢掉含 #REF! 的项。还剩引用就返回新公式，否则返回空。不是这种合计也返回空。 */

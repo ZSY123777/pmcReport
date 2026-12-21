@@ -49,6 +49,8 @@ public class ModelProdSalesMacroConfigSupport {
         Map<String, Object> out = new LinkedHashMap<String, Object>();
         out.put("plants", plantView.get("plantCodes"));
         out.put("formers", formersOf(plantView.get("plants")));
+        // 宏⑩项目类别括号内旧厂→新厂：与 plants 解耦的平行数组，便于 VBA JsonStrings 解析
+        putFormerPairs(out);
         out.put("legacyPlantPrefix", ModelProdSalesConstants.OUTPUT_SHEET_PREFIX_LEGACY);
         out.put("neverPlant", Arrays.asList(
                 ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME,
@@ -200,6 +202,29 @@ public class ModelProdSalesMacroConfigSupport {
             }
         }
         return out;
+    }
+
+    /** formerFrom[i] → formerTo[i]，与扁平 formers 并存，供宏按旧名换新名。 */
+    private void putFormerPairs(Map<String, Object> out) {
+        List<String> from = new ArrayList<String>();
+        List<String> to = new ArrayList<String>();
+        Map<String, String> map = ModelProdSalesPlantConfigSupport.formerToCurrent();
+        if (map != null) {
+            for (Map.Entry<String, String> e : map.entrySet()) {
+                if (e == null || e.getKey() == null || e.getValue() == null) {
+                    continue;
+                }
+                String oldName = e.getKey().trim();
+                String newName = e.getValue().trim();
+                if (oldName.isEmpty() || newName.isEmpty() || oldName.equals(newName)) {
+                    continue;
+                }
+                from.add(oldName);
+                to.add(newName);
+            }
+        }
+        out.put("formerFrom", from);
+        out.put("formerTo", to);
     }
 
     private static List<String> listOf(String[] values) {

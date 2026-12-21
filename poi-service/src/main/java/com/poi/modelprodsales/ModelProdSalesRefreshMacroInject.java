@@ -1,31 +1,31 @@
 package com.poi.modelprodsales;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.net.URI;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.FileSystem;
-import java.nio.file.FileSystems;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
+import java.util.zip.ZipOutputStream;
 
 /**
  * 把刷新、校验、生成产销、提交手改嵌进已经写好的 xlsx。
  * 不写功能区按钮，在 Excel「宏」对话框里按过程名执行。
  * 用单独的 vbaProject-refresh.bin，不换回排序/生成汇总宏。
- * 在原包上补条目，不整包重压。
+ * 整包读写条目替换宏工程，避免 ZipFS 原地覆盖弄坏中央目录、宏仍停在旧的四个。
  */
 public final class ModelProdSalesRefreshMacroInject {
 
     private static final String RESOURCE = "/modelprodsales/vbaProject-refresh.bin";
-    private static final String VBA_BIN = "/xl/vbaProject.bin";
-    private static final String CONTENT_TYPES = "/[Content_Types].xml";
-    private static final String WORKBOOK_RELS = "/xl/_rels/workbook.xml.rels";
-    private static final String WORKBOOK_XML = "/xl/workbook.xml";
+    private static final String VBA_BIN = "xl/vbaProject.bin";
+    private static final String CONTENT_TYPES = "[Content_Types].xml";
+    private static final String WORKBOOK_RELS = "xl/_rels/workbook.xml.rels";
+    private static final String WORKBOOK_XML = "xl/workbook.xml";
     private static final String VBA_REL_TYPE =
             "http://schemas.microsoft.com/office/2006/relationships/vbaProject";
     private static final String XLSX_MAIN =
@@ -71,39 +71,22 @@ public final class ModelProdSalesRefreshMacroInject {
         if (vbaBin == null || vbaBin.length == 0) {
             throw new IllegalStateException("刷新宏工程为空");
         }
-        Path temp = Files.createTempFile("mps-refresh-", ".xlsx");
-        FileSystem fs = null;
-        try {
-            Files.write(temp, workbook);
-            Map<String, String> env = new HashMap<String, String>();
-            fs = FileSystems.newFileSystem(URI.create("jar:" + temp.toUri()), env);
-            Files.write(fs.getPath(VBA_BIN), vbaBin);
-            patchText(fs, CONTENT_TYPES, ModelProdSalesRefreshMacroInject::patchContentTypes);
-            patchText(fs, WORKBOOK_RELS, ModelProdSalesRefreshMacroInject::patchWorkbookRels);
-            if (Files.exists(fs.getPath(WORKBOOK_XML))) {
-                final String stamped = ModelProdSalesMacroLinks.normalize(apiBase);
-                final String rev = ModelProdSalesMacroLinks.revisionOf(
-                        ModelProdSalesMacroLinks.sourceFor(stamped));
-                patchText(fs, WORKBOOK_XML, xml -> patchMacroRev(
-                        patchApiBase(patchWorkbookXml(xml), stamped), rev));
-            }
-            fs.close();
-            fs = null;
-            return Files.readAllBytes(temp);
-        } finally {
-            if (fs != null) {
-                try {
-                    fs.close();
-                } catch (IOException ignored) {
-                    // ignore
-                }
-            }
-            try {
-                Files.deleteIfExists(temp);
-            } catch (IOException ignored) {
-                // ignore
-            }
+        Map<String, byte[]> entries = readZip(workbook);
+        if (entries.get(CONTENT_TYPES) == null || entries.get(WORKBOOK_RELS) == null) {
+            throw new IllegalArgumentException("这份文件不是可改的工作簿");
         }
+        entries.put(VBA_BIN, vbaBin);
+        entries.put(CONTENT_TYPES, patchContentTypes(entries.get(CONTENT_TYPES)));
+        entries.put(WORKBOOK_RELS, patchWorkbookRels(entries.get(WORKBOOK_RELS)));
+        if (entries.get(WORKBOOK_XML) != null) {
+            String stamped = ModelProdSalesMacroLinks.normalize(apiBase);
+            String rev = ModelProdSalesMacroLinks.revisionOf(
+                    ModelProdSalesMacroLinks.sourceFor(stamped));
+            String xml = new String(entries.get(WORKBOOK_XML), StandardCharsets.UTF_8);
+            xml = patchMacroRev(patchApiBase(patchWorkbookXml(xml), stamped), rev);
+            entries.put(WORKBOOK_XML, xml.getBytes(StandardCharsets.UTF_8));
+        }
+        return writeZip(entries);
     }
 
     public static String xlsmName(String originalName) {
@@ -128,53 +111,29 @@ public final class ModelProdSalesRefreshMacroInject {
                             + "请先运行 resources/modelprodsales/build-refresh-vba.ps1");
         }
         try {
-            java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
-            byte[] buf = new byte[8192];
-            int n;
-            while ((n = in.read(buf)) >= 0) {
-                if (n > 0) {
-                    bos.write(buf, 0, n);
-                }
-            }
-            if (bos.size() == 0) {
-                throw new IllegalStateException("刷新宏工程为空");
-            }
-            return bos.toByteArray();
+            return readAll(in);
         } finally {
             in.close();
         }
     }
 
-    private interface TextPatch {
-        String apply(String xml);
-    }
-
-    private static void patchText(FileSystem fs, String entry, TextPatch patch) throws IOException {
-        Path path = fs.getPath(entry);
-        if (!Files.exists(path)) {
-            return;
-        }
-        String xml = new String(Files.readAllBytes(path), StandardCharsets.UTF_8);
-        byte[] next = patch.apply(xml).getBytes(StandardCharsets.UTF_8);
-        Files.write(path, next);
-    }
-
-    private static String patchContentTypes(String xml) {
-        String out = xml.replace(XLSX_MAIN, XLSM_MAIN);
+    private static byte[] patchContentTypes(byte[] existing) {
+        String out = new String(existing, StandardCharsets.UTF_8).replace(XLSX_MAIN, XLSM_MAIN);
         if (!out.contains("vbaProject.bin")) {
             int close = out.indexOf("</Types>");
             if (close >= 0) {
                 out = out.substring(0, close) + VBA_OVERRIDE + out.substring(close);
             }
         }
-        return out;
+        return out.getBytes(StandardCharsets.UTF_8);
     }
 
-    private static String patchWorkbookRels(String xml) {
+    private static byte[] patchWorkbookRels(byte[] existing) {
+        String xml = new String(existing, StandardCharsets.UTF_8);
         if (xml.contains(VBA_REL_TYPE)) {
-            return xml;
+            return existing;
         }
-        return insertRel(xml, VBA_REL_TYPE, "vbaProject.bin");
+        return insertRel(xml, VBA_REL_TYPE, "vbaProject.bin").getBytes(StandardCharsets.UTF_8);
     }
 
     private static String insertRel(String xml, String type, String target) {
@@ -274,5 +233,50 @@ public final class ModelProdSalesRefreshMacroInject {
             return false;
         }
         return xml.substring(at, end).contains("codeName=");
+    }
+
+    private static Map<String, byte[]> readZip(byte[] zip) throws IOException {
+        Map<String, byte[]> map = new LinkedHashMap<String, byte[]>();
+        ZipInputStream zis = new ZipInputStream(new ByteArrayInputStream(zip));
+        try {
+            ZipEntry entry;
+            while ((entry = zis.getNextEntry()) != null) {
+                if (!entry.isDirectory()) {
+                    map.put(entry.getName(), readAll(zis));
+                }
+            }
+        } finally {
+            zis.close();
+        }
+        return map;
+    }
+
+    private static byte[] writeZip(Map<String, byte[]> entries) throws IOException {
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        ZipOutputStream zos = new ZipOutputStream(bos);
+        try {
+            for (Map.Entry<String, byte[]> entry : entries.entrySet()) {
+                zos.putNextEntry(new ZipEntry(entry.getKey()));
+                if (entry.getValue() != null) {
+                    zos.write(entry.getValue());
+                }
+                zos.closeEntry();
+            }
+        } finally {
+            zos.close();
+        }
+        return bos.toByteArray();
+    }
+
+    private static byte[] readAll(InputStream in) throws IOException {
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        byte[] buf = new byte[8192];
+        int n;
+        while ((n = in.read(buf)) >= 0) {
+            if (n > 0) {
+                bos.write(buf, 0, n);
+            }
+        }
+        return bos.toByteArray();
     }
 }

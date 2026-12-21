@@ -45,11 +45,14 @@ desktop-agent/                 # D:\report\desktop-agent
 
 ## 业务交接文档
 
+文档已统一归入 **[`docs/desktop-agent/`](../docs/desktop-agent/README.md)**（本目录下同名 `.md` 仅为跳转）。
+
 | 文档 | 内容 |
 |---|---|
-| [`AGENT_PORTAL_ICORD_STEPS.md`](./AGENT_PORTAL_ICORD_STEPS.md) | iCoRD 工单导出步骤 |
-| [`AGENT_SAP_ZPPR041_STEPS.md`](./AGENT_SAP_ZPPR041_STEPS.md) | **SAP ZPPR041 物料库存综合查询**（骨架+关键词+推送逻辑，待接力实现 skill） |
-| [`docs/BACKEND_HOOK.md`](./docs/BACKEND_HOOK.md) | poi-service / businessType 对接契约 |
+| [`docs/desktop-agent/README.md`](../docs/desktop-agent/README.md) | Agent 文档索引 |
+| [`docs/desktop-agent/AGENT_PORTAL_ICORD_STEPS.md`](../docs/desktop-agent/AGENT_PORTAL_ICORD_STEPS.md) | iCoRD 工单导出步骤 |
+| [`docs/desktop-agent/AGENT_SAP_ZPPR041_STEPS.md`](../docs/desktop-agent/AGENT_SAP_ZPPR041_STEPS.md) | **SAP ZPPR041 物料库存综合查询** |
+| [`docs/desktop-agent/BACKEND_HOOK.md`](../docs/desktop-agent/BACKEND_HOOK.md) | poi-service / businessType 对接契约 |
 
 ## 环境
 

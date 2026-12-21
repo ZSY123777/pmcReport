@@ -4,6 +4,7 @@ import com.poi.modelprodsales.ModelProdSalesBorderSupport;
 import com.poi.modelprodsales.ModelProdSalesConstants;
 import com.poi.modelprodsales.ModelProdSalesHeaderCatalog;
 import com.poi.modelprodsales.ModelProdSalesHeaderNames;
+import com.poi.modelprodsales.ModelProdSalesPercentSupport;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellStyle;
 import org.apache.poi.ss.usermodel.CellType;
@@ -751,7 +752,8 @@ public final class ModelProdSalesProjectInfoLinkSupport {
     }
 
     private static boolean zeroLike(String value) {
-        return "0".equals(value) || "0.0".equals(value) || "0%".equals(value) || "0.00%".equals(value);
+        return "0".equals(value) || "0.0".equals(value) || "0%".equals(value)
+                || "0.00%".equals(value) || "0.##%".equals(value);
     }
 
     private static boolean looksLikeDataBlock(Sheet sheet, int block, int header0) {
@@ -1080,7 +1082,8 @@ public final class ModelProdSalesProjectInfoLinkSupport {
             st.setLocked(false);
             if (yield) {
                 st.setFillForegroundColor(new XSSFColor(GRAY_RGB, null));
-                st.setDataFormat(wb.createDataFormat().getFormat("0%"));
+                st.setDataFormat(wb.createDataFormat().getFormat(
+                        ModelProdSalesPercentSupport.YIELD_DISPLAY_FORMAT));
             } else {
                 st.setFillForegroundColor(new XSSFColor(new byte[]{(byte) 255, (byte) 255, (byte) 255}, null));
             }

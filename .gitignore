@@ -131,3 +131,4 @@ budget/dist-apa-v4/
 
 # 数据清洗运行时存档（上传即落盘，属本地数据，勿入库）
 /pva-service/data/data-clean/
+/部署脚本/logs
