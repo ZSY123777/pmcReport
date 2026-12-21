@@ -535,6 +535,10 @@ function Invoke-PvaServiceBuildAndStart {
 function Clear-MpaProdBuildEnv {
     Remove-Item Env:VUE_CLI_SERVICE_PAGE -ErrorAction SilentlyContinue
     Remove-Item Env:npm_config_page -ErrorAction SilentlyContinue
+    # 全量 MPA production 易 OOM（日志见 Fatal process out of memory: Zone）；未设堆上限时抬到 8G。
+    if ([string]::IsNullOrWhiteSpace($env:NODE_OPTIONS) -or ($env:NODE_OPTIONS -notmatch 'max-old-space-size')) {
+        $env:NODE_OPTIONS = "--max-old-space-size=8192"
+    }
 }
 
 function Start-FrontendDevProcess {

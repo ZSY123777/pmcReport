@@ -14,6 +14,12 @@ $code = $code -replace '(?m)^Attribute VB_Name = "MpsRefresh"\r?\n', ''
 if ($code -match 'Public Sub \S+（') {
     throw 'MpsRefresh.bas still has fullwidth-paren in Public Sub name'
 }
+if ($code -match 'Public Sub [0-9]') {
+    throw 'MpsRefresh.bas Public Sub cannot start with ASCII digit (VBA rejects; Alt+F8 missing)'
+}
+if ($code -match '(?m)^Public Sub[^\r\n]*⑪') {
+    throw 'MpsRefresh.bas Public Sub contains ⑪ (not in GBK; becomes ? in bin / inject)'
+}
 
 $sec = 'HKCU:\Software\Microsoft\Office\16.0\Excel\Security'
 if (-not (Test-Path $sec)) { New-Item -Path $sec -Force | Out-Null }

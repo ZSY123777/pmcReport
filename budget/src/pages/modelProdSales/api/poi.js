@@ -441,9 +441,10 @@ export function getModelProdSalesIntegrateHistory() {
   return poiRequest.get('/model-prod-sales/history')
 }
 
-export function getModelProdSalesRollupSources(period) {
+export function getModelProdSalesRollupSources(period, skipConfirm = false) {
   const params = new URLSearchParams()
   params.set('period', period || '')
+  if (skipConfirm) params.set('skipConfirm', 'true')
   return poiRequest.get(`/model-prod-sales/rollup-sources?${params.toString()}`)
 }
 
@@ -578,10 +579,11 @@ export async function downloadRollupSplitAll(fileId, fallbackName) {
   }
 }
 
-export function rollupModelProdSales(period, fileIds = [], mode = 'formula') {
+export function rollupModelProdSales(period, fileIds = [], mode = 'formula', skipConfirm = false) {
   const params = new URLSearchParams()
   params.set('period', period || '')
   params.set('mode', mode === 'data' ? 'data' : 'formula')
+  if (skipConfirm) params.set('skipConfirm', 'true')
   ;(fileIds || []).forEach(id => {
     if (id != null && id !== '') params.append('fileIds', String(id))
   })

@@ -1472,23 +1472,35 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
 
     @Override
     public List<Map<String, Object>> listRollupSources(String period, String username) {
+        return listRollupSources(period, username, false);
+    }
+
+    @Override
+    public List<Map<String, Object>> listRollupSources(String period, String username, boolean skipConfirm) {
         String actor = requireUsername(username);
         boolean manager = isManager(actor);
         java.time.YearMonth ym = ModelProdSalesPersonalCollectSupport.parsePeriod(period);
         String periodKey = ModelProdSalesPersonalCollectSupport.periodKey(ym);
         List<Map<String, Object>> out = new ArrayList<>();
-        // 生成下月·手改：进行中任务顶置在手改区
-        for (Map<String, Object> row : ModelProdSalesFinalGenerateGuard.listRunningJobRows(
-                ModelProdSalesFinalGenerateGuard.KIND_ROLL_NEXT)) {
-            String mode = row.get("mode") == null ? "" : String.valueOf(row.get("mode"));
-            String jobPeriod = row.get("period") == null ? "" : String.valueOf(row.get("period"));
-            if ("edited".equalsIgnoreCase(mode) && periodKey.equals(jobPeriod)) {
-                out.add(row);
+        if (skipConfirm) {
+            // 临时「非权限汇总」：第三步产销表存储（直接生成 + 手改），不要求定版
+            appendRollupSourceCategory(out, FILE_CATEGORY_FORMULA, periodKey, "history_formula", "直接生成·公式版");
+            appendRollupSourceCategory(out, FILE_CATEGORY_DATA, periodKey, "history_data", "直接生成·数据版");
+            appendRollupSourceCategory(out, FILE_CATEGORY_EDITED, periodKey, "edited_upload", "手改上传");
+        } else {
+            // 生成下月·手改：进行中任务顶置在手改区
+            for (Map<String, Object> row : ModelProdSalesFinalGenerateGuard.listRunningJobRows(
+                    ModelProdSalesFinalGenerateGuard.KIND_ROLL_NEXT)) {
+                String mode = row.get("mode") == null ? "" : String.valueOf(row.get("mode"));
+                String jobPeriod = row.get("period") == null ? "" : String.valueOf(row.get("period"));
+                if ("edited".equalsIgnoreCase(mode) && periodKey.equals(jobPeriod)) {
+                    out.add(row);
+                }
             }
+            // 已确认：汇总勾选；手改也进列表（弹窗仍只滤 confirmed）
+            appendRollupSourceCategory(out, FILE_CATEGORY_CONFIRMED, periodKey, "confirmed", "已定版");
+            appendRollupSourceCategory(out, FILE_CATEGORY_EDITED, periodKey, "edited_upload", "手改上传");
         }
-        // 已确认：第六步勾选；手改：第四步列表（弹窗仍只滤 confirmed）
-        appendRollupSourceCategory(out, FILE_CATEGORY_CONFIRMED, periodKey, "confirmed", "已定版");
-        appendRollupSourceCategory(out, FILE_CATEGORY_EDITED, periodKey, "edited_upload", "手改上传");
         out.sort((a, b) -> {
             boolean ra = "running".equals(String.valueOf(a.get("run_status")));
             boolean rb = "running".equals(String.valueOf(b.get("run_status")));
@@ -2029,13 +2041,21 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
     public Map<String, Object> rollupProdSalesAndSave(String period, List<Integer> selectedFileIds, String username,
             String mode)
             throws Exception {
+        return rollupProdSalesAndSave(period, selectedFileIds, username, mode, false);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> rollupProdSalesAndSave(String period, List<Integer> selectedFileIds, String username,
+            String mode, boolean skipConfirm)
+            throws Exception {
         String actor = requireManager(username);
         java.time.YearMonth ym = ModelProdSalesPersonalCollectSupport.parsePeriod(period);
         String periodKey = ModelProdSalesPersonalCollectSupport.periodKey(ym);
         String periodLabel = ModelProdSalesPersonalCollectSupport.periodVersionLabel(ym);
         // 页面已去掉「带公式 / 纯数据」选项：汇总固定保留公式叠表
         boolean keepFormulas = true;
-        String modeLabel = "产销汇总";
+        String modeLabel = skipConfirm ? "非权限汇总" : "产销汇总";
         String modeKey = "formula";
         if (mode != null && "data".equalsIgnoreCase(mode.trim())) {
             log.info("汇总请求仍带 mode=data，已忽略，按保留公式执行 period={}", period);
@@ -2058,7 +2078,14 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
                     throw new IllegalArgumentException("产销表不存在或内容为空：fileId=" + fileId);
                 }
                 String cat = file.getFileCategory();
-                if (!FILE_CATEGORY_CONFIRMED.equals(cat)) {
+                if (skipConfirm) {
+                    if (!FILE_CATEGORY_FORMULA.equals(cat)
+                            && !FILE_CATEGORY_DATA.equals(cat)
+                            && !FILE_CATEGORY_EDITED.equals(cat)) {
+                        throw new IllegalArgumentException(
+                                "文件「" + file.getFileName() + "」不在第三步产销表存储（公式/数据/手改），无法非权限汇总");
+                    }
+                } else if (!FILE_CATEGORY_CONFIRMED.equals(cat)) {
                     throw new IllegalArgumentException(
                             "文件「" + file.getFileName() + "」不是已定版产销表，请先在第四步定版后再汇总");
                 }
@@ -2120,6 +2147,7 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
             meta.put("uploader_username", excelFile.getUploaderUsername());
             meta.put("mode", keepFormulas ? "formula" : "data");
             meta.put("mode_label", modeLabel);
+            meta.put("skip_confirm", Boolean.valueOf(skipConfirm));
             meta.put("period", periodKey);
             meta.put("period_label", periodLabel);
             meta.put("source_file_count", sources.size());

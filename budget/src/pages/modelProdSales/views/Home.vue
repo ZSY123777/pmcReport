@@ -1473,7 +1473,7 @@
 
       <el-dialog
         v-model="rollupDialogVisible"
-        title="汇总 · 选择产销表"
+        :title="rollupDialogSkipConfirm ? '非权限汇总 · 选择第三步产销表' : '汇总 · 选择产销表'"
         width="980px"
         append-to-body
         destroy-on-close
@@ -1490,12 +1490,12 @@
         <div class="mps-rollup-split">
           <section class="mps-rollup-pane mps-rollup-pane--full">
             <div class="mps-rollup-pane-head">
-              <strong>已定版产销表</strong>
+              <strong>{{ rollupDialogSkipConfirm ? '第三步产销表存储' : '已定版产销表' }}</strong>
               <div class="mps-select-files-tools">
-                <button type="button" class="paper-link" @click="toggleRollupSide('confirmed', true)">全选</button>
-                <button type="button" class="paper-link" @click="toggleRollupSide('confirmed', false)">清空</button>
+                <button type="button" class="paper-link" @click="toggleRollupSide('dialog', true)">全选</button>
+                <button type="button" class="paper-link" @click="toggleRollupSide('dialog', false)">清空</button>
                 <span class="mps-select-files-count">
-                  已选 {{ rollupSelectedCountOf(rollupConfirmedSourceRows) }} / {{ rollupConfirmedSourceRows.length }}
+                  已选 {{ rollupSelectedCountOf(rollupDialogTableRows) }} / {{ rollupDialogTableRows.length }}
                 </span>
               </div>
             </div>
@@ -1504,8 +1504,8 @@
               class="paper-table"
               size="small"
               max-height="320"
-              :data="rollupConfirmedSourceRows"
-              empty-text="本月暂无定版，请先在第四步定版"
+              :data="rollupDialogTableRows"
+              :empty-text="rollupDialogSkipConfirm ? '本月第三步暂无产销表' : '本月暂无定版，请先在第四步定版'"
             >
               <el-table-column label="选择" width="56" align="center">
                 <template #default="{ row }">
@@ -1520,10 +1520,11 @@
                   <span class="mps-rollup-ord">{{ rollupOrderIndexOf(row.file_id) }}</span>
                 </template>
               </el-table-column>
-              <el-table-column prop="upload_time" label="定版时间" width="148" show-overflow-tooltip>
+              <el-table-column v-if="rollupDialogSkipConfirm" prop="source_label" label="来源" width="120" show-overflow-tooltip />
+              <el-table-column prop="upload_time" :label="rollupDialogSkipConfirm ? '上传时间' : '定版时间'" width="148" show-overflow-tooltip>
                 <template #default="{ row }">{{ formatUploadTime(row.upload_time) }}</template>
               </el-table-column>
-              <el-table-column prop="uploader_username" label="定版人" width="88" show-overflow-tooltip />
+              <el-table-column prop="uploader_username" :label="rollupDialogSkipConfirm ? '上传人' : '定版人'" width="88" show-overflow-tooltip />
               <el-table-column prop="file_name" label="文件名" min-width="160" show-overflow-tooltip />
             </el-table>
           </section>
@@ -1551,7 +1552,7 @@
             <el-table-column label="顺序" width="64" align="center">
               <template #default="{ $index }">{{ $index + 1 }}</template>
             </el-table-column>
-            <el-table-column label="来源" width="88" show-overflow-tooltip>
+            <el-table-column label="来源" width="120" show-overflow-tooltip>
               <template #default="{ row }">
                 {{ row.source_type === 'confirmed' ? '已定版' : (row.source_label || '—') }}
               </template>
@@ -3722,6 +3723,8 @@ const rollupHistoryLoading = ref(false)
 const panelRollupRefreshing = ref(false)
 const rollupping = ref(false)
 const rollupDialogMode = ref('formula')
+/** 临时：非权限汇总绕过第四步定版 */
+const rollupDialogSkipConfirm = ref(false)
 const rollupDialogVisible = ref(false)
 const rollupSourceChoices = ref([])
 const rollupSelectedFileIds = ref([])
@@ -4312,6 +4315,24 @@ const editedVisibleCountLabel = computed(() => {
 const rollupConfirmedSourceRows = computed(() =>
   (rollupSourceChoices.value || []).filter(row => row?.source_type === 'confirmed'
     || row?.file_category === 'model_prod_sales_confirmed')
+)
+
+/** 临时非权限汇总：第三步公式/数据/手改 */
+const rollupStep3SourceRows = computed(() =>
+  (rollupSourceChoices.value || []).filter(row => {
+    const cat = String(row?.file_category || '')
+    const type = String(row?.source_type || '')
+    return cat === 'model_prod_sales_formula'
+      || cat === 'model_prod_sales_data'
+      || cat === 'model_prod_sales_edited'
+      || type === 'history_formula'
+      || type === 'history_data'
+      || type === 'edited_upload'
+  })
+)
+
+const rollupDialogTableRows = computed(() =>
+  rollupDialogSkipConfirm.value ? rollupStep3SourceRows.value : rollupConfirmedSourceRows.value
 )
 
 /** @deprecated 兼容旧逻辑 */
@@ -6762,13 +6783,13 @@ function rollupOrderIndexOf(fileId) {
   return idx >= 0 ? idx + 1 : '—'
 }
 
-/** 默认顺序：已确认表自上而下 */
+/** 默认顺序：当前弹窗列表自上而下 */
 function buildDefaultRollupOrder(ids = null) {
   const selected = new Set(
     Array.isArray(ids) ? ids : rollupSelectedFileIds.value
   )
   const ordered = []
-  rollupConfirmedSourceRows.value.forEach(row => {
+  rollupDialogTableRows.value.forEach(row => {
     if (row?.file_id != null && selected.has(row.file_id)) ordered.push(row.file_id)
   })
   return ordered
@@ -6781,7 +6802,9 @@ function resetRollupOrderDefault() {
 function toggleRollupSide(side, checked) {
   const rows = side === 'edited'
     ? rollupEditedSourceRows.value
-    : (side === 'confirmed' ? rollupConfirmedSourceRows.value : rollupAutoSourceRows.value)
+    : (side === 'dialog' || side === 'confirmed'
+      ? rollupDialogTableRows.value
+      : rollupAutoSourceRows.value)
   const sideIds = rows.map(row => row.file_id).filter(id => id != null)
   const sideSet = new Set(sideIds)
   const kept = rollupSelectedFileIds.value.filter(id => !sideSet.has(id))
@@ -6908,9 +6931,10 @@ function onRollupDialogClosed() {
   rollupSelectedFileIds.value = []
   rollupDialogTip.value = ''
   rollupDialogTipType.value = 'error'
+  rollupDialogSkipConfirm.value = false
 }
 
-async function openRollupDialog(mode = 'formula') {
+async function openRollupDialog(mode = 'formula', skipConfirm = false) {
   if (!mpsIsPageManager.value) {
     mpsTip('warning', '仅管理用户可执行产销汇总')
     return
@@ -6924,15 +6948,17 @@ async function openRollupDialog(mode = 'formula') {
     return
   }
   rollupDialogMode.value = mode === 'data' ? 'data' : 'formula'
+  rollupDialogSkipConfirm.value = !!skipConfirm
   try {
-    const res = await getModelProdSalesRollupSources(collectPeriod.value)
+    const res = await getModelProdSalesRollupSources(collectPeriod.value, rollupDialogSkipConfirm.value)
     rollupSourceChoices.value = Array.isArray(res?.data) ? res.data : []
     rollupSelectedFileIds.value = buildDefaultRollupOrder(
-      rollupSourceChoices.value.map(r => r.file_id).filter(id => id != null)
+      rollupDialogTableRows.value.map(r => r.file_id).filter(id => id != null)
     )
     rollupDialogTip.value = ''
     rollupDialogVisible.value = true
   } catch (error) {
+    rollupDialogSkipConfirm.value = false
     mpsTip('error', error.message || '加载可选产销表失败')
   }
 }
@@ -7045,6 +7071,9 @@ async function confirmRollup() {
     setActiveDialogTip('warning', '请至少勾选一份产销表')
     return
   }
+  const skipConfirm = rollupDialogSkipConfirm.value
+  const selectedIds = [...rollupSelectedFileIds.value]
+  const mode = rollupDialogMode.value
   rollupDialogVisible.value = false
   startRollupTimer()
   rollupping.value = true
@@ -7052,8 +7081,9 @@ async function confirmRollup() {
   try {
     const res = await rollupModelProdSales(
       collectPeriod.value,
-      rollupSelectedFileIds.value,
-      rollupDialogMode.value
+      selectedIds,
+      mode,
+      skipConfirm
     )
     lastRollupResult.value = res?.data || null
     await refreshStepRollup()
@@ -7061,9 +7091,9 @@ async function confirmRollup() {
     if (lastRollupResult.value?.file_id) {
       await downloadMetaFile(lastRollupResult.value, { silent: true })
     }
-    mpsTip('success', res?.message || '汇总完成')
+    mpsTip('success', res?.message || (skipConfirm ? '非权限汇总完成' : '汇总完成'))
   } catch (error) {
-    await showRollupHeaderOrError(error, '汇总失败')
+    await showRollupHeaderOrError(error, skipConfirm ? '非权限汇总失败' : '汇总失败')
   } finally {
     stopRollupTimer()
     rollupping.value = false

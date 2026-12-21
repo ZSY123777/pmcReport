@@ -112,7 +112,18 @@ function Resolve-FrontendZip {
         if (-not (Test-Path -LiteralPath $distEntry)) {
             $dirs = @(Get-ChildItem -LiteralPath $distDir -Directory -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name)
             $hint = if ($dirs.Count) { "dist 仅有: $($dirs -join ', ')" } else { "dist 为空" }
-            throw "npm run build:prod 未生成 main/index.html（多为残留 VUE_CLI_SERVICE_PAGE 只打单页；$hint）。exit=$buildCode See $buildLog"
+            $logText = ""
+            if (Test-Path -LiteralPath $buildLog) {
+                $logText = Get-Content -LiteralPath $buildLog -Raw -ErrorAction SilentlyContinue
+            }
+            $why = if ($logText -match 'out of memory|JavaScript heap out of memory') {
+                "Node 堆内存不足（OOM）；已在 Clear-MpaProdBuildEnv 抬 NODE_OPTIONS=--max-old-space-size=8192，可重跑；仍失败再加大或关其它占内存进程"
+            } elseif ($logText -match 'VUE_CLI_SERVICE_PAGE' -or ($dirs.Count -gt 0 -and $dirs -notcontains 'main')) {
+                "多为残留 VUE_CLI_SERVICE_PAGE 只打单页"
+            } else {
+                "构建未完成或失败"
+            }
+            throw "npm run build:prod 未生成 main/index.html（$why；$hint）。exit=$buildCode See $buildLog"
         }
         if ($null -ne $buildCode -and $buildCode -ne 0) {
             Write-Host "  note: npm exit=$buildCode but dist OK, continuing" -ForegroundColor DarkGray
