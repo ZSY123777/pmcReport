@@ -132,39 +132,137 @@ CREATE NONCLUSTERED INDEX IX_mrp_bom_pn ON dbo.mrp_bom (bom_pn);
 
 
 -- ---------------------------------------------------------------------------
--- 输入 3/6 · 投产计划（mrp_production_plan）
--- 一行 = 项目 × Item 类型 × 时间桶（周）
+-- 机种产销宽表 · 时间列轴（一行 = 一个日期/周段列，对应 Sheet 动态表头）
+-- ---------------------------------------------------------------------------
+IF OBJECT_ID(N'dbo.mrp_mps_plan_period', N'U') IS NULL
+CREATE TABLE dbo.mrp_mps_plan_period
+(
+    id            UNIQUEIDENTIFIER NOT NULL CONSTRAINT DF_mrp_mps_plan_period_id DEFAULT (NEWID()),
+    file_id       INT              NOT NULL,
+    upload_batch  NVARCHAR(30)     NULL,
+    col_ord       INT              NOT NULL,   -- 0..n-1，与 Sheet 自左向右
+    time_label    NVARCHAR(80)     NULL,       -- 如 26/1/15
+    bucket_start  DATE             NOT NULL,
+    bucket_end    DATE             NULL,
+    month_key     NVARCHAR(10)     NULL,       -- 2026-1
+    upload_time   DATETIME         NULL,
+    CONSTRAINT PK_mrp_mps_plan_period PRIMARY KEY CLUSTERED (id),
+    CONSTRAINT UQ_mrp_mps_plan_period_file_ord UNIQUE (file_id, col_ord),
+    CONSTRAINT UQ_mrp_mps_plan_period_file_bucket UNIQUE (file_id, bucket_start)
+);
+;
+
+-- 输入 3/6 · 投产计划 / 机种产销「项目」Sheet 长表（列序 = 来源 → 套序 → 固定列 A~T → 类别/时间 → MRP 老字段 → 审计）
+-- 已有旧表列序混乱时：执行 sql/mrp_rebuild_production_plan.sql（删数重建，与下方 CREATE 一致）。
+-- 一行 = 项目套 × 类别 × 时间列；MRP 运算只读 item_type = Plan Input；机种产销 source_kind = mps_project_long。
 -- ---------------------------------------------------------------------------
 IF OBJECT_ID(N'dbo.mrp_production_plan', N'U') IS NULL
 CREATE TABLE dbo.mrp_production_plan
 (
-    id                  UNIQUEIDENTIFIER NOT NULL CONSTRAINT DF_mrp_production_plan_id DEFAULT (NEWID()),
-    upload_batch        NVARCHAR(30)     NOT NULL,
-    pc                  NVARCHAR(50)     NULL,
-    product_group       NVARCHAR(50)     NULL,
-    pm                  NVARCHAR(50)     NULL,
-    project_name        NVARCHAR(200)    NULL,
-    project_code        NVARCHAR(50)     NOT NULL,
-    plant               NVARCHAR(20)     NULL,
-    line                NVARCHAR(20)     NULL,
-    process             NVARCHAR(30)     NULL,
-    process_cycle       DECIMAL(4,1)     NULL,
-    priority            INT              NULL,
-    item_type           NVARCHAR(20)     NOT NULL, -- Plan Input / Real Input / Plan Output
-    bucket_type         NVARCHAR(10)     NULL,     -- 固定 week
-    bucket_start        DATE             NOT NULL, -- 周一
-    plan_qty            DECIMAL(18,4)    NOT NULL,
-    source_file         NVARCHAR(200)    NULL,
-    upload_time         DATETIME         NULL,
-    updated_by          NVARCHAR(80)     NULL,
-    updated_at          DATETIME         NULL,
+    Id                     UNIQUEIDENTIFIER NOT NULL CONSTRAINT DF_mrp_production_plan_id DEFAULT (NEWID()),
+
+    UploadBatch            NVARCHAR(30)     NOT NULL,
+    SourceKind             NVARCHAR(30)     NULL,
+    FileId                 INT              NULL,
+    PeriodKey              NVARCHAR(20)     NULL,
+    SourceFile             NVARCHAR(200)    NULL,
+
+    SuiteSeq               INT              NULL,
+    MetricSlot             SMALLINT         NULL,
+    SuiteAnchorExcelRow    INT              NULL,
+    PeriodColOrd           INT              NULL,
+    ExcelRow               INT              NULL,
+
+    Dept                   NVARCHAR(80)     NULL,
+    Rate                   NVARCHAR(200)    NULL,
+    Pc                     NVARCHAR(50)     NULL,
+    ProjectCode            NVARCHAR(50)     NOT NULL,
+    RdZhPc                 NVARCHAR(50)     NULL,
+    SmMm                   NVARCHAR(50)     NULL,
+    Platform               NVARCHAR(50)     NULL,
+    MajorModel             NVARCHAR(50)     NULL,
+    ModelDpMrp             NVARCHAR(80)     NULL,
+    Customer               NVARCHAR(100)    NULL,
+    Config                 NVARCHAR(500)    NULL,
+    LastMonthOpenWo        NVARCHAR(50)     NULL,
+    WipModuleOutput        NVARCHAR(50)     NULL,
+    ModuleStock            NVARCHAR(50)     NULL,
+    VimStock               NVARCHAR(50)     NULL,
+    OpenSalesPo            NVARCHAR(50)     NULL,
+    TotalYield             NVARCHAR(500)    NULL,
+    TotalCycle             DECIMAL(8,2)     NULL,
+    PicVersion             NVARCHAR(50)     NULL,
+    Multiplier             NVARCHAR(50)     NULL,
+    SalesForecastPlant     NVARCHAR(20)     NULL,
+
+    -- ===== 套内 18 个类别，各一列，顺序与 Excel「业务分类」完全一致 =====
+    SalesForecastQty       DECIMAL(18,4)    NULL,
+    BottleneckQty          DECIMAL(18,4)    NULL,
+    OpticsYield            DECIMAL(9,6)     NULL,
+    ModuleYield            DECIMAL(9,6)     NULL,
+    OpticsCycle            DECIMAL(8,2)     NULL,
+    ModuleCycle            DECIMAL(8,2)     NULL,
+    OpticsPlant1000        DECIMAL(9,6)     NULL,
+    OpticsPlant2000        DECIMAL(9,6)     NULL,
+    OpticsPlant5000        DECIMAL(9,6)     NULL,
+    OpticsPlant6000        DECIMAL(9,6)     NULL,
+    OpticsPlantHuaiAn      DECIMAL(9,6)     NULL,
+    OpticsPlantVietnam     DECIMAL(9,6)     NULL,
+    ModulePlant1000        DECIMAL(9,6)     NULL,
+    ModulePlant2000        DECIMAL(9,6)     NULL,
+    ModulePlant5000        DECIMAL(9,6)     NULL,
+    ModulePlant6000        DECIMAL(9,6)     NULL,
+    ModulePlantHuaiAn      DECIMAL(9,6)     NULL,
+    ModulePlantVietnam     DECIMAL(9,6)     NULL,
+
+    Metric                 NVARCHAR(120)    NULL,
+
+    TimeLabel              NVARCHAR(80)     NULL,
+    BucketStart            DATE             NULL,
+    BucketType             NVARCHAR(10)     NULL,
+    PlanQty                DECIMAL(18,4)    NULL,
+    ValueRaw               NVARCHAR(500)    NULL,
+
+    ItemType               NVARCHAR(50)     NOT NULL CONSTRAINT DF_mrp_production_plan_item_type DEFAULT (N'Raw'),
+
+    UploadTime             DATETIME         NULL,
+    UpdatedBy              NVARCHAR(80)     NULL,
+    UpdatedAt              DATETIME         NULL,
+
     CONSTRAINT PK_mrp_production_plan PRIMARY KEY CLUSTERED (id)
 );
 ;
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_mrp_production_plan_scope'
                AND object_id = OBJECT_ID(N'dbo.mrp_production_plan'))
 CREATE NONCLUSTERED INDEX IX_mrp_production_plan_scope
-    ON dbo.mrp_production_plan (bucket_start, item_type) INCLUDE (project_code, plan_qty);
+    ON dbo.mrp_production_plan (BucketStart, ItemType) INCLUDE (ProjectCode, PlanQty);
+;
+IF OBJECT_ID(N'dbo.mrp_mps_plan_period', N'U') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_mrp_mps_plan_period_file'
+                   AND object_id = OBJECT_ID(N'dbo.mrp_mps_plan_period'))
+CREATE NONCLUSTERED INDEX IX_mrp_mps_plan_period_file
+    ON dbo.mrp_mps_plan_period (file_id, col_ord) INCLUDE (time_label, bucket_start);
+;
+IF OBJECT_ID(N'dbo.mrp_production_plan', N'U') IS NOT NULL
+   AND COL_LENGTH('dbo.mrp_production_plan', 'suite_seq') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_mrp_production_plan_sheet'
+                   AND object_id = OBJECT_ID(N'dbo.mrp_production_plan'))
+CREATE NONCLUSTERED INDEX IX_mrp_production_plan_sheet
+    ON dbo.mrp_production_plan (FileId, SuiteSeq, MetricSlot, PeriodColOrd)
+    INCLUDE (ProjectCode, Metric, ValueRaw, BucketStart);
+;
+IF OBJECT_ID(N'dbo.mrp_production_plan', N'U') IS NOT NULL
+   AND COL_LENGTH('dbo.mrp_production_plan', 'file_id') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_mrp_production_plan_file'
+                   AND object_id = OBJECT_ID(N'dbo.mrp_production_plan'))
+CREATE NONCLUSTERED INDEX IX_mrp_production_plan_file
+    ON dbo.mrp_production_plan (FileId, ProjectCode, Metric, BucketStart);
+;
+IF OBJECT_ID(N'dbo.mrp_production_plan', N'U') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_mrp_production_plan_metric'
+                   AND object_id = OBJECT_ID(N'dbo.mrp_production_plan'))
+CREATE NONCLUSTERED INDEX IX_mrp_production_plan_metric
+    ON dbo.mrp_production_plan (ProjectCode, Metric, BucketStart);
 ;
 
 
@@ -219,16 +317,18 @@ IF OBJECT_ID(N'dbo.mrp_routing', N'U') IS NULL
 CREATE TABLE dbo.mrp_routing
 (
     id                  UNIQUEIDENTIFIER NOT NULL CONSTRAINT DF_mrp_routing_id DEFAULT (NEWID()),
-    machine_model       NVARCHAR(50)     NULL,
-    project_name        NVARCHAR(200)    NULL,
+    machine_model       NVARCHAR(200)    NULL,
+    project_name        NVARCHAR(300)    NULL,
     project_code        NVARCHAR(50)     NOT NULL,
-    pc                  NVARCHAR(80)     NULL,   -- 负责PC（决定 PC 可编辑范围）
-    prev_process        NVARCHAR(30)     NULL,   -- 上阶制程；空=最上阶（链起点）
-    main_process        NVARCHAR(30)     NULL,   -- 大制程
-    process_end_part    NVARCHAR(100)    NULL,   -- 制程端/PCBA料号
-    cycle_weeks         DECIMAL(4,1)     NULL,   -- 制程周期（周）；负=提前
-    yield_date          DATE             NULL,   -- 良率日期
-    yield_rate          DECIMAL(5,2)     NULL,   -- 当日良率（%）；空按 100
+    pc                  NVARCHAR(80)     NULL,
+    prev_process        NVARCHAR(50)     NULL,
+    main_process        NVARCHAR(50)     NULL,
+    process_end_part    NVARCHAR(200)    NULL,
+    cycle_weeks         DECIMAL(4,1)     NULL,
+    time_label          NVARCHAR(80)     NULL,   -- 周次标签，如 26/12/15
+    bucket_start        DATE             NULL,   -- 周起始日
+    yield_rate          DECIMAL(9,6)     NULL,   -- 该周良率（0~1 小数，1=100%）
+    row_ord             INT              NULL,   -- 组内行序，与 Excel 一致
     upload_batch        NVARCHAR(30)     NULL,
     source_file         NVARCHAR(200)    NULL,
     updated_by          NVARCHAR(80)     NULL,

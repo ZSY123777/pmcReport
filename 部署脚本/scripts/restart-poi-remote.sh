@@ -44,6 +44,17 @@ POI_PORT="$(strip_cr "${POI_SERVICE_PORT:-8081}")"
 
 log() { echo "[restart-poi] $*"; }
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+LOCK_LIB="$SCRIPT_DIR/lib-deploy-lock.sh"
+if [[ -f "$LOCK_LIB" ]]; then
+  # shellcheck source=lib-deploy-lock.sh
+  source "$LOCK_LIB"
+  if deploy_lock_is_active && [[ "${DEPLOY_MAINTENANCE_OK:-}" != "1" ]]; then
+    log "ERROR: deploy/maintenance lock present, refuse poi restart ($(deploy_lock_summary))"
+    exit 1
+  fi
+fi
+
 port_listener_pids() {
   local port="$1"
   ss -ltnp 2>/dev/null | grep ":${port} " | sed -n 's/.*pid=\([0-9][0-9]*\).*/\1/p' | sort -u
@@ -110,7 +121,6 @@ stop_poi_processes "$POI_PORT"
 wait_port_free "$POI_PORT"
 
 log "start $JAR_PATH"
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [[ -f "$SCRIPT_DIR/lib-app-secrets-env.sh" ]]; then
   # shellcheck source=lib-app-secrets-env.sh
   source "$SCRIPT_DIR/lib-app-secrets-env.sh"

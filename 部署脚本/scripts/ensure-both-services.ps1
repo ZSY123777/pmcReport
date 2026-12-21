@@ -1,5 +1,6 @@
 ﻿# 确保 poi-service(8081) + pva-service(8082) 同时在线（只重启挂掉的）
 # 用法: .\ensure-both-services.ps1
+# 含 nginx/agent/开机 cron 请用: .\ensure-prod-services.ps1 [-InstallWatchdogCron]
 $ErrorActionPreference = "Stop"
 Write-Host "ensure-both-services (poi :8081 + pva :8082)" -ForegroundColor Cyan
 . "$PSScriptRoot\lib-config.ps1"

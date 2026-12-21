@@ -122,8 +122,11 @@ public class ArrivalPlanBitableSyncService {
         return out;
     }
 
-    /** 群推送仅 08:00 定时成功/失败；12:00 与手工只落库不发群。 */
-    private static boolean shouldNotifyGroup(String triggerType, String triggeredBy) {
+    /** 群推送仅正式环境 08:00 定时成功/失败；12:00、手工、本地一律不发群。 */
+    private boolean shouldNotifyGroup(String triggerType, String triggeredBy) {
+        if (!properties.getNotify().isEnabled()) {
+            return false;
+        }
         return "schedule".equalsIgnoreCase(triggerType)
                 && triggeredBy != null
                 && triggeredBy.endsWith("08:00");

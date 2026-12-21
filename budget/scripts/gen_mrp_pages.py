@@ -10,6 +10,12 @@ def w(path, text):
         f.write(text)
 
 
+INPUT_QUERIES = [
+    ("pvaMrpPlanInput", "plan", "计划输入", "MRP 投产计划表（mrp_production_plan）只读查询"),
+    ("pvaMrpStockOpo", "stock_opo", "库存与在途", "库存与在途合并表（mrp_stock_opo）只读查询"),
+    ("pvaMrpRouting", "routing", "制程参数", "制程链路、周期与良率（mrp_routing）只读查询"),
+]
+
 QUERIES = [
     ("pvaMrpResult", "result", "运算结果与缺口", "按批次查看物料周度缺口与建议（默认仅缺口）", True),
     ("pvaMrpDemand", "demand", "需求明细", "BOM 展开后的独立/相关需求", False),
@@ -100,6 +106,40 @@ export default {
 
 
 def main():
+    for page, view, title, sub in INPUT_QUERIES:
+        base = os.path.join(ROOT, page)
+        w(
+            os.path.join(base, "App.vue"),
+            "<template>\n  <router-view />\n</template>\n"
+            "<script>\nexport default { name: '%sApp' }\n</script>\n" % page,
+        )
+        w(
+            os.path.join(base, "main.js"),
+            "import App from './App.vue'\n"
+            "import router from './router'\n"
+            "import { bootMrpApp } from '../pvaMrpShared/pageBoot'\n"
+            "bootMrpApp(App, router)\n",
+        )
+        w(
+            os.path.join(base, "router", "index.js"),
+            "import { createRouter, createWebHistory } from 'vue-router'\n"
+            "import Home from '../views/Home.vue'\n"
+            "export default createRouter({\n"
+            "  history: createWebHistory('/%s/'),\n"
+            "  routes: [{ path: '/', name: 'home', component: Home }]\n"
+            "})\n" % page,
+        )
+        w(
+            os.path.join(base, "views", "Home.vue"),
+            "<template>\n"
+            '  <MrpInputQueryHome view="%s" title="%s" subtitle="%s" />\n'
+            "</template>\n"
+            "<script>\n"
+            "import MrpInputQueryHome from '../../pvaMrpShared/MrpInputQueryHome.vue'\n"
+            "export default { name: '%sHome', components: { MrpInputQueryHome } }\n"
+            "</script>\n" % (view, title, sub, page),
+        )
+
     for page, view, title, sub, gap in QUERIES:
         base = os.path.join(ROOT, page)
         gap_prop = ':gap-only-default="true"' if gap else ""
@@ -158,7 +198,7 @@ def main():
         "})\n",
     )
     w(os.path.join(run_base, "views", "Home.vue"), RUN_HOME_VUE)
-    print("generated", len(QUERIES) + 1, "pages under", ROOT)
+    print("generated", len(INPUT_QUERIES) + len(QUERIES) + 1, "pages under", ROOT)
 
 
 if __name__ == "__main__":

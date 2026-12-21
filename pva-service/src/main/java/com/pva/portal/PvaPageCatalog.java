@@ -12,8 +12,7 @@ import java.util.Map;
  */
 public final class PvaPageCatalog {
 
-    public static final String UPLOAD_PAGE = "pvaUpload";
-    public static final String AUTO_FETCH_PAGE = "pvaAutoFetch";
+    public static final String UPLOAD_PAGE = "pvaUpload";    public static final String AUTO_FETCH_PAGE = "pvaAutoFetch";
 
     private static final List<String> VIEW_PAGE_KEYS = Collections.unmodifiableList(Arrays.asList(
             "pvaReport",
@@ -27,7 +26,12 @@ public final class PvaPageCatalog {
             "pvaMpBomMaintain",
             "pvaMpDemandSummary",
             "pvaMpAltGroupLarge",
+            "pvaMrpPlanInput",
+            "pvaMrpBomMaintain",
+            "pvaMrpStockOpo",
+            "pvaMrpRouting",
             "pvaMrpRun",
+            "pvaMrpDemandGrid",
             "pvaMrpResult",
             "pvaMrpDemand",
             "pvaMrpSupply",
@@ -59,20 +63,25 @@ public final class PvaPageCatalog {
         add(list, "pvaArrivalPlanBitable", "到料计划", "物料计划",
                 "/pvaArrivalPlanBitable/");
         add(list, "pvaDemandSummary", "RD需求汇总", "瓶颈", "/pvaDemandSummary/");
-        add(list, "pvaProdDemandPlan", "投产需求汇总", "MRP · 计划输入", "/pvaProdDemandPlan/");
-        add(list, "pvaProdDemandPlanPersonal", "投产需求个人填写", "MRP · 计划输入",
+        add(list, "pvaProdDemandPlan", "投产需求汇总", "生产计划", "/pvaProdDemandPlan/");
+        add(list, "pvaProdDemandPlanPersonal", "投产需求个人填写", "生产计划",
                 "/pvaProdDemandPlanPersonal/");
         add(list, "pvaMpBomMaintain", "BOM维护", "物料计划", "/pvaMpBomMaintain/");
         add(list, "pvaMpDemandSummary", "光学投产汇总", "物料计划", "/pvaMpDemandSummary/");
         add(list, "pvaMpAltGroupLarge", "大替代组维护", "物料计划", "/pvaMpAltGroupLarge/");
-        add(list, "pvaMrpRun", "MRP 运算触发", "研发 MRP", "/pvaMrpRun/");
-        add(list, "pvaMrpResult", "运算结果与缺口", "研发 MRP", "/pvaMrpResult/");
-        add(list, "pvaMrpDemand", "需求明细", "研发 MRP", "/pvaMrpDemand/");
-        add(list, "pvaMrpSupply", "供给明细", "研发 MRP", "/pvaMrpSupply/");
-        add(list, "pvaMrpNetting", "净需求扣减", "研发 MRP", "/pvaMrpNetting/");
-        add(list, "pvaMrpException", "例外信息", "研发 MRP", "/pvaMrpException/");
-        add(list, "pvaMrpPurchase", "采购建议", "研发 MRP", "/pvaMrpPurchase/");
-        add(list, "pvaMrpProduction", "生产建议", "研发 MRP", "/pvaMrpProduction/");
+        add(list, "pvaMrpPlanInput", "计划输入", "MRP · 计划输入", "/pvaMrpPlanInput/");
+        add(list, "pvaMrpBomMaintain", "BOM维护", "MRP · 基础参数", "/pvaMrpBomMaintain/");
+        add(list, "pvaMrpStockOpo", "库存与在途", "MRP · 基础参数", "/pvaMrpStockOpo/");
+        add(list, "pvaMrpRouting", "制程参数", "MRP · 基础参数", "/pvaMrpRouting/");
+        add(list, "pvaMrpRun", "运算触发", "MRP · 运算", "/pvaMrpRun/");
+        add(list, "pvaMrpDemandGrid", "需求查询", "MRP · 需求与供给", "/pvaMrpDemandGrid/");
+        add(list, "pvaMrpResult", "运算结果", "MRP · 缺口与结果", "/pvaMrpResult/");
+        add(list, "pvaMrpDemand", "需求明细", "MRP · 需求与供给", "/pvaMrpDemand/");
+        add(list, "pvaMrpSupply", "供给明细", "MRP · 需求与供给", "/pvaMrpSupply/");
+        add(list, "pvaMrpNetting", "净需求扣减", "MRP · 需求与供给", "/pvaMrpNetting/");
+        add(list, "pvaMrpException", "例外信息", "MRP · 建议与例外", "/pvaMrpException/");
+        add(list, "pvaMrpPurchase", "采购建议", "MRP · 建议与例外", "/pvaMrpPurchase/");
+        add(list, "pvaMrpProduction", "生产建议", "MRP · 建议与例外", "/pvaMrpProduction/");
         return Collections.unmodifiableList(list);
     }
 

@@ -4,8 +4,8 @@
       <div class="apa-hero-text">
         <h1 class="apa-title">数据清洗</h1>
         <p class="apa-sub">
-          上传后把公式断链转成纯值数字，样式 / 合并 / 列宽 / 图表全部保留，清洗完直接下载。
-          文件保留 {{ retentionDays }} 天后自动清理。
+          上传后把公式断链转成纯值（<b>PIC需求</b> 表除外，保留公式以便联动本簿「光学投产汇总」），样式 / 合并 / 列宽 / 图表全保留，清洗完直接下载。
+          RD 物料总需求：第一次上传只做清洗；从第二次起与同账号上一份清洗档自动比对并生成「光学投产汇总变更」（只比两份「光学投产汇总」，不读变更表本身）。文件保留 {{ retentionDays }} 天后自动清理。
         </p>
       </div>
       <div class="apa-hero-actions">
@@ -66,7 +66,8 @@
           </el-button>
         </el-tooltip>
         <span class="apa-hint">
-          仅支持 .xlsx / .xlsm；公式会变成值，之后再改数字<b>不会</b>自动联动。大文件清洗会多核加速，仍可能要几分钟
+          仅支持 .xlsx / .xlsm；除「PIC需求」外公式会变成值，之后再改数字<b>不会</b>自动联动；「PIC需求」不洗公式、保持与本表光学投产汇总联动。
+          大文件清洗会多核加速，仍可能要几分钟。
         </span>
         <span v-if="usedText" class="apa-hint apa-used">已占用 {{ usedText }}</span>
       </section>
@@ -307,11 +308,20 @@ export default {
           throw Object.assign(new Error(body.message || '清洗失败'), { response: res })
         }
         const stats = body.data?.stats || {}
+        const demandDiff = body.data?.demandDiff
         const blanked = stats.blankedCells || 0
+        const mainMsg = body.message || (blanked > 0
+          ? `清洗完成，但有 ${blanked} 个格子断链变空白`
+          : '清洗完成')
         if (blanked > 0) {
-          this.$message?.warning?.(body.message || `清洗完成，但有 ${blanked} 个格子断链变空白`)
+          this.$message?.warning?.(mainMsg)
         } else {
-          this.$message?.success?.(body.message || '清洗完成')
+          this.$message?.success?.(mainMsg)
+        }
+        if (demandDiff && demandDiff.reason === 'no_previous' && !demandDiff.compared) {
+          const info = demandDiff.message
+            || '库内尚无上一份 RD 物料总需求清洗档，本次未比对；下次上传将与本次结果自动比对'
+          this.$message?.info?.(info)
         }
         await this.reload()
       } catch (e) {

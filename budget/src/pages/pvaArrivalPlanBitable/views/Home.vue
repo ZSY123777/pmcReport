@@ -29,7 +29,7 @@
         <span class="apb-manual-kicker">手工提取</span>
         <p>从飞书<strong>全量拉取</strong>料号 / 年份 / 归属时间 / 到料数量；数量写入表内<strong>归属时间</strong>对应周列（如 4/15~4/21）；归属时间为空时才按到料日期推算。</p>
         <p class="apb-manual-meta">
-          自动：每天 08:00、12:00 全量同步；仅 08:00 成功后向群推送 Excel（到料明细-结果yyyyMMdd01.xlsx）。
+          自动：仅正式服务器每天 08:00、12:00 全量同步；仅 08:00 成功后向群推送 Excel（到料明细-结果yyyyMMdd01.xlsx）。本地不跑定时。
         </p>
       </div>
       <div class="apb-manual-actions">

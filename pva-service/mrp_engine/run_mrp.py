@@ -28,7 +28,7 @@ from mrp.cleaning import clean_excel  # noqa: E402
 from mrp.config import DbConfig, PathConfig, build_parser, config_from_args  # noqa: E402
 from mrp.db import Database  # noqa: E402
 from mrp.engine import MrpEngine  # noqa: E402
-from mrp.schema import init_schema  # noqa: E402
+from mrp.schema import init_schema, rebuild_production_plan  # noqa: E402
 
 
 def _setup_logging(paths: PathConfig, verbose: bool = True) -> None:
@@ -71,6 +71,16 @@ def main(argv=None) -> int:
                           **report})
         except Exception as exc:
             logging.getLogger("mrp").exception("建表失败")
+            return _emit({"ok": False, "error": str(exc),
+                          "trace": traceback.format_exc()[-2000:]}, 1)
+
+    if args.command == "rebuild-production-plan":
+        try:
+            with Database(db_cfg) as db:
+                report = rebuild_production_plan(db, paths)
+            return _emit({"ok": True, "engineVersion": __version__, **report})
+        except Exception as exc:
+            logging.getLogger("mrp").exception("重建 mrp_production_plan 失败")
             return _emit({"ok": False, "error": str(exc),
                           "trace": traceback.format_exc()[-2000:]}, 1)
 

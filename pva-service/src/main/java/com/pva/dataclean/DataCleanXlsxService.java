@@ -613,7 +613,14 @@ public class DataCleanXlsxService {
                 : new BufferedOutputStream(rawOut, OUT_BUFFER);
         Scan sc = new Scan(in);
 
-        // ① 表头 → "<sheetData"（含 marker）
+        // 「PIC需求」引本簿光学投产汇总：公式保留，避免洗成纯值后断链
+        if (preserveWorksheetFormulas(sheetName)) {
+            passthroughSheetData(sc, out);
+            out.flush();
+            sc.drainTo(out);
+            out.flush();
+            return;
+        }
         if (!sc.copyUntilSeq(out, TAG_SHEETDATA)) {
             // 没有 sheetData（异常/空表）：copyUntilSeq 已把内容全部写出
             out.flush();
@@ -678,6 +685,84 @@ public class DataCleanXlsxService {
         out.flush();
         sc.drainTo(out);
         out.flush();
+    }
+
+    /** 引用本工作簿「光学投产汇总」的 Sheet：清洗时保留公式。 */
+    private static boolean preserveWorksheetFormulas(String sheetName) {
+        return "PIC需求".equals(sheetName);
+    }
+
+    /**
+     * 整格原样写出（保留公式）。必须用流式 {@link Scan#copyUntilSeq}，
+     * 不能 {@link Scan#readUntilSeq} 整格缓冲——自闭合格、超长公式都会误判。
+     */
+    private void passthroughCell(Scan sc, OutputStream out) throws IOException {
+        writeText(out, "<c");
+        sc.skip(1);
+        byte[] openBytes = sc.readUntil('>', MAX_OPEN_TAG);
+        if (openBytes == null) {
+            throw new IOException("PIC需求 单元格开标签异常长或损坏");
+        }
+        out.write(openBytes);
+        if (openBytes.length >= 2 && openBytes[openBytes.length - 2] == '/') {
+            return;
+        }
+        if (sc.atFormulaTag()) {
+            byte[] fOpen = sc.readFormulaTagThroughClose();
+            out.write(fOpen);
+            boolean fSelfClose = fOpen.length >= 2 && fOpen[fOpen.length - 2] == '/';
+            if (!fSelfClose && !sc.copyUntilSeq(out, F_END)) {
+                throw new IOException("PIC需求 公式格异常长或结构损坏");
+            }
+        }
+        if (!sc.copyUntilSeq(out, CELL_END)) {
+            throw new IOException("PIC需求 单元格缺少正常结束 </c>");
+        }
+    }
+
+    /** sheetData 内所有单元格原样透传（不删公式）。 */
+    private void passthroughSheetData(Scan sc, OutputStream out) throws IOException {
+        if (!sc.copyUntilSeq(out, TAG_SHEETDATA)) {
+            return;
+        }
+        int tail = sc.copyThrough(out, '>');
+        if (tail < 0) {
+            sc.drainTo(out);
+            return;
+        }
+        while (true) {
+            if (!sc.copyUntilLt(out)) {
+                sc.drainTo(out);
+                break;
+            }
+            sc.skip(1);
+            if (sc.at("/sheetData")) {
+                writeText(out, "</sheetData");
+                sc.skip(10);
+                sc.copyThrough(out, '>');
+                break;
+            }
+            if (sc.at("c") && sc.isCellStart()) {
+                passthroughCell(sc, out);
+                continue;
+            }
+            if (sc.at("row") && sc.isRowStart()) {
+                out.write('<');
+                byte[] rowTag = sc.readUntil('>', MAX_OPEN_TAG);
+                if (rowTag == null) {
+                    throw new IOException("row 标签异常");
+                }
+                out.write(rowTag);
+                continue;
+            }
+            if (sc.at("/row")) {
+                writeText(out, "</row");
+                sc.skip(4);
+                sc.copyThrough(out, '>');
+                continue;
+            }
+            out.write('<');
+        }
     }
 
     /**
