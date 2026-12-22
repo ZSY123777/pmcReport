@@ -1,7 +1,7 @@
 Attribute VB_Name = "MpsRefresh"
-' 宏列表顺序：①拆分 ②项目增删 ③提交手改 ④生成产销模板 ⑤刷新月格 ⑥映射排序 ⑦校验 ⑧去掉底色 ⑨同步项目信息 ⑩批量统一格式；另有 十一修复项目_瓶颈物料。
+' 宏列表顺序：①拆分 ②项目增删 ③提交手改 ④生成产销模板 ⑤刷新月格 ⑥映射排序 ⑦校验 ⑧去掉底色 ⑨同步项目信息 ⑩批量统一格式 十一修复瓶颈公式。
 ' ⑩批量统一格式刷列宽、字体、边框和项目信息样式，不改格子里的数。
-' 十一修复项目_瓶颈物料：独立写公式（不调用刷新项目瓶颈合计）；只改项目表瓶颈物料周/月，其它表/行不动。
+' 十一修复瓶颈公式：独立写公式（不调用刷新项目瓶颈合计）；只改项目表瓶颈物料周/月，其它表/行不动。
 ' 不用 ⑪（GBK 无此字会变 ?）；也不用 11 开头（VBA 过程名不能以数字起头）。
 ' ②数值版与⑤算法相同，但月格、上部、返修写成数。⑤本身仍写公式。数值版和重新下载不出现在宏列表。
 ' 各宏开始时自己核对版本。旧表认源码仍靠 Sub ①生成产销模板 这几个字，不认宏自己的编号。
@@ -504,9 +504,14 @@ Public Sub ⑩批量统一格式()
     样式格式刷
 End Sub
 
-' Alt+F8：十一修复项目_瓶颈物料（过程名不能写「-」，用下划线；弹窗标题写「修复项目-瓶颈物料」）。
+' Alt+F8：十一修复瓶颈公式。序号用「十一」，不用 ⑪（GBK 会变成 ?）。
 ' 只重写「项目」瓶颈物料周/月合计。各分厂按当前表头同名列取「瓶颈投产-物料」，行按套对齐。
-Public Sub 十一修复项目_瓶颈物料()
+Public Sub 十一修复瓶颈公式()
+    修复项目瓶颈物料实现
+End Sub
+
+' 旧名。写成 Byte 后不进宏列表；已有调用仍转到同一套实现。
+Public Sub 十一修复项目_瓶颈物料(Optional ByVal 占位 As Byte)
     修复项目瓶颈物料实现
 End Sub
 
@@ -683,7 +688,7 @@ NextPlant:
     进度说 "正在写返修公式"
     repairMsg = 执行返修公式()
     记格式步骤 "生成汇总", "返修", t0, 耗时串
-    ' 本路径不跑⑩统一格式 → 只刷集团汇总数据区样式（假合并按套：已合规跳过）。
+    ' 本路径不跑⑩统一格式 → 只刷集团汇总数据区样式（项目信息列整块一次刷）。
     进度一步 "正在刷集团汇总数据区样式"
     fmtMsg = ⑤刷集团汇总数据区样式(groupWs)
     记格式步骤 "生成汇总", "集团数据区样式", t0, 耗时串
@@ -2668,7 +2673,7 @@ Clean:
 End Sub
 
 ' 按生成时的列宽、字体、边框和项目信息样式，刷项目表、厂别表和集团汇总。
-' 顺序：空白区统一基底 → 表头（含底色）→ 分厂/集团上部信息区 → 数据区内容 → 最后假合并。
+' 顺序：空白区统一基底 → 表头（含底色）→ 分厂/集团上部信息区 → 数据区内容 → 项目表假合并 / 分厂与集团汇总信息列整块刷。
 ' 不改格子里的数和公式。返修区不动。⑤已不再收尾调用；要整理时直接跑⑩。
 Public Sub 样式格式刷(Optional ByVal 占位 As Byte)
     If 状态让出中 Then Exit Sub
@@ -2774,8 +2779,8 @@ Private Function 要统一格式的表() As Object
     End If
 End Function
 
-' ⑤跳过⑩统一格式时：刷「集团汇总」数据区内容格式 + 数字格式 + 假合并（按套：已合规跳过）。
-' 不动分厂、「项目」、上部 Total；不改数/公式。
+' ⑤跳过⑩统一格式时：刷「集团汇总」数据区内容格式 + 数字格式 + 项目信息列整块一次刷。
+' 不动分厂、「项目」、上部 Total；不改数/公式。⑩对分厂和集团汇总数据区也整块刷；「项目」表仍按套假合并。
 Private Function ⑤刷集团汇总数据区样式(ByVal ws As Worksheet) As String
     Dim header As Long
     Dim catCol As Long
@@ -2856,13 +2861,13 @@ Private Function ⑤刷集团汇总数据区样式(ByVal ws As Worksheet) As Str
     刷表数字格式 ws, header, catCol, dataStart, lastR, lastCol, False
     secNum = 格式耗时秒(t0)
     t0 = Timer
-    进度说 "集团汇总 · 假合并（按套跳过已合规）…"
-    fakeMsg = 假合并本表(ws, header, catCol, starts, ends, n)
+    进度说 "集团汇总 · 项目信息列整块刷…"
+    fakeMsg = 集团汇总信息列整块刷(ws, header, catCol, dataStart, lastR)
     secFake = 格式耗时秒(t0)
     Application.CutCopyMode = False
     ⑤刷集团汇总数据区样式 = "集团汇总数据区样式（" & n & "套｜共" & Format$(格式耗时秒(tAll), "0.0") & "s：" _
         & "数据区=" & Format$(secData, "0.0") & "s 数字格式=" & Format$(secNum, "0.0") _
-        & "s 假合并=" & Format$(secFake, "0.0") & "s/" & fakeMsg & "）。"
+        & "s 信息列=" & Format$(secFake, "0.0") & "s/" & fakeMsg & "）。"
     GoTo 集团数据区收尾
 集团数据区失败:
     ⑤刷集团汇总数据区样式 = "集团汇总数据区样式失败：" & Err.Description
@@ -3169,9 +3174,16 @@ Private Function 统一一张表格式(ByVal ws As Worksheet) As String
         On Error GoTo 格式失败
         加瓶颈条件格式 ws, catCol, header, dataStart, lastR
         记格式步骤 ws.Name, "数据区", t0, 耗时串
-        stepName = "假合并"
-        If 进度开着 Then 进度说 ws.Name & " · 假合并（按套跳过已合规）…"
-        记格式步骤 ws.Name, "假合并(" & 假合并本表(ws, header, catCol, starts, ends, n) & ")", t0, 耗时串
+        If onProject Then
+            stepName = "假合并"
+            If 进度开着 Then 进度说 ws.Name & " · 假合并（按套跳过已合规）…"
+            记格式步骤 ws.Name, "假合并(" & 假合并本表(ws, header, catCol, starts, ends, n) & ")", t0, 耗时串
+        Else
+            ' 分厂、集团汇总：数据区项目信息列整段铺定稿样式，不再按套假合并。
+            stepName = "信息列"
+            If 进度开着 Then 进度说 ws.Name & " · 项目信息列整块刷…"
+            记格式步骤 ws.Name, "信息列(" & 数据区信息列整块刷(ws, header, catCol, dataStart, lastR) & ")", t0, 耗时串
+        End If
     Else
         记格式步骤 ws.Name, "数据区", t0, 耗时串
     End If
@@ -9422,9 +9434,91 @@ Private Sub 上部拆掉样例(ByVal sample As Range)
     Application.DisplayAlerts = alerts
 End Sub
 
-' ⑩用：按套假合并。普通信息列按连续段整块贴（良率夹在中间时自然成左右两大块）；Total良率单独。
+' ⑤集团汇总：数据区项目信息列一次铺定稿样式。⑤行为不变，转调整块刷。
+Private Function 集团汇总信息列整块刷(ByVal ws As Worksheet, ByVal header As Long, ByVal catCol As Long, _
+    ByVal dataStart As Long, ByVal lastR As Long) As String
+    集团汇总信息列整块刷 = 数据区信息列整块刷(ws, header, catCol, dataStart, lastR)
+End Function
+
+' 分厂 / 集团汇总数据区：项目信息列一次铺定稿样式，不按套做样例、不格式刷。不改公式和数。
+Private Function 数据区信息列整块刷(ByVal ws As Worksheet, ByVal header As Long, ByVal catCol As Long, _
+    ByVal dataStart As Long, ByVal lastR As Long) As String
+    Dim infoCols() As Long
+    Dim nInfo As Long
+    Dim yieldCol As Long
+    Dim blockC1() As Long
+    Dim blockC2() As Long
+    Dim nBlock As Long
+    Dim c As Long
+    Dim b As Long
+    Dim title As String
+    Dim dest As Range
+    If ws Is Nothing Or catCol <= 1 Or lastR < dataStart Then
+        数据区信息列整块刷 = "整块0"
+        Exit Function
+    End If
+    yieldCol = 0
+    nInfo = 0
+    ReDim infoCols(1 To catCol)
+    For c = 1 To catCol - 1
+        title = 表头文本(ws, header, c)
+        If title = "Total良率" Then
+            yieldCol = c
+        ElseIf 是项目信息列(title) Then
+            nInfo = nInfo + 1
+            infoCols(nInfo) = c
+        End If
+    Next c
+    If nInfo < 1 And yieldCol < 1 Then
+        数据区信息列整块刷 = "整块0"
+        Exit Function
+    End If
+    If nInfo >= 1 Then
+        信息列连续块 infoCols, nInfo, blockC1, blockC2, nBlock
+        For b = 1 To nBlock
+            Set dest = ws.Range(ws.Cells(dataStart, blockC1(b)), ws.Cells(lastR, blockC2(b)))
+            铺集团汇总信息列样式 dest, False
+        Next b
+    End If
+    If yieldCol > 0 Then
+        Set dest = ws.Range(ws.Cells(dataStart, yieldCol), ws.Cells(lastR, yieldCol))
+        铺集团汇总信息列样式 dest, True
+    End If
+    数据区信息列整块刷 = "整块刷"
+End Function
+
+Private Sub 铺集团汇总信息列样式(ByVal dest As Range, ByVal yield As Boolean)
+    If dest Is Nothing Then Exit Sub
+    On Error Resume Next
+    With dest
+        .Font.Name = "微软雅黑"
+        .Font.Size = 10
+        .Font.Bold = False
+        .Font.Color = RGB(0, 0, 0)
+        .HorizontalAlignment = xlCenter
+        .VerticalAlignment = xlCenter
+        .WrapText = True
+        .Locked = False
+        .Borders.LineStyle = xlContinuous
+        .Borders.Weight = xlThin
+        .Borders.Color = RGB(0, 0, 0)
+        .Interior.Pattern = xlSolid
+        If yield Then
+            .Interior.Color = RGB(217, 217, 217)
+            .NumberFormat = "0%"
+        Else
+            .Interior.Color = RGB(255, 255, 255)
+            .NumberFormat = "@"
+        End If
+    End With
+    Err.Clear
+    On Error GoTo 0
+End Sub
+
+' ⑩「项目」表用：按套假合并。普通信息列按连续段整块贴（良率夹在中间时自然成左右两大块）；Total良率单独。
 ' 样例行数必须 = 本套行数；同高度共用样例；整表只 Activate 一次。
 ' 已合规的项目套跳过（抽套首/套中/套末信息列与 Total良率）；只刷不合规套。
+' 分厂、集团汇总数据区改走「数据区信息列整块刷」，不再进这里。
 ' 贴格式后由调用方再刷表数字格式（按格 0%/0.0%/0.00%）；样例 NumberFormat 只作外观。
 ' 返回：「刷N/跳过M」。
 Private Function 假合并本表(ByVal ws As Worksheet, ByVal header As Long, ByVal catCol As Long, _
@@ -11939,7 +12033,7 @@ Private Function 顶层切开(ByVal text As String, ByRef args() As String) As L
     顶层切开 = n
 End Function
 
-' 「十一修复项目_瓶颈物料」专用。算法与第一版相同（等同刷新项目瓶颈合计），但独立过程、不调用它。
+' 「十一修复瓶颈公式」专用。算法与第一版相同（等同刷新项目瓶颈合计），但独立过程、不调用它。
 ' 不跑「宏是最新」：正式环境版本不一致时会联网换整份宏且无超时，看起来像卡死。
 ' 不写分厂、集团汇总、其它业务行；不改格式/保护/删行。
 Public Sub 修复项目瓶颈物料实现(Optional ByVal 占位 As Byte)
@@ -11951,7 +12045,7 @@ Public Sub 修复项目瓶颈物料实现(Optional ByVal 占位 As Byte)
     准备快查
     Set project = 找到项目表()
     If project Is Nothing Then
-        弹出 "没有项目表。", vbExclamation, "修复项目-瓶颈物料"
+        弹出 "没有项目表。", vbExclamation, "修复瓶颈公式"
         Exit Sub
     End If
     On Error GoTo Clean
@@ -11959,7 +12053,7 @@ Public Sub 修复项目瓶颈物料实现(Optional ByVal 占位 As Byte)
     Application.ScreenUpdating = False
     Application.EnableEvents = False
     Application.Calculation = xlCalculationManual
-    亮状态栏 "修复项目-瓶颈物料：正在写公式"
+    亮状态栏 "修复瓶颈公式：正在写公式"
     n = 修复写项目瓶颈合计(本工作簿)
     Application.StatusBar = False
     还原计算方式 oldCalc
@@ -11968,12 +12062,12 @@ Public Sub 修复项目瓶颈物料实现(Optional ByVal 占位 As Byte)
     If n = 0 Then
         弹出 "没有改写任何格子。" & vbCrLf & _
             "请确认项目表有「瓶颈物料」行，且分厂表有同项目的「瓶颈投产-物料」。", _
-            vbInformation, "修复项目-瓶颈物料"
+            vbInformation, "修复瓶颈公式"
     Else
         弹出 "已重写 " & n & " 个「瓶颈物料」周/月格。" & vbCrLf & _
             "公式按各分厂当前表头同名列 SUM「瓶颈投产-物料」。" & vbCrLf & _
             "其它表、其它行都没有改。", _
-            vbInformation, "修复项目-瓶颈物料"
+            vbInformation, "修复瓶颈公式"
     End If
     Exit Sub
 Clean:
@@ -11981,7 +12075,7 @@ Clean:
     还原计算方式 oldCalc
     Application.EnableEvents = True
     Application.ScreenUpdating = True
-    弹出 "修复项目-瓶颈物料失败：" & Err.Description, vbExclamation, "修复项目-瓶颈物料"
+    弹出 "修复瓶颈公式失败：" & Err.Description, vbExclamation, "修复瓶颈公式"
 End Sub
 
 ' 独立副本：与「刷新项目瓶颈合计」同算法（表头找到缓存 + 按需厂别行索引），互不调用。
