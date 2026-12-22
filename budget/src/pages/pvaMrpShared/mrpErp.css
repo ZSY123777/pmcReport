@@ -1,0 +1,543 @@
+/* MRP 查询页 — Ant Design Pro 风格（企业蓝 / 卡片 / 轻阴影） */
+.mrp-page {
+  --mrp-primary: #1890ff;
+  --mrp-primary-hover: #40a9ff;
+  --mrp-primary-active: #096dd9;
+  --mrp-primary-bg: #e6f7ff;
+  --mrp-primary-border: #91d5ff;
+  --mrp-success: #52c41a;
+  --mrp-success-bg: #f6ffed;
+  --mrp-warning: #faad14;
+  --mrp-warning-bg: #fffbe6;
+  --mrp-orange: #fa8c16;
+  --mrp-error: #ff4d4f;
+  --mrp-error-bg: #fff2f0;
+  --mrp-text: rgba(0, 0, 0, 0.88);
+  --mrp-text-2: rgba(0, 0, 0, 0.65);
+  --mrp-text-3: rgba(0, 0, 0, 0.45);
+  --mrp-border: #f0f0f0;
+  --mrp-border-2: #d9d9d9;
+  --mrp-bg: #f0f2f5;
+  --mrp-radius: 8px;
+  --mrp-shadow: 0 1px 2px rgba(0, 0, 0, 0.03), 0 1px 6px -1px rgba(0, 0, 0, 0.02),
+    0 2px 4px rgba(0, 0, 0, 0.02);
+  width: 100%;
+  min-height: 100%;
+  box-sizing: border-box;
+  padding: 16px 20px 20px;
+  background: var(--mrp-bg);
+  color: var(--mrp-text);
+  font-family: -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  font-size: 14px;
+}
+
+.mrp-page__inner {
+  width: 100%;
+  margin: 0;
+}
+
+/* —— 页头 —— */
+.mrp-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.mrp-crumb {
+  font-size: 13px;
+  color: var(--mrp-text-3);
+  margin-bottom: 4px;
+}
+
+.mrp-crumb strong {
+  color: var(--mrp-text-2);
+  font-weight: 500;
+}
+
+.mrp-header__title {
+  font-size: 20px;
+  font-weight: 600;
+  margin: 0;
+  line-height: 1.3;
+}
+
+.mrp-header__desc {
+  margin: 6px 0 0;
+  font-size: 13px;
+  color: var(--mrp-text-3);
+  max-width: 780px;
+  line-height: 1.6;
+}
+
+.mrp-header__extra {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.mrp-updated {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  background: var(--mrp-success-bg);
+  color: var(--mrp-success);
+  border: 1px solid #b7eb8f;
+  white-space: nowrap;
+}
+
+.mrp-updated::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--mrp-success);
+}
+
+.mrp-updated.is-bad {
+  background: var(--mrp-error-bg);
+  color: var(--mrp-error);
+  border-color: #ffa39e;
+}
+
+.mrp-updated.is-bad::before {
+  background: var(--mrp-error);
+}
+
+/* —— 计算链路条（净需求页） —— */
+.mrp-ledger {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  margin-bottom: 16px;
+  background: var(--mrp-primary-bg);
+  border: 1px solid var(--mrp-primary-border);
+  border-radius: var(--mrp-radius);
+  font-size: 13px;
+  color: var(--mrp-text-2);
+}
+
+.mrp-ledger__step {
+  background: #fff;
+  border: 1px solid var(--mrp-primary-border);
+  color: var(--mrp-primary);
+  border-radius: 6px;
+  padding: 3px 10px;
+  font-weight: 500;
+}
+
+.mrp-ledger__arrow {
+  color: var(--mrp-primary);
+  font-weight: 700;
+}
+
+/* —— KPI 卡 —— */
+.mrp-kpis {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+@media (max-width: 1100px) {
+  .mrp-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.mrp-kpi {
+  background: #fff;
+  border-radius: var(--mrp-radius);
+  box-shadow: var(--mrp-shadow);
+  border: 1px solid var(--mrp-border);
+  padding: 16px 20px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.mrp-kpi__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mrp-kpi__label {
+  font-size: 13px;
+  color: var(--mrp-text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mrp-kpi__icon {
+  width: 38px;
+  height: 38px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 15px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.mrp-kpi--blue .mrp-kpi__icon { background: var(--mrp-primary-bg); color: var(--mrp-primary); }
+.mrp-kpi--green .mrp-kpi__icon { background: var(--mrp-success-bg); color: var(--mrp-success); }
+.mrp-kpi--orange .mrp-kpi__icon { background: var(--mrp-warning-bg); color: var(--mrp-orange); }
+.mrp-kpi--red .mrp-kpi__icon { background: var(--mrp-error-bg); color: var(--mrp-error); }
+
+.mrp-kpi__value {
+  font-size: 26px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+}
+
+.mrp-kpi__foot {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 22px;
+}
+
+.mrp-kpi__hint {
+  font-size: 12px;
+  color: var(--mrp-text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* —— 卡片通用 —— */
+.mrp-card {
+  background: #fff;
+  border-radius: var(--mrp-radius);
+  box-shadow: var(--mrp-shadow);
+  border: 1px solid var(--mrp-border);
+  margin-bottom: 16px;
+  box-sizing: border-box;
+  width: 100%;
+}
+
+.mrp-card--pad {
+  padding: 18px 20px;
+}
+
+/* —— 查询条件卡 —— */
+.mrp-filter__head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 13px 20px;
+  background: none;
+  border: 0;
+  border-bottom: 1px solid var(--mrp-border);
+  cursor: pointer;
+  font: inherit;
+  color: var(--mrp-text);
+  box-sizing: border-box;
+}
+
+.mrp-filter__head:hover {
+  color: var(--mrp-primary);
+}
+
+.mrp-filter__title {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.mrp-filter__arrow {
+  transition: transform 0.2s;
+  color: var(--mrp-text-3);
+  font-size: 13px;
+}
+
+.mrp-filter__arrow.is-open {
+  transform: rotate(180deg);
+}
+
+.mrp-filter__body {
+  padding: 18px 20px 14px;
+}
+
+.mrp-filter__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: 12px 24px;
+}
+
+.mrp-filter__grid .el-form-item {
+  margin-bottom: 2px;
+}
+
+.mrp-filter__actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+/* —— 表格卡 —— */
+.mrp-table-card {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  margin-bottom: 0;
+}
+
+.mrp-table-card__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--mrp-border);
+}
+
+.mrp-table-card__info {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.mrp-table-card__title {
+  font-size: 15px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.mrp-table-card__count {
+  font-size: 13px;
+  color: var(--mrp-text-3);
+  white-space: nowrap;
+}
+
+.mrp-table-card__tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.mrp-table-card__body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  padding: 0;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.mrp-table-card__footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--mrp-border);
+}
+
+.mrp-table-card__selected {
+  font-size: 13px;
+  color: var(--mrp-text-3);
+}
+
+/* —— 表格 —— */
+.mrp-table-card .el-table {
+  --el-table-header-bg-color: #fafafa;
+  --el-table-border-color: var(--mrp-border);
+  --el-table-row-hover-bg-color: #f5faff;
+  font-size: 13px;
+  width: 100% !important;
+}
+
+.mrp-table-card .el-table th.el-table__cell {
+  color: var(--mrp-text);
+  font-weight: 600;
+  background: #fafafa;
+}
+
+.mrp-table-card .el-table td.el-table__cell {
+  color: var(--mrp-text-2);
+}
+
+.mrp-link {
+  color: var(--mrp-primary);
+  cursor: pointer;
+  font-weight: 500;
+}
+
+.mrp-link:hover {
+  text-decoration: underline;
+}
+
+.mrp-num {
+  font-variant-numeric: tabular-nums;
+}
+
+.mrp-cell-gap {
+  color: var(--mrp-error);
+  font-weight: 600;
+}
+
+.mrp-cell-warn {
+  color: var(--mrp-orange);
+  font-weight: 600;
+}
+
+/* —— 列设置下拉 —— */
+.mrp-col-set {
+  padding: 10px 14px;
+  max-height: 300px;
+  overflow: auto;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(120px, 1fr));
+  gap: 2px 16px;
+}
+
+/* —— 快捷入口 —— */.mrp-quick-links {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
+  gap: 10px;
+}
+
+.mrp-quick-link {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 10px 12px;
+  border: 1px solid var(--mrp-border);
+  border-radius: 6px;
+  color: var(--mrp-text-2);
+  background: #fff;
+  text-decoration: none;
+  font-size: 13px;
+  transition: all 0.15s;
+}
+
+.mrp-quick-link:hover {
+  color: var(--mrp-primary);
+  border-color: var(--mrp-primary);
+}
+
+.mrp-section-title {
+  margin: 0 0 12px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+/* —— 运算页分栏 —— */
+.mrp-run-split {
+  display: grid;
+  grid-template-columns: minmax(320px, 400px) 1fr;
+  gap: 16px;
+  align-items: stretch;
+}
+
+@media (max-width: 960px) {
+  .mrp-run-split {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* —— Element 主色对齐企业蓝 —— */
+.mrp-page .el-button--primary {
+  --el-button-bg-color: var(--mrp-primary);
+  --el-button-border-color: var(--mrp-primary);
+  --el-button-hover-bg-color: var(--mrp-primary-hover);
+  --el-button-hover-border-color: var(--mrp-primary-hover);
+  --el-button-active-bg-color: var(--mrp-primary-active);
+  --el-button-active-border-color: var(--mrp-primary-active);
+  --el-button-disabled-bg-color: #91caff;
+  --el-button-disabled-border-color: #91caff;
+}
+
+.mrp-page .el-pagination.is-background .el-pager li.is-active {
+  background-color: var(--mrp-primary);
+  color: #fff;
+}
+
+.mrp-page .el-pagination.is-background .el-pager li:hover {
+  color: var(--mrp-primary);
+}
+
+.mrp-page .el-checkbox__input.is-checked .el-checkbox__inner,
+.mrp-page .el-checkbox__input.is-indeterminate .el-checkbox__inner {
+  background-color: var(--mrp-primary);
+  border-color: var(--mrp-primary);
+}
+
+.mrp-page .el-checkbox__input.is-checked + .el-checkbox__label {
+  color: var(--mrp-primary);
+}
+
+.mrp-page .el-input__wrapper.is-focus,
+.mrp-page .el-select .el-input__wrapper.is-focus,
+.mrp-page .el-select .el-input.is-focus .el-input__wrapper {
+  box-shadow: 0 0 0 2px rgba(24, 144, 255, 0.18) !important;
+}
+
+.mrp-page .el-table__body tr.el-table__row--striped td.el-table__cell {
+  background: #fcfcfd;
+}
+
+/* —— iframe 铺满模式 —— */
+html.pva-doc-lock,
+html.pva-doc-lock body,
+html.pva-doc-lock #app {
+  height: 100% !important;
+}
+
+html.pva-doc-lock .mrp-page {
+  height: 100%;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+html.pva-doc-lock .mrp-page__inner {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+html.pva-doc-lock .mrp-grow {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+html.pva-doc-lock .mrp-table-card {
+  flex: 1;
+  min-height: 260px;
+}
+
+html.pva-doc-lock .mrp-table-card__body {
+  flex: 1;
+  min-height: 200px;
+  overflow: hidden;
+}

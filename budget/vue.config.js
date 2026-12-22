@@ -324,6 +324,13 @@ const allPages = {
     title: 'RD需求汇总',
     chunks: ['chunk-vendors', 'chunk-common', 'pvaDemandSummary']
   },
+  pvaMrpBomMaintain: {
+    entry: 'src/pages/pvaMrpBomMaintain/main.js',
+    template: 'public/index.html',
+    filename: 'pvaMrpBomMaintain/index.html',
+    title: 'BOM维护',
+    chunks: ['chunk-vendors', 'chunk-common', 'pvaMrpBomMaintain']
+  },
   pvaMpBomMaintain: {
     entry: 'src/pages/pvaMpBomMaintain/main.js',
     template: 'public/index.html',
@@ -345,6 +352,27 @@ const allPages = {
     title: '大替代组维护',
     chunks: ['chunk-vendors', 'chunk-common', 'pvaMpAltGroupLarge']
   },
+  pvaMrpPlanInput: {
+    entry: 'src/pages/pvaMrpPlanInput/main.js',
+    template: 'public/index.html',
+    filename: 'pvaMrpPlanInput/index.html',
+    title: '计划输入',
+    chunks: ['chunk-vendors', 'chunk-common', 'pvaMrpPlanInput']
+  },
+  pvaMrpStockOpo: {
+    entry: 'src/pages/pvaMrpStockOpo/main.js',
+    template: 'public/index.html',
+    filename: 'pvaMrpStockOpo/index.html',
+    title: '库存与在途',
+    chunks: ['chunk-vendors', 'chunk-common', 'pvaMrpStockOpo']
+  },
+  pvaMrpRouting: {
+    entry: 'src/pages/pvaMrpRouting/main.js',
+    template: 'public/index.html',
+    filename: 'pvaMrpRouting/index.html',
+    title: '制程参数',
+    chunks: ['chunk-vendors', 'chunk-common', 'pvaMrpRouting']
+  },
   pvaMrpRun: {
     entry: 'src/pages/pvaMrpRun/main.js',
     template: 'public/index.html',
@@ -358,6 +386,13 @@ const allPages = {
     filename: 'pvaMrpResult/index.html',
     title: 'MRP 运算结果',
     chunks: ['chunk-vendors', 'chunk-common', 'pvaMrpResult']
+  },
+  pvaMrpDemandGrid: {
+    entry: 'src/pages/pvaMrpDemandGrid/main.js',
+    template: 'public/index.html',
+    filename: 'pvaMrpDemandGrid/index.html',
+    title: 'MRP 需求查询',
+    chunks: ['chunk-vendors', 'chunk-common', 'pvaMrpDemandGrid']
   },
   pvaMrpDemand: {
     entry: 'src/pages/pvaMrpDemand/main.js',
@@ -591,8 +626,13 @@ module.exports = defineConfig({
         { from: /^\/pvaMpAltGroupLarge/, to: '/pvaMpAltGroupLarge/index.html' },
         { from: /^\/pvaMpDemandSummary/, to: '/pvaMpDemandSummary/index.html' },
         { from: /^\/pvaMpBomMaintain/, to: '/pvaMpBomMaintain/index.html' },
+        { from: /^\/pvaMrpBomMaintain/, to: '/pvaMrpBomMaintain/index.html' },
+        { from: /^\/pvaMrpPlanInput/, to: '/pvaMrpPlanInput/index.html' },
+        { from: /^\/pvaMrpStockOpo/, to: '/pvaMrpStockOpo/index.html' },
+        { from: /^\/pvaMrpRouting/, to: '/pvaMrpRouting/index.html' },
         { from: /^\/pvaMrpRun/, to: '/pvaMrpRun/index.html' },
         { from: /^\/pvaMrpResult/, to: '/pvaMrpResult/index.html' },
+        { from: /^\/pvaMrpDemandGrid/, to: '/pvaMrpDemandGrid/index.html' },
         { from: /^\/pvaMrpDemand/, to: '/pvaMrpDemand/index.html' },
         { from: /^\/pvaMrpSupply/, to: '/pvaMrpSupply/index.html' },
         { from: /^\/pvaMrpNetting/, to: '/pvaMrpNetting/index.html' },

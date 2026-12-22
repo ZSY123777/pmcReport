@@ -283,7 +283,8 @@ import {
   buildMenu,
   groupIconSvg as menuGroupIconSvg,
   locateMenuEmbedByPath,
-  menuTabTitle
+  menuTabTitle,
+  normalizePortalPagePath
 } from '@/shared/menuConfig'
 import { loadMenuConfigForView, clearMenuDraft, MENU_DRAFT_MSG, MENU_APPLIED_MSG } from '@/shared/menuConfigDraft'
 import '../styles/mrp-reference.css'
@@ -838,6 +839,25 @@ export default {
     embedTabId(path) {
       return `embed:${this.embedPathKey(path)}`
     },
+    upgradeLegacyPortalTab(tab) {
+      if (!tab) return tab
+      const rawPath = String(tab.path || '').trim()
+      const resolved = normalizePortalPagePath(rawPath)
+      const wantEmbed =
+        tab.kind === 'pending' && resolved.startsWith('/') && !resolved.startsWith('pending:')
+      if (!wantEmbed && !(tab.kind === 'embed' && resolved !== rawPath && resolved.startsWith('/'))) {
+        return tab
+      }
+      const path = resolved.startsWith('/') ? resolved : rawPath
+      return {
+        ...tab,
+        kind: 'embed',
+        path,
+        id: this.embedTabId(path),
+        embedSrc: this.buildEmbedPath(path),
+        title: tab.title && tab.title !== '功能待开发' ? tab.title : '需求查询'
+      }
+    },
     persistTabs() {
       try {
         const payload = {
@@ -993,6 +1013,24 @@ export default {
             continue
           }
           if (t.kind === 'pending') {
+            const upgraded = this.upgradeLegacyPortalTab({
+              id: t.id,
+              title: t.title || '功能待开发',
+              path: t.path || '',
+              embedSrc: '',
+              kind: 'pending',
+              pinned: false,
+              gi: t.gi != null ? t.gi : -1,
+              si: t.si != null ? t.si : -1,
+              ii: t.ii != null ? t.ii : -1
+            })
+            if (upgraded.kind === 'embed' && upgraded.embedSrc) {
+              if (!seen.has(upgraded.id)) {
+                cleaned.push(upgraded)
+                seen.add(upgraded.id)
+              }
+              continue
+            }
             cleaned.push({
               id: t.id,
               title: t.title || '功能待开发',
@@ -1563,7 +1601,7 @@ export default {
       this.loadHomeBoard()
     },
     persistLastPage(path) {
-      const next = String(path || '').trim()
+      const next = normalizePortalPagePath(String(path || '').trim())
       try {
         if (next) sessionStorage.setItem(LAST_PAGE_KEY, next)
         else sessionStorage.removeItem(LAST_PAGE_KEY)
@@ -1581,17 +1619,21 @@ export default {
       }
     },
     readLastPage() {
+      let raw = ''
       try {
         const q = new URLSearchParams(window.location.search).get('page')
-        if (q) return String(q).trim()
+        if (q) raw = String(q).trim()
       } catch (_) {
         /* ignore */
       }
-      try {
-        return String(sessionStorage.getItem(LAST_PAGE_KEY) || '').trim()
-      } catch (_) {
-        return ''
+      if (!raw) {
+        try {
+          raw = String(sessionStorage.getItem(LAST_PAGE_KEY) || '').trim()
+        } catch (_) {
+          return ''
+        }
       }
+      return normalizePortalPagePath(raw)
     },
     syncHomeFavoritesFromStorage() {
       const name = String(this.authUsername || getUsername() || '').trim()

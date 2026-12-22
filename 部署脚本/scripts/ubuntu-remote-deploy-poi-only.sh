@@ -39,6 +39,16 @@ RESTART_SH="$SCRIPT_DIR/restart-poi-remote.sh"
 
 log() { echo "[poi-only] $*"; }
 
+LOCK_LIB="$SCRIPT_DIR/lib-deploy-lock.sh"
+if [[ -f "$LOCK_LIB" ]]; then
+  # shellcheck source=lib-deploy-lock.sh
+  source "$LOCK_LIB"
+  if ! deploy_lock_acquire "ubuntu-remote-deploy-poi-only.sh"; then
+    exit 1
+  fi
+  trap deploy_lock_release EXIT
+fi
+
 if [[ ! -f "$RESTART_SH" ]]; then
   log "ERROR: missing $RESTART_SH"
   exit 1

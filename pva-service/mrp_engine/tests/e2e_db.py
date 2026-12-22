@@ -86,10 +86,9 @@ def seed(db: Database) -> None:
     # ---- 投产计划：Plan Input，W0 投 10 台
     db.insert_rows(
         "mrp_production_plan",
-        ["id", "upload_batch", "project_code", "project_name", "plant", "line",
-         "process", "process_cycle", "item_type", "bucket_type", "bucket_start",
-         "plan_qty", "source_file", "updated_at"],
-        [(new_id(), BATCH, PROJECT, "端到端测试项目", "1000", "Lab", "Module", 0.0,
+        ["Id", "UploadBatch", "ProjectCode", "ModelDpMrp", "SalesForecastPlant",
+         "ItemType", "BucketType", "BucketStart", "PlanQty", "SourceFile", "UpdatedAt"],
+        [(new_id(), BATCH, PROJECT, "端到端测试项目", "1000",
           "Plan Input", "week", W0, 10.0, "e2e", now)],
     )
 

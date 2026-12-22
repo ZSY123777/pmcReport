@@ -53,13 +53,66 @@ public final class PvaExcelBytes {
     /** 避免 Windows 用户短路径 Temp（如 EVA~1.ZHA）导致 POI 无法读 xlsx zip。 */
     public static File createImportTempFile(String originalName) throws IOException {
         String lower = originalName == null ? "" : originalName.toLowerCase();
-        String suffix = lower.endsWith(".xls") && !lower.endsWith(".xlsm") ? ".xls" : ".xlsx";
+        String suffix = ".xlsx";
+        if (lower.endsWith(".xlsm")) {
+            suffix = ".xlsm";
+        } else if (lower.endsWith(".xls") && !lower.endsWith(".xlsm")) {
+            suffix = ".xls";
+        }
         Path dir = Path.of("target", "import-tmp");
         if (!dir.isAbsolute()) {
             dir = Path.of(System.getProperty("user.dir")).resolve(dir);
         }
         Files.createDirectories(dir);
         return Files.createTempFile(dir, "pva-import-", suffix).toFile();
+    }
+
+    /** 上传字节可能是 DLP 密文：只有确实不是有效 zip 时才走 python 解密。 */
+    public static byte[] decryptViaPythonIfNeeded(byte[] bytes, String fileName) {
+        if (bytes == null || bytes.length < 4 || hasZipMagic(bytes)) {
+            // 头是 PK：再确认能当 zip 打开，避免 DLP 包装导致误判
+            if (bytes != null && hasZipMagic(bytes) && isValidZip(bytes)) {
+                return bytes;
+            }
+            if (bytes != null && hasZipMagic(bytes)) {
+                log.warn("字节头是 PK 但不是有效 zip，按 DLP 密文处理");
+            } else {
+                return bytes;
+            }
+        }
+        Path temp = null;
+        try {
+            temp = Files.createTempFile("pva-dlp-", fileName != null && fileName.toLowerCase().endsWith(".xlsm")
+                    ? ".xlsm" : ".xlsx");
+            Files.write(temp, bytes);
+            byte[] plain = loadExcelBytes(temp);
+            if (plain != null && hasZipMagic(plain)) {
+                log.info("上传内容是 DLP 密文，已用 python 解密为明文 zip（{} 字节）", plain.length);
+                return plain;
+            }
+        } catch (Exception e) {
+            log.warn("DLP 解密失败（{}），按原字节处理", e.getMessage());
+        } finally {
+            if (temp != null) {
+                try {
+                    Files.deleteIfExists(temp);
+                } catch (IOException ignored) {
+                    // ignore
+                }
+            }
+        }
+        return bytes;
+    }
+
+    /** 用 zip 中央目录快速判断是否是完整 zip（不读内容）。 */
+    private static boolean isValidZip(byte[] bytes) {
+        try (java.util.zip.ZipInputStream zin =
+                     new java.util.zip.ZipInputStream(new java.io.ByteArrayInputStream(bytes))) {
+            java.util.zip.ZipEntry first = zin.getNextEntry();
+            return first != null;
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     public static byte[] loadExcelBytes(Path sourcePath) throws IOException {
@@ -213,14 +266,14 @@ public final class PvaExcelBytes {
         Path script = resolveBundledScript("repair_xlsx_openpyxl.py");
         File out = File.createTempFile("pva-xlsx-repair-", ".xlsx");
         IOException last = null;
-        for (String python : pythonCommands()) {
+        for (String[] cmd : pythonCommandPrefixes()) {
             try {
-                ProcessBuilder pb = new ProcessBuilder(
-                        python,
-                        "-u",
-                        script.toAbsolutePath().toString(),
-                        sourcePath.toAbsolutePath().toString(),
-                        out.getAbsolutePath());
+                ProcessBuilder pb = new ProcessBuilder();
+                pb.command().addAll(java.util.Arrays.asList(cmd));
+                pb.command().add("-u");
+                pb.command().add(script.toAbsolutePath().toString());
+                pb.command().add(sourcePath.toAbsolutePath().toString());
+                pb.command().add(out.getAbsolutePath());
                 pb.redirectErrorStream(true);
                 Process proc = pb.start();
                 String err = new String(proc.getInputStream().readAllBytes(), StandardCharsets.UTF_8).trim();
@@ -228,7 +281,9 @@ public final class PvaExcelBytes {
                 if (code == 0 && out.isFile() && out.length() > 100 && hasZipMagicOnDisk(out.toPath())) {
                     return out;
                 }
-                last = new IOException("openpyxl repair exit " + code + (err.isEmpty() ? "" : ": " + err));
+                last = new IOException("openpyxl repair exit " + code
+                        + " outLen=" + (out.isFile() ? out.length() : -1)
+                        + (err.isEmpty() ? "" : ": " + err));
             } catch (InterruptedException ex) {
                 Thread.currentThread().interrupt();
                 last = new IOException("openpyxl repair interrupted", ex);
@@ -324,11 +379,20 @@ public final class PvaExcelBytes {
     }
 
     /** Windows 用 python/py（DLP 透明解密）；Linux 只有 python3/python，且不能解密 DLP。 */
-    private static String[] pythonCommands() {
+    private static String[][] pythonCommandPrefixes() {
         if (isWindows()) {
-            return new String[]{"python", "py", "python3"};
+            return new String[][] {{"py", "-3"}, {"python3"}, {"python"}};
         }
-        return new String[]{"python3", "python"};
+        return new String[][] {{"python3"}, {"python"}};
+    }
+
+    private static String[] pythonCommands() {
+        String[][] prefixes = pythonCommandPrefixes();
+        String[] out = new String[prefixes.length];
+        for (int i = 0; i < prefixes.length; i++) {
+            out[i] = String.join(" ", prefixes[i]);
+        }
+        return out;
     }
 
     public static boolean hasZipMagic(byte[] data) {

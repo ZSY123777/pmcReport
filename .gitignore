@@ -71,7 +71,20 @@
 /tmp_*.bin
 /tmp_*.zip
 /tmp_*.log
+/tmp-*.xlsx
+/tmp-*.txt
 /scripts/tmp/
+
+# jar 误解压 / xlsx 误 unzip 的碎片（勿提交）
+/BOOT-INF/
+poi-service/BOOT-INF/
+pva-service/BOOT-INF/
+pva-service/ymlx/
+pva-service/xl/
+budget/scripts/out/
+pva-service/sql/_deploy.log
+pva-service/sql/_deploy_err.txt
+poi-service/sql/_mojibake_check.txt
 
 # 组织架构图调试用的临时截图 / 脚本（勿提交）
 .oc_*
@@ -93,6 +106,19 @@ budget/.tmp_*
 .[a-e][0-9].txt
 .[a-e][0-9]r.txt
 /_api.js
+/.chk.py
+/.rd.py
+/.rd2.py
+/.rd3.py
+/.verify.py
+/T.java
+/MpsInspect.java
+/MpsInspect.class
+/dockpool.html
+/oo-changelog.md
+/oo-run-ds.sh
+/PVA_QuarterlyFeePgRule.sql
+/PVA_QuarterlyReportSummary_BuildFromPva.sql
 
 budget/dev*.log
 budget/dist-apa-v4/

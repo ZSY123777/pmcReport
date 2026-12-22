@@ -17,6 +17,7 @@ import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -82,7 +83,7 @@ public class DataCleanArchiveStore {
     /**
      * 保存一份清洗结果（从已清洗好的临时文件移动，不整读进内存）。
      *
-     * @param originalName 原始文件名（展示用，会加「-已清洗」后缀）
+     * @param originalName 原始文件名（展示用，会加「-yyyyMMdd（已清洗）」后缀）
      * @param cleanedFile  清洗产物（本方法会把它移走；调用方不必再删）
      */
     public synchronized Map<String, Object> saveFromFile(String originalName, Path cleanedFile,
@@ -181,6 +182,45 @@ public class DataCleanArchiveStore {
         Path dir = baseDir().resolve("tmp");
         Files.createDirectories(dir);
         return Files.createTempFile(dir, prefix, suffix);
+    }
+
+    /**
+     * 同用户上一份 RD 物料总需求清洗结果（列表按新→旧，跳过与 {@code currentSourceName} 同名的最新一条）。
+     */
+    public synchronized Path findPreviousRdDemand(String uploader, String currentSourceName) throws IOException {
+        String me = uploader == null ? "" : uploader.trim();
+        for (Map<String, Object> item : list()) {
+            if (item == null) {
+                continue;
+            }
+            String by = str(item.get("uploadedBy"));
+            if (!me.isEmpty() && !by.equalsIgnoreCase(me)) {
+                continue;
+            }
+            String src = str(item.get("sourceName"));
+            if (src.isEmpty()) {
+                src = str(item.get("fileName"));
+            }
+            if (!looksLikeRdDemandWorkbook(src)) {
+                continue;
+            }
+            String id = str(item.get("id"));
+            if (isSafeId(id)) {
+                Path path = baseDir().resolve(id + ".xlsx");
+                if (Files.isRegularFile(path)) {
+                    return path;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static boolean looksLikeRdDemandWorkbook(String name) {
+        if (!StringUtils.hasText(name)) {
+            return false;
+        }
+        String n = name.toLowerCase(Locale.ROOT);
+        return n.contains("rd") && (n.contains("物料") || n.contains("需求") || n.contains("总需求"));
     }
 
     // ============================================================ 过期清理
@@ -435,13 +475,16 @@ public class DataCleanArchiveStore {
         return n;
     }
 
-    /** 文件名标记成「已清洗」，避免和原始表混在一起。 */
+    private static final ZoneId CLEAN_NAME_ZONE = ZoneId.of("Asia/Shanghai");
+
+    /** 例：{@code RD物料总需求--2026.xlsx} → {@code RD物料总需求--2026-20261221（已清洗）.xlsx} */
     private static String withCleanSuffix(String name) {
+        String stamp = LocalDate.now(CLEAN_NAME_ZONE).format(DateTimeFormatter.BASIC_ISO_DATE);
         int dot = name.lastIndexOf('.');
-        if (dot <= 0) {
-            return name + "-已清洗.xlsx";
-        }
-        return name.substring(0, dot) + "-已清洗" + name.substring(dot);
+        String base = dot > 0 ? name.substring(0, dot) : name;
+        String ext = dot > 0 ? name.substring(dot) : ".xlsx";
+        base = base.replaceAll("-\\d{8}（已清洗）$", "").replaceAll("-已清洗$", "");
+        return base + "-" + stamp + "（已清洗）" + ext;
     }
 
     /** 上传前粗校验（后缀 / 大小）。 */

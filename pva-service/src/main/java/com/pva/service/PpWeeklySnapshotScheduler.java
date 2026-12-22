@@ -3,10 +3,13 @@ package com.pva.service;
 import com.pva.config.PpWeeklySnapshotProperties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.annotation.Profile;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
+/** 周快照只在正式环境跑，避免本地与正式库共用时重复克隆版本。 */
 @Component
+@Profile("prod")
 public class PpWeeklySnapshotScheduler {
 
     private static final Logger log = LoggerFactory.getLogger(PpWeeklySnapshotScheduler.class);

@@ -52,6 +52,16 @@ PVA_PORT="$(strip_cr "${PVA_SERVICE_PORT:-8082}")"
 
 log() { echo "[restart-pva] $*"; }
 
+LOCK_LIB="$SCRIPT_DIR/lib-deploy-lock.sh"
+if [[ -f "$LOCK_LIB" ]]; then
+  # shellcheck source=lib-deploy-lock.sh
+  source "$LOCK_LIB"
+  if deploy_lock_is_active && [[ "${DEPLOY_MAINTENANCE_OK:-}" != "1" ]]; then
+    log "ERROR: deploy/maintenance lock present, refuse pva restart ($(deploy_lock_summary))"
+    exit 1
+  fi
+fi
+
 port_listener_pids() {
   local port="$1"
   ss -ltnp 2>/dev/null | grep ":${port} " | sed -n 's/.*pid=\([0-9][0-9]*\).*/\1/p' | sort -u

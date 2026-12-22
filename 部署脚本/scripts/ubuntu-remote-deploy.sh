@@ -85,6 +85,18 @@ log "AGENT_DIR=$AGENT_DIR"
 log "SKIP_PVA_SERVICE=$SKIP_PVA_SERVICE"
 log "SKIP_AGENT_DEPLOY=$SKIP_AGENT_DEPLOY"
 
+DEPLOY_SCRIPT_DIR="$DEPLOY_DIR/scripts"
+LOCK_LIB="$DEPLOY_SCRIPT_DIR/lib-deploy-lock.sh"
+if [[ -f "$LOCK_LIB" ]]; then
+  # shellcheck source=lib-deploy-lock.sh
+  source "$LOCK_LIB"
+  if ! deploy_lock_acquire "ubuntu-remote-deploy.sh"; then
+    log "ERROR: another deploy/restart is in progress ($(deploy_lock_summary))"
+    exit 1
+  fi
+  trap deploy_lock_release EXIT
+fi
+
 # ---------- rollback helpers ----------
 TS="$(date +%Y%m%d%H%M%S)"
 BACKUP_DIR="$DEPLOY_DIR/.rollback"

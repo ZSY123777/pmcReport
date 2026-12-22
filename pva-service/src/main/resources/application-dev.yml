@@ -55,6 +55,10 @@ pva:
     directory: ${DATA_CLEAN_DIR:./data/data-clean}
     # 587MB 的「RD物料总需求」要能传，给到 1GB（与 multipart 上限一致）
     max-size-mb: ${DATA_CLEAN_MAX_MB:1024}
+    demand-diff-enabled: ${DATA_CLEAN_DEMAND_DIFF:true}
+    demand-diff-max-sheet-mb: ${DATA_CLEAN_DEMAND_DIFF_MAX_SHEET_MB:96}
+    # 可选：固定上一版路径做比对（不配则用同用户上一份 RD 清洗存档）
+    demand-diff-previous-path: ${DATA_CLEAN_DEMAND_DIFF_PREVIOUS:}
     retention-days: ${DATA_CLEAN_RETENTION_DAYS:30}
     scheduler-enabled: ${DATA_CLEAN_SCHEDULER_ENABLED:true}
     purge-cron: ${DATA_CLEAN_PURGE_CRON:0 10 3 * * *}
@@ -121,7 +125,7 @@ pva:
   # 到料计划：飞书多维表格全量同步 → 按周矩阵展示（独立页「到料计划」，不改 TOP7 飞书 Sheet）
   arrival-plan-bitable:
     enabled: ${ARRIVAL_PLAN_BITABLE_ENABLED:true}
-    scheduler-enabled: ${ARRIVAL_PLAN_BITABLE_SCHEDULER_ENABLED:true}
+    scheduler-enabled: ${ARRIVAL_PLAN_BITABLE_SCHEDULER_ENABLED:false}
     app-id: ${ARRIVAL_PLAN_BITABLE_APP_ID:cli_ab890c0744f8dd2e}
     app-secret: ${ARRIVAL_PLAN_BITABLE_APP_SECRET:${ARRIVAL_PLAN_FEISHU_APP_SECRET:4qGjqdT0AZJAF2p6WyYVabeeKizl7XcR}}
     app-token: ${ARRIVAL_PLAN_BITABLE_APP_TOKEN:C7qxbz8ndazlvIsVpjEc7vW3nug}
@@ -136,14 +140,14 @@ pva:
     cron-morning: "0 0 8 * * ?"
     cron-noon: "0 0 12 * * ?"
     notify:
-      enabled: ${ARRIVAL_PLAN_BITABLE_NOTIFY_ENABLED:true}
+      enabled: ${ARRIVAL_PLAN_BITABLE_NOTIFY_ENABLED:false}
       chat-id: ${ARRIVAL_PLAN_BITABLE_NOTIFY_CHAT_ID:oc_be30771fd4a63d9fbf5c3ad2abbafe96}
   # 组织人才盘点 PPT：上传后落盘，前端用 @vue-office/pptx 直接渲染预览
   talent-ppt:
     directory: ./data/talent-ppt
     max-size-mb: 100
   pp-weekly-snapshot:
-    enabled: true
+    enabled: false
     cron: "0 0 6 * * MON"
   auto-fetch:
     enabled: false

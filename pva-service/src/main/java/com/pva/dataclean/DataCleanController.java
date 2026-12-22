@@ -56,6 +56,9 @@ public class DataCleanController {
     @Autowired
     private DataCleanArchiveStore store;
 
+    @Autowired
+    private DataCleanMpDemandDiffService demandDiffService;
+
     /** 权限摘要 + 保留策略。{@code canUpload} 直接来自权限矩阵。 */
     @GetMapping("/scope")
     public Result<Map<String, Object>> scope(HttpServletRequest request) {
@@ -128,6 +131,10 @@ public class DataCleanController {
             cleanTmp = store.newTempFile("clean-", ".xlsx");
             DataCleanXlsxService.Result cleaned = cleanService.cleanToFile(rawTmp, cleanTmp);
 
+            // ②b 光学投产汇总 vs 上一版 → 插入「光学投产汇总变更」
+            Map<String, Object> demandDiff = demandDiffService.appendChangeSheet(
+                    cleanTmp, actor, file.getOriginalFilename(), cleaned.stats);
+
             // ③ 存档（move，不复制）
             Map<String, Object> item = store.saveFromFile(
                     file.getOriginalFilename(), cleanTmp, cleaned.stats.toMap(), actor);
@@ -136,6 +143,9 @@ public class DataCleanController {
             Map<String, Object> out = new LinkedHashMap<String, Object>();
             out.put("item", item);
             out.put("stats", cleaned.stats.toMap());
+            if (demandDiff != null) {
+                out.put("demandDiff", demandDiff);
+            }
             out.put("sourceSizeText", DataCleanArchiveStore.humanSize(srcBytes));
 
             String msg;
@@ -147,6 +157,7 @@ public class DataCleanController {
             } else {
                 msg = "清洗完成：" + cleaned.stats.formulaCells + " 个公式格已转为纯值，样式保持不变";
             }
+            msg = appendDemandDiffHint(msg, demandDiff);
             return Result.success(msg, out);
         } catch (IllegalArgumentException e) {
             return Result.error(e.getMessage());
@@ -293,6 +304,28 @@ public class DataCleanController {
             }
         }
         return false;
+    }
+
+    private static String appendDemandDiffHint(String baseMsg, Map<String, Object> demandDiff) {
+        if (demandDiff == null || baseMsg == null) {
+            return baseMsg;
+        }
+        if (Boolean.TRUE.equals(demandDiff.get("compared"))) {
+            return baseMsg;
+        }
+        Object reason = demandDiff.get("reason");
+        if (!"no_previous".equals(reason)) {
+            return baseMsg;
+        }
+        Object detail = demandDiff.get("message");
+        String tail = detail != null ? String.valueOf(detail).trim() : "";
+        if (tail.isEmpty()) {
+            tail = "库内暂无上一份 RD 物料总需求清洗档，未生成「光学投产汇总变更」";
+        }
+        if (baseMsg.contains("光学投产汇总变更") || baseMsg.contains("尚无上一份")) {
+            return baseMsg;
+        }
+        return baseMsg + "。" + tail;
     }
 
     private static void writeError(HttpServletResponse response, int status, String message) {

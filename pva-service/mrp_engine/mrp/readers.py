@@ -239,18 +239,20 @@ def _version_key(version: str) -> tuple:
 def load_plans(db: Database, cfg: RunConfig) -> List[PlanRow]:
     """只读 Plan Input（规划书：MRP 以 Plan Input 作为需求输入）。"""
     params: List[Any] = ["Plan Input", cfg.scope_start, cfg.scope_end]
-    where = "WHERE item_type = ? AND bucket_start BETWEEN ? AND ?"
+    where = "WHERE ItemType = ? AND BucketStart BETWEEN ? AND ?"
     if cfg.project_scope:
-        where += " AND project_code IN (%s)" % ",".join("?" for _ in cfg.project_scope)
+        where += " AND ProjectCode IN (%s)" % ",".join("?" for _ in cfg.project_scope)
         params.extend(cfg.project_scope)
 
     rows = db.query(
         """
-        SELECT id, project_code, project_name, plant, line, process, process_cycle,
-               item_type, bucket_start, plan_qty, pc, pm, product_group
+        SELECT Id AS id, ProjectCode AS project_code, ModelDpMrp AS model_dp_mrp,
+               SalesForecastPlant AS sales_forecast_plant, Pc AS pc, RdZhPc AS rd_zh_pc,
+               MajorModel AS major_model, ItemType AS item_type, BucketStart AS bucket_start,
+               PlanQty AS plan_qty, TotalCycle AS total_cycle
         FROM dbo.mrp_production_plan
         %s
-        ORDER BY project_code, bucket_start
+        ORDER BY ProjectCode, BucketStart
         """ % where,
         params,
     )
@@ -267,17 +269,17 @@ def load_plans(db: Database, cfg: RunConfig) -> List[PlanRow]:
             PlanRow(
                 id=str(row.get("id")),
                 project_code=as_text(row.get("project_code")),
-                project_name=as_text(row.get("project_name")),
-                plant=as_text(row.get("plant")),
-                line=as_text(row.get("line")),
-                process=as_text(row.get("process")),
-                process_cycle=float(as_decimal(row.get("process_cycle"), 0) or 0),
+                project_name=as_text(row.get("model_dp_mrp")),
+                plant=as_text(row.get("sales_forecast_plant")),
+                line="",
+                process="",
+                process_cycle=float(as_decimal(row.get("total_cycle"), 0) or 0),
                 item_type=as_text(row.get("item_type")),
                 week_start=bucket - _dt.timedelta(days=bucket.weekday()),
                 plan_qty=float(qty),
                 pc=as_text(row.get("pc")),
-                pm=as_text(row.get("pm")),
-                product_group=as_text(row.get("product_group")),
+                pm=as_text(row.get("rd_zh_pc")),
+                product_group=as_text(row.get("major_model")),
             )
         )
     return out

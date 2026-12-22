@@ -90,6 +90,10 @@ class PathConfig:
     def schema_sql(self) -> str:
         return os.path.join(self.root, "sql", "mrp_schema.sql")
 
+    @property
+    def rebuild_production_plan_sql(self) -> str:
+        return os.path.join(self.root, "sql", "mrp_rebuild_production_plan.sql")
+
 
 # ---------------------------------------------------------------- 运算参数
 def week_start_of(day: _dt.date) -> _dt.date:
@@ -215,6 +219,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     # 建表
     sub.add_parser("init-schema", help="按 sql/mrp_schema.sql 建表（幂等）")
+    sub.add_parser(
+        "rebuild-production-plan",
+        help="删数重建 mrp_production_plan（规整列序；清空 mrp_mps_plan_period）",
+    )
 
     # 跑运算
     run = sub.add_parser("run", help="执行一次 MRP 运算")

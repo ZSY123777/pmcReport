@@ -73,6 +73,9 @@ pva:
     directory: ${DATA_CLEAN_DIR:./data/data-clean}
     # 587MB 的「RD物料总需求」要能传，给到 1GB（与 multipart 上限一致）
     max-size-mb: ${DATA_CLEAN_MAX_MB:1024}
+    demand-diff-enabled: ${DATA_CLEAN_DEMAND_DIFF:true}
+    demand-diff-max-sheet-mb: ${DATA_CLEAN_DEMAND_DIFF_MAX_SHEET_MB:96}
+    demand-diff-previous-path: ${DATA_CLEAN_DEMAND_DIFF_PREVIOUS:}
     retention-days: ${DATA_CLEAN_RETENTION_DAYS:30}
     scheduler-enabled: ${DATA_CLEAN_SCHEDULER_ENABLED:true}
     purge-cron: ${DATA_CLEAN_PURGE_CRON:0 10 3 * * *}

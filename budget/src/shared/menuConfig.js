@@ -101,7 +101,7 @@ export const MENU_DEFAULT = [
           { id: 'pvaArrivalPlanSheet', pageKey: 'pvaArrivalPlanSheet', label: 'TOP7到料计划（飞书版）：飞书在线表按采购锁定筛选', desc: 'TOP7到料计划（飞书版）', path: '/pvaArrivalPlanSheet/', type: 'success', hint: 'RD瓶颈（汇总）在线编辑；每人只看自己 C 列=本人 的行' },
           { id: 'pvaArrivalPlanArchive', pageKey: 'pvaArrivalPlanArchive', label: 'TOP7瓶颈明细汇总：上传 Excel 留档 / 按采购释放可见行', desc: 'TOP7瓶颈明细汇总', path: '/pvaArrivalPlanArchive/', type: 'primary', hint: '每次上传原样存档（样式公式全保留）；表链接不变，无需重新授权；采购只看到自己 C 列的行' },
           // 数据清洗：走权限矩阵。只有被授权 pvaDataClean 页面的账号才能看到入口、才能上传。
-          { id: 'pvaDataClean', pageKey: 'pvaDataClean', label: '数据清洗：公式断链转纯值 / 样式保留 / 下载', desc: '数据清洗', path: '/pvaDataClean/', type: 'success', hint: '上传 xlsx 后公式一律转成值（外链、断链一起处理），样式合并图表全保留；需在权限矩阵里授权本页；保留 30 天自动清理' },
+          { id: 'pvaDataClean', pageKey: 'pvaDataClean', label: '数据清洗：公式断链转纯值 / 样式保留 / 下载', desc: '数据清洗', path: '/pvaDataClean/', type: 'success', hint: 'xlsx/xlsm：除 PIC需求 外公式转值；RD 表首次仅清洗、第二次起出光学投产汇总变更；大文件多核加速；权限矩阵授权；保留 30 天' },
           { id: 'pvaArrivalPlanMine', pageKey: 'pvaArrivalPlanMine', label: 'TOP7瓶颈到料计划：打开即见本人的 Excel 内容', desc: 'TOP7瓶颈到料计划', path: '/pvaArrivalPlanMine/', type: 'primary', hint: '采购专用入口；按飞书登录名自动匹配采购列，各看各自的，无需专属链接；支持在线改与导出/导入回流' },
           { id: 'bottleneck', pageKey: 'bottleneck', label: '6.24 集成数据（公式版）', desc: '瓶颈集成', path: '/bottleneck', type: 'danger' }
         ]
@@ -431,6 +431,41 @@ const GROUP_CATALOG = new Map(MENU_DEFAULT.map((g) => [g.id, g]))
  * 注意：这里登记的项不会自动出现在侧边栏，必须由库表 menu_config 显式挂载。
  */
 export const PAGE_REGISTRY = {
+  pvaMrpDemandGrid: {
+    path: '/pvaMrpDemandGrid/',
+    pageKey: 'pvaMrpDemandGrid',
+    label: 'MRP 需求查询：物料 × 周桶计划矩阵',
+    desc: '需求查询',
+    hint: '左侧物料信息固定、表头固定，周桶横向滚动；点击物料编码看详情'
+  },
+  pvaMrpPlanInput: {
+    path: '/pvaMrpPlanInput/',
+    pageKey: 'pvaMrpPlanInput',
+    label: 'MRP 投产计划输入表只读查询',
+    desc: '计划输入',
+    hint: 'mrp_production_plan：页内「导入产销长表」→ PVA /mrp/plan/ingest-mps'
+  },
+  pvaMrpBomMaintain: {
+    path: '/pvaMrpBomMaintain/',
+    pageKey: 'pvaMrpBomMaintain',
+    label: 'BOM维护：在线表格编辑与 Excel 导入',
+    desc: 'BOM维护',
+    hint: 'MRP 基础参数 · BOM维护；按机种覆盖本人旧 BOM 行'
+  },
+  pvaMrpStockOpo: {
+    path: '/pvaMrpStockOpo/',
+    pageKey: 'pvaMrpStockOpo',
+    label: '库存与在途（mrp_stock_opo）只读查询',
+    desc: '库存与在途',
+    hint: '对应规划书基础数据 · 库存到料一张表'
+  },
+  pvaMrpRouting: {
+    path: '/pvaMrpRouting/',
+    pageKey: 'pvaMrpRouting',
+    label: '制程参数（mrp_routing）只读查询',
+    desc: '制程参数',
+    hint: 'PC 维护的制程周期与良率'
+  },
   pvaMrpRun: {
     path: '/pvaMrpRun/',
     pageKey: 'pvaMrpRun',
@@ -612,7 +647,9 @@ function findSectionTitle(groupId, sectionId) {
 
 /** 旧菜单 id → 新目录 id（库表配置未改时仍能解析到新页） */
 const ITEM_ID_ALIASES = {
-  userManagePageAccess: 'accessMatrix'
+  userManagePageAccess: 'accessMatrix',
+  /** 菜单里曾用待开发 id，实际页面为 Planning Grid */
+  pvaMrpDemandQuery: 'pvaMrpDemandGrid'
 }
 
 /** 已从门户撤下的菜单。库里还留着时直接丢掉，不再显示成待开发项。 */
@@ -621,6 +658,26 @@ const RETIRED_ITEM_IDS = new Set(['userManageOutth'])
 function resolveCatalogId(id) {
   const raw = String(id || '')
   return ITEM_ID_ALIASES[raw] || raw
+}
+
+/** 门户恢复页签 / URL ?page= 时，把历史待开发占位路径接到真实嵌入页 */
+export function normalizePortalPagePath(path) {
+  let p = String(path || '').trim()
+  if (!p) return ''
+  if (p.startsWith('pending:')) {
+    const id = p.slice('pending:'.length)
+    const catalogId = resolveCatalogId(id)
+    const def = ITEM_CATALOG.get(catalogId)
+    if (def?.path && String(def.path).startsWith('/')) {
+      return def.path
+    }
+  }
+  const bare = p.replace(/^pending:/, '')
+  if (ITEM_ID_ALIASES[bare]) {
+    const def = ITEM_CATALOG.get(ITEM_ID_ALIASES[bare])
+    if (def?.path) return def.path
+  }
+  return p
 }
 
 /** 菜单配置里已有的自定义项，按名称接到已做好的达成率页，不改库里的 id。 */

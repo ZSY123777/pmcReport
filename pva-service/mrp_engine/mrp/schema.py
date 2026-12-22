@@ -31,6 +31,25 @@ MRP_TABLES: List[str] = [
 ]
 
 
+def rebuild_production_plan(db: Database, paths: PathConfig) -> Dict[str, object]:
+    """DROP + CREATE mrp_production_plan（见 sql/mrp_rebuild_production_plan.sql）。"""
+    sql_path = paths.rebuild_production_plan_sql
+    if not os.path.exists(sql_path):
+        raise FileNotFoundError("重建脚本不存在：%s" % sql_path)
+    executed = run_sql_script(db, sql_path)
+    return {"sqlFile": sql_path, "statements": len(executed), "action": "rebuild_production_plan"}
+
+
+def rebuild_routing(db: Database, paths: PathConfig) -> Dict[str, object]:
+    """DROP + CREATE mrp_routing（见 sql/mrp_rebuild_routing.sql）。"""
+    sql_path = os.path.join(os.path.dirname(paths.rebuild_production_plan_sql),
+                            "mrp_rebuild_routing.sql")
+    if not os.path.exists(sql_path):
+        raise FileNotFoundError("重建脚本不存在：%s" % sql_path)
+    executed = run_sql_script(db, sql_path)
+    return {"sqlFile": sql_path, "statements": len(executed), "action": "rebuild_routing"}
+
+
 def init_schema(db: Database, paths: PathConfig) -> Dict[str, object]:
     """执行建表脚本（幂等，全部 IF OBJECT_ID IS NULL）。"""
     sql_path = paths.schema_sql
