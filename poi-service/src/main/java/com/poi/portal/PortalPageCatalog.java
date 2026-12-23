@@ -49,6 +49,7 @@ public final class PortalPageCatalog {
         add(list, "webFetch2", "工单制程批量", "脚本与工具", "/webFetch2/");
         add(list, "agentCommand", "测试 Agent", "测试页面", "/agentCommand/");
         add(list, "scriptVault", "宏 Excel 版本库", "文件与版本", "/scriptVault");
+        add(list, "macroInject", "宏注入", "文件与版本", "/macroInject/");
         add(list, "fileVault", "文件库", "文件与版本", "/fileVault/");
         add(list, "lplan", "物料总需求", "其他", "/lplan");
         add(list, "demandPlan", "产销表（线上）", "其他", "/demandPlan");
@@ -145,6 +146,8 @@ public final class PortalPageCatalog {
         // 数据清洗：能上传并改写别人的表，必须显式授权，不能默认全公司可见。
         // 管理员在「权限矩阵」里勾选 pvaDataClean 之后才能看到入口、才能上传。
         keys.remove("pvaDataClean");
+        // 宏注入会改写用户上传文件里的宏，必须在权限矩阵里显式勾选。
+        keys.remove("macroInject");
         return keys;
     }
 

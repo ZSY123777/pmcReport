@@ -1,0 +1,26 @@
+{
+  "packs": [
+    {
+      "id": "valueExport",
+      "title": "公式转数值",
+      "summary": "给任意 Excel 注入「导出数值版」宏。服务端只写宏，不改格子里的数据和公式。",
+      "runHint": "下载后用 Excel 打开并启用宏，点功能区「工具 → 导出数值版」。宏会整簿重算，另存同目录的纯数值文件。",
+      "replaceWarning": "原来的宏会留下。同名模块或同名宏会换成这次注入的。",
+      "bin": "macroinject/value-export/vbaProject.bin",
+      "source": "macroinject/value-export/MpsMacroValueExport.bas",
+      "customUi": "macroinject/value-export/customUI14.xml",
+      "customUiTabId": "tabMpsValueExport"
+    },
+    {
+      "id": "suitePad",
+      "title": "填供应商(提出人：王艳)",
+      "summary": "给物料套表补行，并按供应商合并回填采购信息。服务端只写宏，不改格子。",
+      "runHint": "下载后用 Excel 打开并启用宏，点功能区「工具 → 填供应商(提出人：王艳)」。一次窗口里多选要改的表，并选供应商表。",
+      "replaceWarning": "原来的宏会留下。同名模块或同名宏会换成这次注入的。",
+      "bin": "macroinject/suite-pad/vbaProject.bin",
+      "source": "macroinject/suite-pad/MiSuitePad.bas",
+      "customUi": "macroinject/suite-pad/customUI14.xml",
+      "customUiTabId": "tabMiSuitePad"
+    }
+  ]
+}

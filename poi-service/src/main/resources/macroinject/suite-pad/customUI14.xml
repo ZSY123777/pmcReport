@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<customUI xmlns="http://schemas.microsoft.com/office/2009/07/customui">
+  <ribbon>
+    <tabs>
+      <tab id="tabMiSuitePad" label="工具" insertAfterMso="TabHome">
+        <group id="grpMiSuitePad" label="套表">
+          <button id="btnMiSuitePad" label="填供应商(提出人：王艳)" imageMso="TableInsert" onAction="MiRunSuitePad"/>
+        </group>
+      </tab>
+    </tabs>
+  </ribbon>
+</customUI>

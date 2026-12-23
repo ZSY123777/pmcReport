@@ -60,6 +60,11 @@ public class FileVaultAuthInterceptor implements HandlerInterceptor {
             request.setAttribute("fileVaultUsername", "macro-config");
             return true;
         }
+        // 宏执行时核对版本号、拉取最新源码。Excel 没有登录会话。
+        if (isMacroInjectVersionQuery(request) || isMacroInjectSourceQuery(request)) {
+            request.setAttribute("fileVaultUsername", "macro-inject-version");
+            return true;
+        }
         // 本机 Excel「提交手改」「同步项目信息」：只放行回环，且必须带 X-Mps-User。
         // 页面经本机代理打到同一地址，没有这个头，仍走登录会话，避免被当成宏用户。
         if (isMacroHandUpload(request) && isLoopback(request) && hasMacroUser(request)) {
@@ -192,6 +197,16 @@ public class FileVaultAuthInterceptor implements HandlerInterceptor {
                 || "/model-prod-sales/macro-manifest".equals(uri)
                 || "/model-prod-sales/macro-parts".equals(uri)
                 || "/model-prod-sales/macro-patcher".equals(uri);
+    }
+
+    private static boolean isMacroInjectVersionQuery(HttpServletRequest request) {
+        return "GET".equalsIgnoreCase(request.getMethod())
+                && "/macro-inject/version".equals(normalizeUri(request));
+    }
+
+    private static boolean isMacroInjectSourceQuery(HttpServletRequest request) {
+        return "GET".equalsIgnoreCase(request.getMethod())
+                && "/macro-inject/source".equals(normalizeUri(request));
     }
 
     private static boolean isPublicAuthPath(HttpServletRequest request) {

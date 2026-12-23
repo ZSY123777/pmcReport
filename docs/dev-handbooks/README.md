@@ -30,6 +30,7 @@ docs/dev-handbooks/<pageKey>.md
 | scheduledTasks | [scheduledTasks.md](./scheduledTasks.md) | 定时任务一览 |
 | fileVault | [fileVault.md](./fileVault.md) | 文件库登录与库 |
 | scriptVault | [scriptVault.md](./scriptVault.md) | 宏 Excel 版本库 |
+| macroInject | [macroInject.md](./macroInject.md) | 宏注入工具 |
 | agentCommand | [agentCommand.md](./agentCommand.md) | Agent 调试 |
 
 ### 数据与计划

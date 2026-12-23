@@ -320,6 +320,7 @@ export const MENU_DEFAULT = [
     title: '文件与版本',
     items: [
       { id: 'scriptVault', pageKey: 'scriptVault', label: '宏代码 Excel 存档与版本', desc: '宏 Excel 版本库', path: '/scriptVault', type: 'info' },
+      { id: 'macroInject', pageKey: 'macroInject', label: '选已上架宏 · 注入 Excel 后下载 xlsm', desc: '宏注入', path: '/macroInject/', type: 'info', hint: '权限矩阵授权。注入会叠在原宏上，同名宏替换。不入库。' },
       { id: 'fileVault', pageKey: 'fileVault', label: '分类归档 · 覆盖留历史 · 登录态本地保存', desc: '文件库', path: '/fileVault/', type: 'info', featured: true, badge: '需登录', badgeType: 'warning', hint: '与本页共用同一登录态' }
     ]
   },
@@ -802,7 +803,32 @@ export function buildMenu(config) {
   // 例外：「系统与权限」里目录新增但配置未收录的项自动补上，避免侧栏缺入口。
   // 「物料计划 / 调拨仓」待开发树以库表 menu_config 为准，不在运行时拼装。
   // 交付达成率是已做好的页：配置里还没有时补到 SMT / PCB 分组，已有同名项不重复。
-  return appendOoExcelItem(appendDeliveryRateItems(appendMissingSystemPermItems(built)))
+  return appendMacroInjectItem(appendOoExcelItem(appendDeliveryRateItems(appendMissingSystemPermItems(built))))
+}
+
+/** 已保存菜单里还没有「宏注入」时，补到「文件与版本」。 */
+function appendMacroInjectItem(built) {
+  if (!Array.isArray(built)) return built
+  const item = ITEM_CATALOG.get('macroInject')
+  if (!item) return built
+  for (const group of built) {
+    if (!group) continue
+    const items = group.items || []
+    const inItems = items.some((it) => it && (it.id === 'macroInject' || it.pageKey === 'macroInject'))
+    const inSections = (group.sections || []).some((section) =>
+      (section.items || []).some((it) => it && (it.id === 'macroInject' || it.pageKey === 'macroInject'))
+    )
+    if (inItems || inSections) return built
+  }
+  const target = built.find((g) => g && (g.id === 'fileVersion' || /文件/.test(String(g.title || ''))))
+  if (!target) return built
+  if (target.sections?.length) {
+    const section = target.sections[0]
+    section.items = [...(section.items || []), { ...item }]
+  } else {
+    target.items = [...(target.items || []), { ...item }]
+  }
+  return built
 }
 
 function isOoExcelItem (it) {

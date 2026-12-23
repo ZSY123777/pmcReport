@@ -39,6 +39,10 @@ class ModelProdSalesRefreshMacroInjectTest {
                 "src/main/resources/modelprodsales/vbaProject-refresh.bin"));
         String gbk = new String(embedded, "GBK");
         assertTrue(gbk.contains("并刷新"), "嵌进生成模板的宏应是当前源码");
+        assertTrue(gbk.contains("公式转数值"), "注入宏应带公式转数值");
+        assertTrue(gbk.contains("转换所选"), "公式转数值应能挑选要转换的表");
+        assertTrue(!gbk.contains("产销配置表名"), "公式转数值不应再读产销配置表名");
+        assertTrue(!gbk.contains("配置里有、这份工作簿没有的表"), "公式转数值不应再提示配置缺表");
         assertTrue(!gbk.contains("未逐条列出"), "生成模板不应再嵌逐格名单那一版宏");
         String contentTypes = text(zip.get("[Content_Types].xml"));
         assertTrue(contentTypes.contains("macroEnabled.main+xml"));

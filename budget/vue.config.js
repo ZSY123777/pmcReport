@@ -100,6 +100,13 @@ const allPages = {
     title: '宏 Excel 版本库',
     chunks: ['chunk-vendors', 'chunk-common', 'scriptVault']
   },
+  macroInject: {
+    entry: 'src/pages/macroInject/main.js',
+    template: 'public/index.html',
+    filename: 'macroInject/index.html',
+    title: '宏注入',
+    chunks: ['chunk-vendors', 'chunk-common', 'macroInject']
+  },
   fileVault: {
     entry: 'src/pages/fileVault/main.js',
     template: 'public/index.html',
@@ -580,6 +587,7 @@ module.exports = defineConfig({
         { from: /^\/bottleneck/, to: '/bottleneck/index.html' },
         { from: /^\/modelProdSales/, to: '/modelProdSales/index.html' },
         { from: /^\/scriptVault/, to: '/scriptVault/index.html' },
+        { from: /^\/macroInject/, to: '/macroInject/index.html' },
         { from: /^\/fileVault\/permission/, to: '/fileVault/index.html' },
         { from: /^\/fileVault\/login/, to: '/fileVault/index.html' },
         { from: /^\/fileVault/, to: '/fileVault/index.html' },
@@ -670,6 +678,7 @@ module.exports = defineConfig({
             || req.url.includes('/model-prod-sales/public/template')
             || req.url.includes('/model-prod-sales/mine/template')
             || req.url.includes('/model-prod-sales/mine/date-template')
+            || req.url.includes('/macro-inject/inject')
             || req.url.includes('/materialStockExport/export')
             || req.url.includes('/rdDemandShare/original')
             || req.url.includes('/prod-demand-plan/export')

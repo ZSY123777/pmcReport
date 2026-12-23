@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<customUI xmlns="http://schemas.microsoft.com/office/2009/07/customui">
+  <ribbon>
+    <tabs>
+      <tab id="tabMpsValueExport" label="工具" insertAfterMso="TabHome">
+        <group id="grpMpsValueExport" label="公式">
+          <button id="btnMpsValueExport" label="导出数值版" imageMso="CalculateNow" onAction="MpsRunValueExport"/>
+        </group>
+      </tab>
+    </tabs>
+  </ribbon>
+</customUI>
