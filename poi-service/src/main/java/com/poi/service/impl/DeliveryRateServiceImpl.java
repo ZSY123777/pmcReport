@@ -65,15 +65,17 @@ public class DeliveryRateServiceImpl implements DeliveryRateService {
         if (!lower.endsWith(".xlsx") && !lower.endsWith(".xlsm") && !lower.endsWith(".xls")) {
             throw new IllegalArgumentException("只识别 .xlsx / .xlsm / .xls");
         }
+        byte[] bytes;
         Parsed parsed;
         try {
-            parsed = parseFirstSheet(file.getBytes());
+            bytes = file.getBytes();
+            parsed = parseFirstSheet(bytes);
         } catch (IllegalArgumentException e) {
             throw e;
         } catch (Exception e) {
             throw new IllegalArgumentException("打不开这个 Excel：" + e.getMessage());
         }
-        return insert(normalized, name, remark, parsed, username);
+        return insert(normalized, name, remark, parsed, username, bytes);
     }
 
     @Override
@@ -134,7 +136,20 @@ public class DeliveryRateServiceImpl implements DeliveryRateService {
                 ? keepGrid(headers, rows, layout)
                 : normalizeGrid(headers, rows);
         String name = fileName == null || fileName.trim().isEmpty() ? "线上编辑" : fileName.trim();
-        return insert(normalized, name, remark, parsed, username);
+        return insert(normalized, name, remark, parsed, username, null);
+    }
+
+    @Override
+    public DeliveryRateVersion getOriginal(long id, String kind) {
+        String normalized = requireKind(kind);
+        DeliveryRateVersion row = mapper.selectOriginal(id);
+        if (row == null || !normalized.equals(row.getKind())) {
+            throw new IllegalArgumentException("版本不存在");
+        }
+        if (row.getFileBytes() == null || row.getFileBytes().length == 0) {
+            throw new IllegalArgumentException("这个版本没有保存原文件");
+        }
+        return row;
     }
 
     @Override
@@ -145,7 +160,8 @@ public class DeliveryRateServiceImpl implements DeliveryRateService {
         }
     }
 
-    private Map<String, Object> insert(String kind, String fileName, String remark, Parsed parsed, String username) {
+    private Map<String, Object> insert(String kind, String fileName, String remark, Parsed parsed, String username,
+                                      byte[] original) {
         Integer max = mapper.selectMaxVersion(kind);
         int next = (max == null ? 0 : max) + 1;
         DeliveryRateVersion row = new DeliveryRateVersion();
@@ -156,6 +172,10 @@ public class DeliveryRateServiceImpl implements DeliveryRateService {
         row.setCreatedBy(trim(username, 120));
         row.setRowCount(parsed.rows.size());
         row.setCreatedAt(LocalDateTime.now());
+        if (original != null && original.length > 0) {
+            row.setFileBytes(original);
+            row.setFileSize(original.length);
+        }
         try {
             row.setHeadersJson(JSON.writeValueAsString(parsed.headers));
             if (parsed.colWidths != null || parsed.styleMap != null) {
@@ -702,6 +722,7 @@ public class DeliveryRateServiceImpl implements DeliveryRateService {
         data.put("createdBy", row.getCreatedBy());
         LocalDateTime createdAt = row.getCreatedAt();
         data.put("createdAt", createdAt == null ? "" : TIME_FMT.format(createdAt));
+        data.put("hasOriginal", row.getFileSize() != null && row.getFileSize() > 0);
         return data;
     }
 

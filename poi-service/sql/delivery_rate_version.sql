@@ -12,7 +12,9 @@ BEGIN
         row_count     INT NOT NULL DEFAULT 0,
         remark        NVARCHAR(500) NULL,
         created_by    NVARCHAR(120) NULL,
-        created_at    DATETIME2 NOT NULL DEFAULT GETDATE()
+        created_at    DATETIME2 NOT NULL DEFAULT GETDATE(),
+        file_bytes    VARBINARY(MAX) NULL,
+        file_size     INT NULL
     );
     CREATE UNIQUE INDEX uk_delivery_rate_kind_ver
         ON dbo.delivery_rate_version (kind, version_no);

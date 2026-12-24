@@ -16,21 +16,9 @@ const routes = [
     name: 'ModelProdSalesGuide',
     component: () => import('../views/Guide.vue')
   },
-  {
-    path: '/modelProdSales/fill',
-    name: 'ModelProdSalesFill',
-    component: () => import('../../modelProdSalesFill/views/Home.vue')
-  },
-  {
-    path: '/modelProdSales/fill/',
-    name: 'ModelProdSalesFillSlash',
-    component: () => import('../../modelProdSalesFill/views/Home.vue')
-  },
-  {
-    path: '/modelProdSales/fill/guide',
-    name: 'ModelProdSalesFillGuide',
-    component: () => import('../../modelProdSalesFill/views/Guide.vue')
-  }
+  { path: '/modelProdSales/fill', redirect: '/modelProdSales' },
+  { path: '/modelProdSales/fill/', redirect: '/modelProdSales' },
+  { path: '/modelProdSales/fill/guide', redirect: '/modelProdSales' }
 ]
 
 const router = createRouter({

@@ -681,6 +681,7 @@ module.exports = defineConfig({
             || req.url.includes('/macro-inject/inject')
             || req.url.includes('/materialStockExport/export')
             || req.url.includes('/rdDemandShare/original')
+            || req.url.includes('/deliveryRate/versions/')
             || req.url.includes('/prod-demand-plan/export')
           )) {
             proxyReq.setHeader('Accept-Encoding', 'identity')

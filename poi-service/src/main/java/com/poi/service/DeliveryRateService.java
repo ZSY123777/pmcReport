@@ -2,6 +2,8 @@ package com.poi.service;
 
 import org.springframework.web.multipart.MultipartFile;
 
+import com.poi.entity.DeliveryRateVersion;
+
 import java.util.List;
 import java.util.Map;
 
@@ -17,4 +19,7 @@ public interface DeliveryRateService {
                                  List<List<String>> rows, Map<String, Object> layout, String username);
 
     void deleteVersion(long id, String kind);
+
+    /** 上传时留下的原文件。线上编辑或旧版本没有原文件时抛错。 */
+    DeliveryRateVersion getOriginal(long id, String kind);
 }

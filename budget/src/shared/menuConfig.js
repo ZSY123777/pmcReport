@@ -67,7 +67,6 @@ export const MENU_DEFAULT = [
           { id: 'demandPlan', pageKey: 'demandPlan', label: '投产需求计划 · 产销表（线上）', desc: '产销表（线上）', path: '/demandPlan', type: 'warning' },
           { id: 'pvaOoExcel', pageKey: 'pvaOoExcel', label: '在线上传编辑：上传 Excel 后用 ONLYOFFICE 打开整本', desc: '在线上传编辑', path: '/pvaOoExcel/', type: 'primary', hint: '原样存档，整本在线改；保存经文档服务器写回' },
           { id: 'modelProdSales', pageKey: 'modelProdSales', label: '机种产销数据表 · 公式版/数据版', desc: '产销汇总', path: '/modelProdSales', type: 'danger', hint: '页面授权分「普通 / 管理」；管理可看全部并汇总' },
-          { id: 'modelProdSalesFill', pageKey: 'modelProdSales', label: '机种产销数据表 · 填写副本', desc: '产销汇总填写副本', path: '/modelProdSales/fill', type: 'danger', hint: '现有产销页的完整副本。能看产销汇总的人也能打开。后续在这页改成后端计算、宏填写。' }
         ]
       },
       {
@@ -654,7 +653,7 @@ const ITEM_ID_ALIASES = {
 }
 
 /** 已从门户撤下的菜单。库里还留着时直接丢掉，不再显示成待开发项。 */
-const RETIRED_ITEM_IDS = new Set(['userManageOutth'])
+const RETIRED_ITEM_IDS = new Set(['userManageOutth', 'modelProdSalesFill'])
 
 function resolveCatalogId(id) {
   const raw = String(id || '')

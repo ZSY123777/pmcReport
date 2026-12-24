@@ -108,6 +108,7 @@ public class SchemaPatchService {
             new PatchDef("flux_material_stock_archive", "flux_material_stock_archive.sql"),
             new PatchDef("menu_config", "menu_config.sql"),
             new PatchDef("delivery_rate_version", "delivery_rate_version.sql"),
+            new PatchDef("delivery_rate_version_file", "delivery_rate_version_file.sql"),
             new PatchDef("sys_secret", "sys_secret.sql"),
             new PatchDef("excel_file_data", "excel_file_data.sql")
     ));

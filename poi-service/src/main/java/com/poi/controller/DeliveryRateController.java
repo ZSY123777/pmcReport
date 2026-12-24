@@ -1,6 +1,7 @@
 package com.poi.controller;
 
 import com.poi.common.Result;
+import com.poi.entity.DeliveryRateVersion;
 import com.poi.service.DeliveryRateService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -14,6 +15,9 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
 import javax.servlet.http.HttpServletRequest;
+import javax.servlet.http.HttpServletResponse;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 
@@ -83,6 +87,49 @@ public class DeliveryRateController {
             return Result.success(null);
         } catch (IllegalArgumentException e) {
             return Result.error(e.getMessage());
+        }
+    }
+
+    @GetMapping("/versions/{id}/original")
+    public void downloadOriginal(@PathVariable("id") long id,
+                                 @RequestParam("kind") String kind,
+                                 HttpServletResponse response) {
+        try {
+            DeliveryRateVersion row = deliveryRateService.getOriginal(id, kind);
+            byte[] bytes = row.getFileBytes();
+            String fileName = row.getFileName() == null || row.getFileName().trim().isEmpty()
+                    ? "delivery.xlsx" : row.getFileName().trim();
+            String encoded = URLEncoder.encode(fileName, StandardCharsets.UTF_8).replace("+", "%20");
+            String asciiFallback = fileName.replaceAll("[^\\x00-\\x7F]", "_");
+            if (asciiFallback.isEmpty()) {
+                asciiFallback = "delivery.xlsx";
+            }
+            response.setContentType("application/octet-stream");
+            response.setHeader("Content-Disposition",
+                    "attachment; filename=\"" + asciiFallback + "\"; filename*=UTF-8''" + encoded);
+            response.setContentLength(bytes.length);
+            response.getOutputStream().write(bytes);
+            response.getOutputStream().flush();
+        } catch (IllegalArgumentException e) {
+            writeDownloadError(response, HttpServletResponse.SC_BAD_REQUEST, e.getMessage());
+        } catch (Exception e) {
+            writeDownloadError(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "下载失败");
+        }
+    }
+
+    private static void writeDownloadError(HttpServletResponse response, int status, String message) {
+        if (response.isCommitted()) {
+            return;
+        }
+        try {
+            response.resetBuffer();
+            response.setStatus(status);
+            response.setContentType("application/json;charset=UTF-8");
+            String safe = message == null ? "下载失败" : message.replace("\"", "'");
+            response.getWriter().write("{\"code\":" + status + ",\"message\":\"" + safe + "\"}");
+            response.getWriter().flush();
+        } catch (Exception ignored) {
+            /* ignore */
         }
     }
 

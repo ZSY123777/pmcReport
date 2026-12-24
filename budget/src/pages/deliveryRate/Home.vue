@@ -1,14 +1,14 @@
 <template>
-  <div class="dr-page">
+  <div class="paper-warm-root dr-page">
     <header class="dr-bar">
       <h1>{{ pageTitle }}</h1>
       <div class="dr-tools">
         <el-select
+          v-if="versions.length"
           v-model="currentId"
-          class="dr-version"
-          placeholder="版本"
+          class="dr-version paper-input"
+          placeholder="选择版本"
           filterable
-          :disabled="!versions.length"
           @change="loadVersion"
         >
           <el-option
@@ -18,7 +18,12 @@
             :value="item.id"
           />
         </el-select>
-        <el-input v-model="remark" class="dr-remark" clearable placeholder="备注" />
+        <el-input
+          v-model="remark"
+          class="dr-remark paper-input"
+          clearable
+          placeholder="备注可选"
+        />
         <el-upload
           :auto-upload="false"
           :show-file-list="false"
@@ -26,10 +31,29 @@
           :disabled="uploading"
           :on-change="onFile"
         >
-          <el-button type="primary" :loading="uploading">上传</el-button>
+          <button type="button" class="dr-btn dr-btn--primary" :disabled="uploading">
+            {{ uploading ? '上传中…' : '上传' }}
+          </button>
         </el-upload>
-        <el-button :disabled="!headers.length" @click="openEditor">线上 Excel</el-button>
-        <el-button :disabled="!currentId" @click="removeVersion">删除</el-button>
+        <button
+          v-if="currentId"
+          type="button"
+          class="dr-btn dr-btn--ghost"
+          :disabled="downloading"
+          @click="downloadOriginal"
+        >{{ downloading ? '下载中…' : '下载' }}</button>
+        <button
+          v-if="headers.length"
+          type="button"
+          class="dr-btn dr-btn--ghost"
+          @click="openEditor"
+        >编辑</button>
+        <button
+          v-if="currentId"
+          type="button"
+          class="dr-btn dr-btn--quiet"
+          @click="removeVersion"
+        >删除</button>
       </div>
     </header>
 
@@ -103,7 +127,21 @@
         </tbody>
       </table>
     </section>
-    <section v-else class="dr-empty">暂无版本</section>
+    <section v-else-if="loading" class="dr-empty">正在载入</section>
+    <section v-else class="dr-empty">
+      <p>还没有版本</p>
+      <el-upload
+        :auto-upload="false"
+        :show-file-list="false"
+        accept=".xlsx,.xlsm,.xls"
+        :disabled="uploading"
+        :on-change="onFile"
+      >
+        <button type="button" class="dr-btn dr-btn--primary" :disabled="uploading">
+          {{ uploading ? '上传中…' : '上传 Excel' }}
+        </button>
+      </el-upload>
+    </section>
 
     <div
       v-if="filterOpen"
@@ -158,6 +196,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import DeliverySheet from './DeliverySheet.vue'
 import {
   deleteDeliveryVersion,
+  downloadDeliveryOriginal,
   getDeliveryVersion,
   importDeliveryExcel,
   listDeliveryVersions,
@@ -174,6 +213,7 @@ export default {
   data() {
     return {
       versions: [],
+      loading: true,
       currentId: null,
       headers: [],
       rows: [],
@@ -197,6 +237,7 @@ export default {
       filterDraft: [],
       filterPos: { x: 16, y: 16 },
       uploading: false,
+      downloading: false,
       saving: false,
       editorOpen: false,
       editorRemark: '',
@@ -306,6 +347,7 @@ export default {
       return `v${item.versionNo}${name}${note}`
     },
     async refreshVersions(selectId) {
+      this.loading = true
       try {
         const list = await listDeliveryVersions(this.kind)
         this.versions = Array.isArray(list) ? list : []
@@ -321,6 +363,8 @@ export default {
         }
       } catch (e) {
         ElMessage.error(e.message || '版本列表加载失败')
+      } finally {
+        this.loading = false
       }
     },
     async loadVersion(id) {
@@ -363,6 +407,23 @@ export default {
         ElMessage.error(e.message || '上传失败')
       } finally {
         this.uploading = false
+      }
+    },
+    async downloadOriginal() {
+      if (!this.currentId) return
+      const current = (this.versions || []).find((item) => item.id === this.currentId)
+      if (current && current.hasOriginal === false) {
+        ElMessage.warning('这个版本没有保存原文件')
+        return
+      }
+      this.downloading = true
+      try {
+        const name = (this.meta && this.meta.fileName) || (current && current.fileName) || 'delivery.xlsx'
+        await downloadDeliveryOriginal(this.kind, this.currentId, name)
+      } catch (e) {
+        ElMessage.error(e.message || '下载失败')
+      } finally {
+        this.downloading = false
       }
     },
     async removeVersion() {
@@ -479,7 +540,7 @@ export default {
       if (row._pin) style.top = row._top
       const look = this.lookOf(row._i, cell.c)
       if (look) Object.assign(style, look)
-      if (row._pin && !style.background) style.background = '#fff'
+      if (row._pin && !style.background) style.background = '#fffdf8'
       return style
     },
     rebuildMerges() {
@@ -606,25 +667,31 @@ export default {
 
 <style scoped>
 .dr-page {
+  height: 100vh;
   min-height: 100vh;
-  padding: 10px 12px 12px;
-  background: #eef1f4;
-  color: #1c2830;
-  font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  padding: 18px 20px 16px;
+  overflow: hidden;
 }
 
 .dr-bar {
   display: flex;
   justify-content: space-between;
-  gap: 12px;
+  gap: 16px;
   align-items: center;
-  margin-bottom: 8px;
+  margin-bottom: 14px;
+  flex-shrink: 0;
 }
 
 .dr-bar h1 {
   margin: 0;
-  font-size: 16px;
-  font-weight: 650;
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--paper-text);
+  white-space: nowrap;
 }
 
 .dr-tools {
@@ -636,18 +703,67 @@ export default {
 }
 
 .dr-version {
-  width: 280px;
+  width: 260px;
 }
 
 .dr-remark {
-  width: 180px;
+  width: 140px;
+}
+
+.dr-btn {
+  appearance: none;
+  border: none;
+  border-radius: 10px;
+  padding: 8px 16px;
+  font-family: var(--paper-font);
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  line-height: 1.2;
+}
+
+.dr-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.dr-btn--primary {
+  background: var(--paper-primary-gradient);
+  color: #fffdf8;
+  box-shadow: var(--paper-shadow-primary);
+}
+
+.dr-btn--primary:hover:not(:disabled) {
+  filter: brightness(1.03);
+}
+
+.dr-btn--ghost {
+  background: var(--paper-surface);
+  color: var(--paper-primary-strong);
+  border: 1px solid var(--paper-border);
+}
+
+.dr-btn--ghost:hover:not(:disabled) {
+  background: var(--paper-primary-soft);
+}
+
+.dr-btn--quiet {
+  background: transparent;
+  color: var(--paper-text-tertiary);
+}
+
+.dr-btn--quiet:hover:not(:disabled) {
+  color: #9a4a3a;
 }
 
 .dr-sheet {
-  height: calc(100vh - 58px);
+  flex: 1;
+  min-height: 0;
   overflow: auto;
-  background: #fff;
-  border: 1px solid #d5dbe1;
+  background: var(--paper-surface);
+  border: 1px solid var(--paper-border);
+  border-radius: 14px;
+  box-shadow: var(--paper-shadow);
 }
 
 table {
@@ -661,9 +777,9 @@ table {
 
 th,
 td {
-  border-bottom: 1px solid #e1e5ea;
-  border-right: 1px solid #e1e5ea;
-  padding: 0 4px;
+  border-bottom: 1px solid #efe6d8;
+  border-right: 1px solid #efe6d8;
+  padding: 0 6px;
   text-align: left;
   white-space: nowrap;
   overflow: hidden;
@@ -673,11 +789,11 @@ td {
 }
 
 td {
-  background: #fff;
+  background: #fffdf8;
 }
 
 tbody tr:hover td {
-  outline: 1px solid #c5d4e0;
+  outline: 1px solid #e0d2bc;
   outline-offset: -1px;
 }
 
@@ -685,14 +801,14 @@ th {
   position: sticky;
   top: 0;
   z-index: 4;
-  background: #dceaf3;
+  background: #f3eadc;
   font-weight: 600;
 }
 
 .dr-ruler th {
   height: 22px;
   padding: 0;
-  background: #f7f8fa;
+  background: #faf6ee;
 }
 
 tr.is-pin td {
@@ -709,8 +825,8 @@ tr.is-pin td.dr-index {
   min-width: 56px;
   max-width: 56px;
   text-align: right;
-  color: #7b8b97;
-  background: #f4f8fb;
+  color: var(--paper-text-tertiary);
+  background: #f7f1e6;
   position: sticky;
   left: 0;
   z-index: 1;
@@ -718,7 +834,7 @@ tr.is-pin td.dr-index {
 
 th.dr-index {
   z-index: 5;
-  background: #dceaf3;
+  background: #f3eadc;
 }
 
 .dr-th {
@@ -729,6 +845,13 @@ th.dr-index {
   min-width: 0;
   height: 22px;
   padding-right: 6px;
+  opacity: 0;
+}
+
+th:hover .dr-th,
+th:focus-within .dr-th,
+.dr-th:has(.is-on) {
+  opacity: 1;
 }
 
 .dr-icon {
@@ -739,9 +862,9 @@ th.dr-index {
   height: 18px;
   padding: 0;
   border: 0;
-  border-radius: 3px;
+  border-radius: 4px;
   background: transparent;
-  color: #8b97a1;
+  color: #b0a696;
   cursor: pointer;
 }
 
@@ -753,8 +876,8 @@ th.dr-index {
 
 .dr-icon.is-on,
 .dr-icon:hover {
-  color: #0f5f86;
-  background: #e4eef5;
+  color: var(--paper-primary-strong);
+  background: var(--paper-primary-soft);
 }
 
 .dr-resize {
@@ -779,29 +902,39 @@ th.dr-index {
 
 .dr-none {
   text-align: center;
-  color: #7d8d98;
+  color: var(--paper-text-tertiary);
   padding: 28px 10px;
   max-width: none;
 }
 
 .dr-empty {
-  margin-top: 8px;
-  padding: 36px 16px;
-  text-align: center;
-  color: #7b8790;
-  background: #fff;
-  border: 1px dashed #d5dbe1;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  color: var(--paper-text-secondary);
+  background: var(--paper-surface);
+  border: 1px solid var(--paper-border);
+  border-radius: 14px;
+  box-shadow: var(--paper-shadow);
+}
+
+.dr-empty p {
+  margin: 0;
+  font-size: 15px;
 }
 
 .dr-filter-panel {
   position: fixed;
   z-index: 30;
   width: 240px;
-  padding: 10px;
-  background: #fff;
-  border: 1px solid #d5e1ea;
-  border-radius: 10px;
-  box-shadow: 0 12px 28px rgba(28, 48, 62, 0.16);
+  padding: 12px;
+  background: var(--paper-surface);
+  border: 1px solid var(--paper-border);
+  border-radius: 12px;
+  box-shadow: var(--paper-shadow);
 }
 
 .dr-filter-list {
@@ -831,17 +964,19 @@ th.dr-index {
 }
 
 .dr-filter-actions button {
-  border: 1px solid #d5e0e8;
-  background: #fff;
-  border-radius: 6px;
-  padding: 4px 8px;
+  border: 1px solid var(--paper-border);
+  background: var(--paper-surface);
+  border-radius: 8px;
+  padding: 4px 10px;
   cursor: pointer;
+  color: var(--paper-text-secondary);
+  font-family: var(--paper-font);
 }
 
 .dr-filter-actions .is-primary {
-  background: #1f6f8b;
-  color: #fff;
-  border-color: #1f6f8b;
+  background: var(--paper-primary);
+  color: #fffdf8;
+  border-color: var(--paper-primary);
 }
 
 .dr-editor-tip {
@@ -854,9 +989,54 @@ th.dr-index {
   width: 240px;
   margin-right: 8px;
 }
+
+.dr-page :deep(.el-input__wrapper),
+.dr-page :deep(.el-select__wrapper) {
+  min-height: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: var(--paper-input-bg);
+  box-shadow: 0 0 0 1px var(--paper-border) inset;
+}
+
+.dr-page :deep(.el-input__wrapper.is-focus),
+.dr-page :deep(.el-select__wrapper.is-focused) {
+  box-shadow: 0 0 0 1px var(--paper-primary) inset, 0 0 0 3px var(--paper-primary-soft);
+}
+
+.dr-page :deep(.el-button--primary) {
+  --el-button-bg-color: #b8956a;
+  --el-button-border-color: #b8956a;
+  --el-button-hover-bg-color: #a67c52;
+  --el-button-hover-border-color: #a67c52;
+}
+
+@media (max-width: 860px) {
+  .dr-bar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .dr-tools {
+    justify-content: flex-start;
+  }
+
+  .dr-version,
+  .dr-remark {
+    width: 100%;
+  }
+}
 </style>
 
 <style>
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+  background: #f5f0e6;
+}
+
 body.dr-resizing,
 body.dr-resizing * {
   cursor: col-resize !important;

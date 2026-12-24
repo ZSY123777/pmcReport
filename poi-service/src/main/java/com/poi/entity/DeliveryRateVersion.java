@@ -35,4 +35,9 @@ public class DeliveryRateVersion {
     private String createdBy;
 
     private LocalDateTime createdAt;
+
+    /** 上传时的原文件；线上编辑的版本为空 */
+    private byte[] fileBytes;
+
+    private Integer fileSize;
 }

@@ -54,7 +54,6 @@ docs/dev-handbooks/<pageKey>.md
 |---------|------|------|
 | bottleneck | [bottleneck.md](./bottleneck.md) | 瓶颈集成 |
 | modelProdSales | [modelProdSales.md](./modelProdSales.md) | 机种产销（细则较全） |
-| modelProdSalesFill | [modelProdSales.md](./modelProdSales.md) | 机种产销填写副本（`/fill`；规则同主页手册「项目信息区+生成模板」） |
 | allocate | [allocate.md](./allocate.md) | Allocate / TUV |
 | bomCalc | [bomCalc.md](./bomCalc.md) | 替代组分组 |
 | gapSwap | [gapSwap.md](./gapSwap.md) | GAP Swap |

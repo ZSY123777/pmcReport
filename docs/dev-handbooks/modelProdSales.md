@@ -19,13 +19,13 @@
 | 本地改后端 | 收尾按 `.cursor/skills/local-restart-backend` 重启 `poi-service`（:8081）               |
 | 写表硬规则 | `.cursor/rules/model-prod-sales-sheet.mdc`（改本域时 agent 必须执行；代码注释与之相同） |
 | 项目信息区+生成模板定稿 | `.cursor/rules/model-prod-sales-suite-template.mdc`（2026-12-03；套表「当前」、覆盖保存、OO A～T、产销数据列组合） |
-| 填写副本页 | `budget/src/pages/modelProdSalesFill/`（路由 `/modelProdSales/fill`；项目信息区与生成模板与主页一致，仍走本手册后端） |
+| 填写副本页 | 已撤下。侧栏不再出现「产销汇总填写副本」；旧地址 `/modelProdSales/fill` 回到产销汇总主页 |
 
 ### 项目信息区 + 生成模板定稿（2026-12-03，不要回退）
 
 - 版本列表「选择」列点「当前」= 本人生效版本；旁显示「当前」；不弹确认。不要再放「查看」「定版」。
 - 在某一版上打开填写后保存：覆盖这一版，不要默认再插新版本。
-- 「生成模板」跟已选「当前」；没有「当前」先拦住。主页与 `/fill` 副本交互一致。
+- 「生成模板」跟已选「当前」；没有「当前」先拦住。
 - 必填列只认产销配置 `is_required`，禁止前后端再写死必填名单。填写弹窗、项目修改、在线编辑保存都按这份必填拦；选填可以空。
 - 套表 OnlyOffice：只写 A～T，表头第 1 行；细黑边；只放宽 H、I；文件名列自适应。「Total良率」整列隐藏，格子和已有值仍在，保存照原列读回。导出走 PVA `/fetch-export`，禁止页面直连文档服务器导出 URL。
 - 产销数据模板列组合（同级三组）：A～G、L～T、V～锚点「上一月」四周末列（`weekStart - 1`）。不要改回 A～H / L～U / V～当前月。
@@ -546,3 +546,5 @@ mvn test -DskipTests=false -Dtest=ModelProdSalesPlantBottleneckDpValidateSupport
 | 2026-12-22 | 「公式转数值」不再读产销配置，按本工作簿里的表选。重编 `vbaProject-refresh.bin` |
 | 2026-12-23 | ⑩先检查套内项目信息空行并补公式，再各表按套假合并；已有内容不改。⑤集团汇总收尾仍整块刷。重编 `vbaProject-refresh.bin` |
 | 2026-12-23 | ⑩检查前改为项目信息列整段拆开合并，不再按套逐列拆。假合并仍按套。重编 `vbaProject-refresh.bin` |
+| 2026-12-24 | ④生成产销结束弹窗先出耗时：阶段合计、各分厂写公式分项（周公式/月合计/差异/Total）、假合并分项、统一格式各表分项，再写原来的业务结果 |
+| 2026-12-24 | 撤下「产销汇总填写副本」。侧栏不再出现该页；旧地址 `/modelProdSales/fill` 回到产销汇总主页。原产销页不动 |

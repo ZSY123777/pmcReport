@@ -5035,6 +5035,15 @@ Public Sub 生成产销(Optional ByVal 占位 As Byte)
     Dim ws As Worksheet
     Dim msg As String
     Dim nRef As Long
+    Dim tAll As Single
+    Dim t0 As Single
+    Dim tPlant As Single
+    Dim 耗时串 As String
+    Dim 写公式明细 As String
+    Dim 假合并明细 As String
+    Dim fmtMsg As String
+    Dim resultBody As String
+    Dim oneDetail As String
 
     If 生成进行中 Then
         计算方式设为自动
@@ -5042,11 +5051,14 @@ Public Sub 生成产销(Optional ByVal 占位 As Byte)
     End If
     生成进行中 = True
     只写起始行 = 0
+    tAll = Timer
+    t0 = Timer
     If Not 读取配置(True) Then
         生成进行中 = False
         Exit Sub
     End If
     准备快查
+    记格式步骤 "生成产销", "准备", t0, 耗时串
     On Error GoTo Clean
     Application.ScreenUpdating = False
     Application.EnableEvents = False
@@ -5054,8 +5066,10 @@ Public Sub 生成产销(Optional ByVal 占位 As Byte)
     开始进度 "生成产销", 1
     进度说 "正在检查项目表的废弃公式"
     nRef = 处理项目废弃公式()
+    记格式步骤 "生成产销", "废弃公式", t0, 耗时串
     进度说 "正在整理要写入的套"
     填充分厂套 made, blocks, skipped
+    记格式步骤 "生成产销", "填充分厂", t0, 耗时串
     进度说 "正在数分厂表，准备写公式"
     For Each ws In 本工作簿.Worksheets
         If 是分厂表(ws) Then nPlant = nPlant + 1
@@ -5063,34 +5077,46 @@ Public Sub 生成产销(Optional ByVal 占位 As Byte)
     进度延到 进度已做 + nPlant
     For Each ws In 本工作簿.Worksheets
         If 是分厂表(ws) Then
+            tPlant = Timer
+            oneDetail = ""
             进度说 "正在写公式 " & ws.Name
-            n = n + 写分厂公式(ws)
-            进度一步 ws.Name & " 公式已写完"
+            n = n + 写分厂公式分项(ws, oneDetail)
+            进度一步 ws.Name & " 公式已写完 " & Format$(格式耗时秒(tPlant), "0.0") & "s"
+            If Len(写公式明细) > 0 Then 写公式明细 = 写公式明细 & vbCrLf
+            写公式明细 = 写公式明细 & ws.Name & "=" & Format$(格式耗时秒(tPlant), "0.0") & "s"
+            If Len(oneDetail) > 0 Then 写公式明细 = 写公式明细 & "（" & oneDetail & "）"
         End If
     Next ws
+    记格式步骤 "生成产销", "写公式", t0, 耗时串
     进度说 "正在抄瓶颈物料到新表"
     抄新表瓶颈
+    记格式步骤 "生成产销", "抄瓶颈", t0, 耗时串
     进度说 "正在写项目表瓶颈物料合计"
     n = n + 刷新项目瓶颈合计(本工作簿)
+    记格式步骤 "生成产销", "项目瓶颈", t0, 耗时串
     进度说 "正在统一格式"
-    执行批量统一格式 False
+    fmtMsg = 执行批量统一格式(False)
+    记格式步骤 "生成产销", "统一格式", t0, 耗时串
     进度说 "正在假合并分厂项目信息"
-    ④假合并各分厂
+    假合并明细 = ④假合并各分厂带耗时()
+    记格式步骤 "生成产销", "假合并", t0, 耗时串
     结束进度
     ' 收尾强制自动计算（不还原成进宏前的手动），公式立刻重算可见。
     计算方式设为自动
+    记格式步骤 "生成产销", "重算", t0, 耗时串
     Application.EnableEvents = True
     Application.ScreenUpdating = True
-    msg = "已新建分厂 " & made & " 张，写入 " & blocks & " 套。" & vbCrLf & _
+    resultBody = "已新建分厂 " & made & " 张，写入 " & blocks & " 套。" & vbCrLf & _
         "上部 Total 到第 " & (配置表头行 - 4) & " 行，其下两行空白。" & vbCrLf & _
         "表头在第 " & (配置表头行 - 1) & " 行和第 " & 配置表头行 & " 行，项目从第 " & 配置数据起 & " 行起。" & vbCrLf & _
         "已写入 " & n & " 个公式。"
     If skipped > 0 Then
-        msg = msg & vbCrLf & "有 " & skipped & " 套没写明厂别，没有放进分厂。"
+        resultBody = resultBody & vbCrLf & "有 " & skipped & " 套没写明厂别，没有放进分厂。"
     End If
     If nRef > 0 Then
-        msg = msg & vbCrLf & "项目表已处理 " & nRef & " 个含 #REF! 的废弃公式。"
+        resultBody = resultBody & vbCrLf & "项目表已处理 " & nRef & " 个含 #REF! 的废弃公式。"
     End If
+    msg = 产销耗时报告(耗时串, tAll, 写公式明细, 假合并明细, fmtMsg, resultBody)
     生成进行中 = False
     弹出 msg, vbInformation, "生成产销"
     Exit Sub
@@ -5104,19 +5130,51 @@ Clean:
     弹出 "生成产销失败：" & Err.Description & vbCrLf & "停在：" & 最后一步, vbExclamation, "生成产销"
 End Sub
 
+' 弹窗最前面先出耗时：阶段合计 → 写公式分厂分项 → 假合并分项 → 统一格式各表 → 再写业务结果。
+Private Function 产销耗时报告(ByVal 耗时串 As String, ByVal tAll As Single, _
+    ByVal 写公式明细 As String, ByVal 假合并明细 As String, _
+    ByVal fmtMsg As String, ByVal resultBody As String) As String
+    Dim head As String
+    head = "【耗时】" & 耗时串 & "｜共" & Format$(格式耗时秒(tAll), "0.0") & "s"
+    If Len(写公式明细) > 0 Then
+        head = head & vbCrLf & "写公式分项（周公式/月合计/差异/Total）：" & vbCrLf & 写公式明细
+    End If
+    If Len(假合并明细) > 0 Then
+        head = head & vbCrLf & "假合并分项：" & vbCrLf & 假合并明细
+    End If
+    If Len(fmtMsg) > 0 Then
+        head = head & vbCrLf & vbCrLf & fmtMsg
+    End If
+    产销耗时报告 = head & vbCrLf & vbCrLf & "【结果】" & vbCrLf & resultBody
+End Function
+
 ' ④收尾：只处理分厂数据区项目信息列。⑩统一格式已对分厂补空行并假合并，这里再按套调用同一套假合并。
 Private Sub ④假合并各分厂()
+    Dim ignore As String
+    ignore = ④假合并各分厂带耗时()
+End Sub
+
+' 与④假合并各分厂同一套，另外记下每张分厂的秒数和刷/跳过。
+Private Function ④假合并各分厂带耗时() As String
     Dim ws As Worksheet
+    Dim tPlant As Single
+    Dim one As String
+    Dim lines As String
     For Each ws In 本工作簿.Worksheets
         If 是分厂表(ws) Then
             If 进度开着 Then 进度说 ws.Name & " · 假合并项目信息…"
-            假合并一张表 ws
+            tPlant = Timer
+            one = 假合并一张表(ws)
+            If Len(lines) > 0 Then lines = lines & vbCrLf
+            lines = lines & ws.Name & "=" & Format$(格式耗时秒(tPlant), "0.0") & "s"
+            If Len(one) > 0 Then lines = lines & "（" & one & "）"
         End If
     Next ws
-End Sub
+    ④假合并各分厂带耗时 = lines
+End Function
 
 ' 分厂、集团汇总共用：认出数据套后调用「假合并本表」，强制按套贴格式。
-Private Sub 假合并一张表(ByVal ws As Worksheet)
+Private Function 假合并一张表(ByVal ws As Worksheet) As String
     Dim header As Long
     Dim catCol As Long
     Dim deptCol As Long
@@ -5127,11 +5185,11 @@ Private Sub 假合并一张表(ByVal ws As Worksheet)
     Dim starts() As Long
     Dim ends() As Long
     Dim wasProtected As Boolean
-    If ws Is Nothing Then Exit Sub
+    If ws Is Nothing Then Exit Function
     header = 找到表头(ws)
-    If header < 1 Then Exit Sub
+    If header < 1 Then Exit Function
     catCol = 表上类别列(ws, header)
-    If catCol < 2 Then Exit Sub
+    If catCol < 2 Then Exit Function
     deptCol = 找到列(ws, header, "部门")
     dataStart = header + 1
     If 配置数据起 > dataStart Then dataStart = 配置数据起
@@ -5147,22 +5205,22 @@ Private Sub 假合并一张表(ByVal ws As Worksheet)
             End If
         Next r
     End If
-    If lastR < dataStart Then Exit Sub
+    If lastR < dataStart Then Exit Function
     n = 收集数据套起止(ws, dataStart, lastR, catCol, starts, ends)
-    If n < 1 Then Exit Sub
+    If n < 1 Then Exit Function
     wasProtected = ws.ProtectContents
     On Error Resume Next
     ws.Unprotect ""
     ws.Unprotect
     On Error GoTo 0
-    假合并本表 ws, header, catCol, starts, ends, n, True
+    假合并一张表 = 假合并本表(ws, header, catCol, starts, ends, n, True)
     If wasProtected Then
         On Error Resume Next
         ws.Protect Password:="", DrawingObjects:=True, Contents:=True, Scenarios:=True, UserInterfaceOnly:=False
         ws.EnableSelection = xlNoRestrictions
         On Error GoTo 0
     End If
-End Sub
+End Function
 
 ' 对照项目表和每张分厂表已有的套。两边都有就跳过。项目有、分厂没有就补套。项目没有、分厂有就删套。
 ' 不改对得上的套，也不新建还没有的分厂表。写完后整理格式交给⑩同一套。
@@ -11386,17 +11444,49 @@ NextGenCol:
 End Function
 
 Private Function 写分厂公式(ByVal ws As Worksheet) As Long
+    Dim 分项 As String
+    写分厂公式 = 写分厂公式分项(ws, 分项)
+End Function
+
+' 与写分厂公式同一套，另外记下周公式/月合计/差异/Total 的秒数和格子数。
+Private Function 写分厂公式分项(ByVal ws As Worksheet, ByRef 分项 As String) As Long
     Dim n As Long
+    Dim tStep As Single
+    Dim secWeek As Single
+    Dim secMonth As Single
+    Dim secDiff As Single
+    Dim secTotal As Single
+    Dim nWeek As Long
+    Dim nMonth As Long
+    Dim nDiff As Long
+    Dim nTotal As Long
+    分项 = ""
     If 是五百零一表(ws) Then Exit Function
     进度说 ws.Name & "  正在写周公式"
-    n = 写套内周公式(ws)
-    进度说 ws.Name & "  正在写月合计"
-    n = n + 分厂月改成周合计(ws)
-    进度说 ws.Name & "  正在写差异"
-    n = n + 写差异公式(ws)
-    进度说 ws.Name & "  正在写 Total"
-    n = n + 写Total公式(ws)
-    写分厂公式 = n
+    tStep = Timer
+    nWeek = 写套内周公式(ws)
+    secWeek = 格式耗时秒(tStep)
+    n = nWeek
+    进度说 ws.Name & "  正在写月合计（周公式" & Format$(secWeek, "0.0") & "s/" & nWeek & "格）"
+    tStep = Timer
+    nMonth = 分厂月改成周合计(ws)
+    secMonth = 格式耗时秒(tStep)
+    n = n + nMonth
+    进度说 ws.Name & "  正在写差异（月合计" & Format$(secMonth, "0.0") & "s/" & nMonth & "格）"
+    tStep = Timer
+    nDiff = 写差异公式(ws)
+    secDiff = 格式耗时秒(tStep)
+    n = n + nDiff
+    进度说 ws.Name & "  正在写 Total（差异" & Format$(secDiff, "0.0") & "s/" & nDiff & "格）"
+    tStep = Timer
+    nTotal = 写Total公式(ws)
+    secTotal = 格式耗时秒(tStep)
+    n = n + nTotal
+    分项 = "周公式=" & Format$(secWeek, "0.0") & "s/" & nWeek & "格" _
+        & " 月合计=" & Format$(secMonth, "0.0") & "s/" & nMonth & "格" _
+        & " 差异=" & Format$(secDiff, "0.0") & "s/" & nDiff & "格" _
+        & " Total=" & Format$(secTotal, "0.0") & "s/" & nTotal & "格"
+    写分厂公式分项 = n
 End Function
 
 ' 同一行每个周格都是同一套算法，只换本周序号。格子空，公式里按 0 或 1 算，不改算法。

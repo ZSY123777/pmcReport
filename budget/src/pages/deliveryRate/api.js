@@ -44,3 +44,42 @@ export async function saveDeliveryGrid(kind, payload) {
 export async function deleteDeliveryVersion(kind, id) {
   return unwrap(await request.delete(`/deliveryRate/versions/${id}`, { params: { kind } }))
 }
+
+export async function downloadDeliveryOriginal(kind, id, fallbackName) {
+  let blob
+  try {
+    blob = await request.get(`/deliveryRate/versions/${id}/original`, {
+      params: { kind },
+      responseType: 'blob',
+      timeout: 120000
+    })
+  } catch (e) {
+    throw new Error(await blobMessage(e && e.response && e.response.data, e.message || '下载失败'))
+  }
+  if (!(blob instanceof Blob)) {
+    throw new Error('下载失败')
+  }
+  if (blob.type && blob.type.indexOf('application/json') >= 0) {
+    throw new Error(await blobMessage(blob, '下载失败'))
+  }
+  const name = fallbackName || 'delivery.xlsx'
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = name
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  URL.revokeObjectURL(url)
+}
+
+async function blobMessage(data, fallback) {
+  if (!data) return fallback
+  try {
+    const text = typeof data === 'string' ? data : await data.text()
+    const parsed = JSON.parse(text)
+    return (parsed && (parsed.message || parsed.error)) || fallback
+  } catch (e) {
+    return fallback
+  }
+}
