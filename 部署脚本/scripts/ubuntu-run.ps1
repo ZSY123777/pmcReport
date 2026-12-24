@@ -116,8 +116,8 @@ function Resolve-FrontendZip {
             if (Test-Path -LiteralPath $buildLog) {
                 $logText = Get-Content -LiteralPath $buildLog -Raw -ErrorAction SilentlyContinue
             }
-            $why = if ($logText -match 'out of memory|JavaScript heap out of memory') {
-                "Node 堆内存不足（OOM）；已在 Clear-MpaProdBuildEnv 抬 NODE_OPTIONS=--max-old-space-size=8192，可重跑；仍失败再加大或关其它占内存进程"
+            $why = if ($logText -match 'out of memory|JavaScript heap out of memory|ERR_WORKER_OUT_OF_MEMORY') {
+                "Node 堆内存不足（OOM）。生产构建已关并行并抬堆到 8G；可关占内存进程后重跑"
             } elseif ($logText -match 'VUE_CLI_SERVICE_PAGE' -or ($dirs.Count -gt 0 -and $dirs -notcontains 'main')) {
                 "多为残留 VUE_CLI_SERVICE_PAGE 只打单页"
             } else {

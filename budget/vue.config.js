@@ -515,6 +515,9 @@ const pages = targetPage && allPages[targetPage]
 
 module.exports = defineConfig({
   transpileDependencies: [/@univerjs/, 'rxjs'],
+  // 全量 MPA 生产构建页数多、单文件大；thread-loader / Terser Worker 并行易把堆打满（ERR_WORKER_OUT_OF_MEMORY）。
+  // 仅生产构建走串行，开发 serve 不受影响。
+  parallel: !isProduction,
   // ==================== 多页面配置 ====================
   pages: pages,
 
