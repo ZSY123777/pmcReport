@@ -51,7 +51,8 @@ export default {
     rowHeights: { type: Array, default: () => [] },
     styleMap: { type: Array, default: () => [] },
     styleGrid: { type: Array, default: () => [] },
-    headerSpan: { type: Number, default: 1 }
+    headerSpan: { type: Number, default: 1 },
+    headerFill: { type: String, default: '' }
   },
   mounted() {
     this.initUniver()
@@ -101,6 +102,16 @@ export default {
       ;(this.styleMap || []).forEach((source, index) => {
         styles[`s${index + 1}`] = univerStyle(source)
       })
+      if (this.headerFill) {
+        styles.h = {
+          ff: '微软雅黑',
+          fs: 9,
+          vt: 2,
+          bl: 1,
+          bg: { rgb: this.headerFill },
+          bd: hairline()
+        }
+      }
       const cellData = {}
       const width = colCount
       const styleAt = (row, col) => {
@@ -112,7 +123,7 @@ export default {
         const values = row === 0 ? headers : (rows[row - 1] || [])
         for (let col = 0; col < colCount; col += 1) {
           const text = values[col] != null ? String(values[col]) : ''
-          const cell = { s: styleAt(row, col) }
+          const cell = { s: row === 0 && this.headerFill ? 'h' : styleAt(row, col) }
           if (text) cell.v = text
           line[col] = cell
         }

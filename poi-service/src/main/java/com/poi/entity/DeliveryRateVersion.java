@@ -17,7 +17,7 @@ public class DeliveryRateVersion {
     @TableId(type = IdType.AUTO)
     private Long id;
 
-    /** smt、pcb、inventory、outsource、expiry、projbom、reqmgmt、plancalc、orderdlv 或 bnboard */
+    /** smt、pcb、inventory、outsource、expiry、projbom、reqmgmt、plancalc、orderdlv、bnboard 或 sapmodel */
     private String kind;
 
     private Integer versionNo;

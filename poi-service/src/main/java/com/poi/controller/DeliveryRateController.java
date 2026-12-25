@@ -1,6 +1,7 @@
 package com.poi.controller;
 
 import com.poi.common.Result;
+import com.poi.controller.FileVaultAuthController;
 import com.poi.entity.DeliveryRateVersion;
 import com.poi.service.DeliveryRateService;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -22,7 +23,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * SMT / PCB 交付达成率、盘点结果、外协调料、过期重检、项目BOM清单、需求管理、物料计划、下单与交期跟踪、瓶颈物料看板：上传简单表，按版本查看。
+ * SMT / PCB 交付达成率、盘点结果、外协调料、过期重检、项目BOM清单、机种对应维护、需求管理、物料计划、下单与交期跟踪、瓶颈物料看板：上传简单表，按版本查看。
  */
 @RestController
 @RequestMapping("/deliveryRate")
@@ -35,9 +36,10 @@ public class DeliveryRateController {
     public Result<Map<String, Object>> importExcel(@RequestParam("kind") String kind,
                                                     @RequestParam("file") MultipartFile file,
                                                     @RequestParam(value = "remark", required = false) String remark,
+                                                    @RequestParam(value = "fileName", required = false) String fileName,
                                                     HttpServletRequest request) {
         try {
-            Map<String, Object> data = deliveryRateService.importExcel(kind, file, remark, username(request));
+            Map<String, Object> data = deliveryRateService.importExcel(kind, file, remark, username(request), fileName);
             return Result.success("已生成新版本", data);
         } catch (IllegalArgumentException e) {
             return Result.error(e.getMessage());
@@ -93,12 +95,20 @@ public class DeliveryRateController {
     @GetMapping("/versions/{id}/original")
     public void downloadOriginal(@PathVariable("id") long id,
                                  @RequestParam("kind") String kind,
+                                 HttpServletRequest request,
                                  HttpServletResponse response) {
         try {
-            DeliveryRateVersion row = deliveryRateService.getOriginal(id, kind);
-            byte[] bytes = row.getFileBytes();
-            String fileName = row.getFileName() == null || row.getFileName().trim().isEmpty()
-                    ? "delivery.xlsx" : row.getFileName().trim();
+            byte[] bytes;
+            String fileName;
+            if ("sapmodel".equalsIgnoreCase(kind == null ? "" : kind.trim())) {
+                bytes = deliveryRateService.sapModelDownloadExcel(id, kind, FileVaultAuthController.resolveToken(request));
+                fileName = "机种对应.xlsm";
+            } else {
+                DeliveryRateVersion row = deliveryRateService.getOriginal(id, kind);
+                bytes = row.getFileBytes();
+                fileName = row.getFileName() == null || row.getFileName().trim().isEmpty()
+                        ? "delivery.xlsx" : row.getFileName().trim();
+            }
             String encoded = URLEncoder.encode(fileName, StandardCharsets.UTF_8).replace("+", "%20");
             String asciiFallback = fileName.replaceAll("[^\\x00-\\x7F]", "_");
             if (asciiFallback.isEmpty()) {
@@ -115,6 +125,38 @@ public class DeliveryRateController {
         } catch (Exception e) {
             writeDownloadError(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "下载失败");
         }
+    }
+
+    @GetMapping("/template")
+    public void downloadTemplate(@RequestParam("kind") String kind,
+                                 HttpServletRequest request,
+                                 HttpServletResponse response) {
+        try {
+            byte[] bytes = deliveryRateService.templateExcel(kind, FileVaultAuthController.resolveToken(request));
+            String fileName = "机种对应-模板.xlsm";
+            String encoded = URLEncoder.encode(fileName, StandardCharsets.UTF_8).replace("+", "%20");
+            response.setContentType("application/octet-stream");
+            response.setHeader("Content-Disposition",
+                    "attachment; filename=\"model-map-template.xlsm\"; filename*=UTF-8''" + encoded);
+            response.setContentLength(bytes.length);
+            response.getOutputStream().write(bytes);
+            response.getOutputStream().flush();
+        } catch (IllegalArgumentException e) {
+            writeDownloadError(response, HttpServletResponse.SC_BAD_REQUEST, e.getMessage());
+        } catch (Exception e) {
+            writeDownloadError(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "下载失败");
+        }
+    }
+
+    private static String sapModelDownloadName(String originalName) {
+        String lower = originalName == null ? "" : originalName.toLowerCase();
+        if (lower.endsWith(".xlsm")) {
+            return "机种对应.xlsm";
+        }
+        if (lower.endsWith(".xls")) {
+            return "机种对应.xls";
+        }
+        return "机种对应.xlsx";
     }
 
     private static void writeDownloadError(HttpServletResponse response, int status, String message) {

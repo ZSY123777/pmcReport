@@ -1,10 +1,10 @@
 <template>
-  <div class="paper-warm-root dr-page">
+  <div class="paper-warm-root dr-page" :class="{ 'dr-page--left': compactTable }">
     <header class="dr-bar">
       <h1>{{ pageTitle }}</h1>
       <div class="dr-tools">
         <el-select
-          v-if="versions.length"
+          v-if="versions.length && !versionInDialog"
           v-model="currentId"
           class="dr-version paper-input"
           placeholder="选择版本"
@@ -18,7 +18,51 @@
             :value="item.id"
           />
         </el-select>
+        <template v-if="compactTable">
+          <el-button
+            v-if="versions.length && versionInDialog"
+            @click="openVersionDialog"
+          >{{ versionButtonLabel }}</el-button>
+          <el-button
+            v-if="showTemplate"
+            :disabled="downloadingTemplate"
+            @click="downloadTemplate"
+          >{{ downloadingTemplate ? '下载中…' : '下载模板' }}</el-button>
+          <el-upload
+            :auto-upload="false"
+            :show-file-list="false"
+            accept=".xlsx,.xlsm,.xls"
+            :disabled="uploading"
+            :on-change="onFile"
+          >
+            <el-button type="primary" :loading="uploading">上传</el-button>
+          </el-upload>
+          <el-button
+            v-if="currentId"
+            :disabled="downloading"
+            @click="downloadOriginal"
+          >{{ downloading ? '下载中…' : '下载' }}</el-button>
+          <el-button
+            v-if="checkDupInColumn && headers.length"
+            @click="checkColumnDuplicates"
+          >校验重复值</el-button>
+        </template>
+        <template v-else>
+        <button
+          v-if="versions.length && versionInDialog"
+          type="button"
+          class="dr-btn dr-btn--ghost"
+          @click="openVersionDialog"
+        >{{ versionButtonLabel }}</button>
+        <button
+          v-if="showTemplate"
+          type="button"
+          class="dr-btn dr-btn--ghost"
+          :disabled="downloadingTemplate"
+          @click="downloadTemplate"
+        >{{ downloadingTemplate ? '下载中…' : '下载模板' }}</button>
         <el-input
+          v-if="showRemark"
           v-model="remark"
           class="dr-remark paper-input"
           clearable
@@ -43,21 +87,76 @@
           @click="downloadOriginal"
         >{{ downloading ? '下载中…' : '下载' }}</button>
         <button
-          v-if="headers.length"
+          v-if="showEditor && headers.length"
           type="button"
           class="dr-btn dr-btn--ghost"
           @click="openEditor"
         >编辑</button>
+        <button
+          v-if="checkDupInColumn && headers.length"
+          type="button"
+          class="dr-btn dr-btn--ghost"
+          @click="checkColumnDuplicates"
+        >校验重复值</button>
         <button
           v-if="currentId"
           type="button"
           class="dr-btn dr-btn--quiet"
           @click="removeVersion"
         >删除</button>
+        </template>
       </div>
     </header>
 
-    <section v-if="headers.length" class="dr-sheet">
+    <section v-if="headers.length && compactTable" class="dr-normal-table">
+      <el-table
+        :data="normalTableRows"
+        border
+        size="small"
+        class="paper-table"
+        empty-text="没有符合筛选的行"
+        :fit="false"
+      >
+        <el-table-column prop="_n" label="序号" width="64" align="center" />
+        <el-table-column
+          v-for="(header, index) in headers"
+          :key="index"
+          :prop="'c' + index"
+          :label="header"
+          :width="normalColWidth(index)"
+        >
+          <template #header>
+            <div class="dr-normal-th">
+              <span>{{ header }}</span>
+              <button
+                type="button"
+                class="dr-icon"
+                :class="{ 'is-on': isFiltered(index) }"
+                aria-label="筛选"
+                @click.stop="openFilter(index, $event)"
+              >
+                <svg viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M2 3h12l-4.5 5.2V13l-3 1.2V8.2z" />
+                </svg>
+              </button>
+            </div>
+          </template>
+        </el-table-column>
+      </el-table>
+      <div class="dr-normal-pager">
+        <el-pagination
+          v-model:current-page="tablePage"
+          v-model:page-size="tablePageSize"
+          :page-sizes="tablePageSizes"
+          :total="normalFilteredRows.length"
+          layout="total, sizes, prev, pager, next"
+          background
+          small
+          @size-change="resetTablePage"
+        />
+      </div>
+    </section>
+    <section v-else-if="headers.length" class="dr-sheet">
       <table>
         <colgroup>
           <col style="width: 56px" />
@@ -130,22 +229,50 @@
     <section v-else-if="loading" class="dr-empty">正在载入</section>
     <section v-else class="dr-empty">
       <p>还没有版本</p>
-      <el-upload
-        :auto-upload="false"
-        :show-file-list="false"
-        accept=".xlsx,.xlsm,.xls"
-        :disabled="uploading"
-        :on-change="onFile"
-      >
-        <button type="button" class="dr-btn dr-btn--primary" :disabled="uploading">
-          {{ uploading ? '上传中…' : '上传 Excel' }}
-        </button>
-      </el-upload>
+      <div class="dr-empty-actions">
+        <template v-if="compactTable">
+          <el-button
+            v-if="showTemplate"
+            :disabled="downloadingTemplate"
+            @click="downloadTemplate"
+          >{{ downloadingTemplate ? '下载中…' : '下载模板' }}</el-button>
+          <el-upload
+            :auto-upload="false"
+            :show-file-list="false"
+            accept=".xlsx,.xlsm,.xls"
+            :disabled="uploading"
+            :on-change="onFile"
+          >
+            <el-button type="primary" :loading="uploading">上传 Excel</el-button>
+          </el-upload>
+        </template>
+        <template v-else>
+        <button
+          v-if="showTemplate"
+          type="button"
+          class="dr-btn dr-btn--ghost"
+          :disabled="downloadingTemplate"
+          @click="downloadTemplate"
+        >{{ downloadingTemplate ? '下载中…' : '下载模板' }}</button>
+        <el-upload
+          :auto-upload="false"
+          :show-file-list="false"
+          accept=".xlsx,.xlsm,.xls"
+          :disabled="uploading"
+          :on-change="onFile"
+        >
+          <button type="button" class="dr-btn dr-btn--primary" :disabled="uploading">
+            {{ uploading ? '上传中…' : '上传 Excel' }}
+          </button>
+        </el-upload>
+        </template>
+      </div>
     </section>
 
     <div
       v-if="filterOpen"
       class="dr-filter-panel"
+      :class="{ 'is-full': compactTable }"
       :style="{ left: filterPos.x + 'px', top: filterPos.y + 'px' }"
       @click.stop
     >
@@ -162,6 +289,96 @@
         <button type="button" class="is-primary" @click="applyFilter">确定</button>
       </div>
     </div>
+
+    <el-dialog
+      v-model="versionOpen"
+      :title="versionButtonLabel"
+      width="860px"
+      append-to-body
+      class="dr-version-dialog"
+    >
+      <el-table
+        :data="versionTableRows"
+        border
+        size="small"
+        class="paper-table"
+        empty-text="还没有版本"
+        :fit="false"
+        @row-click="onVersionRowClick"
+      >
+        <el-table-column label="版本" width="80" align="center">
+          <template #default="{ row }">v{{ row.versionNo }}</template>
+        </el-table-column>
+        <el-table-column
+          prop="fileName"
+          label="文件"
+          :width="versionColWidth('fileName', '文件')"
+        >
+          <template #default="{ row }">{{ row.fileName || '—' }}</template>
+        </el-table-column>
+        <el-table-column
+          prop="createdBy"
+          label="上传人"
+          :width="versionColWidth('createdBy', '上传人')"
+        >
+          <template #default="{ row }">{{ row.createdBy || '—' }}</template>
+        </el-table-column>
+        <el-table-column
+          prop="createdAt"
+          label="上传时间"
+          :width="versionColWidth('createdAt', '上传时间')"
+        >
+          <template #default="{ row }">{{ row.createdAt || '—' }}</template>
+        </el-table-column>
+        <el-table-column label="下载" width="88" align="center">
+          <template #default="{ row }">
+            <el-button
+              size="small"
+              :disabled="downloadingId === row.id"
+              @click.stop="downloadVersion(row)"
+            >{{ downloadingId === row.id ? '下载中…' : '下载' }}</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+      <div class="dr-normal-pager">
+        <el-pagination
+          v-model:current-page="versionPage"
+          v-model:page-size="versionPageSize"
+          :page-sizes="tablePageSizes"
+          :total="versions.length"
+          layout="total, sizes, prev, pager, next"
+          background
+          small
+          @size-change="resetVersionPage"
+        />
+      </div>
+    </el-dialog>
+
+    <el-dialog
+      v-model="dupOpen"
+      title="校验重复值"
+      width="860px"
+      append-to-body
+      class="dr-dup-dialog"
+    >
+      <el-table
+        :data="dupTableRows"
+        border
+        size="small"
+        class="paper-table"
+        empty-text="没有重复值"
+        :fit="false"
+      >
+        <el-table-column prop="_n" label="序号" width="64" align="center" />
+        <el-table-column
+          v-for="(header, index) in headers"
+          :key="index"
+          :prop="'c' + index"
+          :label="header"
+          :width="normalColWidth(index)"
+        />
+      </el-table>
+    </el-dialog>
 
     <el-dialog
       v-model="editorOpen"
@@ -181,6 +398,7 @@
         :style-map="styleMap"
         :style-grid="styleGrid"
         :header-span="headerSpan"
+        :header-fill="greenHeader ? '#92D050' : ''"
       />
       <template #footer>
         <el-input v-model="editorRemark" class="dr-editor-remark" placeholder="新版本备注" />
@@ -197,6 +415,7 @@ import DeliverySheet from './DeliverySheet.vue'
 import {
   deleteDeliveryVersion,
   downloadDeliveryOriginal,
+  downloadDeliveryTemplate,
   getDeliveryVersion,
   importDeliveryExcel,
   listDeliveryVersions,
@@ -208,7 +427,18 @@ export default {
   components: { DeliverySheet },
   props: {
     kind: { type: String, required: true },
-    pageTitle: { type: String, required: true }
+    pageTitle: { type: String, required: true },
+    plainHeader: { type: Boolean, default: false },
+    versionInDialog: { type: Boolean, default: false },
+    showTemplate: { type: Boolean, default: false },
+    downloadBaseName: { type: String, default: '' },
+    templateFileName: { type: String, default: '' },
+    checkDupInColumn: { type: Boolean, default: false },
+    greenHeader: { type: Boolean, default: false },
+    versionButtonLabel: { type: String, default: '版本' },
+    showEditor: { type: Boolean, default: true },
+    showRemark: { type: Boolean, default: true },
+    compactTable: { type: Boolean, default: false }
   },
   data() {
     return {
@@ -238,11 +468,21 @@ export default {
       filterPos: { x: 16, y: 16 },
       uploading: false,
       downloading: false,
+      downloadingTemplate: false,
+      downloadingId: null,
+      versionOpen: false,
       saving: false,
       editorOpen: false,
       editorRemark: '',
       editHeaders: [],
-      editRows: []
+      editRows: [],
+      dupOpen: false,
+      dupResult: [],
+      tablePage: 1,
+      tablePageSize: 100,
+      tablePageSizes: [100, 200, 500],
+      versionPage: 1,
+      versionPageSize: 100
     }
   },
   computed: {
@@ -255,12 +495,34 @@ export default {
     },
     headerSpan() {
       const grid = this.fullGrid
+      if (this.plainHeader) return grid.length ? 1 : 0
       let span = 0
       for (let i = 0; i < grid.length && span < 6; i += 1) {
         if (this.rowLooksLikeData(grid[i])) break
         span += 1
       }
       return span || (grid.length ? 1 : 0)
+    },
+    dupTableRows() {
+      const dupSets = this.headers.map((_, col) => {
+        const counts = new Map()
+        ;(this.rows || []).forEach((row) => {
+          const value = String(row && row[col] != null ? row[col] : '').trim()
+          if (!value) return
+          counts.set(value, (counts.get(value) || 0) + 1)
+        })
+        return new Set([...counts.entries()].filter(([, count]) => count > 1).map(([value]) => value))
+      })
+      return (this.rows || []).map((row, index) => ({ row, index })).filter(({ row }) => this.headers.some((_, col) => {
+        const value = String(row && row[col] != null ? row[col] : '').trim()
+        return value && dupSets[col].has(value)
+      })).map(({ row, index }) => {
+        const item = { _n: index + 1 }
+        this.headers.forEach((_, col) => {
+          item['c' + col] = row && row[col] != null ? row[col] : ''
+        })
+        return item
+      })
     },
     viewRows() {
       const grid = this.fullGrid
@@ -305,6 +567,29 @@ export default {
       }
       return pinned.concat(body)
     },
+    normalFilteredRows() {
+      return (this.rows || []).map((row, index) => ({ row, index })).filter(({ row }) => this.headers.every((_, col) => {
+        const picked = this.filters[col]
+        if (!picked) return true
+        return picked.includes((row && row[col]) || '')
+      })).map(({ row, index }) => {
+        const item = { _i: index, _n: index + 1 }
+        this.headers.forEach((_, col) => {
+          item['c' + col] = row && row[col] != null ? row[col] : ''
+        })
+        return item
+      })
+    },
+    normalTableRows() {
+      const size = this.tablePageSize || 100
+      const start = (Math.max(this.tablePage, 1) - 1) * size
+      return this.normalFilteredRows.slice(start, start + size)
+    },
+    versionTableRows() {
+      const size = this.versionPageSize || 100
+      const start = (Math.max(this.versionPage, 1) - 1) * size
+      return (this.versions || []).slice(start, start + size)
+    },
     filteredCount() {
       return this.viewRows.length
     },
@@ -317,6 +602,18 @@ export default {
         .filter((value) => !query || String(value).toLowerCase().includes(query))
         .sort((a, b) => String(a).localeCompare(String(b), 'zh'))
         .slice(0, 300)
+    }
+  },
+  watch: {
+    'normalFilteredRows.length'() {
+      const size = this.tablePageSize || 100
+      const maxPage = Math.max(1, Math.ceil(this.normalFilteredRows.length / size) || 1)
+      if (this.tablePage > maxPage) this.tablePage = maxPage
+    },
+    'versions.length'() {
+      const size = this.versionPageSize || 100
+      const maxPage = Math.max(1, Math.ceil((this.versions || []).length / size) || 1)
+      if (this.versionPage > maxPage) this.versionPage = maxPage
     }
   },
   mounted() {
@@ -360,6 +657,7 @@ export default {
           this.headers = []
           this.rows = []
           this.meta = {}
+          this.tablePage = 1
         }
       } catch (e) {
         ElMessage.error(e.message || '版本列表加载失败')
@@ -376,6 +674,7 @@ export default {
         this.meta = data
         this.remark = data.remark || ''
         this.filters = {}
+        this.tablePage = 1
         this.sortIndex = -1
         this.sortDir = 0
         this.originRow = Number(data.originRow) || 0
@@ -409,6 +708,65 @@ export default {
         this.uploading = false
       }
     },
+    downloadNameOf(item) {
+      if (this.kind === 'sapmodel') return '机种对应.xlsm'
+      if (this.downloadBaseName) {
+        const raw = (item && item.fileName) || ''
+        const lower = String(raw).toLowerCase()
+        if (lower.endsWith('.xlsm')) return `${this.downloadBaseName}.xlsm`
+        if (lower.endsWith('.xls')) return `${this.downloadBaseName}.xls`
+        return `${this.downloadBaseName}.xlsx`
+      }
+      return (item && item.fileName) || (this.meta && this.meta.fileName) || 'delivery.xlsx'
+    },
+    async downloadTemplate() {
+      this.downloadingTemplate = true
+      try {
+        await downloadDeliveryTemplate(this.kind, this.templateFileName || '机种对应-模板.xlsm')
+      } catch (e) {
+        ElMessage.error(e.message || '下载失败')
+      } finally {
+        this.downloadingTemplate = false
+      }
+    },
+    openVersionDialog() {
+      this.versionPage = 1
+      this.versionOpen = true
+    },
+    resetVersionPage() {
+      this.versionPage = 1
+    },
+    onVersionRowClick(row) {
+      if (row && row.id) this.pickVersion(row.id)
+    },
+    versionColWidth(key, label) {
+      const texts = [label || '']
+      ;(this.versions || []).forEach((item) => {
+        texts.push(item && item[key] != null ? String(item[key]) : '—')
+      })
+      const longest = texts.reduce((max, text) => Math.max(max, text.length), 0)
+      return Math.max(88, longest * 9 + 32)
+    },
+    async pickVersion(id) {
+      this.currentId = id
+      this.versionOpen = false
+      await this.loadVersion(id)
+    },
+    async downloadVersion(item) {
+      if (!item || !item.id) return
+      if (item.hasOriginal === false) {
+        ElMessage.warning('这个版本没有保存原文件')
+        return
+      }
+      this.downloadingId = item.id
+      try {
+        await downloadDeliveryOriginal(this.kind, item.id, this.downloadNameOf(item))
+      } catch (e) {
+        ElMessage.error(e.message || '下载失败')
+      } finally {
+        this.downloadingId = null
+      }
+    },
     async downloadOriginal() {
       if (!this.currentId) return
       const current = (this.versions || []).find((item) => item.id === this.currentId)
@@ -418,8 +776,7 @@ export default {
       }
       this.downloading = true
       try {
-        const name = (this.meta && this.meta.fileName) || (current && current.fileName) || 'delivery.xlsx'
-        await downloadDeliveryOriginal(this.kind, this.currentId, name)
+        await downloadDeliveryOriginal(this.kind, this.currentId, this.downloadNameOf(current))
       } catch (e) {
         ElMessage.error(e.message || '下载失败')
       } finally {
@@ -441,6 +798,25 @@ export default {
       } catch (e) {
         ElMessage.error(e.message || '删除失败')
       }
+    },
+    checkColumnDuplicates() {
+      const result = []
+      for (let col = 0; col < this.headers.length; col += 1) {
+        const seen = new Map()
+        this.rows.forEach((row, index) => {
+          const value = String(row && row[col] != null ? row[col] : '').trim()
+          if (!value) return
+          if (!seen.has(value)) seen.set(value, [])
+          seen.get(value).push((this.originRow || 0) + index + 2)
+        })
+        const dups = []
+        seen.forEach((rows, value) => {
+          if (rows.length > 1) dups.push({ value, count: rows.length, rows })
+        })
+        result.push({ header: this.headers[col], dups })
+      }
+      this.dupResult = result
+      this.dupOpen = true
     },
     openEditor() {
       this.editorRemark = ''
@@ -491,6 +867,14 @@ export default {
     isFiltered(index) {
       return !!this.filters[index]
     },
+    normalColWidth(index) {
+      const texts = [this.headers[index] || '']
+      ;(this.rows || []).forEach((row) => {
+        texts.push(row && row[index] != null ? String(row[index]) : '')
+      })
+      const longest = texts.reduce((max, text) => Math.max(max, text.length), 0)
+      return Math.max(160, longest * 9 + 88)
+    },
     openFilter(index, event) {
       this.filterIndex = index
       this.filterQuery = ''
@@ -508,20 +892,30 @@ export default {
     applyFilter() {
       const all = new Set()
       this.rows.forEach((row) => all.add(row[this.filterIndex] || ''))
-      if (!this.filterDraft.length || this.filterDraft.length >= all.size) {
+      let picked = this.filterDraft.slice()
+      if (this.compactTable && this.filterQuery.trim()) {
+        const visible = new Set(this.filterChoices)
+        picked = picked.filter((value) => visible.has(value))
+      }
+      if (!picked.length || picked.length >= all.size) {
         const next = { ...this.filters }
         delete next[this.filterIndex]
         this.filters = next
       } else {
-        this.filters = { ...this.filters, [this.filterIndex]: this.filterDraft.slice() }
+        this.filters = { ...this.filters, [this.filterIndex]: picked }
       }
+      this.tablePage = 1
       this.filterOpen = false
     },
     clearFilter() {
       const next = { ...this.filters }
       delete next[this.filterIndex]
       this.filters = next
+      this.tablePage = 1
       this.filterOpen = false
+    },
+    resetTablePage() {
+      this.tablePage = 1
     },
     rowLooksLikeData(cells) {
       let text = 0
@@ -540,7 +934,12 @@ export default {
       if (row._pin) style.top = row._top
       const look = this.lookOf(row._i, cell.c)
       if (look) Object.assign(style, look)
-      if (row._pin && !style.background) style.background = '#fffdf8'
+      if (this.greenHeader && row._pin) {
+        style.background = '#92D050'
+        style.fontWeight = 700
+      } else if (row._pin && !style.background) {
+        style.background = '#fffdf8'
+      }
       return style
     },
     rebuildMerges() {
@@ -756,6 +1155,93 @@ export default {
   color: #9a4a3a;
 }
 
+.dr-empty-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: center;
+  align-items: center;
+}
+
+.dr-page--left .dr-bar {
+  justify-content: flex-start;
+}
+
+.dr-page--left .dr-tools {
+  justify-content: flex-start;
+}
+
+.dr-normal-table {
+  flex: 0 1 auto;
+  align-self: flex-start;
+  width: max-content;
+  max-width: 100%;
+  min-height: 0;
+  overflow: auto;
+}
+
+.dr-normal-table .paper-table {
+  width: max-content;
+}
+
+.dr-normal-pager {
+  margin-top: 12px;
+  display: flex;
+  justify-content: flex-start;
+}
+
+.dr-normal-table .el-table__cell {
+  user-select: text;
+}
+
+.dr-normal-table .el-table .cell,
+.dr-dup-dialog .el-table .cell,
+.dr-version-dialog .el-table .cell {
+  white-space: nowrap;
+  overflow: visible;
+  text-overflow: unset;
+}
+
+.dr-normal-th {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.dr-dup-dialog .paper-table,
+.dr-version-dialog .paper-table {
+  width: max-content;
+  max-width: 100%;
+}
+
+.dr-version-dialog .el-table__body tr {
+  cursor: pointer;
+}
+
+.dr-dup-ok,
+.dr-dup-list p {
+  margin: 0;
+  color: var(--paper-text-secondary, #6b6258);
+}
+
+.dr-dup-list section + section {
+  margin-top: 16px;
+}
+
+.dr-dup-list h3 {
+  margin: 0 0 8px;
+  font-size: 15px;
+}
+
+.dr-dup-list ul {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.dr-dup-list li + li {
+  margin-top: 6px;
+}
+
 .dr-sheet {
   flex: 1;
   min-height: 0;
@@ -957,6 +1443,18 @@ th:focus-within .dr-th,
   white-space: nowrap;
 }
 
+.dr-filter-panel.is-full {
+  width: max-content;
+  min-width: 240px;
+  max-width: min(720px, calc(100vw - 24px));
+}
+
+.dr-filter-panel.is-full .dr-filter-list span {
+  overflow: visible;
+  text-overflow: unset;
+  white-space: normal;
+}
+
 .dr-filter-actions {
   display: flex;
   justify-content: flex-end;
@@ -1047,5 +1545,21 @@ body.dr-resizing-row,
 body.dr-resizing-row * {
   cursor: row-resize !important;
   user-select: none !important;
+}
+
+.el-dialog.dr-version-dialog .el-table .cell {
+  white-space: nowrap;
+  overflow: visible;
+  text-overflow: unset;
+}
+
+.el-dialog.dr-version-dialog .el-table__body tr {
+  cursor: pointer;
+}
+
+.el-dialog.dr-version-dialog .dr-normal-pager {
+  margin-top: 12px;
+  display: flex;
+  justify-content: flex-start;
 }
 </style>

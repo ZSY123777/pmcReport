@@ -48,9 +48,13 @@ public final class PortalPageCatalog {
         add(list, "webFetch", "工单统计批量", "脚本与工具", "/webFetch/");
         add(list, "webFetch2", "工单制程批量", "脚本与工具", "/webFetch2/");
         add(list, "agentCommand", "测试 Agent", "测试页面", "/agentCommand/");
-        add(list, "scriptVault", "宏 Excel 版本库", "文件与版本", "/scriptVault");
-        add(list, "macroInject", "宏注入", "文件与版本", "/macroInject/");
-        add(list, "fileVault", "文件库", "文件与版本", "/fileVault/");
+        add(list, "scriptVault", "宏 Excel 版本库", "文件存储", "/scriptVault");
+        add(list, "macroInject", "宏注入", "文件存储", "/macroInject/");
+        add(list, "fileVault", "文件库", "文件存储", "/fileVault/");
+        add(list, "mtrMirrorProject", "项目关系", "文件存储", "/mtrMirrorProject/");
+        add(list, "mtrMirrorBasic", "物料基础", "文件存储", "/mtrMirrorBasic/");
+        add(list, "mtrMirrorMpn", "制造商料号", "文件存储", "/mtrMirrorMpn/");
+        add(list, "mtrMirrorRevs", "物料版本", "文件存储", "/mtrMirrorRevs/");
         add(list, "lplan", "物料总需求", "其他", "/lplan");
         add(list, "demandPlan", "产销表（线上）", "其他", "/demandPlan");
         add(list, "order", "Order", "其他", "/order");
@@ -75,7 +79,7 @@ public final class PortalPageCatalog {
         add(list, "mpProjectBom", "项目BOM清单", "物料计划 · 主数据", "/mpProjectBom/");
         add(list, "mpAltMaterialLib", "替代料库（待开发）", "物料计划 · 主数据", "");
         add(list, "mpStockOpoQuery", "库存/OPO数据查询（待开发）", "物料计划 · 主数据", "");
-        add(list, "mpProjSapModel", "项目代码对应SAP机种（待开发）", "物料计划 · 主数据", "");
+        add(list, "mpProjSapModel", "机种对应", "生产计划 · 机种对应", "/mpProjSapModel/");
         add(list, "mpPartReconcile", "料号对账（待开发）", "物料计划 · 主数据", "");
         add(list, "mpReqMgmt", "需求管理", "物料计划 · 物料需求", "/mpReqMgmt/");
         add(list, "mpPlanCalc", "物料计划", "物料计划 · 物料需求", "/mpPlanCalc/");

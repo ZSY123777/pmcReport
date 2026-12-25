@@ -31,6 +31,10 @@ docs/dev-handbooks/<pageKey>.md
 | fileVault | [fileVault.md](./fileVault.md) | 文件库登录与库 |
 | scriptVault | [scriptVault.md](./scriptVault.md) | 宏 Excel 版本库 |
 | macroInject | [macroInject.md](./macroInject.md) | 宏注入工具 |
+| mtrMirrorProject | [mtrMirrorProject.md](./mtrMirrorProject.md) | 项目关系副本查询 |
+| mtrMirrorBasic | [mtrMirrorBasic.md](./mtrMirrorBasic.md) | 物料基础副本查询 |
+| mtrMirrorMpn | [mtrMirrorMpn.md](./mtrMirrorMpn.md) | 制造商料号副本查询 |
+| mtrMirrorRevs | [mtrMirrorRevs.md](./mtrMirrorRevs.md) | 物料版本副本查询 |
 | agentCommand | [agentCommand.md](./agentCommand.md) | Agent 调试 |
 
 ### 数据与计划
@@ -42,6 +46,7 @@ docs/dev-handbooks/<pageKey>.md
 | smtDeliveryRate | [deliveryRate.md](./deliveryRate.md) | SMT 交付达成率 |
 | mpExpiryRecheck | [mpExpiryRecheck.md](./mpExpiryRecheck.md) | 过期重检 |
 | mpProjectBom | [mpProjectBom.md](./mpProjectBom.md) | 项目BOM清单 |
+| mpProjSapModel | [mpProjSapModel.md](./mpProjSapModel.md) | 机种对应 |
 | mpReqMgmt | [mpReqMgmt.md](./mpReqMgmt.md) | 需求管理 |
 | mpPlanCalc | [mpPlanCalc.md](./mpPlanCalc.md) | 物料计划 |
 | mpOrderDelivery | [mpOrderDelivery.md](./mpOrderDelivery.md) | 下单与交期跟踪 |

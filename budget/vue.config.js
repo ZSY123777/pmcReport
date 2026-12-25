@@ -114,6 +114,34 @@ const allPages = {
     title: '文件库',
     chunks: ['chunk-vendors', 'chunk-common', 'fileVault']
   },
+  mtrMirrorProject: {
+    entry: 'src/pages/mtrMirrorProject/main.js',
+    template: 'public/index.html',
+    filename: 'mtrMirrorProject/index.html',
+    title: '项目关系',
+    chunks: ['chunk-vendors', 'chunk-common', 'mtrMirrorProject']
+  },
+  mtrMirrorBasic: {
+    entry: 'src/pages/mtrMirrorBasic/main.js',
+    template: 'public/index.html',
+    filename: 'mtrMirrorBasic/index.html',
+    title: '物料基础',
+    chunks: ['chunk-vendors', 'chunk-common', 'mtrMirrorBasic']
+  },
+  mtrMirrorMpn: {
+    entry: 'src/pages/mtrMirrorMpn/main.js',
+    template: 'public/index.html',
+    filename: 'mtrMirrorMpn/index.html',
+    title: '制造商料号',
+    chunks: ['chunk-vendors', 'chunk-common', 'mtrMirrorMpn']
+  },
+  mtrMirrorRevs: {
+    entry: 'src/pages/mtrMirrorRevs/main.js',
+    template: 'public/index.html',
+    filename: 'mtrMirrorRevs/index.html',
+    title: '物料版本',
+    chunks: ['chunk-vendors', 'chunk-common', 'mtrMirrorRevs']
+  },
   userManage: {
     entry: 'src/pages/userManage/main.js',
     template: 'public/index.html',
@@ -239,6 +267,13 @@ const allPages = {
     filename: 'mpProjectBom/index.html',
     title: '项目BOM清单',
     chunks: ['chunk-vendors', 'chunk-common', 'mpProjectBom']
+  },
+  mpProjSapModel: {
+    entry: 'src/pages/mpProjSapModel/main.js',
+    template: 'public/index.html',
+    filename: 'mpProjSapModel/index.html',
+    title: '机种对应',
+    chunks: ['chunk-vendors', 'chunk-common', 'mpProjSapModel']
   },
   mpReqMgmt: {
     entry: 'src/pages/mpReqMgmt/main.js',
@@ -650,6 +685,10 @@ module.exports = defineConfig({
         { from: /^\/fileVault\/permission/, to: '/fileVault/index.html' },
         { from: /^\/fileVault\/login/, to: '/fileVault/index.html' },
         { from: /^\/fileVault/, to: '/fileVault/index.html' },
+        { from: /^\/mtrMirrorProject/, to: '/mtrMirrorProject/index.html' },
+        { from: /^\/mtrMirrorBasic/, to: '/mtrMirrorBasic/index.html' },
+        { from: /^\/mtrMirrorMpn/, to: '/mtrMirrorMpn/index.html' },
+        { from: /^\/mtrMirrorRevs/, to: '/mtrMirrorRevs/index.html' },
         { from: /^\/userManage/, to: '/userManage/index.html' },
         { from: /^\/outThPerm/, to: '/outThPerm/index.html' },
         { from: /^\/accessMatrix/, to: '/accessMatrix/index.html' },
@@ -668,6 +707,7 @@ module.exports = defineConfig({
         { from: /^\/twOutsourceCoord/, to: '/twOutsourceCoord/index.html' },
         { from: /^\/mpExpiryRecheck/, to: '/mpExpiryRecheck/index.html' },
         { from: /^\/mpProjectBom/, to: '/mpProjectBom/index.html' },
+        { from: /^\/mpProjSapModel/, to: '/mpProjSapModel/index.html' },
         { from: /^\/mpReqMgmt/, to: '/mpReqMgmt/index.html' },
         { from: /^\/mpPlanCalc/, to: '/mpPlanCalc/index.html' },
         { from: /^\/mpOrderDelivery/, to: '/mpOrderDelivery/index.html' },
@@ -749,6 +789,7 @@ module.exports = defineConfig({
             || req.url.includes('/materialStockExport/export')
             || req.url.includes('/rdDemandShare/original')
             || req.url.includes('/deliveryRate/versions/')
+            || req.url.includes('/deliveryRate/template')
             || req.url.includes('/prod-demand-plan/export')
           )) {
             proxyReq.setHeader('Accept-Encoding', 'identity')

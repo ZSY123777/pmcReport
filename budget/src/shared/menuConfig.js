@@ -70,6 +70,21 @@ export const MENU_DEFAULT = [
         ]
       },
       {
+        id: 'pcModelMap',
+        title: '机种对应',
+        items: [
+          {
+            id: 'mpProjSapModel',
+            pageKey: 'mpProjSapModel',
+            label: '机种对应：上传 Excel，按版本查看',
+            desc: '机种对应',
+            path: '/mpProjSapModel/',
+            type: 'primary',
+            hint: '下载模板后按机种-PC、机种-MC 两列填写；版本在弹窗里看文件、上传人和上传时间'
+          }
+        ]
+      },
+      {
         id: 'pcWorkOrder',
         title: '工单管理',
         items: [
@@ -167,7 +182,6 @@ export const MENU_DEFAULT = [
           pendingMenuItem('mpAltMaterialLib', '替代料库（待开发）', '替代料库：从项目BOM清单获取（功能待开发）'),
           pendingMenuItem('mpStockOpoQuery', '库存/OPO数据查询（待开发）', '库存/OPO数据查询：来源 SAP（功能待开发）'),
           // 「料号对应项目/PM查询」本地已有 mtrPartQuery，不重复占位
-          pendingMenuItem('mpProjSapModel', '项目代码对应SAP机种代码（待开发）', '项目代码对应 SAP 机种代码（功能待开发）'),
           pendingMenuItem('mpPartReconcile', '料号对账（待开发）', '料号对账（功能待开发）')
         ]
       },
@@ -380,11 +394,15 @@ export const MENU_DEFAULT = [
   },
   {
     id: 'fileVersion',
-    title: '文件与版本',
+    title: '文件存储',
     items: [
       { id: 'scriptVault', pageKey: 'scriptVault', label: '宏代码 Excel 存档与版本', desc: '宏 Excel 版本库', path: '/scriptVault', type: 'info' },
       { id: 'macroInject', pageKey: 'macroInject', label: '选已上架宏 · 注入 Excel 后下载 xlsm', desc: '宏注入', path: '/macroInject/', type: 'info', hint: '权限矩阵授权。注入会叠在原宏上，同名宏替换。不入库。' },
-      { id: 'fileVault', pageKey: 'fileVault', label: '分类归档 · 覆盖留历史 · 登录态本地保存', desc: '文件库', path: '/fileVault/', type: 'info', featured: true, badge: '需登录', badgeType: 'warning', hint: '与本页共用同一登录态' }
+      { id: 'fileVault', pageKey: 'fileVault', label: '分类归档 · 覆盖留历史 · 登录态本地保存', desc: '文件库', path: '/fileVault/', type: 'info', featured: true, badge: '需登录', badgeType: 'warning', hint: '与本页共用同一登录态' },
+      { id: 'mtrMirrorProject', pageKey: 'mtrMirrorProject', label: '料号项目关系副本查询', desc: '项目关系', path: '/mtrMirrorProject/', type: 'info' },
+      { id: 'mtrMirrorBasic', pageKey: 'mtrMirrorBasic', label: '物料基础副本查询', desc: '物料基础', path: '/mtrMirrorBasic/', type: 'info' },
+      { id: 'mtrMirrorMpn', pageKey: 'mtrMirrorMpn', label: '制造商料号副本查询', desc: '制造商料号', path: '/mtrMirrorMpn/', type: 'info' },
+      { id: 'mtrMirrorRevs', pageKey: 'mtrMirrorRevs', label: '物料版本副本查询', desc: '物料版本', path: '/mtrMirrorRevs/', type: 'info' }
     ]
   },
   {
@@ -781,6 +799,10 @@ function buildCatalogItem(ci, sectionTitle) {
       if (/待开发/.test(String(label || ''))) label = def.label
       if (/待开发/.test(String(desc || ''))) desc = def.desc
     }
+    if (catalogId === 'mpProjSapModel' && !def.custom) {
+      if (/待开发|项目代码对应|机种对应维护/.test(String(label || ''))) label = def.label
+      if (/待开发|项目代码对应|机种对应维护/.test(String(desc || ''))) desc = def.desc
+    }
     if (catalogId === 'mpReqMgmt' && !def.custom) {
       if (/待开发/.test(String(label || ''))) label = def.label
       if (/待开发/.test(String(desc || ''))) desc = def.desc
@@ -901,7 +923,46 @@ export function buildMenu(config) {
   // 例外：「系统与权限」里目录新增但配置未收录的项自动补上，避免侧栏缺入口。
   // 「物料计划 / 调拨仓」待开发树以库表 menu_config 为准，不在运行时拼装。
   // 交付达成率是已做好的页：配置里还没有时补到 SMT / PCB 分组，已有同名项不重复。
-  return appendMacroInjectItem(appendOoExcelItem(appendDeliveryRateItems(appendMissingSystemPermItems(built))))
+  return placeProjSapModelItem(appendMacroInjectItem(appendOoExcelItem(appendDeliveryRateItems(appendMissingSystemPermItems(built)))))
+}
+
+/** 已保存菜单仍把机种对应挂在物料计划时，挪到生产计划的「机种对应」下。 */
+function placeProjSapModelItem(built) {
+  if (!Array.isArray(built)) return built
+  const item = ITEM_CATALOG.get('mpProjSapModel')
+  if (!item) return built
+  const isTarget = (it) => it && (it.id === 'mpProjSapModel' || it.pageKey === 'mpProjSapModel')
+  const pc = built.find((group) => group && group.id === 'pcPlan')
+    || built.find((group) => group && /生产计划/.test(String(group.title || '')))
+  if (!pc) {
+    return built
+  }
+  let found = null
+  const strip = (items) => (items || []).filter((it) => {
+    if (!isTarget(it)) return true
+    found = it
+    return false
+  })
+  for (const group of built) {
+    if (!group) continue
+    if (group.sections?.length) {
+      group.sections.forEach((section) => {
+        section.items = strip(section.items)
+      })
+    } else {
+      group.items = strip(group.items)
+    }
+  }
+  if (!pc.sections) pc.sections = []
+  let section = pc.sections.find((row) => row && (row.id === 'pcModelMap' || row.title === '机种对应'))
+  if (!section) {
+    section = { id: 'pcModelMap', title: '机种对应', items: [] }
+    const after = pc.sections.findIndex((row) => row && (row.id === 'pcProdPlan' || row.title === '生产计划'))
+    if (after >= 0) pc.sections.splice(after + 1, 0, section)
+    else pc.sections.push(section)
+  }
+  section.items = [...(section.items || []), { ...item, ...(found || {}), label: item.label, desc: item.desc, path: item.path, pageKey: item.pageKey }]
+  return built
 }
 
 /** 已保存菜单里还没有「宏注入」时，补到「文件与版本」。 */

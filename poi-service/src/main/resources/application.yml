@@ -72,6 +72,10 @@ model-prod-sales:
 macro-inject:
   api-base: http://127.0.0.1:8081/poi-api
 
+# 机种对应模板宏上传。本机连本机，正式环境在 application-prod.yml 另写。
+delivery-rate:
+  macro-api-base: http://127.0.0.1:8081/poi-api
+
 # desktop-agent（同仓目录 desktop-agent/，执行落库 agent_command）
 desktop-agent:
   base-url: http://127.0.0.1:18081
