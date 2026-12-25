@@ -59,6 +59,9 @@ public class DataCleanController {
     @Autowired
     private DataCleanMpDemandDiffService demandDiffService;
 
+    @Autowired
+    private DataCleanRdPostCleanService rdPostCleanService;
+
     /** 权限摘要 + 保留策略。{@code canUpload} 直接来自权限矩阵。 */
     @GetMapping("/scope")
     public Result<Map<String, Object>> scope(HttpServletRequest request) {
@@ -131,14 +134,33 @@ public class DataCleanController {
             cleanTmp = store.newTempFile("clean-", ".xlsx");
             DataCleanXlsxService.Result cleaned = cleanService.cleanToFile(rawTmp, cleanTmp);
 
-            // ②b 光学投产汇总 vs 上一版 → 插入「光学投产汇总变更」
-            Map<String, Object> demandDiff = demandDiffService.appendChangeSheet(
-                    cleanTmp, actor, file.getOriginalFilename(), cleaned.stats);
+            String sourceName = file.getOriginalFilename();
+            boolean rdWorkbook = DataCleanRdDemandWorkbook.isRdDemandFileName(sourceName);
+
+            // ②b 仅 RD 物料总需求整包：光学投产汇总 vs 上一版 → 插入「光学投产汇总变更」
+            Map<String, Object> demandDiff = null;
+            if (rdWorkbook) {
+                demandDiff = demandDiffService.appendChangeSheet(
+                        cleanTmp, actor, sourceName, cleaned.stats);
+            }
 
             // ③ 存档（move，不复制）
             Map<String, Object> item = store.saveFromFile(
-                    file.getOriginalFilename(), cleanTmp, cleaned.stats.toMap(), actor);
+                    sourceName, cleanTmp, cleaned.stats.toMap(), actor);
             cleanTmp = null;   // 已被 store 移走
+
+            // ②c 同一份 RD 清洗档：后台同步大替代组 + BN_DemandSummary（不改下载文件）
+            if (rdWorkbook) {
+                String archiveId = strItemId(item.get("id"));
+                if (archiveId != null) {
+                    try {
+                        rdPostCleanService.scheduleAfterClean(
+                                store.filePath(archiveId), actor, sourceName);
+                    } catch (Exception syncEx) {
+                        log.warn("调度 RD 后台同步失败 id={}: {}", archiveId, syncEx.toString());
+                    }
+                }
+            }
 
             Map<String, Object> out = new LinkedHashMap<String, Object>();
             out.put("item", item);
@@ -275,6 +297,14 @@ public class DataCleanController {
         } catch (Exception e) {
             return false;
         }
+    }
+
+    private static String strItemId(Object id) {
+        if (id == null) {
+            return null;
+        }
+        String s = String.valueOf(id).trim();
+        return s.isEmpty() ? null : s;
     }
 
     private static void deleteQuietly(Path p) {

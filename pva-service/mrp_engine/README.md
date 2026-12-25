@@ -58,7 +58,8 @@ python run_mrp.py run --calc-version "6+6 组合执行版" --operator 张三
 | 5.2 当周供给计算 | `supply.py` |
 | 5.2 缺口计算（净需求 / pegging） | `netting.py` |
 | 5.2 建议数量与下单周次 | `suggestion.py` |
-| 5.2 替代料规则（优先级升序择优，不自动配比） | `expansion._children_of` |
+| 5.2 替代料 / 真实用量（优先级 1 用量，&gt;1 为 0） | `bom_rules.real_usage_qty` + `expansion._children_of` |
+| BOM 与计划 / 制程匹配（项目 / 机种=客户 / PCBA） | `bom_rules.bom_matches_context` |
 | 5.1 三种运算版本 | `config.RunConfig.calc_version` + 前端选择 |
 | 3.3 输出 9 张表 | `engine._persist` |
 

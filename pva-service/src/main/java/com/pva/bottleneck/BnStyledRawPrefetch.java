@@ -140,11 +140,11 @@ final class BnStyledRawPrefetch {
 
         CompletableFuture<List<Map<String, Object>>> altFuture = BnExportPrefetch.supplyAsync(() ->
 
-                BnUserDataScope.queryForList(jdbc,
+                BnAltGroupScope.queryForList(jdbc,
 
                         "SELECT BomMaterialNo,Category,Supplier,AltGroup,Remark FROM dbo.BN_AltGroup "
 
-                                + "WHERE UploadUser=? ORDER BY Id", user));
+                                + "WHERE UploadUser=? ORDER BY Id"));
 
         CompletableFuture<List<BnPeriodCol>> prodPeriodFuture = BnExportPrefetch.supplyAsync(() ->
 

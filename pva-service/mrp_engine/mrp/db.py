@@ -97,6 +97,20 @@ def as_text(value: Any, default: str = "") -> str:
 
 
 # ---------------------------------------------------------------- 连接
+def _exec_with_retry(cur, sql: str, chunk: List[List[Any]], attempts: int = 3) -> None:
+    """死锁（1205）时退避重试，避免长插入被查询打断。"""
+    import time as _time
+
+    for i in range(attempts):
+        try:
+            cur.executemany(sql, chunk)
+            return
+        except Exception as exc:
+            if "1205" not in str(exc) or i == attempts - 1:
+                raise
+            _time.sleep(0.5 * (i + 1))
+
+
 class Database:
     """一个薄封装：连接、查询、批量插入、按块读取。"""
 
@@ -209,7 +223,7 @@ class Database:
 
     def insert_rows(self, table: str, columns: Sequence[str],
                     rows: Iterable[Sequence[Any]], batch: int = 1000) -> int:
-        """参数化批量插入；一次 executemany，大表再分块 commit。"""
+        """参数化批量插入；分块 executemany + 每块 commit，避免长事务与查询互锁。"""
         if not columns:
             return 0
         placeholders = ",".join("?" for _ in columns)
@@ -217,17 +231,21 @@ class Database:
         conn = self.connect()
         cur = conn.cursor()
         total = 0
+        size = max(1, batch)
         try:
+            # fast_executemany 走 SQL Server 的批量协议，16 万行从小时级降到秒级
+            with contextlib.suppress(Exception):
+                cur.fast_executemany = True
             chunk: List[List[Any]] = []
             for row in rows:
                 chunk.append([to_db(v) for v in row])
-                if len(chunk) >= max(1, batch):
-                    cur.executemany(sql, chunk)
+                if len(chunk) >= size:
+                    _exec_with_retry(cur, sql, chunk)
                     total += len(chunk)
                     conn.commit()
                     chunk = []
             if chunk:
-                cur.executemany(sql, chunk)
+                _exec_with_retry(cur, sql, chunk)
                 total += len(chunk)
                 conn.commit()
             return total

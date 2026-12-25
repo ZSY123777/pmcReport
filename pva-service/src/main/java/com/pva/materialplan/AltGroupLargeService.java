@@ -185,7 +185,7 @@ public class AltGroupLargeService {
         }
         return jdbc.queryForList(
                 "SELECT BomMaterialNo, AltGroup, ModelName, ProjectCode, QtyBom "
-                        + "FROM dbo.BN_BomMaintain ORDER BY RowNo, Id");
+                        + "FROM dbo.BN_BomMaintain ORDER BY " + com.pva.mrp.MrpBomService.BOM_MAINTAIN_ORDER_BY);
     }
 
     /** 按料号汇总库存账龄（PVA_RdInventory，取最新版本）。 */

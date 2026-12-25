@@ -49,7 +49,10 @@
     <template #after>
       <div class="wb-run-split">
         <section class="wb-card wb-run-panel">
-          <h3 class="wb-run-panel__title">运算参数</h3>
+          <div class="wb-run-panel__head">
+            <h3 class="wb-run-panel__title">运算参数</h3>
+            <el-button text type="primary" @click="rulesVisible = true">规则说明</el-button>
+          </div>
           <el-form label-position="top">
             <el-form-item label="运算版本">
               <el-select v-model="form.calcVersion" style="width: 100%">
@@ -123,11 +126,13 @@
         </div>
       </section>
     </template>
+    <MrpRulesDialog v-model="rulesVisible" />
   </MrpPageChrome>
 </template>
 
 <script>
 import MrpPageChrome from '../../pvaMrpShared/MrpPageChrome.vue'
+import MrpRulesDialog from '../../pvaMrpShared/MrpRulesDialog.vue'
 import { fetchMrpMeta, fetchMrpRuns, runMrp, readMrpError } from '../../pvaMrpShared/mrpApi'
 import { formatMrpClock } from '../../pvaMrpShared/mrpErpUtils'
 
@@ -139,7 +144,7 @@ function monday() {
 }
 
 export default {
-  components: { MrpPageChrome },
+  components: { MrpPageChrome, MrpRulesDialog },
   data() {
     const s = monday()
     const e = new Date(s)
@@ -159,6 +164,7 @@ export default {
       runs: [],
       runsLoading: false,
       updatedAt: '',
+      rulesVisible: false,
       quickLinks: [
         { href: '/pvaMrpPlanInput/', label: '计划输入' },
         { href: '/pvaMrpStockOpo/', label: '库存与在途' },

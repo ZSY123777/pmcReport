@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """BOM 展开与毛需求 —— 规划书 5.2「BOM 展开与毛需求计算」。
 
-   毛需求 = 投产数量 × Qty-BOM ×（1 + 报废率）
+   毛需求 = 上级需求量 × 真实用量 ×（1 + 报废率）；真实用量见 ``bom_rules.real_usage_qty``。
    low_level_code = MIN(该物料作为 BOM料号 出现时的展开层级)
 
 按低层码自 0 层成品逐层向下展开；同一物料多层出现时取最浅层级，
@@ -15,6 +15,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
+from .bom_rules import real_usage_qty
 from .config import RunConfig
 from .readers import BomLink, InputData
 from .routing import RoutingBook, shift_days, shift_week
@@ -147,37 +148,23 @@ class Expander:
 
     # ------------------------------------------------------------ 子件
     def _children_of(self, project: str, parent: str) -> List[Tuple[BomLink, float]]:
-        """取一个父件的子件清单，替代组内按优先级只留一个。"""
+        """取一个父件的子件清单；真实用量为 0 的替代料不参与展开。"""
         links = self.data.children_of(project, parent)
         if not links:
             return []
 
-        # 替代组：同组按 alt_priority 升序择优（规划书 5.2「替代料规则」）
-        chosen: List[BomLink] = []
-        by_alt: Dict[str, List[BomLink]] = defaultdict(list)
-        for link in links:
-            if link.alt_group:
-                by_alt[link.alt_group].append(link)
-            else:
-                chosen.append(link)
-
-        for alt_group, group in by_alt.items():
-            group.sort(key=lambda x: (
-                x.alt_priority if x.alt_priority is not None else 999,
-                x.bom_pn,
-            ))
-            pick = group[0]
-            chosen.append(pick)
-            skipped = [g.bom_pn for g in group[1:]]
-            if skipped:
-                self.alt_skipped.setdefault(alt_group, []).extend(skipped)
-
         item = self.data.item(parent)
         out: List[Tuple[BomLink, float]] = []
-        for link in chosen:
+        for link in links:
+            base = real_usage_qty(link)
+            if base <= 0:
+                alt = (link.alt_group or "").strip()
+                if alt:
+                    self.alt_skipped.setdefault(alt, []).append(link.bom_pn)
+                continue
             # 父件自身的装配报废率也计入用量（规划书：1+报废率，BOM 报废率优先）
             rate = link.scrap_rate if link.scrap_rate else item.assembly_scrap_rate
-            qty = link.qty_bom * (1.0 + (rate or 0) / 100.0)
+            qty = base * (1.0 + (rate or 0) / 100.0)
             out.append((link, qty))
         return out
 

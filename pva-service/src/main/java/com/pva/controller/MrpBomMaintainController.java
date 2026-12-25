@@ -1,8 +1,8 @@
 package com.pva.controller;
 
 import com.pva.common.Result;
-import com.pva.materialplan.MpBomExcelImportService;
-import com.pva.materialplan.MpMaintainService;
+import com.pva.mrp.MrpBomExcelImportService;
+import com.pva.mrp.MrpBomService;
 import com.pva.service.PvaViewAllService;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -18,21 +18,20 @@ import java.util.Map;
 
 /**
  * MRP 基础参数 · BOM维护（在线表格编辑 + Excel 导入）。
- * <p>与 {@link MpMaintainController} 共用底层 {@link MpMaintainService}，
- * 但只暴露 BOM 相关入口，供 MRP 菜单使用，不影响物料计划原有页面。</p>
+ * <p>底层 {@link MrpBomService}；物料计划仍可通过 {@link MpMaintainController} 的 {@code /mp-maintain/bom} 访问同表。</p>
  */
 @RestController
 @RequestMapping("/mrp/bom")
 public class MrpBomMaintainController {
 
-    private final MpMaintainService service;
+    private final MrpBomService bomService;
     private final PvaViewAllService viewAllService;
-    private final MpBomExcelImportService bomImportService;
+    private final MrpBomExcelImportService bomImportService;
 
-    public MrpBomMaintainController(MpMaintainService service,
+    public MrpBomMaintainController(MrpBomService bomService,
             PvaViewAllService viewAllService,
-            MpBomExcelImportService bomImportService) {
-        this.service = service;
+            MrpBomExcelImportService bomImportService) {
+        this.bomService = bomService;
         this.viewAllService = viewAllService;
         this.bomImportService = bomImportService;
     }
@@ -41,14 +40,20 @@ public class MrpBomMaintainController {
     @GetMapping("/version")
     public Result<Map<String, Object>> version() {
         Map<String, Object> out = new LinkedHashMap<String, Object>();
-        out.put("versionNo", MpMaintainService.currentVersionNo());
+        out.put("versionNo", MrpBomService.currentVersionNo());
         return Result.success(out);
     }
 
-    /** BOM 行（按当前登录人）。 */
+    /**
+     * BOM 行。
+     *
+     * @param scope {@code self} 我的 BOM（默认）；{@code all} 全部 BOM（只读）
+     */
     @GetMapping("/rows")
-    public Result<Map<String, Object>> rows(@RequestParam(value = "mc", required = false) String mc) {
-        return Result.success(service.loadBom(mc));
+    public Result<Map<String, Object>> rows(
+            @RequestParam(value = "mc", required = false) String mc,
+            @RequestParam(value = "scope", defaultValue = "self") String scope) {
+        return Result.success(bomService.loadBom(mc, scope, viewAllService));
     }
 
     /** 提交：按机种覆盖本人旧 BOM 行。 */
@@ -58,7 +63,7 @@ public class MrpBomMaintainController {
             @RequestBody Map<String, Object> body) {
         Object rows = body == null ? null : body.get("rows");
         return Result.success("已提交",
-                service.saveBom(mc, rows instanceof List ? (List<Map<String, Object>>) rows : null,
+                bomService.saveBom(mc, rows instanceof List ? (List<Map<String, Object>>) rows : null,
                         viewAllService));
     }
 

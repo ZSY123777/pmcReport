@@ -71,7 +71,7 @@ final class MpBomExcelStreamParser {
         if (name == null) {
             return -1;
         }
-        if (MpDemandExportSheets.BOM_DEMAND.equals(name)) {
+        if (com.pva.mrp.MrpBomService.BOM_DEMAND_SHEET_NAME.equals(name)) {
             return 0;
         }
         if ("BOM维护".equals(name)) {

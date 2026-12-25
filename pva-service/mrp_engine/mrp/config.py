@@ -140,6 +140,9 @@ class RunConfig:
     purchase_lead_extra_weeks: int = 0
     # 良率缺失按 100% 处理
     default_yield_rate: float = 100.0
+    # 当前联调阶段只算粗需求：写入 mrp_demand，不跑 BOM/库存/净需求。
+    # 后续确认机种与 BOM 匹配关系后，可用 --full-run 打开完整旧链路。
+    rough_only: bool = True
 
     # 分页读库的批大小
     fetch_batch: int = 5000
@@ -235,12 +238,31 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--run-no", default=os.getenv("MRP_RUN_NO"))
     run.add_argument("--projects", default=os.getenv("MRP_PROJECTS", ""),
                      help="指定项目时用逗号分隔的 project_code")
-    run.add_argument("--json", default="", help="直接用一段 JSON 覆盖上述参数")
+    run.add_argument("--full-run", action="store_true",
+                     help="同时执行完整 BOM/库存/净需求；默认只生成粗需求")
+    run.add_argument("--json", default="", help="直接用一段 JSON 覆盖上述参数（含空格时 Windows 易截断，优先 --json-file）")
+    run.add_argument("--json-file", default="", help="UTF-8 JSON 文件路径（Java 触发运算用）")
 
     # 只清洗 Excel（上传链路先验证数据）
     clean = sub.add_parser("clean", help="清洗库存与在途 Excel（剔除汇总行）")
     clean.add_argument("--input", required=True)
     clean.add_argument("--output", default="")
+
+    # 粗需求（不依赖 BOM、不落正式需求表）
+    # 正式触发口径与 `run` 一致：一次只算本次 MRP 运算选中的 calc-version。
+    # all 仅用于开发时三版本横向核对。
+    rough = sub.add_parser(
+        "rough-demand",
+        help="按本次 MRP 运算版本导出粗需求 Excel",
+    )
+    rough.add_argument(
+        "--calc-version",
+        default=os.getenv("MRP_CALC_VERSION", "6+6 组合执行版"),
+        help="光学投产-DP / 瓶颈分配-物料 / 6+6 组合执行版；all 仅开发对照",
+    )
+    rough.add_argument("--projects", default="", help="逗号分隔项目代码")
+    rough.add_argument("--output", default="", help="输出 xlsx 路径")
+    rough.add_argument("--split-date", default="", help="6+6 切换日 YYYY-MM-DD")
 
     # 自检
     sub.add_parser("selfcheck", help="检查依赖、DB 连接、表结构")
@@ -248,10 +270,19 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
+def _payload_from_args(args: argparse.Namespace) -> Dict[str, Any]:
+    json_file = (getattr(args, "json_file", None) or "").strip()
+    if json_file:
+        with open(json_file, "r", encoding="utf-8") as fh:
+            return json.loads(fh.read())
+    raw = getattr(args, "json", None) or ""
+    if raw:
+        return json.loads(raw)
+    return {}
+
+
 def config_from_args(args: argparse.Namespace) -> RunConfig:
-    payload: Dict[str, Any] = {}
-    if getattr(args, "json", None):
-        payload = json.loads(args.json)
+    payload: Dict[str, Any] = _payload_from_args(args)
 
     def pick(key: str, arg_name: str, default: Any = None) -> Any:
         if key in payload and payload[key] not in (None, ""):
@@ -263,6 +294,17 @@ def config_from_args(args: argparse.Namespace) -> RunConfig:
         projects = [x.strip() for x in projects_raw.split(",") if x.strip()]
     else:
         projects = [str(x).strip() for x in projects_raw if str(x).strip()]
+
+    def flag(value: Any) -> bool:
+        if isinstance(value, bool):
+            return value
+        return str(value).strip().lower() in ("1", "true", "yes", "y", "是")
+
+    rough_only = not bool(getattr(args, "full_run", False))
+    if "roughOnly" in payload:
+        rough_only = flag(payload.get("roughOnly"))
+    elif "fullRun" in payload:
+        rough_only = not flag(payload.get("fullRun"))
 
     return RunConfig(
         calc_version=str(pick("calcVersion", "calc_version", "6+6 组合执行版")),
@@ -278,4 +320,5 @@ def config_from_args(args: argparse.Namespace) -> RunConfig:
         purchase_lead_extra_weeks=int(
             pick("purchaseLeadExtraWeeks", "purchase_lead_extra_weeks", 0)
         ),
+        rough_only=rough_only,
     )

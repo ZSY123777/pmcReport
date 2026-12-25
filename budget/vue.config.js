@@ -170,6 +170,13 @@ const allPages = {
     title: '系统记录中心',
     chunks: ['chunk-vendors', 'chunk-common', 'sysRecords']
   },
+  sysDevProgress: {
+    entry: 'src/pages/sysDevProgress/main.js',
+    template: 'public/index.html',
+    filename: 'sysDevProgress/index.html',
+    title: '系统开发进度汇总',
+    chunks: ['chunk-vendors', 'chunk-common', 'sysDevProgress']
+  },
   scheduledTasks: {
     entry: 'src/pages/scheduledTasks/main.js',
     template: 'public/index.html',
@@ -658,6 +665,7 @@ module.exports = defineConfig({
         { from: /^\/feishuManage/, to: '/feishuManage/index.html' },
         { from: /^\/deployVersion/, to: '/deployVersion/index.html' },
         { from: /^\/sysRecords/, to: '/sysRecords/index.html' },
+        { from: /^\/sysDevProgress/, to: '/sysDevProgress/index.html' },
         { from: /^\/scheduledTasks/, to: '/scheduledTasks/index.html' },
         { from: /^\/webFetch2/, to: '/webFetch2/index.html' },
         { from: /^\/webFetch/, to: '/webFetch/index.html' },

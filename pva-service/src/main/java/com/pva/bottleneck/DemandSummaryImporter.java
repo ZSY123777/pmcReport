@@ -14,6 +14,8 @@ import org.apache.poi.ss.usermodel.Workbook;
 
 import org.apache.poi.ss.usermodel.WorkbookFactory;
 
+import org.apache.poi.openxml4j.util.ZipSecureFile;
+
 import org.springframework.jdbc.core.JdbcTemplate;
 
 
@@ -42,7 +44,7 @@ import java.util.Set;
 
 /**
 
- * 需求汇总导入：固定列按第 2 行表头识别（兼容有无「大替代组优先级」）+ 期间列展开。
+ * 需求汇总导入：Sheet「BOM清单&需求-DP」等；第 1 行分配类型、第 4 行表头（兼容有无「大替代组优先级」）+ 期间列展开。
 
  * 每次导入 TRUNCATE 全表后写入。
 
@@ -71,49 +73,58 @@ public class DemandSummaryImporter {
 
 
     public Map<String, Object> importWorkbook(InputStream in, String uploadUser) throws Exception {
-
-        Timestamp now = Timestamp.valueOf(LocalDateTime.now());
-
         try (Workbook wb = WorkbookFactory.create(in)) {
-
-            Sheet sheet = resolveDemandSummarySheet(wb);
-            if (sheet == null) {
-                throw new IllegalArgumentException("未找到 Sheet「" + DemandSummaryLayout.SHEET_NAME + "」"
-                        + "（或旧名「" + DemandSummaryLayout.LEGACY_SHEET_NAME + "」）");
-            }
-            String sheetLabel = sheet.getSheetName();
-
-            FormulaEvaluator ev = wb.getCreationHelper().createFormulaEvaluator();
-
-            jdbcTemplate.execute("TRUNCATE TABLE dbo.BN_DemandSummary");
-
-            jdbcTemplate.execute("TRUNCATE TABLE dbo.BN_DemandSummary_Column");
-
-            int rows = importSheet(sheet, uploadUser, now, ev);
-
-            Map<String, Object> out = new LinkedHashMap<String, Object>();
-
-            out.put("sheet", sheetLabel);
-
-            out.put("table", "BN_DemandSummary");
-
-            out.put("importedRows", rows);
-
-            out.put("uploadTime", now);
-
-            return out;
-
+            return importWorkbookInternal(wb, uploadUser, false);
         }
+    }
 
+    /**
+     * RD 物料总需求数据清洗存档：规范化第 1 行分配类型后全量导入（不改清洗下载文件）。
+     */
+    public Map<String, Object> importFromCleanedRdWorkbook(java.nio.file.Path path, String uploadUser) throws Exception {
+        ZipSecureFile.setMinInflateRatio(0.001);
+        try (Workbook wb = WorkbookFactory.create(path.toFile())) {
+            return importWorkbookInternal(wb, uploadUser, true);
+        }
+    }
+
+    private Map<String, Object> importWorkbookInternal(Workbook wb, String uploadUser, boolean normalizeBomGroupRow)
+            throws Exception {
+        Timestamp now = Timestamp.valueOf(LocalDateTime.now());
+        Sheet sheet = resolveDemandSummarySheet(wb);
+        if (sheet == null) {
+            throw new IllegalArgumentException("未找到 Sheet「" + DemandSummaryLayout.UPLOAD_SHEET_RD_BOM + "」"
+                    + "（或兼容「" + DemandSummaryLayout.SHEET_NAME + "」「"
+                    + DemandSummaryLayout.LEGACY_SHEET_NAME + "」）");
+        }
+        String sheetLabel = sheet.getSheetName();
+        FormulaEvaluator ev = wb.getCreationHelper().createFormulaEvaluator();
+        if (normalizeBomGroupRow && DemandSummaryLayout.UPLOAD_SHEET_RD_BOM.equals(sheetLabel)) {
+            SheetImportRows rows = resolveImportRows(sheet, ev);
+            Row header = sheet.getRow(rows.headerRow - 1);
+            DemandSummaryFixedLayout fixed = DemandSummaryFixedLayout.parse(header, ev);
+            DemandSummaryBomGroupRowNormalizer.normalize(sheet, rows.groupRow, fixed.firstPeriodCol);
+        }
+        jdbcTemplate.execute("TRUNCATE TABLE dbo.BN_DemandSummary");
+        jdbcTemplate.execute("TRUNCATE TABLE dbo.BN_DemandSummary_Column");
+        int rows = importSheet(sheet, uploadUser, now, ev);
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        out.put("sheet", sheetLabel);
+        out.put("table", "BN_DemandSummary");
+        out.put("importedRows", rows);
+        out.put("uploadTime", now);
+        return out;
     }
 
 
 
     private int importSheet(Sheet sheet, String user, Timestamp now, FormulaEvaluator ev) {
 
-        Row groupRow = sheet.getRow(DemandSummaryLayout.GROUP_ROW - 1);
+        SheetImportRows rows = resolveImportRows(sheet, ev);
 
-        Row header = sheet.getRow(DemandSummaryLayout.HEADER_ROW - 1);
+        Row groupRow = sheet.getRow(rows.groupRow - 1);
+
+        Row header = sheet.getRow(rows.headerRow - 1);
 
         DemandSummaryFixedLayout fixed = DemandSummaryFixedLayout.parse(header, ev);
 
@@ -123,7 +134,8 @@ public class DemandSummaryImporter {
         List<DemandSummaryFixedColumns.FixedCol> fixedCols =
                 DemandSummaryFixedColumns.fromLayout(fixed, headerLabels);
 
-        Set<Integer> colsWithQty = scanColsWithQty(sheet, fixed.firstPeriodCol, fixed.colBomMaterialNo, ev);
+        Set<Integer> colsWithQty =
+                scanColsWithQty(sheet, rows.dataStartRow, fixed.firstPeriodCol, fixed.colBomMaterialNo, ev);
 
         PeriodLayout layout = readPeriodLayout(sheet, groupRow, header, fixed, ev, colsWithQty);
 
@@ -155,7 +167,7 @@ public class DemandSummaryImporter {
 
         Map<String, String> mcByRowGroup = new HashMap<String, String>();
 
-        for (int r = DemandSummaryLayout.DATA_START_ROW; r <= sheet.getLastRowNum() + 1; r++) {
+        for (int r = rows.dataStartRow; r <= sheet.getLastRowNum() + 1; r++) {
 
             Row row = sheet.getRow(r - 1);
 
@@ -339,9 +351,10 @@ public class DemandSummaryImporter {
 
         for (int c = fixed.firstPeriodCol; c <= DemandSummaryLayout.MAX_PERIOD_COL; c++) {
 
-            String group = headerText(groupRow, c, ev);
+            String rawGroup = DemandSummaryRawCell.groupRowText(groupRow, c, ev);
+            String group = DemandSummaryBomGroupRowNormalizer.normalizeLabel(rawGroup);
 
-            if (!group.isEmpty()) {
+            if (DemandSummaryBomGroupRowNormalizer.shouldAdvanceCarryGroup(rawGroup, group)) {
 
                 carryGroup = group;
 
@@ -417,11 +430,12 @@ public class DemandSummaryImporter {
 
 
 
-    private static Set<Integer> scanColsWithQty(Sheet sheet, int firstPeriodCol, int bomCol, FormulaEvaluator ev) {
+    private static Set<Integer> scanColsWithQty(Sheet sheet, int dataStartRow, int firstPeriodCol, int bomCol,
+                                                FormulaEvaluator ev) {
 
         Set<Integer> cols = new HashSet<Integer>();
 
-        for (int r = DemandSummaryLayout.DATA_START_ROW; r <= sheet.getLastRowNum() + 1; r++) {
+        for (int r = dataStartRow; r <= sheet.getLastRowNum() + 1; r++) {
 
             Row row = sheet.getRow(r - 1);
 
@@ -617,12 +631,79 @@ public class DemandSummaryImporter {
 
     }
 
+    private SheetImportRows resolveImportRows(Sheet sheet, FormulaEvaluator ev) {
+        if (canParseBomHeader(sheet, DemandSummaryLayout.HEADER_ROW, ev)) {
+            return new SheetImportRows(DemandSummaryLayout.GROUP_ROW, DemandSummaryLayout.HEADER_ROW,
+                    DemandSummaryLayout.DATA_START_ROW);
+        }
+        if (canParseBomHeader(sheet, 2, ev)) {
+            return new SheetImportRows(1, 2, 3);
+        }
+        throw new IllegalArgumentException("未在第 " + DemandSummaryLayout.HEADER_ROW + " 行识别到 BOM 表头"
+                + "（旧版单页请确认第 2 行表头；RD 整包请用「BOM清单&需求-DP」）");
+    }
+
+    private static boolean canParseBomHeader(Sheet sheet, int headerRow, FormulaEvaluator ev) {
+        Row header = sheet.getRow(headerRow - 1);
+        if (header == null) {
+            return false;
+        }
+        try {
+            DemandSummaryFixedLayout.parse(header, ev);
+            return true;
+        } catch (IllegalArgumentException ex) {
+            return false;
+        }
+    }
+
+    private static final class SheetImportRows {
+        final int groupRow;
+        final int headerRow;
+        final int dataStartRow;
+
+        SheetImportRows(int groupRow, int headerRow, int dataStartRow) {
+            this.groupRow = groupRow;
+            this.headerRow = headerRow;
+            this.dataStartRow = dataStartRow;
+        }
+    }
+
     private static Sheet resolveDemandSummarySheet(Workbook wb) {
+        for (int i = 0; i < wb.getNumberOfSheets(); i++) {
+            String name = wb.getSheetName(i);
+            if (DemandSummarySheetNames.isBomDemandDp(name)) {
+                return wb.getSheetAt(i);
+            }
+        }
         Sheet sheet = wb.getSheet(DemandSummaryLayout.SHEET_NAME);
         if (sheet == null) {
             sheet = wb.getSheet(DemandSummaryLayout.LEGACY_SHEET_NAME);
         }
         return sheet;
+    }
+
+    /** 单测：从已打开的 BOM 需求 Sheet 推导周期列产品组，不写库。 */
+    static Set<String> periodGroupsForTest(Sheet sheet, FormulaEvaluator ev) {
+        DemandSummaryImporter imp = new DemandSummaryImporter(null);
+        SheetImportRows rows = imp.resolveImportRows(sheet, ev);
+        if (DemandSummarySheetNames.isBomDemandDp(sheet.getSheetName())) {
+            DemandSummaryFixedLayout fixedPreview =
+                    DemandSummaryFixedLayout.parse(sheet.getRow(rows.headerRow - 1), ev);
+            DemandSummaryBomGroupRowNormalizer.normalize(sheet, rows.groupRow, fixedPreview.firstPeriodCol);
+        }
+        Row groupRow = sheet.getRow(rows.groupRow - 1);
+        Row header = sheet.getRow(rows.headerRow - 1);
+        DemandSummaryFixedLayout fixed = DemandSummaryFixedLayout.parse(header, ev);
+        Set<Integer> colsWithQty =
+                scanColsWithQty(sheet, rows.dataStartRow, fixed.firstPeriodCol, fixed.colBomMaterialNo, ev);
+        PeriodLayout layout = imp.readPeriodLayout(sheet, groupRow, header, fixed, ev, colsWithQty);
+        Set<String> out = new HashSet<String>();
+        for (PeriodCol p : layout.periods) {
+            if (p.group != null && !p.group.isEmpty()) {
+                out.add(p.group);
+            }
+        }
+        return out;
     }
 
 }

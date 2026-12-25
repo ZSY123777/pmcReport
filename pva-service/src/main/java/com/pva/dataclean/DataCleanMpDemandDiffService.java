@@ -101,6 +101,9 @@ public class DataCleanMpDemandDiffService {
         if (!enabled || cleanedWorkbook == null || !Files.isRegularFile(cleanedWorkbook)) {
             return null;
         }
+        if (!DataCleanRdDemandWorkbook.isRdDemandFileName(sourceFileName)) {
+            return null;
+        }
         if (!workbookHasSheet(cleanedWorkbook, SHEET_DEMAND)) {
             stats.warnings.add("未找到「光学投产汇总」表，已跳过版本差异比对");
             return null;

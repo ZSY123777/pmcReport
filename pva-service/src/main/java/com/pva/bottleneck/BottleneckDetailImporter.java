@@ -100,7 +100,8 @@ public class BottleneckDetailImporter {
     private int importSheetData(Sheet sheet, String sheetName, String uploadUser, Timestamp now,
                                 FormulaEvaluator evaluator, long batchId) {
         if (BnSheetNames.ALT_GROUP.equals(sheetName)) {
-            return importAltGroup(sheet, uploadUser, now, evaluator, batchId);
+            // 全库统一：由 RD 物料总需求数据清洗后后台同步，不再按人上传落库
+            return 0;
         }
         if (BnSheetNames.PROD_PLAN.equals(sheetName)) {
             return importProdPlan(sheet, uploadUser, now, evaluator, batchId);
@@ -124,23 +125,6 @@ public class BottleneckDetailImporter {
             return importLocationOwner(sheet, uploadUser, now, evaluator, batchId);
         }
         return 0;
-    }
-
-    private int importAltGroup(Sheet sheet, String user, Timestamp now, FormulaEvaluator ev, long batchId) {
-        BnBulkInserter bulk = BnImportBatch.bulk(jdbcTemplate, "BN_AltGroup",
-                new String[]{"BomMaterialNo", "Category", "Supplier", "AltGroup", "Remark", "UploadUser"},
-                BnBulkInserter.mix(NV, NV, NV, NV, NV, NV), batchId);
-        int count = 0;
-        for (int r = 2; r <= sheet.getLastRowNum() + 1; r++) {
-            Row row = sheet.getRow(r - 1);
-            if (isEmptyRow(row, 1, 5)) {
-                continue;
-            }
-            bulk.add(text(row, 1, ev), text(row, 2, ev), text(row, 3, ev), text(row, 4, ev), text(row, 5, ev), user);
-            count++;
-        }
-        bulk.finish();
-        return count;
     }
 
     private int importProdPlan(Sheet sheet, String user, Timestamp now, FormulaEvaluator ev, long batchId) {

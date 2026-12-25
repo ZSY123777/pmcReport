@@ -1444,9 +1444,8 @@ public final class BnIntegrateValues {
     }
 
     private void loadAltGroups(JdbcTemplate jdbc, String user) {
-        loadAltGroupsFromRows(BnUserDataScope.queryForList(jdbc,
-                "SELECT BomMaterialNo, AltGroup FROM dbo.BN_AltGroup WHERE UploadUser=? AND AltGroup IS NOT NULL",
-                user));
+        loadAltGroupsFromRows(BnAltGroupScope.queryForList(jdbc,
+                "SELECT BomMaterialNo, AltGroup FROM dbo.BN_AltGroup WHERE UploadUser=? AND AltGroup IS NOT NULL"));
     }
 
     private void loadAltGroupsFromRows(List<Map<String, Object>> rows) {

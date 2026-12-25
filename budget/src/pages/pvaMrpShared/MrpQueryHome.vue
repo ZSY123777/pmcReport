@@ -181,6 +181,7 @@
           :prefix-icon="SearchIcon"
         />
         <MrpColumnSettings v-model="checkedCols" :columns="columns" />
+        <el-button size="small" @click="rulesVisible = true">规则说明</el-button>
         <el-button size="small" :loading="loading" @click="reload">刷新</el-button>
         <el-button
           type="primary"
@@ -240,6 +241,7 @@
         </template>
       </el-dialog>
     </template>
+    <MrpRulesDialog v-model="rulesVisible" />
   </MrpPageChrome>
 </template>
 
@@ -249,6 +251,7 @@ import { markRaw } from 'vue'
 import MrpPageChrome from './MrpPageChrome.vue'
 import MrpDataTable from './MrpDataTable.vue'
 import MrpColumnSettings from './MrpColumnSettings.vue'
+import MrpRulesDialog from './MrpRulesDialog.vue'
 import { loadMcScope } from '../pvaShared/mc'
 import { fetchMrpMeta, fetchMrpQuery, fetchMrpRuns, readMrpError, runMrp } from './mrpApi'
 import { QUERY_COLUMNS } from './queryColumns'
@@ -257,7 +260,7 @@ import { exportMrpExcel, formatMrpClock, uniqueCount } from './mrpErpUtils'
 
 export default {
   name: 'MrpQueryHome',
-  components: { MrpPageChrome, MrpDataTable, MrpColumnSettings },
+  components: { MrpPageChrome, MrpDataTable, MrpColumnSettings, MrpRulesDialog },
   props: {
     view: { type: String, required: true },
     title: { type: String, required: true },
@@ -285,6 +288,7 @@ export default {
       page: 1,
       pageSize: 50,
       triggerVisible: false,
+      rulesVisible: false,
       running: false,
       calcVersions: ['6+6 组合执行版', '光学投产-DP', '瓶颈分配-物料'],
       trigger: {

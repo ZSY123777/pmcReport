@@ -6,8 +6,12 @@
 
     python run_mrp.py init-schema
     python run_mrp.py run --calc-version "6+6 组合执行版" --operator 张三
+    python run_mrp.py run --json-file D:\\temp\\mrp-run.json
     python run_mrp.py run --json '{"calcVersion":"光学投产-DP","operator":"李四"}'
     python run_mrp.py clean --input D:\\in\\stock_opo.xlsx
+    python run_mrp.py rough-demand --calc-version "光学投产-DP"
+    python run_mrp.py rough-demand --calc-version "6+6 组合执行版" --projects P001,P002
+    # all 仅用于开发核对，正式 MRP 运算始终只跑当前选择的版本
     python run_mrp.py selfcheck
 
 约定：**stdout 只输出一行 JSON**，供 Java 解析；过程日志走 stderr 与 logs/ 目录。
@@ -25,9 +29,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from mrp import __version__  # noqa: E402
 from mrp.cleaning import clean_excel  # noqa: E402
-from mrp.config import DbConfig, PathConfig, build_parser, config_from_args  # noqa: E402
+from mrp.config import DbConfig, PathConfig, build_parser, config_from_args, parse_date  # noqa: E402
 from mrp.db import Database  # noqa: E402
 from mrp.engine import MrpEngine  # noqa: E402
+from mrp.rough_demand import VERSIONS, run_rough_demand  # noqa: E402
 from mrp.schema import init_schema, rebuild_production_plan  # noqa: E402
 
 
@@ -91,6 +96,35 @@ def main(argv=None) -> int:
         except Exception as exc:
             logging.getLogger("mrp").exception("清洗失败")
             return _emit({"ok": False, "error": str(exc)}, 1)
+
+    if args.command == "rough-demand":
+        try:
+            raw = getattr(args, "calc_version", "all") or "all"
+            versions = list(VERSIONS) if raw == "all" else [raw]
+            bad = [v for v in versions if v not in VERSIONS]
+            if bad:
+                return _emit({"ok": False, "error": "未知版本：%s" % bad}, 2)
+            projects = [
+                x.strip() for x in (getattr(args, "projects", "") or "").split(",")
+                if x.strip()
+            ]
+            split = parse_date(getattr(args, "split_date", "") or None)
+            report = run_rough_demand(
+                db_cfg=db_cfg,
+                paths=paths,
+                versions=versions,
+                projects=projects,
+                output=getattr(args, "output", "") or "",
+                split_date=split,
+            )
+            return _emit({"engineVersion": __version__, **report})
+        except Exception as exc:
+            logging.getLogger("mrp").exception("粗需求计算失败")
+            return _emit({
+                "ok": False,
+                "error": str(exc),
+                "trace": traceback.format_exc()[-2000:],
+            }, 1)
 
     if args.command == "selfcheck":
         return _selfcheck(db_cfg, paths)

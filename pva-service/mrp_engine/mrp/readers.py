@@ -16,6 +16,21 @@ from .config import RunConfig
 from .db import Database, as_decimal, as_int, as_text
 
 
+def normalize_cycle_weeks(v: float | None) -> float:
+    """|v|≤7 → ±1；|v|>7 → ±round(|v|/7)。与 Java MrpRoutingCycleWeeks 一致。"""
+    if v is None:
+        return 0.0
+    if v == 0:
+        return 0.0
+    sign = 1 if v > 0 else -1
+    abs_v = abs(v)
+    if abs_v <= 7:
+        weeks = 1
+    else:
+        weeks = max(1, int(round(abs_v / 7.0)))
+    return float(sign * weeks)
+
+
 # ---------------------------------------------------------------- 结构
 @dataclass
 class Item:
@@ -172,7 +187,18 @@ def _is_yes(value: Any) -> bool:
 
 
 def load_bom(db: Database, projects: List[str]) -> List[BomLink]:
-    """按项目取 BOM 最新版本：同一 (project, parent, bom_pn, alt_group) 只留最高版本。"""
+    """按项目取 BOM 最新版本：同一 (project, parent, bom_pn, alt_group) 只留最高版本。
+
+    数据来源优先 ``mrp_bom``；该表为空时回退到瓶颈/BOM 维护的 ``BN_BomMaintain``
+    （列名一一对应：ProcessOrPcba → pcba_part_no，ModelName → machine_model）。
+    """
+    out = _load_bom_from_mrp(db, projects)
+    if out:
+        return out
+    return _load_bom_from_bn(db, projects)
+
+
+def _load_bom_from_mrp(db: Database, projects: List[str]) -> List[BomLink]:
     where = ""
     params: List[Any] = []
     if projects:
@@ -228,12 +254,78 @@ def load_bom(db: Database, projects: List[str]) -> List[BomLink]:
 
 
 def _version_key(version: str) -> tuple:
-    """把 V1.10 / V2.1 / 1A 这类版本串转成可比较的元组。"""
+    """把 V1.10 / V2.1 / 1A / 202611W49 这类版本串转成可比较的元组。"""
     import re
 
     numbers = [int(n) for n in re.findall(r"\d+", version or "")]
     letters = re.findall(r"[A-Za-z]+", version or "")
     return (tuple(numbers), tuple(letters))
+
+
+def _load_bom_from_bn(db: Database, projects: List[str]) -> List[BomLink]:
+    """回退：BOM 维护表 BN_BomMaintain（ProcessOrPcba = 制程端/PCBA 料号，ModelName = 机种）。"""
+    where = ""
+    params: List[Any] = []
+    if projects:
+        where = " WHERE ProjectCode IN (%s)" % ",".join("?" for _ in projects)
+        params = list(projects)
+    try:
+        raw = db.query(
+            """
+            SELECT ProjectCode AS project_code, ParentPn AS parent_pn,
+                   BomMaterialNo AS bom_pn, VersionNo AS bom_version,
+                   QtyBom AS qty_bom, ScrapRate AS scrap_rate,
+                   AltGroup AS alt_group, Priority AS alt_priority,
+                   MaterialPhase AS material_phase,
+                   ProcessOrPcba AS pcba_part_no, TopPn AS top_pn,
+                   ModelName AS machine_model
+            FROM dbo.BN_BomMaintain
+            %s
+            """ % where,
+            params,
+        )
+    except Exception:
+        return []
+
+    # 每项目只保留最新版本号（202611W49 / 202612W52 这类）
+    latest: Dict[str, str] = {}
+    for row in raw:
+        project = as_text(row.get("project_code"))
+        version = as_text(row.get("bom_version"))
+        current = latest.get(project)
+        if current is None or _version_key(version) > _version_key(current):
+            latest[project] = version
+
+    out: List[BomLink] = []
+    for row in raw:
+        project = as_text(row.get("project_code"))
+        version = as_text(row.get("bom_version"))
+        if latest.get(project) != version:
+            continue
+        qty = as_decimal(row.get("qty_bom"))
+        if qty is None:
+            continue
+        parent = as_text(row.get("parent_pn"))
+        child = as_text(row.get("bom_pn"))
+        if not parent or not child:
+            continue
+        out.append(
+            BomLink(
+                project_code=project,
+                parent_pn=parent,
+                bom_pn=child,
+                bom_version=version,
+                qty_bom=float(qty),
+                scrap_rate=float(as_decimal(row.get("scrap_rate"), 0) or 0),
+                alt_group=as_text(row.get("alt_group")),
+                alt_priority=as_int(row.get("alt_priority")),
+                material_phase=as_text(row.get("material_phase")),
+                pcba_part_no=as_text(row.get("pcba_part_no")),
+                top_pn=as_text(row.get("top_pn")),
+                machine_model=as_text(row.get("machine_model")),
+            )
+        )
+    return out
 
 
 def load_plans(db: Database, cfg: RunConfig) -> List[PlanRow]:
@@ -365,7 +457,9 @@ def load_routing(db: Database, projects: List[str]) -> List[RoutingRow]:
                 prev_process=key[1],
                 main_process=key[2],
                 process_end_part=key[3],
-                cycle_weeks=float(as_decimal(row.get("cycle_weeks"), 0) or 0),
+                cycle_weeks=normalize_cycle_weeks(
+                    float(as_decimal(row.get("cycle_weeks"), 0) or 0)
+                ),
                 machine_model=as_text(row.get("machine_model")),
             )
         )
@@ -373,15 +467,15 @@ def load_routing(db: Database, projects: List[str]) -> List[RoutingRow]:
 
 
 def load_yields(db: Database, projects: List[str]) -> List[Tuple[str, _dt.date, float]]:
-    """读按日良率（mrp_routing 已把 Excel 日期列展开成 yield_date / yield_rate）。"""
-    where = " WHERE yield_date IS NOT NULL"
+    """读按周良率（mrp_routing 日期列展开为 bucket_start + yield_rate）。"""
+    where = " WHERE bucket_start IS NOT NULL"
     params: List[Any] = []
     if projects:
         where += " AND project_code IN (%s)" % ",".join("?" for _ in projects)
         params = list(projects)
     rows = db.query(
         """
-        SELECT project_code, yield_date, yield_rate
+        SELECT project_code, bucket_start, yield_rate
         FROM dbo.mrp_routing
         %s
         """ % where,
@@ -389,7 +483,7 @@ def load_yields(db: Database, projects: List[str]) -> List[Tuple[str, _dt.date, 
     )
     out: List[Tuple[str, _dt.date, float]] = []
     for row in rows:
-        day = row.get("yield_date")
+        day = row.get("bucket_start")
         if not isinstance(day, _dt.date):
             continue
         rate = as_decimal(row.get("yield_rate"))

@@ -96,7 +96,7 @@ export const MENU_DEFAULT = [
         id: 'mcShortage',
         title: '缺料管理',
         items: [
-          { id: 'pvaBottleneckDetail', pageKey: 'pvaBottleneckDetail', label: '瓶颈明细：上传 Excel 原始表 / 按人替换 / 导出', desc: '瓶颈明细', path: '/pvaBottleneckDetail/', type: 'warning', hint: '大替代组、投产计划、BOM、库存等 9 张原始表' },
+          { id: 'pvaBottleneckDetail', pageKey: 'pvaBottleneckDetail', label: '瓶颈明细：上传 Excel 原始表 / 按人替换 / 导出', desc: '瓶颈明细', path: '/pvaBottleneckDetail/', type: 'warning', hint: '投产计划、BOM、库存等；大替代组由数据清洗统一同步' },
           { id: 'pvaArrivalPlanSheet', pageKey: 'pvaArrivalPlanSheet', label: 'TOP7到料计划（飞书版）：飞书在线表按采购锁定筛选', desc: 'TOP7到料计划（飞书版）', path: '/pvaArrivalPlanSheet/', type: 'success', hint: 'RD瓶颈（汇总）在线编辑；每人只看自己 C 列=本人 的行' },
           { id: 'pvaArrivalPlanArchive', pageKey: 'pvaArrivalPlanArchive', label: 'TOP7瓶颈明细汇总：上传 Excel 留档 / 按采购释放可见行', desc: 'TOP7瓶颈明细汇总', path: '/pvaArrivalPlanArchive/', type: 'primary', hint: '每次上传原样存档（样式公式全保留）；表链接不变，无需重新授权；采购只看到自己 C 列的行' },
           // 数据清洗：走权限矩阵。只有被授权 pvaDataClean 页面的账号才能看到入口、才能上传。
@@ -593,6 +593,13 @@ export const PAGE_REGISTRY = {
     label: '组织人才盘点：上传 PPT 在线逐页预览',
     desc: '组织人才盘点',
     hint: '最多保留 30 份，上传/删除与 PVA 上传权限同口径'
+  },
+  sysDevProgress: {
+    path: '/sysDevProgress/',
+    pageKey: 'sysDevProgress',
+    label: '系统开发进度汇总：飞书多维表格在线访问',
+    desc: '系统开发进度汇总',
+    hint: '点进去在本页打开飞书多维表格；用当前浏览器已登录的飞书账号访问'
   }
 }
 
@@ -901,7 +908,7 @@ export function buildMenu(config) {
   // 例外：「系统与权限」里目录新增但配置未收录的项自动补上，避免侧栏缺入口。
   // 「物料计划 / 调拨仓」待开发树以库表 menu_config 为准，不在运行时拼装。
   // 交付达成率是已做好的页：配置里还没有时补到 SMT / PCB 分组，已有同名项不重复。
-  return appendMacroInjectItem(appendOoExcelItem(appendDeliveryRateItems(appendMissingSystemPermItems(built))))
+  return appendSysDevProgressItem(appendMacroInjectItem(appendOoExcelItem(appendDeliveryRateItems(appendMissingSystemPermItems(built)))))
 }
 
 /** 已保存菜单里还没有「宏注入」时，补到「文件与版本」。 */
@@ -926,6 +933,42 @@ function appendMacroInjectItem(built) {
   } else {
     target.items = [...(target.items || []), { ...item }]
   }
+  return built
+}
+
+function compactMenuTitle(title) {
+  return String(title || '').replace(/\s+/g, '')
+}
+
+function sectionHasSysDevProgress(section) {
+  return (section?.items || []).some((item) =>
+    item?.id === 'sysDevProgress' || item?.pageKey === 'sysDevProgress'
+  )
+}
+
+/** 已保存菜单里挂到「物料组管理 / 系统开发进度」；缺分组或子目录时补上。 */
+function appendSysDevProgressItem(built) {
+  if (!Array.isArray(built)) return built
+  const item = ITEM_CATALOG.get('sysDevProgress')
+  if (!item) return built
+  const already = built.some((group) => {
+    if (sectionHasSysDevProgress(group)) return true
+    return (group?.sections || []).some(sectionHasSysDevProgress)
+  })
+  if (already) return built
+
+  let group = built.find((row) => compactMenuTitle(row?.title) === '物料组管理')
+  if (!group) {
+    group = { id: 'materialGroupMgmt', title: '物料组管理', items: [], sections: [] }
+    built.unshift(group)
+  }
+  if (!Array.isArray(group.sections)) group.sections = []
+  let section = group.sections.find((row) => compactMenuTitle(row?.title) === '系统开发进度')
+  if (!section) {
+    section = { id: 'sysDevProgressSec', title: '系统开发进度', items: [] }
+    group.sections.push(section)
+  }
+  section.items = [...(section.items || []), { ...item }]
   return built
 }
 

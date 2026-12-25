@@ -36,7 +36,7 @@ public final class BnRulesDefinitionSheet {
     private static final int COL_R_END = 14;
 
     private static final String[][] UPLOAD_ITEMS = {
-            {"大替代组", "可选。BOM 料号与大替代组编号对应；导出时用于竖排替代料与汇总行。"},
+            {"大替代组", "全库统一，不需各人上传。每周 RD 物料总需求在「数据清洗」洗完后台自动同步；导出时用于竖排替代料与汇总行。"},
             {"投产计划", "必填。Sheet 名称≤31 字符且与分机种页签一致；生产工厂；"
                     + "机种与「RD需求汇总」逐字一致（含逗号）；制程与 BOM 一致；"
                     + "周期第 1 行分组为「光学投产-DP」或「瓶颈分配-物料」。"},
@@ -51,7 +51,7 @@ public final class BnRulesDefinitionSheet {
     };
 
     private static final String[][] EXPORT_ITEMS = {
-            {"RD需求汇总（门户）", "独立页全量上传 BN_DemandSummary；全员共用；导出周量来源。"},
+            {"RD需求汇总（门户）", "全员共用、导出周量来源。可独立页上传；也可在「数据清洗」上传 RD 物料总需求后后台自动导入（第 1 行分配类型会在后台规范为光学投产-DP / 瓶颈分配-物料）。"},
             {"RD总需求", "导出源表；仅含与本人 BOM 料号匹配的需求行。"},
             {"需求汇总", "导出生成；备注可上传带回。"},
             {"瓶颈汇总", "导出生成（风险料号）；备注风险按分配后总缺口；仍保留分配前/后明细行对照。"},

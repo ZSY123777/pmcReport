@@ -1,99 +1,225 @@
 <template>
-  <div class="mp-page">
-    <div class="mp-shell">
-      <header class="mp-header">
-        <div>
-          <h1 class="mp-title">BOM维护</h1>
-          <p class="mp-sub">
-            MRP 基础参数 · BOM维护。在线 Excel 编辑；提交按「机种」覆盖你名下的旧 BOM 行，并记录提交人与时间。
-            机种必须先在「光学投产汇总」里存在，这里不允许只加 BOM 或改机种名。
-            版本号每周只有一个（如 202611W49）。
-          </p>
-        </div>
-        <div class="mp-tags">
-          <el-tag effect="plain" size="small">{{ scopeLabel }}</el-tag>
-          <el-tag :type="backendOk ? 'success' : 'danger'" effect="plain" size="small">
-            {{ backendOk ? 'pva-service 已连接' : 'pva-service 未启动' }}
-          </el-tag>
-          <el-tag v-if="dirty" type="warning" effect="plain" size="small">有未提交修改</el-tag>
-        </div>
-      </header>
+  <MrpPageChrome
+    title="BOM 维护"
+    crumb="基础参数"
+    :desc="pageDesc"
+    :backend-ok="backendOk"
+  >
+    <template #header-extra>
+      <div class="bom-scope">
+        <button
+          type="button"
+          class="bom-scope__btn"
+          :class="{ 'is-active': viewScope === 'self' }"
+          :disabled="loading"
+          @click="switchScope('self')"
+        >
+          我的 BOM
+        </button>
+        <button
+          type="button"
+          class="bom-scope__btn"
+          :class="{ 'is-active': viewScope === 'all' }"
+          :disabled="loading"
+          @click="switchScope('all')"
+        >
+          全部 BOM
+        </button>
+      </div>
+      <span class="bom-scope__who" :title="scopeLabel">{{ scopeLabel }}</span>
+    </template>
 
+    <template #alert>
       <el-alert
         v-if="lastError"
-        class="mp-alert"
         type="error"
         :title="lastError"
         show-icon
-        :closable="true"
+        closable
+        style="margin-bottom: 12px"
         @close="lastError = ''"
       />
+    </template>
 
-      <section class="mp-toolbar">
-        <el-button :loading="loading" @click="reload">刷新数据</el-button>
-        <el-button :loading="saving" type="primary" @click="submit">
-          {{ saving ? '提交中…' : '提交保存' }}
-        </el-button>
-        <el-button text @click="addRows">插入空行</el-button>
-        <el-button :loading="exporting" title="导出当前表格全部数据（按列标题）" @click="exportExcel">
-          {{ exporting ? '导出中…' : '导出 Excel' }}
-        </el-button>
-        <el-button
-          :loading="importing"
-          title="支持「BOM维护」单页导出；整包 RD 物料总需求会自动读「BOM清单&需求-DP」页（第4行表头）"
-          @click="pickImportFile"
-        >
-          {{ importing ? '导入中…' : '导入 Excel' }}
-        </el-button>
-        <input
-          ref="importInput"
-          type="file"
-          accept=".xlsx,.xls"
-          class="mp-file-input"
-          @change="onImportFileChange"
-        />
-        <span class="mp-hint">
-          <template v-if="versionNo">本周版本号：<b>{{ versionNo }}</b></template>
-          共 {{ rows.length }} 行
+    <template v-if="ready && viewScope === 'all'" #filters>
+      <div class="wb-filter__row" @keydown.enter.prevent>
+        <div class="wb-field wb-field--grow">
+          <label>机种</label>
+          <el-input v-model="bomFilter.modelName" clearable placeholder="模糊" style="flex: 1; min-width: 0" />
+        </div>
+        <div class="wb-field wb-field--grow">
+          <label>项目代码</label>
+          <el-input v-model="bomFilter.projectCode" clearable placeholder="模糊" style="flex: 1; min-width: 0" />
+        </div>
+        <div class="wb-field wb-field--mat">
+          <label>BOM 料号</label>
+          <el-input v-model="bomFilter.bomMaterialNo" clearable placeholder="模糊" style="flex: 1; min-width: 0" />
+        </div>
+        <div class="wb-field wb-field--proj">
+          <label>维护人</label>
+          <el-input v-model="bomFilter.maintainUser" clearable placeholder="模糊" style="flex: 1; min-width: 0" />
+        </div>
+        <span class="wb-filter__spacer" />
+        <div class="wb-filter__actions">
+          <el-button @click="resetBomFilters">重置</el-button>
+          <button type="button" class="wb-link" @click="moreFiltersOpen = !moreFiltersOpen">
+            {{ moreFiltersOpen ? '收起' : '更多筛选' }}
+          </button>
+        </div>
+      </div>
+      <div v-show="moreFiltersOpen" class="wb-filter__more">
+        <div class="wb-field wb-field--name">
+          <label>项目组</label>
+          <el-input v-model="bomFilter.projectGroup" clearable placeholder="模糊" style="flex: 1; min-width: 0" />
+        </div>
+        <div class="wb-field wb-field--made">
+          <label>物料类型</label>
+          <el-input v-model="bomFilter.materialType" clearable placeholder="模糊" style="flex: 1; min-width: 0" />
+        </div>
+        <div class="wb-field wb-field--grow">
+          <label>制程/PCBA</label>
+          <el-input v-model="bomFilter.processOrPcba" clearable placeholder="模糊" style="flex: 1; min-width: 0" />
+        </div>
+        <div class="wb-field wb-field--mat">
+          <label>Top PN</label>
+          <el-input v-model="bomFilter.topPn" clearable placeholder="模糊" style="flex: 1; min-width: 0" />
+        </div>
+        <div class="wb-field wb-field--mat">
+          <label>Parent PN</label>
+          <el-input v-model="bomFilter.parentPn" clearable placeholder="模糊" style="flex: 1; min-width: 0" />
+        </div>
+      </div>
+    </template>
+
+    <template v-if="ready && viewScope === 'all'" #kpis>
+      <div class="wb-stat">
+        <span class="wb-stat__k">BOM 行数</span>
+        <span class="wb-stat__v">{{ rows.length }}<span class="wb-stat__suffix">全表</span></span>
+      </div>
+      <div class="wb-stat">
+        <span class="wb-stat__k">当前匹配</span>
+        <span class="wb-stat__v">{{ filteredAllCount }}<span class="wb-stat__suffix">筛选后</span></span>
+      </div>
+      <div class="wb-stat">
+        <span class="wb-stat__k">本页机种</span>
+        <span class="wb-stat__v">{{ pageModelCount }}<span class="wb-stat__suffix">去重</span></span>
+      </div>
+      <div class="wb-stat">
+        <span class="wb-stat__k">本页项目</span>
+        <span class="wb-stat__v">{{ pageProjectCount }}<span class="wb-stat__suffix">去重</span></span>
+      </div>
+    </template>
+
+    <template v-if="ready" #table-bar>
+      <div class="wb-card__title">
+        <h2>{{ viewScope === 'all' ? '全部 BOM' : '我的 BOM' }}</h2>
+        <span class="wb-card__count">
+          <template v-if="viewScope === 'all'">
+            共 {{ filteredAllCount }} 条
+            <template v-if="versionNo"> · 版本 {{ versionNo }}</template>
+          </template>
+          <template v-else>
+            {{ rows.length }} 行
+            <template v-if="versionNo"> · 版本 {{ versionNo }}</template>
+            <template v-if="dirty"> · <span class="bom-dirty">未保存</span></template>
+          </template>
         </span>
-      </section>
+      </div>
+      <div class="wb-card__tools">
+        <el-input
+          v-if="viewScope === 'all'"
+          v-model="bomGlobalKw"
+          clearable
+          placeholder="整表快速搜索"
+          size="small"
+          style="width: 190px"
+          :prefix-icon="SearchIcon"
+        />
+        <el-button size="small" :loading="loading" @click="reload">刷新</el-button>
+        <template v-if="viewScope === 'self'">
+          <el-button size="small" type="primary" :loading="saving" @click="submit">提交保存</el-button>
+          <el-button size="small" @click="addRows">插入空行</el-button>
+          <el-button size="small" :loading="importing" @click="pickImportFile">导入 Excel</el-button>
+        </template>
+        <el-button
+          size="small"
+          type="primary"
+          :icon="DownloadIcon"
+          :loading="exporting"
+          :disabled="viewScope === 'all' ? !filteredAllCount : !rows.length"
+          @click="exportExcel"
+        >
+          导出 Excel
+        </el-button>
+      </div>
+    </template>
 
-      <MpUniverSheet
-        v-if="ready"
-        ref="sheet"
-        :model="model"
-        :data-epoch="dataEpoch"
-        @change="dirty = true"
+    <MrpBomReadonlyGrid
+      v-if="ready && viewScope === 'all'"
+      ref="allGrid"
+      :columns="columns"
+      :rows="rows"
+      :loading="loading"
+      :global-kw="bomGlobalKw"
+      :col-filters="bomFilter"
+      :page="bomPage"
+      :page-size="bomPageSize"
+    />
+
+    <div v-else-if="ready && viewScope === 'self'" class="bom-sheet-host">
+      <input
+        ref="importInput"
+        type="file"
+        accept=".xlsx,.xls"
+        class="mp-file-input"
+        @change="onImportFileChange"
       />
-
-      <p class="mp-foot">
-        提示：光学投产汇总里有的机种，BOM 可以没有；但 BOM 里出现光学投产没有的机种会被拒绝，
-        也不允许只加 BOM 或改已有 BOM 机种名 —— 新增机种请先在「光学投产汇总」页签里加并提交。
-        导入只读「BOM清单&需求-DP」里的 BOM 固定列写入维护表，<b>不保存整份 Excel</b>。
-        列顺序：版本号 → 项目组 → 物料类型 → 机种 → 项目代码 → 制程端/PCBA料号 → PCBA/EVB版本 →
-        Top PN → Parent PN → BOM料号 → 版本version → Owner → Part Type → 描述 → Qty-BOM → 报废率 →
-        Suppier → Remark → 替代组 → 优先级 → 材料阶段。
-      </p>
+      <MpUniverSheet ref="sheet" :model="model" :data-epoch="dataEpoch" @change="onSheetChange" />
     </div>
-  </div>
+
+    <template v-if="ready && viewScope === 'all'" #footer>
+      <span class="wb-card__foot-hint">导出当前筛选结果 · 只读不可导入</span>
+      <el-pagination
+        v-model:current-page="bomPage"
+        v-model:page-size="bomPageSize"
+        background
+        small
+        layout="total, sizes, prev, pager, next, jumper"
+        :total="filteredAllCount"
+        :page-sizes="[50, 100, 200, 500]"
+        @size-change="bomPage = 1"
+      />
+    </template>
+  </MrpPageChrome>
 </template>
 
 <script>
+import { Search, Download } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import MrpPageChrome from '../../pvaMrpShared/MrpPageChrome.vue'
 import MpUniverSheet from '../../pvaMpShared/MpUniverSheet.vue'
+import MrpBomReadonlyGrid from '../../pvaMrpShared/MrpBomReadonlyGrid.vue'
+import '../../pvaMrpShared/mrpWorkbench.css'
+import { filterBomRows } from '../../pvaMrpShared/bomReadonlyFilters'
 import { loadMrpBomRows, readMrpBomError, saveMrpBomRows, getMrpBomVersionNo, importMrpBomExcel } from '../../pvaMrpShared/mrpBomApi'
 import { exportBomExcel, parseBomExcel } from '../../pvaMpShared/mpBomExcel'
 import { loadMcScope } from '../../pvaShared/mc'
 
 const SHEET_ID = 'mp-bom'
+const META_KEYS = new Set(['maintainUser', 'uploadTime', 'rowNo'])
+/** 导出 Excel 不包含元数据列 */
+const EXPORT_OMIT_KEYS = new Set(['versionNo', 'maintainUser', 'uploadTime', 'rowNo'])
 
 export default {
   name: 'MpBomMaintainHome',
-  components: { MpUniverSheet },
+  components: { MrpPageChrome, MpUniverSheet, MrpBomReadonlyGrid },
   data() {
     return {
+      SearchIcon: Search,
+      DownloadIcon: Download,
       backendOk: false,
       scopeLabel: '加载中…',
+      viewScope: 'self',
       loading: false,
       saving: false,
       exporting: false,
@@ -104,10 +230,20 @@ export default {
       dataEpoch: 0,
       versionNo: '',
       columns: [],
-      rows: []
+      rows: [],
+      bomGlobalKw: '',
+      bomFilter: {},
+      bomPage: 1,
+      bomPageSize: 100,
+      moreFiltersOpen: false
     }
   },
   computed: {
+    pageDesc() {
+      return this.viewScope === 'all'
+        ? '全库只读浏览；支持筛选与导出，不可在线导入。'
+        : '按项目清单 MC/PC 维护；提交时按「机种 + 项目代码」覆盖库内对应行。'
+    },
     model() {
       return {
         sheetId: SHEET_ID,
@@ -116,7 +252,36 @@ export default {
         workbookName: 'BOM维护',
         columns: this.columns,
         rows: this.rows,
-        periods: []
+        periods: [],
+        columnWidthProfile: 'bom',
+        groupBy: ['modelName', 'projectCode']
+      }
+    },
+    filteredAllRows() {
+      return filterBomRows(this.rows, this.columns, this.bomGlobalKw, this.bomFilter)
+    },
+    filteredAllCount() {
+      return this.filteredAllRows.length
+    },
+    pageSliceRows() {
+      const start = (this.bomPage - 1) * this.bomPageSize
+      return this.filteredAllRows.slice(start, start + this.bomPageSize)
+    },
+    pageModelCount() {
+      return distinctField(this.pageSliceRows, 'modelName')
+    },
+    pageProjectCount() {
+      return distinctField(this.pageSliceRows, 'projectCode')
+    }
+  },
+  watch: {
+    bomGlobalKw() {
+      this.bomPage = 1
+    },
+    bomFilter: {
+      deep: true,
+      handler() {
+        this.bomPage = 1
       }
     }
   },
@@ -124,6 +289,11 @@ export default {
     await this.bootstrap()
   },
   methods: {
+    resetBomFilters() {
+      this.bomGlobalKw = ''
+      this.bomFilter = {}
+      this.bomPage = 1
+    },
     async bootstrap() {
       const scope = await loadMcScope()
       this.scopeLabel = scope.label
@@ -135,17 +305,37 @@ export default {
       }
       await this.reload()
     },
+    onSheetChange() {
+      if (this.viewScope === 'self') this.dirty = true
+    },
+    async switchScope(next) {
+      if (next === this.viewScope) return
+      const prev = this.viewScope
+      this.viewScope = next
+      if (this.dirty && prev === 'self') {
+        try {
+          await ElMessageBox.confirm('切换将丢弃未提交修改，继续？', '提示', { type: 'warning' })
+        } catch (e) {
+          this.viewScope = prev
+          return
+        }
+      }
+      this.resetBomFilters()
+      this.moreFiltersOpen = false
+      await this.reload()
+    },
     async reload() {
       this.loading = true
       this.lastError = ''
       try {
-        const data = await loadMrpBomRows()
+        const data = await loadMrpBomRows({ scope: this.viewScope })
         this.columns = data?.columns || []
         this.rows = data?.rows || []
         this.dataEpoch += 1
         this.ready = true
         this.dirty = false
         this.backendOk = true
+        this.bomPage = 1
       } catch (e) {
         this.lastError = readMrpBomError(e)
         this.backendOk = false
@@ -154,8 +344,26 @@ export default {
         this.loading = false
       }
     },
+    /** Univer 读表：空数组时回退 readRowsAt / 内存 rows（避免 [] 被当成有效结果） */
+    readSheetRows() {
+      const sheet = this.$refs.sheet
+      if (!sheet) return null
+      const scanned = sheet.readRows?.()
+      if (Array.isArray(scanned) && scanned.length) return scanned
+      const n = (this.rows || []).length
+      if (n > 0 && sheet.readRowsAt) {
+        const at = sheet.readRowsAt(n)
+        if (Array.isArray(at) && at.length) {
+          const nonBlank = at.filter((row) =>
+            Object.keys(row || {}).some((k) => String(row[k] ?? '').trim() !== '')
+          )
+          if (nonBlank.length) return nonBlank
+        }
+      }
+      return null
+    },
     addRows() {
-      const current = this.$refs.sheet?.readRows?.() || this.rows
+      const current = this.readSheetRows() || this.rows
       const blank = () => {
         const row = {}
         for (const c of this.columns) row[c.key] = ''
@@ -166,20 +374,40 @@ export default {
       this.dirty = true
     },
     snapshotRows() {
-      return this.$refs.sheet?.readRows?.() || this.rows || []
+      if (this.viewScope === 'all') {
+        const fromGrid = this.$refs.allGrid?.getExportRows?.()
+        if (Array.isArray(fromGrid) && fromGrid.length) return fromGrid
+        return this.rows || []
+      }
+      return this.readSheetRows() || this.rows || []
+    },
+    rowsForSave(raw) {
+      return (raw || []).map((row) => {
+        const out = {}
+        for (const c of this.columns) {
+          if (META_KEYS.has(c.key)) continue
+          out[c.key] = row?.[c.key]
+        }
+        return out
+      })
     },
     async exportExcel() {
       if (this.exporting || this.loading) return
       this.exporting = true
       this.lastError = ''
       try {
-        const data = this.snapshotRows()
+        let data = this.snapshotRows()
+        if (this.viewScope === 'self') data = this.rowsForSave(data)
         if (!data.length) {
-          this.lastError = '当前没有可导出的数据'
+          this.lastError = '没有可导出的数据'
           return
         }
-        const res = await exportBomExcel({ rows: data, versionNo: this.versionNo })
-        ElMessage.success(`已导出 ${res.rows} 行到 ${res.fileName}`)
+        const exportCols = this.columns.filter((c) => !EXPORT_OMIT_KEYS.has(c.key))
+        const res = await exportBomExcel({
+          rows: data,
+          columns: exportCols
+        })
+        ElMessage.success(`已导出 ${res.rows} 行`)
       } catch (e) {
         this.lastError = `导出失败：${e?.message || e}`
       } finally {
@@ -194,80 +422,33 @@ export default {
       el.click()
     },
     shouldImportOnServer(file) {
-      const name = String(file?.name || '')
       if (file?.size >= 200 * 1024) return true
-      return /RD物料|总需求|整包/i.test(name)
-    },
-    buildImportTips(parsed, rowCountKey = 'rowCount') {
-      const rows = parsed[rowCountKey] ?? parsed.rows?.length ?? parsed.rows ?? 0
-      const tips = [
-        `工作表「${parsed.sheetName || 'BOM'}」`,
-        `共 ${rows} 行`,
-        `识别 ${parsed.matchedHeaders} 个表头列（表头在第 ${(parsed.headerRowIndex || 0) + 1} 行）`,
-        `涉及机种 ${parsed.models ?? '—'} 个`
-      ]
-      if (parsed.skippedRows) tips.push(`跳过空行 ${parsed.skippedRows}`)
-      return tips
+      return /RD物料|总需求|整包/i.test(String(file?.name || ''))
     },
     async onImportFileChange(evt) {
       const file = evt?.target?.files?.[0]
       if (!file || this.importing) return
-      const maxMb = 120
-      if (file.size > maxMb * 1024 * 1024) {
-        this.lastError =
-          `文件约 ${Math.round(file.size / 1024 / 1024)}MB，超过 ${maxMb}MB 上限。`
-          + '不会把整份 Excel 存进系统，只解析 BOM 清单行；请用整包导出或只另存「BOM清单&需求-DP」单页再导入。'
-        if (evt?.target) evt.target.value = ''
-        return
-      }
       this.importing = true
       this.lastError = ''
-      const server = this.shouldImportOnServer(file)
       try {
+        const server = this.shouldImportOnServer(file)
         let parsed
-        let tips
         if (server) {
-          ElMessage.info('大文件在后端解析（BOM清单&需求-DP），请稍候…')
           parsed = await importMrpBomExcel(file, { preview: true })
-          tips = this.buildImportTips(parsed)
         } else {
-          const buf = await file.arrayBuffer()
-          parsed = parseBomExcel(buf)
-          const models = [
-            ...new Set(
-              parsed.rows.map((r) => String(r.modelName == null ? '' : r.modelName).trim()).filter(Boolean)
-            )
-          ]
-          parsed = { ...parsed, models: models.length, rowCount: parsed.rows.length }
-          tips = this.buildImportTips(parsed, 'rowCount')
+          parsed = parseBomExcel(await file.arrayBuffer())
         }
-        let confirm = true
-        try {
-          await ElMessageBox.confirm(
-            `${tips.join('；')}。导入将按「机种」覆盖你名下这些机种的旧 BOM 行并提交，确定继续？`,
-            '确认导入',
-            { type: 'warning', confirmButtonText: '导入并提交', cancelButtonText: '取消' }
-          )
-        } catch (e) {
-          confirm = false
-        }
-        if (!confirm) return
+        await ElMessageBox.confirm(`确认导入并提交？约 ${parsed.rows?.length ?? parsed.rowCount ?? 0} 行`, '导入')
         this.saving = true
-        let res
-        if (server) {
-          res = await importMrpBomExcel(file, { preview: false })
-        } else {
-          const buf = await file.arrayBuffer()
-          const clientParsed = parseBomExcel(buf)
-          res = await saveMrpBomRows(clientParsed.rows)
-        }
+        const res = server
+          ? await importMrpBomExcel(file, { preview: false })
+          : await saveMrpBomRows(parseBomExcel(await file.arrayBuffer()).rows)
         if (res?.versionNo) this.versionNo = res.versionNo
-        const rowN = res?.rows ?? parsed.rowCount ?? parsed.rows
-        ElMessage.success(`已导入并提交 ${rowN} 行（${res?.models ?? parsed.models ?? '—'} 个机种）`)
+        ElMessage.success('导入完成')
         this.dirty = false
         await this.reload()
       } catch (e) {
-        this.lastError = `导入失败：${readMrpBomError(e)}`
+        if (String(e).indexOf('cancel') < 0) this.lastError = readMrpBomError(e)
       } finally {
         this.saving = false
         this.importing = false
@@ -275,27 +456,16 @@ export default {
       }
     },
     async submit() {
-      const current = this.$refs.sheet?.readRows?.()
-      if (!current) {
-        this.lastError = '表格尚未就绪'
-        return
-      }
+      const current = this.rowsForSave(this.readSheetRows() || this.rows)
       try {
-        await ElMessageBox.confirm(
-          '提交将用当前表格内容替换你名下的全部 BOM 维护数据，确定继续？',
-          '确认提交',
-          { type: 'warning', confirmButtonText: '确定提交', cancelButtonText: '取消' }
-        )
+        await ElMessageBox.confirm('按「机种 + 项目代码」替换库内行，确定？', '提交')
       } catch (e) {
         return
       }
       this.saving = true
-      this.lastError = ''
       try {
         const res = await saveMrpBomRows(current)
-        ElMessage.success(
-          `已提交 ${res?.rows ?? 0} 行，版本号 ${res?.versionNo || this.versionNo || ''}`
-        )
+        ElMessage.success(`已提交 ${res?.rows ?? 0} 行`)
         if (res?.versionNo) this.versionNo = res.versionNo
         this.dirty = false
         await this.reload()
@@ -307,22 +477,72 @@ export default {
     }
   }
 }
+
+function distinctField(rows, key) {
+  const set = new Set()
+  for (const row of rows || []) {
+    const v = String(row?.[key] ?? '').trim()
+    if (v) set.add(v)
+  }
+  return set.size
+}
 </script>
 
 <style scoped>
-.mp-page {
-  min-height: 100vh;
-  background: linear-gradient(160deg, #f4f7fb 0%, #eef2f8 45%, #f8fafc 100%);
-  padding: 20px 28px 32px;
+.bom-scope {
+  display: inline-flex;
+  align-items: center;
+  gap: 0;
+  padding: 2px;
+  background: var(--wb-line, #e9edf3);
+  border-radius: var(--wb-radius-sm, 6px);
 }
-.mp-shell { width: 100%; max-width: none; }
-.mp-header { display: flex; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
-.mp-title { font-size: 24px; margin: 0 0 8px; }
-.mp-sub { margin: 0; font-size: 13px; line-height: 1.6; color: #52616f; }
-.mp-tags { display: flex; flex-direction: column; gap: 8px; align-items: flex-end; }
-.mp-alert { margin-bottom: 12px; }
-.mp-toolbar { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }
-.mp-hint { font-size: 12px; color: #6b7c8f; }
-.mp-foot { margin-top: 10px; font-size: 12px; color: #7a8a99; line-height: 1.6; }
-.mp-file-input { display: none; }
+
+.bom-scope__btn {
+  border: 0;
+  margin: 0;
+  padding: 5px 14px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--wb-text-2, #778397);
+  background: transparent;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.bom-scope__btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.bom-scope__btn.is-active {
+  color: var(--wb-text, #202939);
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(32, 41, 57, 0.08);
+}
+
+.bom-scope__who {
+  max-width: 160px;
+  font-size: 12px;
+  color: var(--wb-text-2, #778397);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bom-sheet-host {
+  width: 100%;
+  flex: 1;
+  min-height: calc(100vh - 280px);
+  display: flex;
+  flex-direction: column;
+}
+
+.bom-dirty {
+  color: var(--wb-warn, #e6a23c);
+}
+
+.mp-file-input {
+  display: none;
+}
 </style>

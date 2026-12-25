@@ -59,6 +59,11 @@ pva:
     demand-diff-max-sheet-mb: ${DATA_CLEAN_DEMAND_DIFF_MAX_SHEET_MB:96}
     # 可选：固定上一版路径做比对（不配则用同用户上一份 RD 清洗存档）
     demand-diff-previous-path: ${DATA_CLEAN_DEMAND_DIFF_PREVIOUS:}
+    # RD 物料总需求清洗完成后，后台把「大替代组」同步到瓶颈明细统一表
+    alt-group-sync-enabled: ${DATA_CLEAN_ALT_GROUP_SYNC:true}
+    alt-group-sync-max-sheet-mb: ${DATA_CLEAN_ALT_GROUP_SYNC_MAX_SHEET_MB:48}
+    demand-summary-sync-enabled: ${DATA_CLEAN_DEMAND_SUMMARY_SYNC:true}
+    demand-summary-sync-max-sheet-mb: ${DATA_CLEAN_DEMAND_SUMMARY_SYNC_MAX_SHEET_MB:1024}
     retention-days: ${DATA_CLEAN_RETENTION_DAYS:30}
     scheduler-enabled: ${DATA_CLEAN_SCHEDULER_ENABLED:true}
     purge-cron: ${DATA_CLEAN_PURGE_CRON:0 10 3 * * *}

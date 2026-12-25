@@ -87,6 +87,8 @@ public class MrpBaseDataIngestService {
         ROUTING_HEADERS.put("制程端", "process_end_part");
         ROUTING_HEADERS.put("制程端/PCBA料号", "process_end_part");
         ROUTING_HEADERS.put("PCBA料号", "process_end_part");
+        ROUTING_HEADERS.put("厂别", "process_plant");
+        ROUTING_HEADERS.put("投产厂别", "process_plant");
         ROUTING_HEADERS.put("周期(周)", "cycle_weeks");
         ROUTING_HEADERS.put("制程周期", "cycle_weeks");
         ROUTING_HEADERS.put("周期", "cycle_weeks");
@@ -270,7 +272,7 @@ public class MrpBaseDataIngestService {
                     out.put(column, n);
                 }
             } else if ("routing".equals(view) && "cycle_weeks".equals(column)) {
-                BigDecimal n = decimal(text);
+                BigDecimal n = MrpRoutingCycleWeeks.normalize(decimal(text));
                 if (n != null) {
                     out.put(column, n);
                 }
@@ -318,6 +320,7 @@ public class MrpBaseDataIngestService {
             if (ROUTING_WIDTHS_OK) {
                 return;
             }
+            MrpRoutingSchema.ensureProcessPlant(jdbc);
             String[] sqls = {
                     "ALTER TABLE dbo.mrp_routing ALTER COLUMN machine_model NVARCHAR(200) NULL",
                     "ALTER TABLE dbo.mrp_routing ALTER COLUMN project_name NVARCHAR(300) NULL",
@@ -377,6 +380,10 @@ public class MrpBaseDataIngestService {
             if (!StringUtils.hasText(code)) {
                 continue;
             }
+            String processPlant = str(values.get("process_plant"));
+            if (!StringUtils.hasText(processPlant)) {
+                processPlant = null;
+            }
             for (Map.Entry<Integer, LocalDate> w : weekCols.entrySet()) {
                 String text = row.get(w.getKey());
                 BigDecimal rate = decimal(text == null ? null : text.replace("%", ""));
@@ -398,6 +405,7 @@ public class MrpBaseDataIngestService {
                         values.get("prev_process"),
                         values.get("main_process"),
                         values.get("process_end_part"),
+                        processPlant,
                         values.get("cycle_weeks"),
                         Integer.valueOf(rowOrd),
                         weekLabels.get(w.getKey()),
@@ -722,7 +730,7 @@ public class MrpBaseDataIngestService {
                     out.put(column, n);
                 }
             } else if ("routing".equals(view) && "cycle_weeks".equals(column)) {
-                BigDecimal n = number(cell);
+                BigDecimal n = MrpRoutingCycleWeeks.normalize(number(cell));
                 if (n != null) {
                     out.put(column, n);
                 }
@@ -756,10 +764,15 @@ public class MrpBaseDataIngestService {
                     v.get("import_date"), batchNo, sourceFile, operator, ts
             };
         }
+        String processPlant = str(v.get("process_plant"));
+        if (!StringUtils.hasText(processPlant)) {
+            processPlant = null;
+        }
         return new Object[] {
                 java.util.UUID.randomUUID().toString(),
                 v.get("machine_model"), v.get("project_name"), v.get("project_code"), v.get("pc"),
                 v.get("prev_process"), v.get("main_process"), v.get("process_end_part"),
+                processPlant,
                 v.get("cycle_weeks"), Integer.valueOf(0), null, null, null,
                 batchNo, sourceFile, operator, ts
         };
@@ -776,10 +789,10 @@ public class MrpBaseDataIngestService {
                     + " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)";
         }
         return "INSERT INTO dbo.mrp_routing (id, machine_model, project_name, project_code, pc,"
-                + " prev_process, main_process, process_end_part, cycle_weeks, row_ord,"
+                + " prev_process, main_process, process_end_part, process_plant, cycle_weeks, row_ord,"
                 + " time_label, bucket_start, yield_rate, upload_batch, source_file,"
                 + " updated_by, updated_at)"
-                + " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)";
+                + " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)";
     }
 
     private static BigDecimal number(Cell cell) {

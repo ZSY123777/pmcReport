@@ -324,6 +324,7 @@ CREATE TABLE dbo.mrp_routing
     prev_process        NVARCHAR(50)     NULL,
     main_process        NVARCHAR(50)     NULL,
     process_end_part    NVARCHAR(200)    NULL,
+    process_plant       NVARCHAR(20)     NULL,   -- 厂别（CB→计划 Optics 厂别，Module→计划 Module 厂别）
     cycle_weeks         DECIMAL(4,1)     NULL,
     time_label          NVARCHAR(80)     NULL,   -- 周次标签，如 26/12/15
     bucket_start        DATE             NULL,   -- 周起始日
@@ -398,9 +399,44 @@ CREATE TABLE dbo.mrp_demand
     bom_version         NVARCHAR(20)     NULL,
     requirement_date    DATE             NULL,
     created_at          DATETIME         NULL,
+    -- 粗需求展示字段（正式 BOM 需求可为空）
+    source_date         DATE             NULL,   -- 成品需求日
+    source_metric       NVARCHAR(120)    NULL,
+    process_stage       NVARCHAR(50)     NULL,   -- 大制程：Module/BOSA/CB/COC/PCBA
+    process_plant       NVARCHAR(50)     NULL,
+    cycle_weeks         DECIMAL(8,2)     NULL,
+    plant_share         DECIMAL(9,6)     NULL,
+    yield_rate          DECIMAL(9,6)     NULL,
+    parent_qty          DECIMAL(18,4)    NULL,
+    parent_date         DATE             NULL,
+    source_qty          DECIMAL(18,4)    NULL,
+    machine_model       NVARCHAR(100)    NULL,   -- 客户 / 机种（粗需求按客户拆行）
     CONSTRAINT PK_mrp_demand PRIMARY KEY CLUSTERED (id)
 );
 ;
+-- 旧库补列（幂等）
+IF COL_LENGTH(N'dbo.mrp_demand', N'source_date') IS NULL
+    ALTER TABLE dbo.mrp_demand ADD source_date DATE NULL;
+IF COL_LENGTH(N'dbo.mrp_demand', N'source_metric') IS NULL
+    ALTER TABLE dbo.mrp_demand ADD source_metric NVARCHAR(120) NULL;
+IF COL_LENGTH(N'dbo.mrp_demand', N'process_stage') IS NULL
+    ALTER TABLE dbo.mrp_demand ADD process_stage NVARCHAR(50) NULL;
+IF COL_LENGTH(N'dbo.mrp_demand', N'process_plant') IS NULL
+    ALTER TABLE dbo.mrp_demand ADD process_plant NVARCHAR(50) NULL;
+IF COL_LENGTH(N'dbo.mrp_demand', N'cycle_weeks') IS NULL
+    ALTER TABLE dbo.mrp_demand ADD cycle_weeks DECIMAL(8,2) NULL;
+IF COL_LENGTH(N'dbo.mrp_demand', N'plant_share') IS NULL
+    ALTER TABLE dbo.mrp_demand ADD plant_share DECIMAL(9,6) NULL;
+IF COL_LENGTH(N'dbo.mrp_demand', N'yield_rate') IS NULL
+    ALTER TABLE dbo.mrp_demand ADD yield_rate DECIMAL(9,6) NULL;
+IF COL_LENGTH(N'dbo.mrp_demand', N'parent_qty') IS NULL
+    ALTER TABLE dbo.mrp_demand ADD parent_qty DECIMAL(18,4) NULL;
+IF COL_LENGTH(N'dbo.mrp_demand', N'parent_date') IS NULL
+    ALTER TABLE dbo.mrp_demand ADD parent_date DATE NULL;
+IF COL_LENGTH(N'dbo.mrp_demand', N'source_qty') IS NULL
+    ALTER TABLE dbo.mrp_demand ADD source_qty DECIMAL(18,4) NULL;
+IF COL_LENGTH(N'dbo.mrp_demand', N'machine_model') IS NULL
+    ALTER TABLE dbo.mrp_demand ADD machine_model NVARCHAR(100) NULL;
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_mrp_demand_run'
                AND object_id = OBJECT_ID(N'dbo.mrp_demand'))
 CREATE NONCLUSTERED INDEX IX_mrp_demand_run

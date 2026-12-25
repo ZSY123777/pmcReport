@@ -25,7 +25,7 @@ import java.util.Set;
 
 /**
  * BOM维护 · Excel 导入（整包 RD「BOM清单&amp;需求-DP」或单页「BOM维护」）。
- * <p>表头在第 4 行（RD 整包）或前若干行中分数最高的一行；按列标题对齐 {@link MpMaintainService#BOM_COLUMNS}。</p>
+ * <p>表头在第 4 行（RD 整包）或前若干行中分数最高的一行；按列标题对齐 {@link MrpBomService#BOM_COLUMNS}。</p>
  */
 @Service
 public class MpBomExcelImportService {
@@ -33,12 +33,12 @@ public class MpBomExcelImportService {
     /** 仅内存解析，不落盘、不存库；超大工作簿会先拒掉以免占满堆内存。 */
     private static final long MAX_UPLOAD_BYTES = 120L * 1024 * 1024;
 
-    private final MpMaintainService maintainService;
+    private final MpBomLegacyService bomService;
 
     private final DataFormatter formatter = new DataFormatter(Locale.ROOT);
 
-    public MpBomExcelImportService(MpMaintainService maintainService) {
-        this.maintainService = maintainService;
+    public MpBomExcelImportService(MpBomLegacyService bomService) {
+        this.bomService = bomService;
     }
 
   /**
@@ -87,7 +87,7 @@ public class MpBomExcelImportService {
             if (preview) {
                 return out;
             }
-            Map<String, Object> saved = maintainService.saveBom(user, parsed.rows, viewAllService);
+            Map<String, Object> saved = bomService.saveBom(user, parsed.rows, viewAllService);
             out.putAll(saved);
             return out;
         } catch (IllegalArgumentException ex) {
@@ -272,7 +272,7 @@ public class MpBomExcelImportService {
     }
 
     private static Sheet findBomSheet(Workbook wb) {
-        Sheet direct = wb.getSheet(MpDemandExportSheets.BOM_DEMAND);
+        Sheet direct = wb.getSheet(com.pva.mrp.MrpBomService.BOM_DEMAND_SHEET_NAME);
         if (direct != null) {
             return direct;
         }
@@ -297,7 +297,7 @@ public class MpBomExcelImportService {
 
     private Map<String, String> buildLabelMap() {
         Map<String, String> map = new LinkedHashMap<String, String>();
-        for (String[] col : MpMaintainService.BOM_COLUMNS) {
+        for (String[] col : com.pva.mrp.MrpBomService.BOM_COLUMNS) {
             String key = col[0];
             putLabel(map, col[2], key);
             putLabel(map, col[0], key);

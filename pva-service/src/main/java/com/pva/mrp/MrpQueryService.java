@@ -159,6 +159,190 @@ public class MrpQueryService {
         return out;
     }
 
+    /** 需求明细项目摘要：首页只返回项目，展开时再按项目取明细。 */
+    public Map<String, Object> demandProjects(String runNo, String materialNo) {
+        if (!StringUtils.hasText(runNo)) {
+            throw new IllegalArgumentException("请选择运算批次 runNo");
+        }
+        String runId = jdbc.queryForObject(
+                "SELECT CAST(id AS NVARCHAR(36)) FROM dbo.mrp_run WHERE run_no = ?",
+                String.class,
+                runNo.trim());
+        if (runId == null) {
+            throw new IllegalArgumentException("批次不存在：" + runNo);
+        }
+        StringBuilder sql = new StringBuilder(
+                "SELECT d.project_code,"
+                        + " SUM(CASE WHEN d.demand_type <> N'BOM需求' THEN 1 ELSE 0 END) AS row_count,"
+                        + " SUM(CASE WHEN d.demand_type = N'BOM需求' THEN 1 ELSE 0 END) AS bom_row_count,"
+                        + " COUNT(DISTINCT d.source_date) AS source_days,"
+                        + " MAX(COALESCE(r.machine_model, p.ModelDpMrp)) AS machine_model,"
+                        + " MAX(COALESCE(r.project_name, p.MajorModel)) AS project_name"
+                        + " FROM dbo.mrp_demand d"
+                        + " OUTER APPLY (SELECT TOP 1 machine_model, project_name"
+                        + "   FROM dbo.mrp_routing"
+                        + "   WHERE project_code = d.project_code"
+                        + "   ORDER BY updated_at DESC) r"
+                        + " OUTER APPLY (SELECT TOP 1 ModelDpMrp, MajorModel"
+                        + "   FROM dbo.mrp_production_plan"
+                        + "   WHERE ProjectCode = d.project_code"
+                        + "   ORDER BY UploadTime DESC) p"
+                        + " WHERE d.run_id = CAST(? AS UNIQUEIDENTIFIER)");
+        List<Object> params = new ArrayList<Object>();
+        params.add(runId);
+        if (StringUtils.hasText(materialNo)) {
+            sql.append(" AND d.material_no LIKE ?");
+            params.add("%" + materialNo.trim() + "%");
+        }
+        sql.append(" GROUP BY d.project_code ORDER BY d.project_code");
+        List<Map<String, Object>> rows = jdbc.queryForList(sql.toString(), params.toArray());
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        out.put("runNo", runNo.trim());
+        out.put("runId", runId);
+        out.put("rows", rows);
+        out.put("total", Integer.valueOf(rows.size()));
+        return out;
+    }
+
+    /** 需求明细树：只返回粗需求（成品 + 制程），BOM 细需求不在这条链路里。 */
+    public Map<String, Object> demandRough(String runNo, String projectCode) {
+        if (!StringUtils.hasText(runNo)) {
+            throw new IllegalArgumentException("请选择运算批次 runNo");
+        }
+        if (!StringUtils.hasText(projectCode)) {
+            throw new IllegalArgumentException("请指定项目代码 projectCode");
+        }
+        String runId = runIdOf(runNo);
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT * FROM dbo.mrp_demand"
+                        + " WHERE run_id = CAST(? AS UNIQUEIDENTIFIER)"
+                        + "   AND project_code = ?"
+                        + "   AND (demand_type IS NULL OR demand_type <> N'BOM需求')"
+                        + " ORDER BY level, process_stage, material_no, requirement_date",
+                runId, projectCode.trim());
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        out.put("runNo", runNo.trim());
+        out.put("runId", runId);
+        out.put("projectCode", projectCode.trim());
+        out.put("rows", rows);
+        out.put("total", Integer.valueOf(rows.size()));
+        return out;
+    }
+
+    /**
+     * BOM 细需求聚合：客户 × 制程阶段 × 料号，日期横向展开由前端做。
+     * <p>单项目可能十几万行，这里只返回「用量最大的前 limit 个料号」的按日汇总，
+     * 避免把明细整包发给浏览器。</p>
+     */
+    public Map<String, Object> demandBom(String runNo, String projectCode, String machineModel,
+            String materialNo, String processStage, int limit) {
+        if (!StringUtils.hasText(runNo)) {
+            throw new IllegalArgumentException("请选择运算批次 runNo");
+        }
+        if (!StringUtils.hasText(projectCode)) {
+            throw new IllegalArgumentException("请指定项目代码 projectCode");
+        }
+        String runId = runIdOf(runNo);
+        int top = Math.max(1, Math.min(limit, 2000));
+
+        StringBuilder topSql = new StringBuilder(
+                "SELECT TOP " + top + " material_no,"
+                        + " SUM(demand_qty) AS total_qty,"
+                        + " CASE WHEN SUM(parent_qty) > 0"
+                        + "   THEN SUM(demand_qty) / SUM(parent_qty)"
+                        + "   ELSE NULL END AS bom_usage,"
+                        + " MAX(process_stage) AS process_stage,"
+                        + " MAX(machine_model) AS machine_model,"
+                        + " MAX(parent_material_no) AS parent_material_no,"
+                        + " COUNT(1) AS row_count"
+                        + " FROM dbo.mrp_demand"
+                        + " WHERE run_id = CAST(? AS UNIQUEIDENTIFIER)"
+                        + "   AND project_code = ?"
+                        + "   AND demand_type = N'BOM需求'");
+        List<Object> params = new ArrayList<Object>();
+        params.add(runId);
+        params.add(projectCode.trim());
+        if (StringUtils.hasText(machineModel)) {
+            topSql.append(" AND machine_model = ?");
+            params.add(machineModel.trim());
+        }
+        if (StringUtils.hasText(processStage)) {
+            topSql.append(" AND process_stage = ?");
+            params.add(processStage.trim());
+        }
+        if (StringUtils.hasText(materialNo)) {
+            topSql.append(" AND material_no LIKE ?");
+            params.add("%" + materialNo.trim() + "%");
+        }
+        // 同一料号跨客户/阶段只出一行，避免树里重复
+        topSql.append(" GROUP BY material_no")
+                .append(" ORDER BY SUM(demand_qty) DESC");
+
+        List<Map<String, Object>> materials = jdbc.queryForList(topSql.toString(), params.toArray());
+
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        out.put("runNo", runNo.trim());
+        out.put("runId", runId);
+        out.put("projectCode", projectCode.trim());
+        out.put("materials", materials);
+        out.put("materialCount", Integer.valueOf(materials.size()));
+        if (materials.isEmpty()) {
+            out.put("days", new ArrayList<Object>());
+            out.put("rows", new ArrayList<Object>());
+            return out;
+        }
+
+        // 只为入选的料号取按日数量（IN 列表由上面 TOP 决定，规模可控）
+        List<Object> dayParams = new ArrayList<Object>();
+        dayParams.add(runId);
+        dayParams.add(projectCode.trim());
+        StringBuilder daySql = new StringBuilder(
+                "SELECT material_no, requirement_date,"
+                        + " SUM(demand_qty) AS demand_qty"
+                        + " FROM dbo.mrp_demand"
+                        + " WHERE run_id = CAST(? AS UNIQUEIDENTIFIER)"
+                        + "   AND project_code = ?"
+                        + "   AND demand_type = N'BOM需求'");
+        // 按日数量必须与上面选料同一口径，否则会把 CB 等其它阶段、其它客户的量加进来
+        if (StringUtils.hasText(machineModel)) {
+            daySql.append(" AND machine_model = ?");
+            dayParams.add(machineModel.trim());
+        }
+        if (StringUtils.hasText(processStage)) {
+            daySql.append(" AND process_stage = ?");
+            dayParams.add(processStage.trim());
+        }
+        if (StringUtils.hasText(materialNo)) {
+            daySql.append(" AND material_no LIKE ?");
+            dayParams.add("%" + materialNo.trim() + "%");
+        }
+        StringBuilder in = new StringBuilder();
+        for (Map<String, Object> m : materials) {
+            if (in.length() > 0) {
+                in.append(",");
+            }
+            in.append("?");
+            dayParams.add(String.valueOf(m.get("material_no")));
+        }
+        daySql.append(" AND material_no IN (").append(in).append(")")
+                .append(" GROUP BY material_no, requirement_date")
+                .append(" ORDER BY material_no, requirement_date");
+        List<Map<String, Object>> rows = jdbc.queryForList(daySql.toString(), dayParams.toArray());
+        out.put("rows", rows);
+        return out;
+    }
+
+    private String runIdOf(String runNo) {
+        String runId = jdbc.queryForObject(
+                "SELECT CAST(id AS NVARCHAR(36)) FROM dbo.mrp_run WHERE run_no = ?",
+                String.class,
+                runNo.trim());
+        if (runId == null) {
+            throw new IllegalArgumentException("批次不存在：" + runNo);
+        }
+        return runId;
+    }
+
     public Map<String, Object> query(String view, String runNo, String materialNo, String projectCode,
             boolean gapOnly, int page, int pageSize) {
         String table = VIEW_TABLE.get(view);
@@ -176,7 +360,10 @@ public class MrpQueryService {
             throw new IllegalArgumentException("\u6279\u6b21\u4e0d\u5b58\u5728\uff1a" + runNo);
         }
         int p = Math.max(1, page);
-        int size = Math.min(200, Math.max(1, pageSize));
+        // 需求明细按项目懒加载，单项目通常只有几百行；
+        // 其它视图仍保持 200 行分页。
+        int maxSize = "demand".equals(view) ? 5000 : 200;
+        int size = Math.min(maxSize, Math.max(1, pageSize));
         int offset = (p - 1) * size;
         List<Object> params = new ArrayList<Object>();
         StringBuilder where = new StringBuilder(" WHERE run_id = CAST(? AS UNIQUEIDENTIFIER)");

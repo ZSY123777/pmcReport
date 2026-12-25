@@ -203,6 +203,46 @@ public class MrpController {
         }
     }
 
+    @GetMapping("/demand/projects")
+    public Result<Map<String, Object>> demandProjects(
+            @RequestParam("runNo") String runNo,
+            @RequestParam(value = "materialNo", required = false) String materialNo) {
+        try {
+            return Result.success(query.demandProjects(runNo, materialNo));
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        }
+    }
+
+    /** 需求明细树：只取粗需求（成品 + 制程），BOM 细需求单独走聚合接口。 */
+    @GetMapping("/demand/rough")
+    public Result<Map<String, Object>> demandRough(
+            @RequestParam("runNo") String runNo,
+            @RequestParam("projectCode") String projectCode) {
+        try {
+            return Result.success(query.demandRough(runNo, projectCode));
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        }
+    }
+
+    /** BOM 细需求：按 客户 × 制程阶段 × 料号 聚合，默认只返回数量最大的前 N 个料号。 */
+    @GetMapping("/demand/bom")
+    public Result<Map<String, Object>> demandBom(
+            @RequestParam("runNo") String runNo,
+            @RequestParam("projectCode") String projectCode,
+            @RequestParam(value = "machineModel", required = false) String machineModel,
+            @RequestParam(value = "materialNo", required = false) String materialNo,
+            @RequestParam(value = "processStage", required = false) String processStage,
+            @RequestParam(value = "limit", defaultValue = "300") int limit) {
+        try {
+            return Result.success(
+                    query.demandBom(runNo, projectCode, machineModel, materialNo, processStage, limit));
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        }
+    }
+
     @GetMapping("/query")
     public Result<Map<String, Object>> query(
             @RequestParam("view") String view,

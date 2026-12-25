@@ -53,6 +53,7 @@ final class MrpRoutingSheetGridBuilder {
      */
     static List<Map<String, Object>> buildRows(JdbcTemplate jdbc, String batch, String projectCode,
             List<Map<String, Object>> weeks) {
+        MrpRoutingSchema.ensureProcessPlant(jdbc);
         List<Object> params = new ArrayList<>();
         StringBuilder where = new StringBuilder(" WHERE upload_batch = ?");
         params.add(batch);
@@ -61,8 +62,8 @@ final class MrpRoutingSheetGridBuilder {
             params.add("%" + projectCode.trim() + "%");
         }
         List<Map<String, Object>> cells = jdbc.queryForList(
-                "SELECT project_code, row_ord, machine_model, project_name, prev_process,"
-                        + " main_process, process_end_part, cycle_weeks, time_label, yield_rate"
+                "SELECT project_code, row_ord, machine_model, project_name, pc, prev_process,"
+                        + " main_process, process_end_part, process_plant, cycle_weeks, time_label, yield_rate"
                         + " FROM dbo.mrp_routing" + where
                         + " ORDER BY project_code, machine_model, project_name, row_ord, bucket_start",
                 params.toArray());
@@ -83,10 +84,12 @@ final class MrpRoutingSheetGridBuilder {
                 row.put("row_ord", Integer.valueOf(ord));
                 row.put("machine_model", c.get("machine_model"));
                 row.put("project_name", c.get("project_name"));
+                row.put("pc", c.get("pc"));
                 row.put("prev_process", c.get("prev_process"));
                 row.put("main_process", c.get("main_process"));
                 row.put("process_end_part", c.get("process_end_part"));
-                row.put("cycle_weeks", c.get("cycle_weeks"));
+                row.put("process_plant", c.get("process_plant"));
+                row.put("cycle_weeks", MrpRoutingCycleWeeks.normalize(c.get("cycle_weeks")));
                 row.put("cells", new LinkedHashMap<String, String>());
                 return row;
             });

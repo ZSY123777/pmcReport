@@ -718,7 +718,8 @@
               <td>上传入口</td>
               <td>
                 瓶颈源表 Excel <strong>无需</strong> 含「RD总需求」Sheet；请在 PVA 门户
-                <strong>「RD需求汇总」</strong> 页上传（Sheet「RD需求汇总」，兼容旧名「需求汇总」）。
+                <strong>「RD需求汇总」</strong> 页上传（Sheet「BOM清单&amp;需求-DP」；第 4 行表头、第 1 行分配类型；
+                兼容「RD需求汇总」「需求汇总」）。
               </td>
             </tr>
             <tr>
