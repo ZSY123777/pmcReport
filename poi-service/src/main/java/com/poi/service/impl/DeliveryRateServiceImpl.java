@@ -705,7 +705,7 @@ public class DeliveryRateServiceImpl implements DeliveryRateService {
 
     private static String requireKind(String kind) {
         String text = kind == null ? "" : kind.trim().toLowerCase();
-        if (!"smt".equals(text) && !"pcb".equals(text)) {
+        if (!"smt".equals(text) && !"pcb".equals(text) && !"inventory".equals(text) && !"outsource".equals(text) && !"expiry".equals(text) && !"projbom".equals(text) && !"reqmgmt".equals(text) && !"plancalc".equals(text) && !"orderdlv".equals(text) && !"bnboard".equals(text)) {
             throw new IllegalArgumentException("页面类型无效");
         }
         return text;

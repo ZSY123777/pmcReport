@@ -1,6 +1,6 @@
 # 交付达成率（smtDeliveryRate / pcbDeliveryRate）
 
-> 两个入口共用同一套页面和接口，用 `kind=smt|pcb` 分开版本。
+> 两个入口共用同一套页面和接口，用 `kind=smt|pcb` 分开版本。盘点结果用 `kind=inventory`，见 [twInventoryBoard.md](./twInventoryBoard.md)。外协调料用 `kind=outsource`，见 [twOutsourceCoord.md](./twOutsourceCoord.md)。过期重检用 `kind=expiry`，见 [mpExpiryRecheck.md](./mpExpiryRecheck.md)。项目BOM清单用 `kind=projbom`，见 [mpProjectBom.md](./mpProjectBom.md)。需求管理用 `kind=reqmgmt`，见 [mpReqMgmt.md](./mpReqMgmt.md)。物料计划用 `kind=plancalc`，见 [mpPlanCalc.md](./mpPlanCalc.md)。下单与交期跟踪用 `kind=orderdlv`，见 [mpOrderDelivery.md](./mpOrderDelivery.md)。瓶颈物料看板用 `kind=bnboard`，见 [mpBottleneckBoard.md](./mpBottleneckBoard.md)。
 
 | 项 | 内容 |
 |----|------|

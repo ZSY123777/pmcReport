@@ -72,18 +72,18 @@ public final class PortalPageCatalog {
         // 菜单配置里的「待开发」页（custom=true）：登记进目录才能在权限管理里勾选，
         // 否则去掉 custom 放行后这些项对非超管永远不可见。
         add(list, "mpBasicData", "基础数据（待开发）", "物料计划 · 主数据", "");
-        add(list, "mpProjectBom", "项目BOM清单（待开发）", "物料计划 · 主数据", "");
+        add(list, "mpProjectBom", "项目BOM清单", "物料计划 · 主数据", "/mpProjectBom/");
         add(list, "mpAltMaterialLib", "替代料库（待开发）", "物料计划 · 主数据", "");
         add(list, "mpStockOpoQuery", "库存/OPO数据查询（待开发）", "物料计划 · 主数据", "");
         add(list, "mpProjSapModel", "项目代码对应SAP机种（待开发）", "物料计划 · 主数据", "");
         add(list, "mpPartReconcile", "料号对账（待开发）", "物料计划 · 主数据", "");
-        add(list, "mpReqMgmt", "需求管理（待开发）", "物料计划 · 物料需求", "");
-        add(list, "mpPlanCalc", "物料计划（待开发）", "物料计划 · 物料需求", "");
-        add(list, "mpOrderDelivery", "下单与交期跟踪（待开发）", "物料计划 · 下单跟踪", "");
-        add(list, "mpBottleneckBoard", "瓶颈物料看板（待开发）", "物料计划 · 缺料风险", "");
-        add(list, "mpExpiryRecheck", "过期重检（待开发）", "物料计划 · SMT相关", "");
-        add(list, "twInventoryBoard", "盘点结果分析看板（待开发）", "调拨仓 · 库存管理", "");
-        add(list, "twOutsourceCoord", "外协调料（待开发）", "调拨仓 · 调拨管理", "");
+        add(list, "mpReqMgmt", "需求管理", "物料计划 · 物料需求", "/mpReqMgmt/");
+        add(list, "mpPlanCalc", "物料计划", "物料计划 · 物料需求", "/mpPlanCalc/");
+        add(list, "mpOrderDelivery", "下单与交期跟踪", "物料计划 · 下单跟踪", "/mpOrderDelivery/");
+        add(list, "mpBottleneckBoard", "瓶颈物料看板", "物料计划 · 缺料风险", "/mpBottleneckBoard/");
+        add(list, "mpExpiryRecheck", "过期重检", "物料计划 · SMT相关", "/mpExpiryRecheck/");
+        add(list, "twInventoryBoard", "盘点结果", "调拨仓 · 库存管理", "/twInventoryBoard/");
+        add(list, "twOutsourceCoord", "外协调料", "调拨仓 · 调拨管理", "/twOutsourceCoord/");
         add(list, "userManagePageAccess", "权限管理", "系统与权限 · 账号与权限", "/userManage/");
         return Collections.unmodifiableList(list);
     }

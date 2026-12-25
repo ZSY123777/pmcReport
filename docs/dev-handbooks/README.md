@@ -40,7 +40,15 @@ docs/dev-handbooks/<pageKey>.md
 | budget | [budget.md](./budget.md) | 预算总览 |
 | materialCost | [materialCost.md](./materialCost.md) | 月度物耗 |
 | smtDeliveryRate | [deliveryRate.md](./deliveryRate.md) | SMT 交付达成率 |
+| mpExpiryRecheck | [mpExpiryRecheck.md](./mpExpiryRecheck.md) | 过期重检 |
+| mpProjectBom | [mpProjectBom.md](./mpProjectBom.md) | 项目BOM清单 |
+| mpReqMgmt | [mpReqMgmt.md](./mpReqMgmt.md) | 需求管理 |
+| mpPlanCalc | [mpPlanCalc.md](./mpPlanCalc.md) | 物料计划 |
+| mpOrderDelivery | [mpOrderDelivery.md](./mpOrderDelivery.md) | 下单与交期跟踪 |
+| mpBottleneckBoard | [mpBottleneckBoard.md](./mpBottleneckBoard.md) | 瓶颈物料看板 |
 | pcbDeliveryRate | [deliveryRate.md](./deliveryRate.md) | PCB 达成率 |
+| twInventoryBoard | [twInventoryBoard.md](./twInventoryBoard.md) | 盘点结果 |
+| twOutsourceCoord | [twOutsourceCoord.md](./twOutsourceCoord.md) | 外协调料 |
 | mtrPartQuery | [mtrPartQuery.md](./mtrPartQuery.md) | 料号查询 |
 | rdDemandShare | [rdDemandShare.md](./rdDemandShare.md) | RD 需求汇总（共享目录） |
 | lplan | [lplan.md](./lplan.md) | 物料总需求 |

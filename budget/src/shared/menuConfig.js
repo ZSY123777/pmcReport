@@ -155,7 +155,15 @@ export const MENU_DEFAULT = [
         title: '主数据',
         items: [
           pendingMenuItem('mpBasicData', '基础数据（待开发）', '基础数据：来源 SAP 物料主数据（功能待开发）'),
-          pendingMenuItem('mpProjectBom', '项目BOM清单（待开发）', '项目BOM清单（功能待开发）'),
+          {
+            id: 'mpProjectBom',
+            pageKey: 'mpProjectBom',
+            label: '项目BOM清单：上传 Excel，按版本查看',
+            desc: '项目BOM清单',
+            path: '/mpProjectBom/',
+            type: 'primary',
+            hint: '第一张表按 Excel 原样显示；版本可筛选、排序、拖列宽，线上用 Univer 编辑'
+          },
           pendingMenuItem('mpAltMaterialLib', '替代料库（待开发）', '替代料库：从项目BOM清单获取（功能待开发）'),
           pendingMenuItem('mpStockOpoQuery', '库存/OPO数据查询（待开发）', '库存/OPO数据查询：来源 SAP（功能待开发）'),
           // 「料号对应项目/PM查询」本地已有 mtrPartQuery，不重复占位
@@ -167,8 +175,24 @@ export const MENU_DEFAULT = [
         id: 'mpDemand',
         title: '物料需求',
         items: [
-          pendingMenuItem('mpReqMgmt', '需求管理（待开发）', '需求管理：版本变化差异对比（功能待开发）'),
-          pendingMenuItem('mpPlanCalc', '物料计划（待开发）', '物料计划：BOM×需求−库存/在途自动算缺料，支持滚动调整（功能待开发）')
+          {
+            id: 'mpReqMgmt',
+            pageKey: 'mpReqMgmt',
+            label: '需求管理：上传 Excel，按版本查看',
+            desc: '需求管理',
+            path: '/mpReqMgmt/',
+            type: 'primary',
+            hint: '第一张表按 Excel 原样显示；版本可筛选、排序、拖列宽，线上用 Univer 编辑'
+          },
+          {
+            id: 'mpPlanCalc',
+            pageKey: 'mpPlanCalc',
+            label: '物料计划：上传 Excel，按版本查看',
+            desc: '物料计划',
+            path: '/mpPlanCalc/',
+            type: 'primary',
+            hint: '第一张表按 Excel 原样显示；版本可筛选、排序、拖列宽，线上用 Univer 编辑'
+          }
         ]
       },
       {
@@ -184,7 +208,15 @@ export const MENU_DEFAULT = [
             type: 'primary',
             hint: '飞书多维表格全量同步；料号×每月四周矩阵，支持导出 Excel（每日 8:00 / 12:00 自动拉取）'
           },
-          pendingMenuItem('mpOrderDelivery', '下单与交期跟踪（待开发）', '下单与交期跟踪：缺料计算后生成下单明细，人工审核后提交（功能待开发）')
+          {
+            id: 'mpOrderDelivery',
+            pageKey: 'mpOrderDelivery',
+            label: '下单与交期跟踪：上传 Excel，按版本查看',
+            desc: '下单与交期跟踪',
+            path: '/mpOrderDelivery/',
+            type: 'primary',
+            hint: '第一张表按 Excel 原样显示；版本可筛选、排序、拖列宽，线上用 Univer 编辑'
+          }
         ]
       },
       {
@@ -194,14 +226,30 @@ export const MENU_DEFAULT = [
           { id: 'pvaMpBomMaintain', pageKey: 'pvaMpBomMaintain', label: 'BOM维护：在线表格编辑', desc: 'BOM维护', path: '/pvaMpBomMaintain/', type: 'primary', hint: '版本号 + BOM 固定列；按人整人替换并记录提交人/时间' },
           { id: 'pvaMpDemandSummary', pageKey: 'pvaMpDemandSummary', label: '光学投产汇总：默认本人 · 可查他人（只读）', desc: '光学投产汇总', path: '/pvaMpDemandSummary/', type: 'primary', hint: '版本号 + 机种/项目号/PM/MC/工厂/PIC/类型 + 动态周区间列' },
           { id: 'pvaMpAltGroupLarge', pageKey: 'pvaMpAltGroupLarge', label: '大替代组：实时计算（A↔B↔C 同组 · 老料优先）', desc: '大替代组', path: '/pvaMpAltGroupLarge/', type: 'primary', hint: '由 BOM 替代组求连通分量 + 库存账龄排优先级，只读不维护' },
-          pendingMenuItem('mpBottleneckBoard', '瓶颈物料看板（待开发）', '瓶颈物料看板（功能待开发）')
+          {
+            id: 'mpBottleneckBoard',
+            pageKey: 'mpBottleneckBoard',
+            label: '瓶颈物料看板：上传 Excel，按版本查看',
+            desc: '瓶颈物料看板',
+            path: '/mpBottleneckBoard/',
+            type: 'primary',
+            hint: '第一张表按 Excel 原样显示；版本可筛选、排序、拖列宽，线上用 Univer 编辑'
+          }
         ]
       },
       {
         id: 'mpSmt',
         title: 'SMT相关',
         items: [
-          pendingMenuItem('mpExpiryRecheck', '过期重检（待开发）', '过期重检：放入 MC 确认（功能待开发）'),
+          {
+            id: 'mpExpiryRecheck',
+            pageKey: 'mpExpiryRecheck',
+            label: '过期重检：上传 Excel，按版本查看',
+            desc: '过期重检',
+            path: '/mpExpiryRecheck/',
+            type: 'primary',
+            hint: '第一张表按 Excel 原样显示；版本可筛选、排序、拖列宽，线上用 Univer 编辑'
+          },
           {
             id: 'smtDeliveryRate',
             pageKey: 'smtDeliveryRate',
@@ -238,7 +286,15 @@ export const MENU_DEFAULT = [
         id: 'twInventory',
         title: '库存管理',
         items: [
-          pendingMenuItem('twInventoryBoard', '盘点结果分析看板（待开发）', '盘点结果分析看板（功能待开发）')
+          {
+            id: 'twInventoryBoard',
+            pageKey: 'twInventoryBoard',
+            label: '盘点结果：上传 Excel，按版本查看',
+            desc: '盘点结果',
+            path: '/twInventoryBoard/',
+            type: 'primary',
+            hint: '第一张表按 Excel 原样显示；版本可筛选、排序、拖列宽，线上用 Univer 编辑'
+          }
         ]
       },
       // 「外发管理」导图下仅为占位「输入文本」，本地已有外发泰国 outTH，不挂空节点
@@ -246,7 +302,15 @@ export const MENU_DEFAULT = [
         id: 'twTransfer',
         title: '调拨管理',
         items: [
-          pendingMenuItem('twOutsourceCoord', '外协调料（待开发）', '外协调料：索米、富钧等（功能待开发）')
+          {
+            id: 'twOutsourceCoord',
+            pageKey: 'twOutsourceCoord',
+            label: '外协调料：上传 Excel，按版本查看',
+            desc: '外协调料',
+            path: '/twOutsourceCoord/',
+            type: 'primary',
+            hint: '第一张表按 Excel 原样显示；版本可筛选、排序、拖列宽，线上用 Univer 编辑'
+          }
         ]
       }
     ]
@@ -698,11 +762,46 @@ function buildCatalogItem(ci, sectionTitle) {
   const catalogId = resolveCatalogId(ci.id)
   const def = ITEM_CATALOG.get(catalogId)
   if (def) {
+    let label = ci.label != null ? ci.label : def.label
+    let desc = ci.desc != null ? ci.desc : def.desc
+    // 库里还留着旧名或「待开发」时，侧栏改用目录里的正式名称。
+    if (catalogId === 'twInventoryBoard' && !def.custom) {
+      if (/待开发|分析看板/.test(String(label || ''))) label = def.label
+      if (/待开发|分析看板/.test(String(desc || ''))) desc = def.desc
+    }
+    if (catalogId === 'twOutsourceCoord' && !def.custom) {
+      if (/待开发/.test(String(label || ''))) label = def.label
+      if (/待开发/.test(String(desc || ''))) desc = def.desc
+    }
+    if (catalogId === 'mpExpiryRecheck' && !def.custom) {
+      if (/待开发/.test(String(label || ''))) label = def.label
+      if (/待开发/.test(String(desc || ''))) desc = def.desc
+    }
+    if (catalogId === 'mpProjectBom' && !def.custom) {
+      if (/待开发/.test(String(label || ''))) label = def.label
+      if (/待开发/.test(String(desc || ''))) desc = def.desc
+    }
+    if (catalogId === 'mpReqMgmt' && !def.custom) {
+      if (/待开发/.test(String(label || ''))) label = def.label
+      if (/待开发/.test(String(desc || ''))) desc = def.desc
+    }
+    if (catalogId === 'mpPlanCalc' && !def.custom) {
+      if (/待开发/.test(String(label || ''))) label = def.label
+      if (/待开发/.test(String(desc || ''))) desc = def.desc
+    }
+    if (catalogId === 'mpOrderDelivery' && !def.custom) {
+      if (/待开发/.test(String(label || ''))) label = def.label
+      if (/待开发/.test(String(desc || ''))) desc = def.desc
+    }
+    if (catalogId === 'mpBottleneckBoard' && !def.custom) {
+      if (/待开发/.test(String(label || ''))) label = def.label
+      if (/待开发/.test(String(desc || ''))) desc = def.desc
+    }
     return {
       ...def,
       id: def.id,
-      label: ci.label != null ? ci.label : def.label,
-      desc: ci.desc != null ? ci.desc : def.desc
+      label,
+      desc
     }
   }
   const label = ci.label != null ? String(ci.label) : ''

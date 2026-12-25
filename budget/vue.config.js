@@ -212,6 +212,62 @@ const allPages = {
     title: 'PCB达成率',
     chunks: ['chunk-vendors', 'chunk-common', 'pcbDeliveryRate']
   },
+  twInventoryBoard: {
+    entry: 'src/pages/twInventoryBoard/main.js',
+    template: 'public/index.html',
+    filename: 'twInventoryBoard/index.html',
+    title: '盘点结果',
+    chunks: ['chunk-vendors', 'chunk-common', 'twInventoryBoard']
+  },
+  twOutsourceCoord: {
+    entry: 'src/pages/twOutsourceCoord/main.js',
+    template: 'public/index.html',
+    filename: 'twOutsourceCoord/index.html',
+    title: '外协调料',
+    chunks: ['chunk-vendors', 'chunk-common', 'twOutsourceCoord']
+  },
+  mpExpiryRecheck: {
+    entry: 'src/pages/mpExpiryRecheck/main.js',
+    template: 'public/index.html',
+    filename: 'mpExpiryRecheck/index.html',
+    title: '过期重检',
+    chunks: ['chunk-vendors', 'chunk-common', 'mpExpiryRecheck']
+  },
+  mpProjectBom: {
+    entry: 'src/pages/mpProjectBom/main.js',
+    template: 'public/index.html',
+    filename: 'mpProjectBom/index.html',
+    title: '项目BOM清单',
+    chunks: ['chunk-vendors', 'chunk-common', 'mpProjectBom']
+  },
+  mpReqMgmt: {
+    entry: 'src/pages/mpReqMgmt/main.js',
+    template: 'public/index.html',
+    filename: 'mpReqMgmt/index.html',
+    title: '需求管理',
+    chunks: ['chunk-vendors', 'chunk-common', 'mpReqMgmt']
+  },
+  mpPlanCalc: {
+    entry: 'src/pages/mpPlanCalc/main.js',
+    template: 'public/index.html',
+    filename: 'mpPlanCalc/index.html',
+    title: '物料计划',
+    chunks: ['chunk-vendors', 'chunk-common', 'mpPlanCalc']
+  },
+  mpOrderDelivery: {
+    entry: 'src/pages/mpOrderDelivery/main.js',
+    template: 'public/index.html',
+    filename: 'mpOrderDelivery/index.html',
+    title: '下单与交期跟踪',
+    chunks: ['chunk-vendors', 'chunk-common', 'mpOrderDelivery']
+  },
+  mpBottleneckBoard: {
+    entry: 'src/pages/mpBottleneckBoard/main.js',
+    template: 'public/index.html',
+    filename: 'mpBottleneckBoard/index.html',
+    title: '瓶颈物料看板',
+    chunks: ['chunk-vendors', 'chunk-common', 'mpBottleneckBoard']
+  },
   mtrPartQuery: {
     entry: 'src/pages/mtrPartQuery/main.js',
     template: 'public/index.html',
@@ -608,6 +664,14 @@ module.exports = defineConfig({
         { from: /^\/workOrderFetch/, to: '/workOrderFetch/index.html' },
         { from: /^\/smtDeliveryRate/, to: '/smtDeliveryRate/index.html' },
         { from: /^\/pcbDeliveryRate/, to: '/pcbDeliveryRate/index.html' },
+        { from: /^\/twInventoryBoard/, to: '/twInventoryBoard/index.html' },
+        { from: /^\/twOutsourceCoord/, to: '/twOutsourceCoord/index.html' },
+        { from: /^\/mpExpiryRecheck/, to: '/mpExpiryRecheck/index.html' },
+        { from: /^\/mpProjectBom/, to: '/mpProjectBom/index.html' },
+        { from: /^\/mpReqMgmt/, to: '/mpReqMgmt/index.html' },
+        { from: /^\/mpPlanCalc/, to: '/mpPlanCalc/index.html' },
+        { from: /^\/mpOrderDelivery/, to: '/mpOrderDelivery/index.html' },
+        { from: /^\/mpBottleneckBoard/, to: '/mpBottleneckBoard/index.html' },
         { from: /^\/mtrPartQuery/, to: '/mtrPartQuery/index.html' },
         { from: /^\/arrivePlanFill/, to: '/arrivePlanFill/index.html' },
         { from: /^\/pvaUpload/, to: '/pvaUpload/index.html' },

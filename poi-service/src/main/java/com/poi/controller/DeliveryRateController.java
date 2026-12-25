@@ -22,7 +22,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * SMT / PCB 交付达成率：上传简单表，按版本查看。
+ * SMT / PCB 交付达成率、盘点结果、外协调料、过期重检、项目BOM清单、需求管理、物料计划、下单与交期跟踪、瓶颈物料看板：上传简单表，按版本查看。
  */
 @RestController
 @RequestMapping("/deliveryRate")
