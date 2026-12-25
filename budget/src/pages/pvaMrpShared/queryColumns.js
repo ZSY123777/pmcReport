@@ -48,6 +48,7 @@ export const INPUT_QUERY_COLUMNS = {
     { prop: 'prev_process', label: '上阶制程', width: 100 },
     { prop: 'main_process', label: '大制程', width: 100 },
     { prop: 'process_end_part', label: '制程端料号', width: 120 },
+    { prop: 'process_plant', label: '厂别', width: 72 },
     { prop: 'cycle_weeks', label: '周期(周)', width: 90 },
     { prop: 'pc', label: '负责PC', width: 90 }
   ]
@@ -66,13 +67,14 @@ export const QUERY_COLUMNS = {
     { prop: 'exception_code', label: '异常', width: 80 }
   ],
   demand: [
-    { prop: 'material_no', label: '物料号', width: 120 },
-    { prop: 'week_start', label: '周次', width: 110 },
+    { prop: 'demand_no', label: '需求号', width: 150 },
+    { prop: 'material_no', label: '物料/制程端', width: 170 },
+    { prop: 'requirement_date', label: '需求日期', width: 110 },
     { prop: 'level', label: '层级', width: 60 },
     { prop: 'demand_type', label: '类型', width: 90, cell: 'tag' },
     { prop: 'demand_qty', label: '数量', width: 90, cell: 'num' },
     { prop: 'project_code', label: '项目', width: 100 },
-    { prop: 'parent_material_no', label: '父件', width: 120 }
+    { prop: 'parent_material_no', label: '父阶/父件', width: 120 }
   ],
   supply: [
     { prop: 'material_no', label: '物料号', width: 120 },

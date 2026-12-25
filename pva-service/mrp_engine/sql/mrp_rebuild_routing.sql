@@ -20,6 +20,7 @@ CREATE TABLE dbo.mrp_routing
     prev_process        NVARCHAR(50)     NULL,
     main_process        NVARCHAR(50)     NULL,
     process_end_part    NVARCHAR(200)    NULL,
+    process_plant       NVARCHAR(20)     NULL,
     cycle_weeks         DECIMAL(4,1)     NULL,
     row_ord             INT              NULL,   -- 组内行序（0 起），与 Excel 行序一致
 
@@ -39,7 +40,7 @@ CREATE TABLE dbo.mrp_routing
 
 CREATE NONCLUSTERED INDEX IX_mrp_routing_project
     ON dbo.mrp_routing (project_code, row_ord, bucket_start)
-    INCLUDE (machine_model, project_name, prev_process, main_process, process_end_part, cycle_weeks, yield_rate);
+    INCLUDE (machine_model, project_name, prev_process, main_process, process_end_part, process_plant, cycle_weeks, yield_rate);
 ;
 
 CREATE NONCLUSTERED INDEX IX_mrp_routing_batch

@@ -76,6 +76,10 @@ pva:
     demand-diff-enabled: ${DATA_CLEAN_DEMAND_DIFF:true}
     demand-diff-max-sheet-mb: ${DATA_CLEAN_DEMAND_DIFF_MAX_SHEET_MB:96}
     demand-diff-previous-path: ${DATA_CLEAN_DEMAND_DIFF_PREVIOUS:}
+    alt-group-sync-enabled: ${DATA_CLEAN_ALT_GROUP_SYNC:true}
+    alt-group-sync-max-sheet-mb: ${DATA_CLEAN_ALT_GROUP_SYNC_MAX_SHEET_MB:48}
+    demand-summary-sync-enabled: ${DATA_CLEAN_DEMAND_SUMMARY_SYNC:true}
+    demand-summary-sync-max-sheet-mb: ${DATA_CLEAN_DEMAND_SUMMARY_SYNC_MAX_SHEET_MB:1024}
     retention-days: ${DATA_CLEAN_RETENTION_DAYS:30}
     scheduler-enabled: ${DATA_CLEAN_SCHEDULER_ENABLED:true}
     purge-cron: ${DATA_CLEAN_PURGE_CRON:0 10 3 * * *}

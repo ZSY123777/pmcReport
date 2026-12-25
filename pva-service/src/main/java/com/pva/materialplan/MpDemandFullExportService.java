@@ -699,7 +699,7 @@ public class MpDemandFullExportService {
                         + "PcbaEvbVer, TopPn, ParentPn, BomMaterialNo, VersionRev, OwnerName, "
                         + "PartType, Description, QtyBom, ScrapRate, Supplier, Remark, AltGroup, "
                         + "Priority, MaterialPhase, RowNo "
-                        + "FROM dbo.BN_BomMaintain ORDER BY RowNo, Id");
+                        + "FROM dbo.BN_BomMaintain ORDER BY " + com.pva.mrp.MrpBomService.BOM_MAINTAIN_ORDER_BY);
     }
 
     // ================================================================== 分组与月汇总

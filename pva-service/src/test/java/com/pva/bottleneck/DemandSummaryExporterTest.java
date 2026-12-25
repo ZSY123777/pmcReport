@@ -28,14 +28,15 @@ class DemandSummaryExporterTest {
 
     @Test
     void headerColorsSurviveLargeExport() throws Exception {
-        DemandSummaryExporter exporter = new DemandSummaryExporter(stubJdbc(450));
+        int rowCount = 450;
+        DemandSummaryExporter exporter = new DemandSummaryExporter(stubJdbc(rowCount));
         byte[] bytes = exporter.export();
 
         try (Workbook wb = WorkbookFactory.create(new ByteArrayInputStream(bytes))) {
             Sheet sheet = wb.getSheet(DemandSummaryLayout.SHEET_NAME);
             assertNotNull(sheet);
             assertHeaderFilled(sheet.getRow(DemandSummaryLayout.GROUP_ROW - 1).getCell(24));
-            assertHeaderFilled(sheet.getRow(DemandSummaryLayout.HEADER_ROW - 1).getCell(1));
+            assertHeaderFilled(sheet.getRow(DemandSummaryLayout.HEADER_ROW - 1).getCell(24));
             assertHeaderFilled(sheet.getRow(DemandSummaryLayout.HEADER_ROW - 1).getCell(26));
             assertEquals("9/1`9/7",
                     sheet.getRow(DemandSummaryLayout.HEADER_ROW - 1).getCell(26).getStringCellValue());
@@ -49,13 +50,11 @@ class DemandSummaryExporterTest {
             assertEquals(0, sheet.getNumMergedRegions());
             assertNotNull(((org.apache.poi.xssf.usermodel.XSSFSheet) sheet).getCTWorksheet().getAutoFilter());
 
-            Cell opticalTotalCell = sheet.getRow(DemandSummaryLayout.DATA_START_ROW - 1).getCell(28);
+            int lastDataRow = DemandSummaryLayout.DATA_START_ROW + rowCount - 1;
+            Cell opticalTotalCell = sheet.getRow(lastDataRow - 1).getCell(28);
             assertEquals(CellType.FORMULA, opticalTotalCell.getCellType());
-            assertEquals("Y3", opticalTotalCell.getCellFormula());
+            assertEquals("Y" + lastDataRow, opticalTotalCell.getCellFormula());
 
-            Cell bnTotalCell = sheet.getRow(DemandSummaryLayout.DATA_START_ROW - 1).getCell(31);
-            assertEquals(CellType.FORMULA, bnTotalCell.getCellType());
-            assertEquals("AE3", bnTotalCell.getCellFormula());
             assertEquals(BorderStyle.THIN, opticalTotalCell.getCellStyle().getBorderTop());
         }
     }

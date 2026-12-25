@@ -142,6 +142,61 @@ function widthOf(label, rows, key) {
   return Math.min(Math.max(widest + FIXED_COL_PADDING, FIXED_COL_MIN), FIXED_COL_MAX)
 }
 
+/**
+ * BOM 表列宽：按全表最长单元格撑开，机种/描述等长文本列上限与通用表一致（可显示全）；
+ * 数量、类型等短列单独压低上限，避免被异常长串撑得过宽。
+ */
+const BOM_COL_WIDTH_MAX = {
+  modelName: FIXED_COL_MAX,
+  description: FIXED_COL_MAX,
+  processOrPcba: FIXED_COL_MAX,
+  remark: 640,
+  supplier: FIXED_COL_MAX,
+  partType: FIXED_COL_MAX,
+  altGroup: 520,
+  bomMaterialNo: 480,
+  topPn: 440,
+  parentPn: 440,
+  projectCode: 320,
+  projectGroup: 280,
+  maintainUser: 148,
+  uploadTime: 172,
+  materialPhase: 160,
+  qtyBom: 96,
+  scrapRate: 96,
+  priority: 88,
+  materialType: 124,
+  ownerName: 112,
+  versionRev: 124,
+  pcbaEvbVer: 124,
+  versionNo: 112
+}
+
+const BOM_COL_WIDTH_MIN = {
+  qtyBom: 68,
+  scrapRate: 68,
+  priority: 60,
+  versionNo: 80,
+  ownerName: 72,
+  partType: 72
+}
+
+function widthOfBom(label, rows, key) {
+  const maxPx = BOM_COL_WIDTH_MAX[key] ?? 400
+  const minPx = BOM_COL_WIDTH_MIN[key] ?? 76
+  let widest = textWidth(label)
+  for (const row of rows || []) {
+    const v = row?.[key]
+    if (v == null || v === '') continue
+    widest = Math.max(widest, textWidth(String(v)))
+  }
+  return Math.min(Math.max(widest + FIXED_COL_PADDING, minPx), maxPx)
+}
+
+function columnPixelWidth(profile, label, widthRows, key) {
+  return profile === 'bom' ? widthOfBom(label, widthRows, key) : widthOf(label, widthRows, key)
+}
+
 function norm(v) {
   return String(v == null ? '' : v).trim()
 }
@@ -275,7 +330,9 @@ export function buildSingleSheetWorkbook(opts) {
     monthSummary = false,
     groupSize: rawGroupSize = 0,
     /** 第二张表（BOM维护）：无周列，单行表头 */
-    secondSheet = null
+    secondSheet = null,
+    /** 'bom'：BOM 维护列宽策略（带上限与抽样） */
+    columnWidthProfile = null
   } = opts || {}
 
   // 列宽参考的行：优先用全量数据，避免筛选后列宽忽宽忽窄
@@ -303,7 +360,7 @@ export function buildSingleSheetWorkbook(opts) {
 
   columns.forEach((col, c) => {
     setCell(cellData, 0, c, { v: col.label, s: MP_STYLE.hdr, t: 1 })
-    columnData[c] = { w: widthOf(col.label, widthRows, col.key) }
+    columnData[c] = { w: columnPixelWidth(columnWidthProfile, col.label, widthRows, col.key) }
     if (hasPeriods) {
       setCell(cellData, 1, c, { v: '', s: MP_STYLE.hdr })
       mergeData.push({ startRow: 0, endRow: 1, startColumn: c, endColumn: c })
@@ -446,7 +503,10 @@ export function buildSingleSheetWorkbook(opts) {
 
   // 第二张表：BOM维护（单行表头，无周列），按机种分组画粗线
   if (secondSheet && secondSheet.columns && secondSheet.columns.length) {
-    const b = buildPlainSheet(secondSheet)
+    const b = buildPlainSheet({
+      ...secondSheet,
+      columnWidthProfile: secondSheet.columnWidthProfile || columnWidthProfile
+    })
     sheets[b.sheet.id] = b.sheet
     sheetOrder.push(b.sheet.id)
   }
@@ -476,7 +536,8 @@ export function buildPlainSheet(o) {
     columns = [],
     rows = [],
     groupBy = null,
-    autofitRows = null
+    autofitRows = null,
+    columnWidthProfile = null
   } = o || {}
   const widthRows = Array.isArray(autofitRows) && autofitRows.length ? autofitRows : rows
   const useKeyGroups = Array.isArray(groupBy) && groupBy.length > 0
@@ -489,7 +550,7 @@ export function buildPlainSheet(o) {
 
   columns.forEach((col, c) => {
     setCell(cellData, 0, c, { v: col.label, s: MP_STYLE.hdr, t: 1 })
-    columnData[c] = { w: widthOf(col.label, widthRows, col.key) }
+    columnData[c] = { w: columnPixelWidth(columnWidthProfile, col.label, widthRows, col.key) }
   })
 
   rows.forEach((row, ri) => {

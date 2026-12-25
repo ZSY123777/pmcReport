@@ -32,9 +32,10 @@ export async function getMrpBomVersionNo() {
   return unwrap(await request.get('/mrp/bom/version'))
 }
 
-/** BOM 行（按当前登录人）。 */
-export async function loadMrpBomRows() {
-  return unwrap(await request.get('/mrp/bom/rows', { params: withMc() }))
+/** BOM 行；scope=self 我的 BOM，scope=all 全部 BOM（只读）。 */
+export async function loadMrpBomRows(opts = {}) {
+  const scope = opts.scope === 'all' ? 'all' : 'self'
+  return unwrap(await request.get('/mrp/bom/rows', { params: { ...withMc(), scope } }))
 }
 
 /** 提交：按机种覆盖本人旧 BOM 行。 */

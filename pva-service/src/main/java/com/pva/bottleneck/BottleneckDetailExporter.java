@@ -49,8 +49,8 @@ public class BottleneckDetailExporter {
         Sheet sheet = wb.createSheet(BnSheetNames.ALT_GROUP);
         writeRow(sheet, 0, "BOM料号", "品类", "供应商", "大替代组", "备注", "提交人", "提交时间");
         String sql = "SELECT BomMaterialNo,Category,Supplier,AltGroup,Remark,UploadUser,UploadTime "
-                + "FROM dbo.BN_AltGroup WHERE 1=1 " + userFilter + " ORDER BY Id";
-        List<Map<String, Object>> rows = jdbcTemplate.queryForList(sql, userArgs);
+                + "FROM dbo.BN_AltGroup WHERE UploadUser=? ORDER BY Id";
+        List<Map<String, Object>> rows = BnAltGroupScope.queryForList(jdbcTemplate, sql);
         int r = 1;
         for (Map<String, Object> row : rows) {
             writeRow(sheet, r++,

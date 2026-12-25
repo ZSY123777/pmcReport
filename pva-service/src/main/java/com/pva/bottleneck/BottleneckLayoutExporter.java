@@ -44,9 +44,9 @@ public class BottleneckLayoutExporter {
 
     private void exportAltGroup(SXSSFWorkbook wb, String user) {
         Sheet sheet = wb.createSheet(BnSheetNames.ALT_GROUP);
-        List<Map<String, Object>> rows = BnUserDataScope.queryForList(jdbcTemplate,
+        List<Map<String, Object>> rows = BnAltGroupScope.queryForList(jdbcTemplate,
                 "SELECT BomMaterialNo,Category,Supplier,AltGroup,Remark FROM dbo.BN_AltGroup "
-                        + "WHERE UploadUser=? ORDER BY Id", user);
+                        + "WHERE UploadUser=? ORDER BY Id");
         int r = 2;
         for (Map<String, Object> row : rows) {
             writeRow(sheet, r++, row.get("BomMaterialNo"), row.get("Category"), row.get("Supplier"),

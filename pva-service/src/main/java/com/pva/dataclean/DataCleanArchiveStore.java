@@ -215,12 +215,12 @@ public class DataCleanArchiveStore {
         return null;
     }
 
+    public static boolean isRdDemandWorkbookName(String name) {
+        return DataCleanRdDemandWorkbook.isRdDemandFileName(name);
+    }
+
     private static boolean looksLikeRdDemandWorkbook(String name) {
-        if (!StringUtils.hasText(name)) {
-            return false;
-        }
-        String n = name.toLowerCase(Locale.ROOT);
-        return n.contains("rd") && (n.contains("物料") || n.contains("需求") || n.contains("总需求"));
+        return DataCleanRdDemandWorkbook.isRdDemandFileName(name);
     }
 
     // ============================================================ 过期清理

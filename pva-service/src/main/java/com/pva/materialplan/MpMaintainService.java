@@ -18,37 +18,12 @@ import java.util.Map;
 
 /**
  * 物料计划 · 缺料管理：BOM维护表 / 机种需求维护表 的在线表格读写。
- * <p>BOM维护：按 UploadUser 隔离，保存时整人全量替换。</p>
+ * <p>BOM维护：见 {@link MpBomLegacyService}（MRP 菜单用 {@link com.pva.mrp.MrpBomService}）。</p>
  * <p>机种需求（光学投产汇总）：按「机种 + 项目号 + 类型」主键增量覆盖，
  * 未提交（被筛选掉）的行不动；过去区间的记录在保存时一并清理。</p>
  */
 @Service
 public class MpMaintainService {
-
-    /** 表1 固定列：{前端 key, 库列, 表头文案}。顺序即横向列顺序，版本号在最前。 */
-    public static final String[][] BOM_COLUMNS = {
-            {"versionNo", "VersionNo", "版本号"},
-            {"projectGroup", "ProjectGroup", "项目组"},
-            {"materialType", "MaterialType", "物料类型"},
-            {"modelName", "ModelName", "机种"},
-            {"projectCode", "ProjectCode", "项目代码"},
-            {"processOrPcba", "ProcessOrPcba", "制程端/PCBA料号"},
-            {"pcbaEvbVer", "PcbaEvbVer", "PCBA/EVB版本"},
-            {"topPn", "TopPn", "Top PN"},
-            {"parentPn", "ParentPn", "Parent PN"},
-            {"bomMaterialNo", "BomMaterialNo", "BOM料号"},
-            {"versionRev", "VersionRev", "版本version"},
-            {"ownerName", "OwnerName", "Owner"},
-            {"partType", "PartType", "Part Type"},
-            {"description", "Description", "描述 Description"},
-            {"qtyBom", "QtyBom", "Qty-BOM"},
-            {"scrapRate", "ScrapRate", "报废率"},
-            {"supplier", "Supplier", "Suppier"},
-            {"remark", "Remark", "Remark"},
-            {"altGroup", "AltGroup", "替代组 AlternateGroup"},
-            {"priority", "Priority", "优先级 Priority"},
-            {"materialPhase", "MaterialPhase", "材料阶段 Material Phase"}
-    };
 
     /**
      * 表2 固定列：{前端 key, 库列, 表头文案}。
@@ -73,9 +48,11 @@ public class MpMaintainService {
     };
 
     private final JdbcTemplate jdbc;
+    private final MpBomLegacyService bomLegacyService;
 
-    public MpMaintainService(JdbcTemplate jdbc) {
+    public MpMaintainService(JdbcTemplate jdbc, MpBomLegacyService bomLegacyService) {
         this.jdbc = jdbc;
+        this.bomLegacyService = bomLegacyService;
     }
 
     // ------------------------------------------------------------ 版本号（年月WK）
@@ -243,32 +220,9 @@ public class MpMaintainService {
 
     // ------------------------------------------------------------------ 读取
 
-    /** 表1：BOM维护，返回 {columns, rows}。 */
+    /** 表1：BOM维护（委托 {@link MpBomLegacyService}，供物料计划 {@code /mp-maintain/bom}）。 */
     public Map<String, Object> loadBom(String user) {
-        String uid = requireUser(user);
-        Map<String, Object> out = new LinkedHashMap<String, Object>();
-        out.put("columns", columnsOf(BOM_COLUMNS));
-        List<Map<String, Object>> rows = new ArrayList<Map<String, Object>>();
-        if (tableExists("BN_BomMaintain")) {
-            StringBuilder sql = new StringBuilder("SELECT ");
-            for (int i = 0; i < BOM_COLUMNS.length; i++) {
-                if (i > 0) {
-                    sql.append(", ");
-                }
-                sql.append(BOM_COLUMNS[i][1]);
-            }
-            sql.append(", RowNo FROM dbo.BN_BomMaintain WHERE UploadUser=? ORDER BY RowNo");
-            for (Map<String, Object> dbRow : jdbc.queryForList(sql.toString(), uid)) {
-                Map<String, Object> row = new LinkedHashMap<String, Object>();
-                row.put("rowNo", dbRow.get("RowNo"));
-                for (String[] col : BOM_COLUMNS) {
-                    row.put(col[0], dbRow.get(col[1]));
-                }
-                rows.add(row);
-            }
-        }
-        out.put("rows", rows);
-        return out;
+        return bomLegacyService.loadBom(user);
     }
 
     /**
@@ -459,197 +413,21 @@ public class MpMaintainService {
         return col;
     }
 
-    private static List<Map<String, Object>> columnsOf(String[][] defs) {
-        List<Map<String, Object>> list = new ArrayList<Map<String, Object>>();
-        for (String[] def : defs) {
-            list.add(columnDef(def));
-        }
-        return list;
-    }
-
     private static String periodKey(Object year, Object label) {
         return intOf(year) + "|" + stringOrEmpty(label);
     }
 
     // ------------------------------------------------------------------ 保存
 
-    /**
-     * 表1 保存：**按机种增量更新**。
-     *
-     * <p>为什么不是整人全量替换：用户会经常把某个机种里的料号换掉/新增/删除，
-     * 而页面可能只筛选了部分机种提交。所以按「本次提交涉及的机种」逐机种覆盖：</p>
-     * <ol>
-     *   <li>本次提交里出现的机种 → 先删掉这些机种的旧行，再写入新行
-     *       （料号被替换/删除的，旧行自然消失；新增的，新行自动出现）；</li>
-     *   <li>本次没提交的机种 → 一行不动，避免误删别人的数据。</li>
-     * </ol>
-     *
-     * <p>机种为空的行无法定位范围，按「提交人」维度处理：只替换提交人自己的空机种行。</p>
-     */
     @Transactional
     public Map<String, Object> saveBom(String user, List<Map<String, Object>> rows) {
-        return saveBom(user, rows, null);
+        return bomLegacyService.saveBom(user, rows);
     }
 
-    /**
-     * @param viewAllService 可为 null；非 null 时全量账号可跨 MC 校验机种
-     */
     @Transactional
     public Map<String, Object> saveBom(String user, List<Map<String, Object>> rows,
-                                       PvaViewAllService viewAllService) {        String uid = requireUser(user);
-        requireTable("BN_BomMaintain");
-        Timestamp now = Timestamp.valueOf(LocalDateTime.now());
-        // 版本号由后端按「年年年年月月W周」自动生成，每周只有一个版本
-        String versionNo = weeklyVersionNo();
-
-        // 1) 先收集本次提交涉及哪些机种（去重、保序）
-        java.util.LinkedHashSet<String> submittedModels = new java.util.LinkedHashSet<String>();
-        boolean hasBlankModel = false;
-        for (Map<String, Object> row : safeRows(rows)) {
-            if (row == null || isBlankRow(row, BOM_COLUMNS)) {
-                continue;
-            }
-            String model = stringOrEmpty(row.get("modelName"));
-            if (!model.isEmpty()) {
-                submittedModels.add(model);
-            } else {
-                hasBlankModel = true;
-            }
-        }
-        if (submittedModels.isEmpty() && !hasBlankModel) {
-            throw new IllegalArgumentException("没有可提交的数据行");
-        }
-
-        // 1.5) 机种校验：BOM 的机种必须来自本人「光学投产汇总」，不允许只新增 BOM 不新增机种
-        boolean canEditAll = viewAllService == null || viewAllService.isInventoryFullSubmitUser(uid);
-        enforceBomModelsExist(uid, submittedModels, canEditAll);
-
-        // 2) 行号：按机种分别从 1 开始（同机种连续，便于分组显示）
-        Map<String, Integer> rowNoByModel = new LinkedHashMap<String, Integer>();
-        int saved = 0;
-        StringBuilder headSql = new StringBuilder("INSERT INTO dbo.BN_BomMaintain (");
-        StringBuilder headVals = new StringBuilder(") VALUES (");
-        for (int i = 0; i < BOM_COLUMNS.length; i++) {
-            if (i > 0) {
-                headSql.append(", ");
-                headVals.append(", ");
-            }
-            headSql.append(BOM_COLUMNS[i][1]);
-            headVals.append("?");
-        }
-        headSql.append(", RowNo, UploadUser, UploadTime").append(headVals).append(", ?, ?, ?)");
-        String insertSql = headSql.toString();
-
-        List<Object[]> batchArgs = new ArrayList<Object[]>();
-        for (Map<String, Object> row : safeRows(rows)) {
-            if (row == null || isBlankRow(row, BOM_COLUMNS)) {
-                continue;
-            }
-            String model = stringOrEmpty(row.get("modelName"));
-            Integer next = rowNoByModel.get(model);
-            int rowNo = next == null ? 1 : next.intValue() + 1;
-            rowNoByModel.put(model, Integer.valueOf(rowNo));
-
-            Object[] args = new Object[BOM_COLUMNS.length + 3];
-            for (int i = 0; i < BOM_COLUMNS.length; i++) {
-                // 版本号列统一写自动生成值，忽略前端传的内容
-                args[i] = "VersionNo".equals(BOM_COLUMNS[i][1])
-                        ? versionNo
-                        : blankToNull(row.get(BOM_COLUMNS[i][0]));
-            }
-            args[BOM_COLUMNS.length] = Integer.valueOf(rowNo);
-            args[BOM_COLUMNS.length + 1] = uid;
-            args[BOM_COLUMNS.length + 2] = now;
-            batchArgs.add(args);
-            saved++;
-        }
-
-        // 3) 先删本次涉及的机种（按机种=全量覆盖，料号删除/替换都能生效），再插新值
-        int deleted = 0;
-        for (String model : submittedModels) {
-            deleted += jdbc.update(
-                    "DELETE FROM dbo.BN_BomMaintain WHERE UploadUser=? AND ModelName=?", uid, model);
-        }
-        if (hasBlankModel) {
-            // 机种为空的行：只替换本人在「空机种」范围内的行
-            deleted += jdbc.update("DELETE FROM dbo.BN_BomMaintain WHERE UploadUser=? "
-                    + "AND (ModelName IS NULL OR LTRIM(RTRIM(ModelName))='')", uid);
-        }
-        if (!batchArgs.isEmpty()) {
-            jdbc.batchUpdate(insertSql, batchArgs);
-        }
-
-        Map<String, Object> out = result("BN_BomMaintain", saved);
-        // 只保留本周版本：本人其余行统一改写成当周版本号（不删数据）
-        int purgedVersions = stampOtherVersions("BN_BomMaintain", versionNo,
-                java.util.Collections.singletonList(uid));
-        out.put("versionNo", versionNo);
-        out.put("models", Integer.valueOf(submittedModels.size()));
-        out.put("deleted", Integer.valueOf(deleted));
-        out.put("stampedVersions", Integer.valueOf(purgedVersions));
-        out.put("mode", "byModel");
-        return out;
-    }
-
-    /**
-     * BOM 机种必须已存在于「光学投产汇总」：
-     * <ul>
-     *   <li>光学投产里有、BOM 没有 → 允许（并非每个机种都要维护 BOM）；</li>
-     *   <li>光学投产里没有、BOM 有 → 拒绝（不允许只加 BOM 不加机种，也不允许改机种名）；</li>
-     *   <li>想新增机种 → 先在光学投产汇总里新增并提交，再来维护 BOM。</li>
-     * </ul>
-     */
-    private void enforceBomModelsExist(String uid, java.util.Collection<String> models, boolean canEditAll) {
-        if (models == null || models.isEmpty()) {
-            return;
-        }
-        java.util.Set<String> allowed = demandModelsOf(uid, canEditAll);
-        if (allowed.isEmpty()) {
-            throw new IllegalArgumentException(
-                    "你的「光学投产汇总」里还没有任何机种，不能提交 BOM。"
-                            + "请先在「光学投产汇总」页签新增机种并提交，再来维护 BOM。");
-        }
-        List<String> missing = new ArrayList<String>();
-        for (String model : models) {
-            String m = stringOrEmpty(model);
-            if (!m.isEmpty() && !allowed.contains(m)) {
-                missing.add(m);
-            }
-        }
-        if (missing.isEmpty()) {
-            return;
-        }
-        StringBuilder msg = new StringBuilder();
-        msg.append("BOM 里的 ").append(missing.size())
-                .append(" 个机种在「光学投产汇总」里不存在，不能提交（也不允许改已有 BOM 机种名）：");
-        for (int i = 0; i < missing.size() && i < 10; i++) {
-            msg.append("\n· ").append(missing.get(i));
-        }
-        if (missing.size() > 10) {
-            msg.append("\n…还有 ").append(missing.size() - 10).append(" 个");
-        }
-        msg.append("\n请先在「光学投产汇总」页签新增这些机种并提交，再来维护 BOM。");
-        throw new IllegalArgumentException(msg.toString());
-    }
-
-    /** 本人可见的机种集合（全量账号看全表，普通 MC 只看自己）。 */
-    private java.util.Set<String> demandModelsOf(String uid, boolean canEditAll) {
-        java.util.Set<String> out = new java.util.LinkedHashSet<String>();
-        if (!tableExists("BN_DemandMaintain")) {
-            return out;
-        }
-        List<Map<String, Object>> rows = canEditAll
-                ? jdbc.queryForList("SELECT DISTINCT LTRIM(RTRIM(ModelName)) AS ModelName"
-                        + " FROM dbo.BN_DemandMaintain WHERE ModelName IS NOT NULL")
-                : jdbc.queryForList("SELECT DISTINCT LTRIM(RTRIM(ModelName)) AS ModelName"
-                        + " FROM dbo.BN_DemandMaintain WHERE UploadUser=? AND ModelName IS NOT NULL", uid);
-        for (Map<String, Object> row : rows) {
-            String m = stringOrEmpty(row.get("ModelName"));
-            if (!m.isEmpty()) {
-                out.add(m);
-            }
-        }
-        return out;
+                                       PvaViewAllService viewAllService) {
+        return bomLegacyService.saveBom(user, rows, viewAllService);
     }
 
     /**

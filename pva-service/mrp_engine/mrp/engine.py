@@ -29,7 +29,10 @@ from .config import DbConfig, PathConfig, RunConfig, week_start_of
 from .db import Database, new_id
 from .expansion import Expander
 from .netting import Netter
-from .readers import InputData, build_indexes, load_all, load_yields
+from .bom_fine_demand import expand_from_rough_rows
+from .readers import InputData, build_indexes, load_all, load_bom, load_yields
+from .rough_demand import calculate as calculate_rough_demand
+from .rough_demand import write_workbook as write_rough_workbook
 from .routing import build_book
 from .suggestion import build_outputs
 from .supply import build_pool
@@ -76,6 +79,58 @@ class MrpEngine:
                  run_no, self.cfg.calc_version, self.cfg.scope_start, self.cfg.scope_end)
 
         try:
+            # 粗需求与本次 MRP 运算同触发、同版本：页面选 DP/瓶颈/6+6，
+            # 就只按该版本取计划输入。
+            rough_result, rough_info = self._export_rough_demand(run_no)
+
+            if self.cfg.rough_only:
+                if rough_result is None:
+                    raise RuntimeError(
+                        "粗需求计算失败：%s" % rough_info.get("error", "未知错误")
+                    )
+                bom_data = InputData()
+                bom_data.bom = load_bom(self.db, self.cfg.project_scope)
+                build_indexes(bom_data)
+                fine_rows = expand_from_rough_rows(
+                    rough_result.rows, bom_data, warnings=rough_result.warnings
+                )
+                counts = {
+                    "demand": self._persist_demands(
+                        run_id, rough_result.rows, fine_rows
+                    ),
+                    "bomDemand": len(fine_rows),
+                }
+                elapsed = time.time() - started
+                summary = {
+                    "calcVersion": self.cfg.calc_version,
+                    "scopeStart": self.cfg.scope_start.isoformat(),
+                    "scopeEnd": self.cfg.scope_end.isoformat(),
+                    "snapshotDate": (
+                        self.cfg.snapshot_date or self.cfg.scope_start
+                    ).isoformat(),
+                    "projects": len({
+                        r.project_code for r in rough_result.rows
+                    }),
+                    "demandRows": counts["demand"],
+                    "roughOnly": True,
+                    "roughDemand": rough_info,
+                    "elapsedSeconds": round(elapsed, 2),
+                    "counts": counts,
+                }
+                self._finish_run(run_id, "完成", summary, "")
+                outcome.status = "完成"
+                outcome.message = (
+                    "需求计算完成，写入 %d 行（含 BOM 细需求 %d 行），用时 %.1f 秒"
+                    % (counts["demand"], counts.get("bomDemand", 0), elapsed)
+                )
+                outcome.summary = summary
+                outcome.counts = counts
+                LOG.info(
+                    "粗需求运算完成 run=%s 用时 %.1fs %s",
+                    run_no, elapsed, counts,
+                )
+                return outcome
+
             data = load_all(self.db, self.cfg)
             LOG.info("输入装载完成：item=%d bom=%d plan=%d stock=%d routing=%d",
                      len(data.items), len(data.bom), len(data.plans),
@@ -125,6 +180,7 @@ class MrpEngine:
                 "productionSuggestions": len(outputs.productions),
                 "exceptions": len(outputs.exceptions),
                 "missingBomProjects": len(expansion.missing_bom),
+                "roughDemand": rough_info,
                 "elapsedSeconds": round(elapsed, 2),
                 "counts": counts,
             }
@@ -151,6 +207,177 @@ class MrpEngine:
             outcome.status = "失败"
             outcome.message = message
             raise
+
+    # ------------------------------------------------------------ 粗需求
+    def _export_rough_demand(self, run_no: str):
+        """按本次 RunConfig.calc_version 计算粗需求并导出 Excel。"""
+        try:
+            self.paths.ensure()
+            result = calculate_rough_demand(
+                self.db, self.cfg, self.cfg.calc_version
+            )
+            output = os.path.join(
+                self.paths.output_dir, "粗需求_%s.xlsx" % run_no
+            )
+            write_rough_workbook(output, {self.cfg.calc_version: result})
+            warnings = list(dict.fromkeys(result.warnings))
+            LOG.info(
+                "粗需求导出完成 run=%s version=%s rows=%d warnings=%d -> %s",
+                run_no, self.cfg.calc_version, len(result.rows),
+                len(warnings), output,
+            )
+            info = {
+                "ok": True,
+                "calcVersion": self.cfg.calc_version,
+                "output": output,
+                "rows": len(result.rows),
+                "warnings": warnings[:30],
+                "warningCount": len(warnings),
+            }
+            return result, info
+        except Exception as exc:
+            LOG.exception("粗需求导出失败 run=%s", run_no)
+            return None, {"ok": False, "error": str(exc)}
+
+    def _persist_demands(self, run_id: str, rough_rows, fine_rows) -> int:
+        """粗需求 + BOM 细需求写入 mrp_demand（按客户 machine_model 区分）。"""
+        now = _dt.datetime.now()
+        out = []
+        seq = 0
+        stamp = (self.cfg.snapshot_date or self.cfg.scope_start).strftime("%Y%m%d")
+
+        def append_row(
+            material_no: str,
+            week_start: _dt.date,
+            level: int,
+            demand_type: str,
+            demand_qty: float,
+            parent_material_no: Optional[str],
+            project_code: str,
+            machine_model: str,
+            bom_version: Optional[str],
+            requirement_date: _dt.date,
+            source_date,
+            source_metric: str,
+            process_stage: str,
+            process_plant: str,
+            cycle_weeks,
+            plant_share,
+            yield_rate,
+            parent_qty,
+            parent_date,
+            source_qty,
+        ) -> None:
+            nonlocal seq
+            if demand_qty <= 0:
+                return
+            seq += 1
+            out.append([
+                new_id(),
+                run_id,
+                "DEM-%s-%04d" % (stamp, seq),
+                material_no,
+                week_start,
+                int(level),
+                demand_type,
+                round(demand_qty, 4),
+                None,
+                parent_material_no,
+                project_code,
+                machine_model,
+                bom_version,
+                requirement_date,
+                now,
+                source_date,
+                source_metric,
+                process_stage,
+                process_plant,
+                cycle_weeks,
+                plant_share,
+                yield_rate,
+                parent_qty,
+                parent_date,
+                source_qty,
+            ])
+
+        for r in rough_rows:
+            if r.demand_qty <= 0 or r.demand_date is None:
+                continue
+            if r.kind == "成品需求":
+                material_no = "成品需求"
+                parent_material_no = None
+            else:
+                material_no = (r.process_end_part or r.stage or r.project_code).strip()
+                parent_material_no = r.parent_stage or None
+            append_row(
+                material_no,
+                r.demand_date,
+                r.level,
+                r.kind,
+                r.demand_qty,
+                parent_material_no,
+                r.project_code,
+                r.machine_model or "",
+                None,
+                r.demand_date,
+                r.source_date,
+                r.source_metric or "",
+                r.stage or "",
+                r.process_plant or "",
+                r.cycle_weeks,
+                r.share,
+                r.yield_rate,
+                r.parent_qty,
+                r.parent_date,
+                r.source_qty,
+            )
+
+        for f in fine_rows:
+            append_row(
+                f.material_no,
+                f.requirement_date,
+                f.level,
+                "BOM需求",
+                f.demand_qty,
+                f.parent_material_no,
+                f.project_code,
+                f.machine_model or "",
+                f.bom_version or None,
+                f.requirement_date,
+                f.source_date,
+                f.source_metric or "",
+                f.process_stage or "",
+                f.process_plant or "",
+                None,
+                None,
+                None,
+                f.parent_qty,
+                f.parent_date,
+                f.source_qty,
+            )
+
+        columns = [
+            "id", "run_id", "demand_no", "material_no", "week_start",
+            "level", "demand_type", "demand_qty", "source_plan_id",
+            "parent_material_no", "project_code", "machine_model", "bom_version",
+            "requirement_date", "created_at", "source_date",
+            "source_metric", "process_stage", "process_plant",
+            "cycle_weeks", "plant_share", "yield_rate", "parent_qty",
+            "parent_date", "source_qty",
+        ]
+        if not out:
+            return 0
+        try:
+            return self.db.insert_rows(
+                "mrp_demand", columns, out, batch=self.cfg.insert_batch,
+            )
+        except Exception:
+            # 旧库未补 machine_model 列时回退（不含客户字段）
+            slim = [row[:11] + row[12:] for row in out]
+            slim_cols = [c for c in columns if c != "machine_model"]
+            return self.db.insert_rows(
+                "mrp_demand", slim_cols, slim, batch=self.cfg.insert_batch,
+            )
 
     # ------------------------------------------------------------ 批次
     def _next_run_no(self) -> str:

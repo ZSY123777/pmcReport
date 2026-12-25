@@ -4,7 +4,7 @@ import org.apache.poi.ss.usermodel.FormulaEvaluator;
 import org.apache.poi.ss.usermodel.Row;
 
 /**
- * 需求汇总固定列布局：完全按第 2 行表头识别，兼容有无「大替代组优先级」等列。
+ * 需求汇总固定列布局：完全按第 4 行表头识别，兼容有无「大替代组优先级」等列。
  */
 public final class DemandSummaryFixedLayout {
 

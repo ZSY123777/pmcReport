@@ -37,9 +37,11 @@ export const ROUTING_SHEET_FIXED_COLUMNS = [
   { prop: 'machine_model', label: '机种', width: 190 },
   { prop: 'project_name', label: '项目名称', width: 190 },
   { prop: 'project_code', label: '项目代码', width: 110 },
+  { prop: 'pc', label: '负责PC', width: 88 },
   { prop: 'main_process', label: '大制程', width: 96 },
   { prop: 'prev_process', label: '下阶制程', width: 96 },
   { prop: 'process_end_part', label: '制程端/PCBA料号', width: 170 },
+  { prop: 'process_plant', label: '厂别', width: 72 },
   { prop: 'cycle_weeks', label: '制程周期', width: 88 }
 ]
 
@@ -47,4 +49,4 @@ export const ROUTING_SHEET_FIXED_COLUMNS = [
 export const ROUTING_SHEET_METRIC_COLUMN = null
 
 /** 制程页只合并这三列；制程相关列每行都不同，不能合并。 */
-export const ROUTING_SHEET_MERGE_PROPS = ['machine_model', 'project_name', 'project_code']
+export const ROUTING_SHEET_MERGE_PROPS = ['machine_model', 'project_name', 'project_code', 'pc']

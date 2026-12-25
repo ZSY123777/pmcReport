@@ -22,9 +22,17 @@ OUT = r"d:\new\pmcReport\budget\scripts\out\制程参数-生成.xlsx"
 
 # (大制程, 下阶制程, 制程端, 周期)
 # 链：COC 与 PCBA 同层 → CB → BOSA → Module
-CHAIN = [
+def pcba_part_for(bom504, project_code, model):
+    key = ((project_code or "").strip().upper(), (model or "").strip())
+    part = bom504.get(key)
+    if part:
+        return part
+    return "504-xxxx"
+
+
+CHAIN_TEMPLATE = [
     ("COC", "CB", "COC", 4),
-    ("PCBA", "CB", "504-xxxx", 2),
+    ("PCBA", "CB", "__PCBA504__", 2),
     ("CB", "BOSA", "CB", 6),
     ("CB", "BOSA", "Preform (CB下级)-分配", -1),
     ("BOSA", "Module", "OB", 6),
@@ -65,7 +73,29 @@ def main():
         GROUP BY ProjectCode, ModelDpMrp, MajorModel
         ORDER BY ProjectCode, ModelDpMrp
     """)
+    bom_rows = db.query("""
+        SELECT LTRIM(RTRIM(ProjectCode)) AS project_code,
+               LTRIM(RTRIM(ModelName)) AS machine_model,
+               LTRIM(RTRIM(ProcessOrPcba)) AS process_end_part,
+               LTRIM(RTRIM(MaterialType)) AS material_type
+        FROM dbo.BN_BomMaintain
+        WHERE LTRIM(RTRIM(ISNULL(ProcessOrPcba, N''))) LIKE N'504-%'
+          AND UPPER(LTRIM(RTRIM(ProcessOrPcba))) NOT IN (N'504-XXXX')
+    """)
     db.close()
+
+    bom504 = {}
+    for br in bom_rows:
+        part = (br.get("process_end_part") or "").strip()
+        if not part:
+            continue
+        key = ((br.get("project_code") or "").strip().upper(), (br.get("machine_model") or "").strip())
+        mt = (br.get("material_type") or "").upper()
+        rank = 0 if "PCBA" in mt or "EVB" in mt else 1
+        prev = bom504.get(key)
+        if prev is None or rank < prev[0]:
+            bom504[key] = (rank, part)
+    bom504 = {k: v[1] for k, v in bom504.items()}
 
     seen = set()
     combos = []
@@ -81,7 +111,7 @@ def main():
     ws.title = "制程参数"
 
     headers = ["机种", "项目名称", "项目代码", "大制程", "下阶制程",
-               "制程端/PCBA料号", "制程周期"] + labels
+               "制程端/PCBA料号", "厂别", "制程周期"] + labels
 
     head_fill = PatternFill("solid", fgColor="A8C8E8")
     head_font = Font(bold=True, color="12304F", size=11)
@@ -99,8 +129,13 @@ def main():
     r = 2
     random.seed(20261218)
     for model, major, code in combos:
-        for main_p, next_p, part, cycle in CHAIN:
-            lo, hi = YIELD_RANGE[part]
+        chain = []
+        for main_p, next_p, part, cycle in CHAIN_TEMPLATE:
+            if part == "__PCBA504__":
+                part = pcba_part_for(bom504, code, model)
+            chain.append((main_p, next_p, part, cycle))
+        for main_p, next_p, part, cycle in chain:
+            lo, hi = YIELD_RANGE.get(part, YIELD_RANGE.get("504-xxxx", (90, 95)))
             yield_pct = random.randint(lo, hi)
             ws.cell(row=r, column=1, value=model)
             ws.cell(row=r, column=2, value=major)
@@ -108,9 +143,12 @@ def main():
             ws.cell(row=r, column=4, value=main_p)
             ws.cell(row=r, column=5, value=next_p)
             ws.cell(row=r, column=6, value=part)
-            ws.cell(row=r, column=7, value=cycle)
+            plant_pool = ["1000", "2000", "5000", "6000", "淮安", "越南"]
+            plant = "" if main_p in ("CB", "Module") else random.choice(plant_pool)
+            ws.cell(row=r, column=7, value=plant)
+            ws.cell(row=r, column=8, value=cycle)
             for i in range(len(labels)):
-                cell = ws.cell(row=r, column=8 + i, value=yield_pct / 100.0)
+                cell = ws.cell(row=r, column=9 + i, value=yield_pct / 100.0)
                 cell.number_format = "0%"
             for c in range(1, len(headers) + 1):
                 cell = ws.cell(row=r, column=c)
@@ -118,10 +156,10 @@ def main():
                 cell.alignment = center
             r += 1
 
-    widths = [26, 34, 12, 10, 10, 26, 9] + [10] * len(labels)
+    widths = [26, 34, 12, 10, 10, 26, 8, 9] + [10] * len(labels)
     for i, w in enumerate(widths, start=1):
         ws.column_dimensions[get_column_letter(i)].width = w
-    ws.freeze_panes = "H2"
+    ws.freeze_panes = "I2"
 
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     wb.save(OUT)

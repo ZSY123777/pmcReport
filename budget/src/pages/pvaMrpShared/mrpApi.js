@@ -52,6 +52,21 @@ export async function fetchMrpQuery(params) {
   return unwrap(await request.get('/mrp/query', { params }))
 }
 
+/** 需求明细项目摘要（展开项目时再取该项目明细） */
+export async function fetchMrpDemandProjects(params) {
+  return unwrap(await request.get('/mrp/demand/projects', { params }))
+}
+
+/** 需求明细树：只取粗需求（成品 + 制程） */
+export async function fetchMrpDemandRough(params) {
+  return unwrap(await request.get('/mrp/demand/rough', { params }))
+}
+
+/** BOM 细需求：按 客户 × 阶段 × 料号 聚合（Top N） */
+export async function fetchMrpDemandBom(params) {
+  return unwrap(await request.get('/mrp/demand/bom', { params }))
+}
+
 export async function fetchMrpInputQuery(params) {
   return unwrap(await request.get('/mrp/input/query', { params }))
 }

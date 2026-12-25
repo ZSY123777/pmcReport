@@ -117,25 +117,25 @@ final class MrpBaseDataBulkCopy {
     /** 制程表列定义（一行 = 项目组 × 制程 × 周次）。 */
     static final List<String> ROUTING_COLUMNS = Arrays.asList(
             "id", "machine_model", "project_name", "project_code", "pc", "prev_process",
-            "main_process", "process_end_part", "cycle_weeks", "row_ord",
+            "main_process", "process_end_part", "process_plant", "cycle_weeks", "row_ord",
             "time_label", "bucket_start", "yield_rate",
             "upload_batch", "source_file", "updated_by", "updated_at");
 
     static final int[] ROUTING_TYPES = {
             microsoft.sql.Types.GUID, Types.NVARCHAR, Types.NVARCHAR, Types.NVARCHAR, Types.NVARCHAR,
-            Types.NVARCHAR, Types.NVARCHAR, Types.NVARCHAR, Types.DECIMAL, Types.INTEGER,
+            Types.NVARCHAR, Types.NVARCHAR, Types.NVARCHAR, Types.NVARCHAR, Types.DECIMAL, Types.INTEGER,
             Types.NVARCHAR, Types.DATE, Types.DECIMAL,
             Types.NVARCHAR, Types.NVARCHAR, Types.NVARCHAR, Types.TIMESTAMP
     };
 
     static final int[] ROUTING_PRECISION = {
-            36, 200, 300, 50, 80, 50, 50, 200, 4, 10,
+            36, 200, 300, 50, 80, 50, 50, 200, 20, 4, 10,
             80, 10, 9,
             30, 200, 80, 23
     };
 
     static final int[] ROUTING_SCALE = {
-            0, 0, 0, 0, 0, 0, 0, 0, 1, 0,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0,
             0, 0, 6,
             0, 0, 0, 3
     };

@@ -5,8 +5,8 @@
         <div>
           <h1 class="pva-title">RD需求汇总</h1>
           <p class="pva-sub">
-            上传 Excel 中的 Sheet「RD需求汇总」。固定列 B~Y 原样入库，保存第 1 行分配类型（光学投产-DP、瓶颈分配-物料）。
-            每次导入会清空整表后重新写入。
+            上传 RD 物料总需求整包或单页：优先读 Sheet「BOM清单&需求-DP」（兼容「RD需求汇总」「需求汇总」）。
+            第 4 行表头、第 1 行分配类型（光学投产-DP、瓶颈分配-物料），固定列原样入库；每次导入清空整表后重写。
           </p>
         </div>
         <el-tag :type="backendOk ? 'success' : 'danger'" effect="plain" size="small">

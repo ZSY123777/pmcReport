@@ -329,7 +329,7 @@ import { PLAN_SHEET_FIXED_COLUMNS, PLAN_SHEET_METRIC_COLUMN, ROUTING_SHEET_FIXED
 import { ElMessage } from 'element-plus'
 import { INPUT_QUERY_COLUMNS } from './queryColumns'
 import { inputProfile } from './mrpPageProfiles'
-import { exportMrpExcel, formatMrpClock, sumField, uniqueCount } from './mrpErpUtils'
+import { exportMrpExcel, exportMrpPlanSheetExcel, formatMrpClock, sumField, uniqueCount } from './mrpErpUtils'
 
 const STAT_KEY = {
   plan: 'mrp_production_plan',
@@ -551,28 +551,18 @@ export default {
       this.reload()
     },
     onExport() {
-      if (this.planSheetMode) {
-        const cols = [
-          ...PLAN_SHEET_FIXED_COLUMNS.map((c) => ({ prop: c.prop, label: c.label })),
-          { prop: PLAN_SHEET_METRIC_COLUMN.prop, label: PLAN_SHEET_METRIC_COLUMN.label },
-          ...this.sheetWeeks.map((w) => ({
-            prop: `w_${w.key}`,
-            label: w.range ? `${w.label} (${w.range})` : w.label
-          }))
-        ]
-        const flat = (this.displayRows || []).map((row) => {
-          const out = { ...row }
-          delete out.cells
-          for (const w of this.sheetWeeks) {
-            out[`w_${w.key}`] = row.cells && row.cells[w.key] != null ? row.cells[w.key] : ''
-          }
-          return out
-        })
-        exportMrpExcel(
+      if (this.planSheetMode || this.routingSheetMode) {
+        exportMrpPlanSheetExcel(
           `${this.profile.exportName}_${Date.now()}.xlsx`,
-          flat,
-          cols,
-          this.profile.tableTitle
+          this.displayRows,
+          this.sheetWeeks,
+          this.routingSheetMode ? ROUTING_SHEET_FIXED_COLUMNS : PLAN_SHEET_FIXED_COLUMNS,
+          {
+            metricColumn: this.routingSheetMode ? null : PLAN_SHEET_METRIC_COLUMN,
+            mergeProps: this.routingSheetMode ? ROUTING_SHEET_MERGE_PROPS : null,
+            sheetName: this.profile.tableTitle,
+            weekPercentAll: this.routingSheetMode
+          }
         )
         return
       }

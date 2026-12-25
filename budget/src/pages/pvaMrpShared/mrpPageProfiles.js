@@ -63,7 +63,7 @@ export const QUERY_PROFILES = {
     eyebrow: '需求与供给',
     exportName: 'MRP需求明细',
     tableTitle: '展开需求',
-    lead: 'BOM 展开后的独立/相关需求，含层级与父件追溯。',
+    lead: '计划输入按版本与制程参数展开的成品/制程粗需求，含日期、层级和父阶。',
     kpiCols: 3,
     kpiMode: 'demand',
     showProject: true,

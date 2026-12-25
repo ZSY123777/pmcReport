@@ -7,7 +7,7 @@
 import * as XLSX from 'xlsx'
 import ExcelJS from 'exceljs'
 
-/** 与后端 MpMaintainService.BOM_COLUMNS 一致 */
+/** 与后端 MrpBomService.BOM_COLUMNS 一致 */
 export const BOM_FIXED_COLS = [
   { key: 'versionNo', label: '版本号' },
   { key: 'projectGroup', label: '项目组' },
@@ -34,17 +34,88 @@ export const BOM_FIXED_COLS = [
 
 const NUMERIC_KEYS = new Set(['qtyBom', 'scrapRate'])
 
+/** 整数列格式（不含小数段，避免中文 Excel 筛选项出现 1.） */
+const NUM_FMT_INT = '#,##0;-#,##0;"-"'
+const NUM_FMT_RATE = '#,##0.######;[Red]-#,##0.######;"-"'
+
 function norm(v) {
   return String(v == null ? '' : v).trim()
 }
 
+function parseBomNumeric(raw) {
+  if (raw == null || raw === '') return null
+  if (typeof raw === 'number' && Number.isFinite(raw)) return raw
+  let s = String(raw).replace(/,/g, '').trim()
+  if (s === '' || s === '-') return null
+  if (/^-?\d+\.$/.test(s)) s = s.slice(0, -1)
+  const n = Number(s)
+  return Number.isFinite(n) ? n : null
+}
+
+/**
+ * Qty-BOM：原来整数 → 导出整数（含「12.」尾点）；原来有小数 → 保留小数。
+ */
+function toQtyBomValue(v) {
+  if (v == null || v === '') return ''
+  if (typeof v === 'number' && Number.isFinite(v)) {
+    if (Number.isInteger(v)) return v
+    const snapped = Math.round(v * 1e6) / 1e6
+    if (Math.abs(snapped - Math.round(snapped)) < 1e-9) return Math.round(snapped)
+    return snapped
+  }
+  const s0 = String(v).replace(/,/g, '').trim()
+  if (s0 === '' || s0 === '-') return ''
+  if (/^-?\d+\.$/.test(s0)) return parseInt(s0, 10)
+  if (/^-?\d+$/.test(s0)) return parseInt(s0, 10)
+  const n = Number(s0)
+  if (!Number.isFinite(n)) return norm(v)
+  const dot = s0.indexOf('.')
+  if (dot < 0) return n
+  const frac = s0.slice(dot + 1)
+  if (frac === '' || /^0+$/.test(frac)) return Math.round(n)
+  return n
+}
+
+/** 写入 Excel：整数用纯整数格式；小数按原串有效小数位数设格式 */
+function parseQtyBomForExcel(raw) {
+  const value = toQtyBomValue(raw)
+  if (value === '' || typeof value !== 'number') {
+    return { value, numFmt: NUM_FMT_INT }
+  }
+  if (Number.isInteger(value)) {
+    return { value, numFmt: NUM_FMT_INT }
+  }
+  let places = 0
+  if (typeof raw === 'string') {
+    const s0 = raw.replace(/,/g, '').trim()
+    const dot = s0.indexOf('.')
+    if (dot >= 0) {
+      const frac = s0.slice(dot + 1)
+      if (frac && !/^0+$/.test(frac)) {
+        const sig = frac.replace(/0+$/, '')
+        places = Math.min(Math.max(sig.length || 1, 1), 6)
+      }
+    }
+  }
+  if (places <= 0) {
+    const s = String(value)
+    const dot = s.indexOf('.')
+    if (dot >= 0) {
+      const sig = s.slice(dot + 1).replace(/0+$/, '')
+      places = Math.min(Math.max(sig.length || 1, 1), 6)
+    }
+  }
+  const hashes = '#'.repeat(places)
+  return { value, numFmt: `#,##0.${hashes};-#,##0.${hashes};"-"` }
+}
+
 function toCellValue(key, v) {
   if (v == null || v === '') return ''
+  if (key === 'qtyBom') return toQtyBomValue(v)
   if (NUMERIC_KEYS.has(key)) {
-    const s = String(v).replace(/,/g, '').trim()
-    if (s === '' || s === '-') return ''
-    const n = Number(s)
-    return Number.isFinite(n) ? n : norm(v)
+    const n = parseBomNumeric(v)
+    if (n == null) return norm(v)
+    return n
   }
   return norm(v)
 }
@@ -201,7 +272,7 @@ function isImportableBomRow(row) {
 export async function exportBomExcel(opts = {}) {
   const rows = opts.rows || []
   const versionNo = norm(opts.versionNo)
-  const cols = BOM_FIXED_COLS
+  const cols = Array.isArray(opts.columns) && opts.columns.length ? opts.columns : BOM_FIXED_COLS
   const dataFirstRow = 2
   const dataLastRow = dataFirstRow + rows.length - 1
 
@@ -232,6 +303,12 @@ export async function exportBomExcel(opts = {}) {
       const cell = line.getCell(i + 1)
       if (c.key === 'versionNo') {
         cell.value = norm(row?.versionNo) || versionNo
+      } else if (c.key === 'qtyBom') {
+        const parsed = parseQtyBomForExcel(row?.[c.key])
+        cell.value = parsed.value
+        if (parsed.value !== '' && typeof parsed.value === 'number') {
+          cell.numFmt = parsed.numFmt
+        }
       } else {
         const v = row?.[c.key]
         cell.value = v == null ? '' : (NUMERIC_KEYS.has(c.key) ? toCellValue(c.key, v) : norm(v))
@@ -259,9 +336,12 @@ export async function exportBomExcel(opts = {}) {
       const key = cols[c - 1].key
       cell.border = borderAll
       cell.font = { size: 10 }
-      if (NUMERIC_KEYS.has(key)) {
+      if (key === 'qtyBom') {
         cell.alignment = { horizontal: 'right', vertical: 'middle' }
-        cell.numFmt = '#,##0.######;[Red]-#,##0.######;"-"'
+        if (!cell.numFmt) cell.numFmt = NUM_FMT_INT
+      } else if (key === 'scrapRate') {
+        cell.alignment = { horizontal: 'right', vertical: 'middle' }
+        cell.numFmt = NUM_FMT_RATE
       } else if (key === 'versionNo') {
         cell.alignment = { horizontal: 'center', vertical: 'middle' }
         cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEEF1F5' } }

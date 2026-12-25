@@ -253,7 +253,6 @@ export default {
           title: '上传瓶颈表',
           action: '选择 Excel →「上传并替换我的数据」（含分机种 Sheet 备注回写）',
           tags: [
-            '大替代组',
             '投产计划',
             'BOM清单',
             '物料主数据',
@@ -268,7 +267,7 @@ export default {
           title: '生成并导出',
           action: '点击「生成瓶颈并导出」',
           note:
-            '输出需求汇总、瓶颈汇总与各机种 Sheet；周量来自 RD需求汇总 页；备注须按投产计划 SHEET 名称对应页签上传'
+            '输出需求汇总、瓶颈汇总与各机种 Sheet；周量来自 RD需求汇总 页；大替代组全库统一（由每周 RD 物料总需求数据清洗后自动同步）；备注须按投产计划 SHEET 名称对应页签上传'
         }
       ],
       backendOk: false,

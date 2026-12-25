@@ -75,7 +75,7 @@ class DemandSummaryImporterTest {
     void readsPeriodLayoutFromWorkbook() throws Exception {
         byte[] bytes = buildSampleWorkbook();
         XSSFWorkbook wb = new XSSFWorkbook(new ByteArrayInputStream(bytes));
-        Sheet sheet = wb.getSheet(DemandSummaryLayout.SHEET_NAME);
+        Sheet sheet = wb.getSheet(DemandSummaryLayout.UPLOAD_SHEET_RD_BOM);
         DemandSummaryImporter importer = new DemandSummaryImporter(null);
         org.apache.poi.ss.usermodel.Row header = sheet.getRow(DemandSummaryLayout.HEADER_ROW - 1);
         DemandSummaryFixedLayout fixed = DemandSummaryFixedLayout.parse(header, null);
@@ -95,21 +95,21 @@ class DemandSummaryImporterTest {
                 fixed,
                 null,
                 Collections.emptySet());
-        Method periodsGetter = layout.getClass().getDeclaredMethod("periods");
-        periodsGetter.setAccessible(true);
-        assertEquals(2, ((java.util.List<?>) periodsGetter.invoke(layout)).size());
+        Field periodsField = layout.getClass().getDeclaredField("periods");
+        periodsField.setAccessible(true);
+        assertEquals(2, ((java.util.List<?>) periodsField.get(layout)).size());
         wb.close();
     }
 
     @Test
     void skipsNaColumnsWithoutMeta() throws Exception {
         XSSFWorkbook wb = new XSSFWorkbook();
-        Sheet sheet = wb.createSheet(DemandSummaryLayout.SHEET_NAME);
-        Row g1 = sheet.createRow(0);
+        Sheet sheet = wb.createSheet(DemandSummaryLayout.UPLOAD_SHEET_RD_BOM);
+        Row g1 = sheet.createRow(DemandSummaryLayout.GROUP_ROW - 1);
         g1.createCell(25).setCellValue("光学投产-DP");
         g1.createCell(26).setCellValue("光学投产-DP");
         g1.createCell(27).setCellValue("光学投产-DP");
-        Row h2 = sheet.createRow(1);
+        Row h2 = sheet.createRow(DemandSummaryLayout.HEADER_ROW - 1);
         h2.createCell(25).setCellValue("2026-09-01");
         h2.createCell(26).setCellValue("NA");
         h2.createCell(27).setCellValue("9/1`9/7");
@@ -137,13 +137,13 @@ class DemandSummaryImporterTest {
 
     private static byte[] buildSampleWorkbook() throws Exception {
         XSSFWorkbook wb = new XSSFWorkbook();
-        Sheet sheet = wb.createSheet(DemandSummaryLayout.SHEET_NAME);
-        Row g1 = sheet.createRow(0);
+        Sheet sheet = wb.createSheet(DemandSummaryLayout.UPLOAD_SHEET_RD_BOM);
+        Row g1 = sheet.createRow(DemandSummaryLayout.GROUP_ROW - 1);
         g1.createCell(25).setCellValue("光学投产-DP");
         g1.createCell(26).setCellValue("光学投产-DP");
         g1.createCell(27).setCellValue("光学投产-DP");
         g1.createCell(28).setCellValue("光学投产-DP");
-        Row h2 = sheet.createRow(1);
+        Row h2 = sheet.createRow(DemandSummaryLayout.HEADER_ROW - 1);
         h2.createCell(11).setCellValue("BOM料号");
         h2.createCell(24).setCellValue("需求用量");
         h2.createCell(25).setCellValue("2026-09-01");

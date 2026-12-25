@@ -59,14 +59,25 @@ public class MrpEngineRunner {
     }
 
     public Map<String, Object> run(Map<String, Object> payload) {
+        Path jsonFile = null;
         try {
-            String json = objectMapper.writeValueAsString(payload);
-            return invoke(Arrays.asList("run", "--json", json), null, props.getRunTimeoutMs());
+            jsonFile = Files.createTempFile("mrp-run-", ".json");
+            byte[] bytes = objectMapper.writeValueAsBytes(payload);
+            Files.write(jsonFile, bytes);
+            return invoke(Arrays.asList("run", "--json-file", jsonFile.toString()), null, props.getRunTimeoutMs());
         } catch (Exception e) {
             Map<String, Object> err = new LinkedHashMap<>();
             err.put("ok", false);
             err.put("error", "构造运算参数失败：" + e.getMessage());
             return err;
+        } finally {
+            if (jsonFile != null) {
+                try {
+                    Files.deleteIfExists(jsonFile);
+                } catch (Exception ignored) {
+                    // temp cleanup best-effort
+                }
+            }
         }
     }
 

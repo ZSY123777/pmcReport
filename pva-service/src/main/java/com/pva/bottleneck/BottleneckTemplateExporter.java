@@ -54,9 +54,9 @@ public class BottleneckTemplateExporter {
         if (sheet == null) {
             return;
         }
-        List<Map<String, Object>> rows = BnUserDataScope.queryForList(jdbcTemplate,
+        List<Map<String, Object>> rows = BnAltGroupScope.queryForList(jdbcTemplate,
                 "SELECT BomMaterialNo,Category,Supplier,AltGroup,Remark FROM dbo.BN_AltGroup "
-                        + "WHERE UploadUser=? ORDER BY Id", user);
+                        + "WHERE UploadUser=? ORDER BY Id");
         int dataStart = BnSheetLayout.AltGroup.DATA_START_ROW;
         for (int i = 0; i < rows.size(); i++) {
             int r = dataStart + i;

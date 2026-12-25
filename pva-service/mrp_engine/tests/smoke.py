@@ -186,6 +186,60 @@ class SmokeTest(unittest.TestCase):
         self.assertIn("缺提前期", codes)
         self.assertIn("供应商缺失", codes)
 
+    # ---------------------------------------------------------- 真实用量
+    def test_real_usage_qty(self):
+        from mrp.bom_rules import real_usage_qty
+
+        self.assertEqual(real_usage_qty(BomLink("P", "A", "X", "V1", 3.0, 0.0)), 3.0)
+        alt = BomLink("P", "A", "Y", "V1", 5.0, 0.0, alt_group="G", alt_priority=1)
+        self.assertEqual(real_usage_qty(alt), 5.0)
+        alt2 = BomLink("P", "A", "Z", "V1", 5.0, 0.0, alt_group="G", alt_priority=2)
+        self.assertEqual(real_usage_qty(alt2), 0.0)
+
+    # ---------------------------------------------------------- BOM 细需求
+    def test_bom_fine_demand_stage_expansion(self):
+        from mrp.bom_fine_demand import expand_from_rough_rows
+        from mrp.readers import BomLink, build_indexes
+        from mrp.rough_demand import DemandRow
+
+        data = InputData()
+        data.bom = [
+            BomLink("P1", "502-MOD", "CAP", "V1", 2.0, 0.0,
+                    pcba_part_no="Module", machine_model="Model,699"),
+            BomLink("P1", "502-MOD", "CAP2", "V1", 5.0, 0.0,
+                    alt_group="G", alt_priority=2,
+                    pcba_part_no="Module", machine_model="Model,699"),
+            BomLink("P1", "260-BOSA", "LENS", "V1", 1.0, 0.0,
+                    pcba_part_no="BOSA", machine_model="Model,699"),
+        ]
+        build_indexes(data)
+
+        row = PlanRow("p1", "P1", "项目", "1000", "Lab", "Module",
+                      0.0, "Plan Input", W0, 10.0)
+        rough = []
+        for stage, pe, qty in (("Module", "Module", 10.0),
+                               ("BOSA", "OB", 20.0),
+                               ("BOSA", "OE", 20.0)):
+            r = DemandRow(
+                version="6+6 组合执行版", project_code="P1", machine_model="699",
+                project_name="项目", pc="", level=1, kind="制程需求",
+                source_metric="销售预测", source_date=W0, stage=stage,
+                process_end_part=pe, process_plant="1000", cycle_weeks=1,
+                share=1.0, yield_rate=1.0, parent_qty=10.0, demand_qty=qty,
+                demand_date=W0, parent_stage="成品需求",
+            )
+            rough.append(r)
+
+        out = expand_from_rough_rows(rough, data, warnings=[])
+        by_mat = {f.material_no: f for f in out}
+        # Module 10 × QtyBom 2 = 20；替代组优先级 2 的 CAP2 真实用量 0 不出
+        self.assertIn("CAP", by_mat)
+        self.assertEqual(by_mat["CAP"].demand_qty, 20.0)
+        self.assertNotIn("CAP2", by_mat)
+        # BOSA 同阶段 OB/OE 只展开一次（取量大者），不能 20+20 重复
+        self.assertIn("LENS", by_mat)
+        self.assertEqual(by_mat["LENS"].demand_qty, 20.0)
+
     # ---------------------------------------------------------- 替代组
     def test_alt_group_picks_one(self):
         data = _data()
