@@ -7,12 +7,13 @@ import Home from '../deliveryRate/Home.vue'
 
 const app = createApp(Home, {
   kind: 'sapmodel',
-  pageTitle: '机种对应',
+  pageTitle: '机种维护',
   plainHeader: true,
   versionInDialog: true,
   showTemplate: true,
-  downloadBaseName: '机种对应',
-  templateFileName: '机种对应-模板.xlsm',
+  downloadBaseName: '机种维护',
+  templateFileName: '机种维护-模板.xlsm',
+  sapModelQuery: true,
   checkDupInColumn: true,
   greenHeader: true,
   versionButtonLabel: '历史版本',

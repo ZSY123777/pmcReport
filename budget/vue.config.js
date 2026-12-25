@@ -279,7 +279,7 @@ const allPages = {
     entry: 'src/pages/mpProjSapModel/main.js',
     template: 'public/index.html',
     filename: 'mpProjSapModel/index.html',
-    title: '机种对应',
+    title: '机种维护',
     chunks: ['chunk-vendors', 'chunk-common', 'mpProjSapModel']
   },
   mpReqMgmt: {

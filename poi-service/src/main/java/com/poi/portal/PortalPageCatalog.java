@@ -80,7 +80,7 @@ public final class PortalPageCatalog {
         add(list, "mpProjectBom", "项目BOM清单", "物料计划 · 主数据", "/mpProjectBom/");
         add(list, "mpAltMaterialLib", "替代料库（待开发）", "物料计划 · 主数据", "");
         add(list, "mpStockOpoQuery", "库存/OPO数据查询（待开发）", "物料计划 · 主数据", "");
-        add(list, "mpProjSapModel", "机种对应", "生产计划 · 机种对应", "/mpProjSapModel/");
+        add(list, "mpProjSapModel", "机种维护", "生产计划 · 机种维护", "/mpProjSapModel/");
         add(list, "mpPartReconcile", "料号对账（待开发）", "物料计划 · 主数据", "");
         add(list, "mpReqMgmt", "需求管理", "物料计划 · 物料需求", "/mpReqMgmt/");
         add(list, "mpPlanCalc", "物料计划", "物料计划 · 物料需求", "/mpPlanCalc/");

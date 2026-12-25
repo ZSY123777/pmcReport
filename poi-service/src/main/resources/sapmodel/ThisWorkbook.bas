@@ -1,4 +1,1 @@
-Private Sub Workbook_Open()
-    On Error Resume Next
-    SapModelUpload.EnsureButton
-End Sub
+' 打开工作簿时不加按钮。上传请运行宏「一键上传」。

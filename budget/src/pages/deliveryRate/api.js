@@ -62,7 +62,25 @@ export async function downloadDeliveryTemplate(kind, fallbackName) {
   } catch (e) {
     throw new Error(await blobMessage(e && e.response && e.response.data, e.message || '下载失败'))
   }
-  saveBlob(blob, fallbackName || '机种对应-模板.xlsm')
+  saveBlob(blob, fallbackName || '机种维护-模板.xlsm')
+}
+
+export async function getSapModelCurrent(scope) {
+  return unwrap(await request.get('/deliveryRate/sapmodel/current', { params: { scope: scope || 'personal' } }))
+}
+
+export async function downloadSapModelCurrent(scope, fallbackName) {
+  let blob
+  try {
+    blob = await request.get('/deliveryRate/sapmodel/current/file', {
+      params: { scope: scope || 'personal' },
+      responseType: 'blob',
+      timeout: 120000
+    })
+  } catch (e) {
+    throw new Error(await blobMessage(e && e.response && e.response.data, e.message || '下载失败'))
+  }
+  saveBlob(blob, fallbackName || '机种维护.xlsm')
 }
 
 export async function downloadDeliveryOriginal(kind, id, fallbackName) {

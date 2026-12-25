@@ -14,7 +14,7 @@ import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
 
 /**
- * 把机种对应一键上传宏写进模板。只用 sapmodel/vbaProject.bin，不换其它宏工程。
+ * 把机种维护一键上传宏写进下载文件。只用 sapmodel/vbaProject.bin，不换其它宏工程，也不往表上放按钮。
  */
 public final class SapModelTemplateMacroInject {
 

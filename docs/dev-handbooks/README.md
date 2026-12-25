@@ -46,7 +46,7 @@ docs/dev-handbooks/<pageKey>.md
 | smtDeliveryRate | [deliveryRate.md](./deliveryRate.md) | SMT 交付达成率 |
 | mpExpiryRecheck | [mpExpiryRecheck.md](./mpExpiryRecheck.md) | 过期重检 |
 | mpProjectBom | [mpProjectBom.md](./mpProjectBom.md) | 项目BOM清单 |
-| mpProjSapModel | [mpProjSapModel.md](./mpProjSapModel.md) | 机种对应 |
+| mpProjSapModel | [mpProjSapModel.md](./mpProjSapModel.md) | 机种维护 |
 | mpReqMgmt | [mpReqMgmt.md](./mpReqMgmt.md) | 需求管理 |
 | mpPlanCalc | [mpPlanCalc.md](./mpPlanCalc.md) | 物料计划 |
 | mpOrderDelivery | [mpOrderDelivery.md](./mpOrderDelivery.md) | 下单与交期跟踪 |

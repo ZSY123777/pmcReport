@@ -65,6 +65,12 @@ public class FileVaultAuthInterceptor implements HandlerInterceptor {
             request.setAttribute("fileVaultUsername", "macro-inject-version");
             return true;
         }
+        // 机种维护宏上传：Excel 没有登录会话。只放行查询参数 kind=sapmodel 的上传。
+        // 页面上传 kind 在表单里，仍走登录。
+        if (isSapModelMacroImport(request)) {
+            request.setAttribute("fileVaultUsername", "");
+            return true;
+        }
         // 本机 Excel「提交手改」「同步项目信息」：只放行回环，且必须带 X-Mps-User。
         // 页面经本机代理打到同一地址，没有这个头，仍走登录会话，避免被当成宏用户。
         if (isMacroHandUpload(request) && isLoopback(request) && hasMacroUser(request)) {
@@ -207,6 +213,42 @@ public class FileVaultAuthInterceptor implements HandlerInterceptor {
     private static boolean isMacroInjectSourceQuery(HttpServletRequest request) {
         return "GET".equalsIgnoreCase(request.getMethod())
                 && "/macro-inject/source".equals(normalizeUri(request));
+    }
+
+    private static boolean isSapModelMacroImport(HttpServletRequest request) {
+        if (!"POST".equalsIgnoreCase(request.getMethod())) {
+            return false;
+        }
+        if (!"/deliveryRate/import".equals(normalizeUri(request))) {
+            return false;
+        }
+        String kind = queryParam(request, "kind");
+        return kind != null && "sapmodel".equalsIgnoreCase(kind.trim());
+    }
+
+    private static String queryParam(HttpServletRequest request, String name) {
+        String qs = request.getQueryString();
+        if (qs == null || qs.isEmpty() || name == null) {
+            return null;
+        }
+        String[] parts = qs.split("&");
+        for (int i = 0; i < parts.length; i++) {
+            String part = parts[i];
+            int eq = part.indexOf('=');
+            String key = eq < 0 ? part : part.substring(0, eq);
+            if (!name.equals(key)) {
+                continue;
+            }
+            if (eq < 0) {
+                return "";
+            }
+            try {
+                return java.net.URLDecoder.decode(part.substring(eq + 1), "UTF-8");
+            } catch (Exception e) {
+                return part.substring(eq + 1);
+            }
+        }
+        return null;
     }
 
     private static boolean isPublicAuthPath(HttpServletRequest request) {

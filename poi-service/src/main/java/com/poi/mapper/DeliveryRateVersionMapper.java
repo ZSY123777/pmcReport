@@ -29,6 +29,10 @@ public interface DeliveryRateVersionMapper extends BaseMapper<DeliveryRateVersio
             + "FROM delivery_rate_version WHERE kind = #{kind} ORDER BY version_no DESC")
     List<DeliveryRateVersion> selectMetaByKind(@Param("kind") String kind);
 
+    @Select("SELECT id, kind, version_no, file_name, headers_json, row_count, remark, created_by, created_at, file_size "
+            + "FROM delivery_rate_version WHERE kind = #{kind} ORDER BY version_no DESC")
+    List<DeliveryRateVersion> selectMetaWithHeadersByKind(@Param("kind") String kind);
+
     @Select("SELECT id, kind, version_no, file_name, headers_json, rows_json, row_count, remark, created_by, created_at, file_size "
             + "FROM delivery_rate_version WHERE id = #{id}")
     DeliveryRateVersion selectDetail(@Param("id") long id);

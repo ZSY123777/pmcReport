@@ -22,6 +22,9 @@ public interface DeliveryRateService {
 
     void deleteVersion(long id, String kind);
 
+    /** 机种维护：只能删除自己上传的版本。 */
+    void deleteSapModelVersion(long id, String username);
+
     /** 上传时留下的原文件。线上编辑或旧版本没有原文件时抛错。 */
     DeliveryRateVersion getOriginal(long id, String kind);
 
@@ -31,6 +34,12 @@ public interface DeliveryRateService {
     /** 机种对应模板，写入当前登录，宏上传时用。 */
     byte[] templateExcel(String kind, String authToken);
 
-    /** 机种对应下载：该版本两列数据，绿色表头，带一键上传宏。 */
+    /** 机种维护下载：该版本四列数据，绿色表头，带一键上传宏，不带按钮。 */
     byte[] sapModelDownloadExcel(long id, String kind, String authToken);
+
+    /** 机种维护当前表：各 MC 个人最新四列版本汇总。scope=personal 只留登录人，其它值全查。 */
+    Map<String, Object> sapModelCurrent(String username, String scope);
+
+    /** 机种维护当前表下载。 */
+    byte[] sapModelCurrentExcel(String username, String scope, String authToken);
 }

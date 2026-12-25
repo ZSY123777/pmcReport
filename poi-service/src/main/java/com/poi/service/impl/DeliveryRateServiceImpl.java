@@ -37,8 +37,10 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 @Service
 public class DeliveryRateServiceImpl implements DeliveryRateService {
@@ -90,14 +92,21 @@ public class DeliveryRateServiceImpl implements DeliveryRateService {
             throw new IllegalArgumentException("打不开这个 Excel：" + e.getMessage());
         }
         requireSapModelHeaders(normalized, parsed);
-        return insert(normalized, name, remark, parsed, username, bytes);
+        requireSapModelMc(normalized, parsed);
+        return insert(normalized, name, remark, parsed, sapModelOwner(normalized, parsed, username), bytes);
     }
 
     @Override
     public List<Map<String, Object>> listVersions(String kind) {
         String normalized = requireKind(kind);
         List<Map<String, Object>> out = new ArrayList<>();
-        for (DeliveryRateVersion row : mapper.selectMetaByKind(normalized)) {
+        List<DeliveryRateVersion> source = "sapmodel".equals(normalized)
+                ? mapper.selectMetaWithHeadersByKind(normalized)
+                : mapper.selectMetaByKind(normalized);
+        for (DeliveryRateVersion row : source) {
+            if ("sapmodel".equals(normalized) && !isSapModelFourHeaders(row.getHeadersJson())) {
+                continue;
+            }
             out.add(meta(row));
         }
         return out;
@@ -137,6 +146,11 @@ public class DeliveryRateServiceImpl implements DeliveryRateService {
             }
             data.put("headers", headers);
             data.put("rows", rows);
+            if ("sapmodel".equals(normalized) && !isSapModelFourHeaderList(headers)) {
+                throw new IllegalArgumentException("版本不存在");
+            }
+        } catch (IllegalArgumentException e) {
+            throw e;
         } catch (Exception e) {
             throw new IllegalArgumentException("版本数据损坏");
         }
@@ -151,8 +165,9 @@ public class DeliveryRateServiceImpl implements DeliveryRateService {
                 ? keepGrid(headers, rows, layout)
                 : normalizeGrid(headers, rows);
         requireSapModelHeaders(normalized, parsed);
+        requireSapModelMc(normalized, parsed);
         String name = fileName == null || fileName.trim().isEmpty() ? "线上编辑" : fileName.trim();
-        return insert(normalized, name, remark, parsed, username, null);
+        return insert(normalized, name, remark, parsed, sapModelOwner(normalized, parsed, username), null);
     }
 
     @Override
@@ -177,6 +192,22 @@ public class DeliveryRateServiceImpl implements DeliveryRateService {
     }
 
     @Override
+    public void deleteSapModelVersion(long id, String username) {
+        DeliveryRateVersion row = mapper.selectDetail(id);
+        if (row == null || !"sapmodel".equals(row.getKind()) || !isSapModelFourHeaders(row.getHeadersJson())) {
+            throw new IllegalArgumentException("版本不存在");
+        }
+        String me = username == null ? "" : username.trim();
+        String owner = row.getCreatedBy() == null ? "" : row.getCreatedBy().trim();
+        if (me.isEmpty() || !me.equals(owner)) {
+            throw new IllegalArgumentException("只能删除自己上传的版本");
+        }
+        if (mapper.deleteByIdAndKind(id, "sapmodel") <= 0) {
+            throw new IllegalArgumentException("版本不存在");
+        }
+    }
+
+    @Override
     public byte[] templateExcel(String kind) {
         return templateExcel(kind, "");
     }
@@ -188,17 +219,16 @@ public class DeliveryRateServiceImpl implements DeliveryRateService {
             throw new IllegalArgumentException("这个页面没有模板");
         }
         try (XSSFWorkbook workbook = new XSSFWorkbook(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
-            Sheet sheet = workbook.createSheet("机种对应");
+            Sheet sheet = workbook.createSheet("机种维护");
             Row row = sheet.createRow(0);
             XSSFCellStyle headerStyle = sapModelHeaderStyle(workbook);
-            Cell pc = row.createCell(0);
-            pc.setCellValue("机种-PC");
-            pc.setCellStyle(headerStyle);
-            Cell mc = row.createCell(1);
-            mc.setCellValue("机种-MC");
-            mc.setCellStyle(headerStyle);
-            sheet.setColumnWidth(0, 18 * 256);
-            sheet.setColumnWidth(1, 18 * 256);
+            String[] headers = sapModelHeaderNames();
+            for (int i = 0; i < headers.length; i++) {
+                Cell cell = row.createCell(i);
+                cell.setCellValue(headers[i]);
+                cell.setCellStyle(headerStyle);
+                sheet.setColumnWidth(i, 18 * 256);
+            }
             writeSapModelMacroSheet(workbook, authToken);
             workbook.write(out);
             return SapModelTemplateMacroInject.inject(out.toByteArray());
@@ -216,38 +246,63 @@ public class DeliveryRateServiceImpl implements DeliveryRateService {
             throw new IllegalArgumentException("这个页面没有这种下载");
         }
         Map<String, Object> data = getVersion(id, normalized);
-        @SuppressWarnings("unchecked")
-        List<String> headers = (List<String>) data.get("headers");
+        if (!isSapModelFourHeaderList(castHeaders(data.get("headers")))) {
+            throw new IllegalArgumentException("版本不存在");
+        }
         @SuppressWarnings("unchecked")
         List<List<String>> rows = (List<List<String>>) data.get("rows");
+        return writeSapModelWorkbook(rows, authToken);
+    }
+
+    @Override
+    public Map<String, Object> sapModelCurrent(String username, String scope) {
+        boolean personal = !"all".equalsIgnoreCase(scope == null ? "" : scope.trim());
+        String me = username == null ? "" : username.trim();
+        List<List<String>> merged = mergeSapModelLatest(personal, me);
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("headers", sapModelHeaderList());
+        data.put("rows", merged);
+        data.put("scope", personal ? "personal" : "all");
+        data.put("originRow", 0);
+        data.put("rowCount", merged.size());
+        return data;
+    }
+
+    @Override
+    public byte[] sapModelCurrentExcel(String username, String scope, String authToken) {
+        Map<String, Object> data = sapModelCurrent(username, scope);
+        @SuppressWarnings("unchecked")
+        List<List<String>> rows = (List<List<String>>) data.get("rows");
+        return writeSapModelWorkbook(rows, authToken);
+    }
+
+    private byte[] writeSapModelWorkbook(List<List<String>> rows, String authToken) {
         try (XSSFWorkbook workbook = new XSSFWorkbook(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
-            Sheet sheet = workbook.createSheet("机种对应");
+            Sheet sheet = workbook.createSheet("机种维护");
             XSSFCellStyle headerStyle = sapModelHeaderStyle(workbook);
             Row headerRow = sheet.createRow(0);
-            String pcHeader = headers != null && headers.size() > 0 ? headers.get(0) : "机种-PC";
-            String mcHeader = headers != null && headers.size() > 1 ? headers.get(1) : "机种-MC";
-            Cell pc = headerRow.createCell(0);
-            pc.setCellValue(pcHeader);
-            pc.setCellStyle(headerStyle);
-            Cell mc = headerRow.createCell(1);
-            mc.setCellValue(mcHeader);
-            mc.setCellStyle(headerStyle);
-            int pcWidth = pcHeader == null ? 0 : pcHeader.length();
-            int mcWidth = mcHeader == null ? 0 : mcHeader.length();
+            String[] headers = sapModelHeaderNames();
+            int[] widths = new int[headers.length];
+            for (int i = 0; i < headers.length; i++) {
+                Cell cell = headerRow.createCell(i);
+                cell.setCellValue(headers[i]);
+                cell.setCellStyle(headerStyle);
+                widths[i] = headers[i].length();
+            }
             if (rows != null) {
-                for (int i = 0; i < rows.size(); i++) {
-                    List<String> line = rows.get(i);
-                    Row row = sheet.createRow(i + 1);
-                    String pcText = line != null && line.size() > 0 && line.get(0) != null ? line.get(0) : "";
-                    String mcText = line != null && line.size() > 1 && line.get(1) != null ? line.get(1) : "";
-                    row.createCell(0).setCellValue(pcText);
-                    row.createCell(1).setCellValue(mcText);
-                    pcWidth = Math.max(pcWidth, pcText.length());
-                    mcWidth = Math.max(mcWidth, mcText.length());
+                for (int r = 0; r < rows.size(); r++) {
+                    List<String> line = rows.get(r);
+                    Row row = sheet.createRow(r + 1);
+                    for (int c = 0; c < headers.length; c++) {
+                        String text = line != null && line.size() > c && line.get(c) != null ? line.get(c) : "";
+                        row.createCell(c).setCellValue(text);
+                        widths[c] = Math.max(widths[c], text.length());
+                    }
                 }
             }
-            sheet.setColumnWidth(0, Math.min(80, Math.max(18, pcWidth + 4)) * 256);
-            sheet.setColumnWidth(1, Math.min(80, Math.max(18, mcWidth + 4)) * 256);
+            for (int c = 0; c < headers.length; c++) {
+                sheet.setColumnWidth(c, Math.min(80, Math.max(18, widths[c] + 4)) * 256);
+            }
             writeSapModelMacroSheet(workbook, authToken);
             workbook.write(out);
             return SapModelTemplateMacroInject.inject(out.toByteArray());
@@ -269,9 +324,9 @@ public class DeliveryRateServiceImpl implements DeliveryRateService {
     }
 
     private static void writeSapModelMacroSheet(XSSFWorkbook workbook, String authToken) {
-        Sheet cfg = workbook.createSheet("_机种对应");
+        Sheet cfg = workbook.createSheet("_机种维护");
         cfg.createRow(0).createCell(0).setCellValue(SapModelMacroLinks.currentBase());
-        cfg.createRow(1).createCell(0).setCellValue(authToken == null ? "" : authToken.trim());
+        cfg.createRow(1).createCell(0).setCellValue("");
         workbook.setSheetVisibility(workbook.getSheetIndex(cfg), SheetVisibility.VERY_HIDDEN);
     }
 
@@ -279,12 +334,44 @@ public class DeliveryRateServiceImpl implements DeliveryRateService {
         if (!"sapmodel".equals(kind) || parsed == null) {
             return;
         }
-        List<String> headers = parsed.headers;
-        String first = headers != null && headers.size() > 0 ? trimHeader(headers.get(0)) : "";
-        String second = headers != null && headers.size() > 1 ? trimHeader(headers.get(1)) : "";
-        if (headers == null || headers.size() != 2 || !"机种-PC".equals(first) || !"机种-MC".equals(second)) {
-            throw new IllegalArgumentException("前十行十列里找不到机种-PC、机种-MC");
+        if (!isSapModelFourHeaderList(parsed.headers)) {
+            throw new IllegalArgumentException("前十行十列里找不到机种-PC、机种-MC、PC、MC");
         }
+    }
+
+    private static void requireSapModelMc(String kind, Parsed parsed) {
+        if (!"sapmodel".equals(kind) || parsed == null) {
+            return;
+        }
+        Set<String> names = new LinkedHashSet<String>();
+        boolean anyData = false;
+        if (parsed.rows != null) {
+            for (List<String> row : parsed.rows) {
+                if (sapModelRowBlank(row)) {
+                    continue;
+                }
+                anyData = true;
+                String mc = sapModelCell(row, 3);
+                if (mc.isEmpty()) {
+                    throw new IllegalArgumentException("MC 不能为空");
+                }
+                names.add(mc);
+            }
+        }
+        if (!anyData) {
+            throw new IllegalArgumentException("上传内容里没有数据");
+        }
+        if (names.size() != 1) {
+            throw new IllegalArgumentException("一份上传里 MC 只能是同一个人");
+        }
+    }
+
+    private static String sapModelOwner(String kind, Parsed parsed, String username) {
+        if (!"sapmodel".equals(kind) || parsed == null) {
+            return username;
+        }
+        String mc = sapModelVersionMc(parsed.rows);
+        return mc.isEmpty() ? username : mc;
     }
 
     private static String trimHeader(String value) {
@@ -348,7 +435,7 @@ public class DeliveryRateServiceImpl implements DeliveryRateService {
     }
 
     /**
-     * 机种对应：在可见表的前十行、前十列里找机种-PC、机种-MC，读这两列下面的数据。
+     * 机种维护：在可见表的前十行、前十列里找机种-PC、机种-MC、PC、MC，读这四列下面的数据。
      */
     private static Parsed parseSapModelSheet(byte[] bytes) throws Exception {
         DataFormatter formatter = new DataFormatter();
@@ -359,8 +446,7 @@ public class DeliveryRateServiceImpl implements DeliveryRateService {
             FormulaEvaluator evaluator = workbook.getCreationHelper().createFormulaEvaluator();
             Sheet sheet = null;
             int headerRow = -1;
-            int pcCol = -1;
-            int mcCol = -1;
+            int[] cols = null;
             for (int i = 0; i < workbook.getNumberOfSheets(); i++) {
                 if (workbook.getSheetVisibility(i) != SheetVisibility.VISIBLE) {
                     continue;
@@ -370,38 +456,34 @@ public class DeliveryRateServiceImpl implements DeliveryRateService {
                 if (found != null) {
                     sheet = candidate;
                     headerRow = found[0];
-                    pcCol = found[1];
-                    mcCol = found[2];
+                    cols = new int[] { found[1], found[2], found[3], found[4] };
                     break;
                 }
             }
-            if (sheet == null) {
-                throw new IllegalArgumentException("前十行十列里找不到机种-PC、机种-MC");
+            if (sheet == null || cols == null) {
+                throw new IllegalArgumentException("前十行十列里找不到机种-PC、机种-MC、PC、MC");
             }
             int last = sheet.getLastRowNum();
             int lastData = headerRow;
             for (int r = headerRow + 1; r <= last; r++) {
-                String pc = cellText(cell(sheet, r, pcCol), formatter, evaluator);
-                String mc = cellText(cell(sheet, r, mcCol), formatter, evaluator);
-                if (!pc.isEmpty() || !mc.isEmpty()) {
+                if (!sapModelExcelRowBlank(sheet, r, cols, formatter, evaluator)) {
                     lastData = r;
                 }
             }
             List<List<String>> rows = new ArrayList<List<String>>();
             for (int r = headerRow + 1; r <= lastData; r++) {
                 List<String> line = new ArrayList<String>();
-                line.add(cellText(cell(sheet, r, pcCol), formatter, evaluator));
-                line.add(cellText(cell(sheet, r, mcCol), formatter, evaluator));
+                for (int c = 0; c < cols.length; c++) {
+                    line.add(cellText(cell(sheet, r, cols[c]), formatter, evaluator));
+                }
                 rows.add(line);
             }
-            List<String> headers = new ArrayList<String>();
-            headers.add("机种-PC");
-            headers.add("机种-MC");
-            Parsed parsed = new Parsed(headers, rows);
+            Parsed parsed = new Parsed(sapModelHeaderList(), rows);
             parsed.originRow = headerRow;
             List<Integer> colWidths = new ArrayList<Integer>();
-            colWidths.add(columnWidthPx(sheet, pcCol));
-            colWidths.add(columnWidthPx(sheet, mcCol));
+            for (int c = 0; c < cols.length; c++) {
+                colWidths.add(columnWidthPx(sheet, cols[c]));
+            }
             parsed.colWidths = colWidths;
             List<Integer> rowHeights = new ArrayList<Integer>();
             rowHeights.add(rowHeightPx(sheet, headerRow));
@@ -413,32 +495,172 @@ public class DeliveryRateServiceImpl implements DeliveryRateService {
         }
     }
 
-    /** 前十行、前十列里找两个表头。找到则返回 {行, PC列, MC列}。 */
+    /** 前十行、前十列里找四个表头。找到则返回 {行, 机种-PC列, 机种-MC列, PC列, MC列}。 */
     private static int[] findSapModelHeaders(Sheet sheet, DataFormatter formatter, FormulaEvaluator evaluator) {
-        int pcRow = -1;
-        int pcCol = -1;
-        int mcRow = -1;
-        int mcCol = -1;
+        String[] names = sapModelHeaderNames();
+        int[] headerRows = new int[] { -1, -1, -1, -1 };
+        int[] headerCols = new int[] { -1, -1, -1, -1 };
         for (int r = 0; r < 10; r++) {
             for (int c = 0; c < 10; c++) {
                 String text = cellText(cell(sheet, r, c), formatter, evaluator).trim();
-                if ("机种-PC".equals(text) && pcRow < 0) {
-                    pcRow = r;
-                    pcCol = c;
-                }
-                if ("机种-MC".equals(text) && mcRow < 0) {
-                    mcRow = r;
-                    mcCol = c;
+                for (int i = 0; i < names.length; i++) {
+                    if (names[i].equals(text) && headerRows[i] < 0) {
+                        headerRows[i] = r;
+                        headerCols[i] = c;
+                    }
                 }
             }
         }
-        if (pcRow < 0 || mcRow < 0 || pcCol == mcCol) {
-            return null;
+        for (int i = 0; i < names.length; i++) {
+            if (headerRows[i] < 0) {
+                return null;
+            }
         }
-        if (pcRow != mcRow) {
-            throw new IllegalArgumentException("机种-PC、机种-MC 要在同一行");
+        for (int i = 0; i < names.length; i++) {
+            for (int j = i + 1; j < names.length; j++) {
+                if (headerCols[i] == headerCols[j]) {
+                    return null;
+                }
+            }
         }
-        return new int[] { pcRow, pcCol, mcCol };
+        int headerRow = headerRows[0];
+        for (int i = 1; i < names.length; i++) {
+            if (headerRows[i] != headerRow) {
+                throw new IllegalArgumentException("机种-PC、机种-MC、PC、MC 要在同一行");
+            }
+        }
+        return new int[] { headerRow, headerCols[0], headerCols[1], headerCols[2], headerCols[3] };
+    }
+
+    private static String[] sapModelHeaderNames() {
+        return new String[] { "机种-PC", "机种-MC", "PC", "MC" };
+    }
+
+    private static List<String> sapModelHeaderList() {
+        List<String> headers = new ArrayList<String>();
+        String[] names = sapModelHeaderNames();
+        for (int i = 0; i < names.length; i++) {
+            headers.add(names[i]);
+        }
+        return headers;
+    }
+
+    private static boolean isSapModelFourHeaderList(List<String> headers) {
+        String[] names = sapModelHeaderNames();
+        if (headers == null || headers.size() != names.length) {
+            return false;
+        }
+        for (int i = 0; i < names.length; i++) {
+            if (!names[i].equals(trimHeader(headers.get(i)))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private boolean isSapModelFourHeaders(String headersJson) {
+        if (headersJson == null || headersJson.trim().isEmpty()) {
+            return false;
+        }
+        try {
+            return isSapModelFourHeaderList(JSON.readValue(headersJson, HEADER_TYPE));
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private static boolean sapModelExcelRowBlank(Sheet sheet, int row, int[] cols, DataFormatter formatter,
+                                                FormulaEvaluator evaluator) {
+        for (int i = 0; i < cols.length; i++) {
+            if (!cellText(cell(sheet, row, cols[i]), formatter, evaluator).isEmpty()) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean sapModelRowBlank(List<String> row) {
+        for (int i = 0; i < 4; i++) {
+            if (!sapModelCell(row, i).isEmpty()) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static String sapModelCell(List<String> row, int index) {
+        if (row == null || row.size() <= index || row.get(index) == null) {
+            return "";
+        }
+        return row.get(index).trim();
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<String> castHeaders(Object raw) {
+        if (raw instanceof List) {
+            return (List<String>) raw;
+        }
+        return null;
+    }
+
+    private List<List<String>> mergeSapModelLatest(boolean personal, String me) {
+        List<List<String>> merged = new ArrayList<List<String>>();
+        Set<String> seenMc = new LinkedHashSet<String>();
+        for (DeliveryRateVersion metaRow : mapper.selectMetaWithHeadersByKind("sapmodel")) {
+            if (!isSapModelFourHeaders(metaRow.getHeadersJson())) {
+                continue;
+            }
+            DeliveryRateVersion detail = mapper.selectDetail(metaRow.getId());
+            if (detail == null) {
+                continue;
+            }
+            List<List<String>> rows = readSapModelRows(detail);
+            String mc = sapModelVersionMc(rows);
+            if (mc.isEmpty() || seenMc.contains(mc)) {
+                continue;
+            }
+            seenMc.add(mc);
+            if (personal && !me.equals(mc)) {
+                continue;
+            }
+            for (List<String> row : rows) {
+                merged.add(padSapModelRow(row));
+            }
+        }
+        return merged;
+    }
+
+    private List<List<String>> readSapModelRows(DeliveryRateVersion row) {
+        try {
+            JsonNode body = JSON.readTree(row.getRowsJson());
+            if (body != null && body.isObject() && body.has("grid")) {
+                return JSON.convertValue(body.get("grid"), ROW_TYPE);
+            }
+            return JSON.convertValue(body, ROW_TYPE);
+        } catch (Exception e) {
+            throw new IllegalArgumentException("版本数据损坏");
+        }
+    }
+
+    private static String sapModelVersionMc(List<List<String>> rows) {
+        if (rows == null) {
+            return "";
+        }
+        for (List<String> row : rows) {
+            String mc = sapModelCell(row, 3);
+            if (!mc.isEmpty()) {
+                return mc;
+            }
+        }
+        return "";
+    }
+
+    private static List<String> padSapModelRow(List<String> row) {
+        List<String> line = new ArrayList<String>();
+        for (int i = 0; i < 4; i++) {
+            line.add(row != null && row.size() > i && row.get(i) != null ? row.get(i) : "");
+        }
+        return line;
     }
 
     private static Parsed parseFirstSheet(byte[] bytes) throws Exception {

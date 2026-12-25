@@ -83,9 +83,14 @@ public class DeliveryRateController {
 
     @DeleteMapping("/versions/{id}")
     public Result<Void> delete(@PathVariable("id") long id,
-                               @RequestParam("kind") String kind) {
+                               @RequestParam("kind") String kind,
+                               HttpServletRequest request) {
         try {
-            deliveryRateService.deleteVersion(id, kind);
+            if ("sapmodel".equalsIgnoreCase(kind == null ? "" : kind.trim())) {
+                deliveryRateService.deleteSapModelVersion(id, username(request));
+            } else {
+                deliveryRateService.deleteVersion(id, kind);
+            }
             return Result.success(null);
         } catch (IllegalArgumentException e) {
             return Result.error(e.getMessage());
@@ -102,7 +107,7 @@ public class DeliveryRateController {
             String fileName;
             if ("sapmodel".equalsIgnoreCase(kind == null ? "" : kind.trim())) {
                 bytes = deliveryRateService.sapModelDownloadExcel(id, kind, FileVaultAuthController.resolveToken(request));
-                fileName = "机种对应.xlsm";
+                fileName = "机种维护.xlsm";
             } else {
                 DeliveryRateVersion row = deliveryRateService.getOriginal(id, kind);
                 bytes = row.getFileBytes();
@@ -133,7 +138,7 @@ public class DeliveryRateController {
                                  HttpServletResponse response) {
         try {
             byte[] bytes = deliveryRateService.templateExcel(kind, FileVaultAuthController.resolveToken(request));
-            String fileName = "机种对应-模板.xlsm";
+            String fileName = "机种维护-模板.xlsm";
             String encoded = URLEncoder.encode(fileName, StandardCharsets.UTF_8).replace("+", "%20");
             response.setContentType("application/octet-stream");
             response.setHeader("Content-Disposition",
@@ -151,12 +156,44 @@ public class DeliveryRateController {
     private static String sapModelDownloadName(String originalName) {
         String lower = originalName == null ? "" : originalName.toLowerCase();
         if (lower.endsWith(".xlsm")) {
-            return "机种对应.xlsm";
+            return "机种维护.xlsm";
         }
         if (lower.endsWith(".xls")) {
-            return "机种对应.xls";
+            return "机种维护.xls";
         }
-        return "机种对应.xlsx";
+        return "机种维护.xlsx";
+    }
+
+    @GetMapping("/sapmodel/current")
+    public Result<Map<String, Object>> sapModelCurrent(@RequestParam(value = "scope", required = false) String scope,
+                                                       HttpServletRequest request) {
+        try {
+            return Result.success(deliveryRateService.sapModelCurrent(username(request), scope));
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        }
+    }
+
+    @GetMapping("/sapmodel/current/file")
+    public void sapModelCurrentFile(@RequestParam(value = "scope", required = false) String scope,
+                                    HttpServletRequest request,
+                                    HttpServletResponse response) {
+        try {
+            byte[] bytes = deliveryRateService.sapModelCurrentExcel(
+                    username(request), scope, FileVaultAuthController.resolveToken(request));
+            String fileName = "机种维护.xlsm";
+            String encoded = URLEncoder.encode(fileName, StandardCharsets.UTF_8).replace("+", "%20");
+            response.setContentType("application/octet-stream");
+            response.setHeader("Content-Disposition",
+                    "attachment; filename=\"model-maintain.xlsm\"; filename*=UTF-8''" + encoded);
+            response.setContentLength(bytes.length);
+            response.getOutputStream().write(bytes);
+            response.getOutputStream().flush();
+        } catch (IllegalArgumentException e) {
+            writeDownloadError(response, HttpServletResponse.SC_BAD_REQUEST, e.getMessage());
+        } catch (Exception e) {
+            writeDownloadError(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "下载失败");
+        }
     }
 
     private static void writeDownloadError(HttpServletResponse response, int status, String message) {

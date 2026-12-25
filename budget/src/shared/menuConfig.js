@@ -71,16 +71,16 @@ export const MENU_DEFAULT = [
       },
       {
         id: 'pcModelMap',
-        title: '机种对应',
+        title: '机种维护',
         items: [
           {
             id: 'mpProjSapModel',
             pageKey: 'mpProjSapModel',
-            label: '机种对应：上传 Excel，按版本查看',
-            desc: '机种对应',
+            label: '机种维护：上传 Excel，按版本查看',
+            desc: '机种维护',
             path: '/mpProjSapModel/',
             type: 'primary',
-            hint: '下载模板后按机种-PC、机种-MC 两列填写；版本在弹窗里看文件、上传人和上传时间'
+            hint: '下载模板后按机种-PC、机种-MC、PC、MC 四列填写；版本在弹窗里看文件、上传人和上传时间'
           }
         ]
       },
@@ -807,8 +807,8 @@ function buildCatalogItem(ci, sectionTitle) {
       if (/待开发/.test(String(desc || ''))) desc = def.desc
     }
     if (catalogId === 'mpProjSapModel' && !def.custom) {
-      if (/待开发|项目代码对应|机种对应维护/.test(String(label || ''))) label = def.label
-      if (/待开发|项目代码对应|机种对应维护/.test(String(desc || ''))) desc = def.desc
+      if (/待开发|项目代码对应|机种对应维护|机种对应/.test(String(label || ''))) label = def.label
+      if (/待开发|项目代码对应|机种对应维护|机种对应/.test(String(desc || ''))) desc = def.desc
     }
     if (catalogId === 'mpReqMgmt' && !def.custom) {
       if (/待开发/.test(String(label || ''))) label = def.label
@@ -933,7 +933,7 @@ export function buildMenu(config) {
   return placeProjSapModelItem(appendSysDevProgressItem(appendMacroInjectItem(appendOoExcelItem(appendDeliveryRateItems(appendMissingSystemPermItems(built))))))
 }
 
-/** 已保存菜单仍把机种对应挂在物料计划时，挪到生产计划的「机种对应」下。 */
+/** 已保存菜单仍把机种维护挂在物料计划时，挪到生产计划的「机种维护」下。 */
 function placeProjSapModelItem(built) {
   if (!Array.isArray(built)) return built
   const item = ITEM_CATALOG.get('mpProjSapModel')
@@ -961,13 +961,14 @@ function placeProjSapModelItem(built) {
     }
   }
   if (!pc.sections) pc.sections = []
-  let section = pc.sections.find((row) => row && (row.id === 'pcModelMap' || row.title === '机种对应'))
+  let section = pc.sections.find((row) => row && (row.id === 'pcModelMap' || row.title === '机种对应' || row.title === '机种维护'))
   if (!section) {
-    section = { id: 'pcModelMap', title: '机种对应', items: [] }
+    section = { id: 'pcModelMap', title: '机种维护', items: [] }
     const after = pc.sections.findIndex((row) => row && (row.id === 'pcProdPlan' || row.title === '生产计划'))
     if (after >= 0) pc.sections.splice(after + 1, 0, section)
     else pc.sections.push(section)
   }
+  section.title = '机种维护'
   section.items = [...(section.items || []), { ...item, ...(found || {}), label: item.label, desc: item.desc, path: item.path, pageKey: item.pageKey }]
   return built
 }

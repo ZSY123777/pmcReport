@@ -38,10 +38,18 @@
             <el-button type="primary" :loading="uploading">上传</el-button>
           </el-upload>
           <el-button
-            v-if="currentId"
+            v-if="currentId || (sapModelQuery && headers.length)"
             :disabled="downloading"
             @click="downloadOriginal"
           >{{ downloading ? '下载中…' : '下载' }}</el-button>
+          <el-button
+            v-if="sapModelQuery && versions.length"
+            @click="querySapModelPersonal"
+          >查个人数据</el-button>
+          <el-button
+            v-if="sapModelQuery && versions.length"
+            @click="querySapModelAll"
+          >查询全部</el-button>
           <el-button
             v-if="checkDupInColumn && headers.length"
             @click="checkColumnDuplicates"
@@ -339,6 +347,17 @@
             >{{ downloadingId === row.id ? '下载中…' : '下载' }}</el-button>
           </template>
         </el-table-column>
+        <el-table-column v-if="sapModelQuery" label="删除" width="88" align="center">
+          <template #default="{ row }">
+            <el-button
+              v-if="canDeleteSapModelVersion(row)"
+              size="small"
+              :disabled="deletingId === row.id"
+              @click.stop="removeSapModelVersion(row)"
+            >{{ deletingId === row.id ? '删除中…' : '删除' }}</el-button>
+            <span v-else>—</span>
+          </template>
+        </el-table-column>
       </el-table>
       <div class="dr-normal-pager">
         <el-pagination
@@ -411,12 +430,15 @@
 
 <script>
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { getUsername } from '@/modules/fileVaultAuth/session'
 import DeliverySheet from './DeliverySheet.vue'
 import {
   deleteDeliveryVersion,
   downloadDeliveryOriginal,
   downloadDeliveryTemplate,
+  downloadSapModelCurrent,
   getDeliveryVersion,
+  getSapModelCurrent,
   importDeliveryExcel,
   listDeliveryVersions,
   saveDeliveryGrid
@@ -438,7 +460,8 @@ export default {
     versionButtonLabel: { type: String, default: '版本' },
     showEditor: { type: Boolean, default: true },
     showRemark: { type: Boolean, default: true },
-    compactTable: { type: Boolean, default: false }
+    compactTable: { type: Boolean, default: false },
+    sapModelQuery: { type: Boolean, default: false }
   },
   data() {
     return {
@@ -470,6 +493,7 @@ export default {
       downloading: false,
       downloadingTemplate: false,
       downloadingId: null,
+      deletingId: null,
       versionOpen: false,
       saving: false,
       editorOpen: false,
@@ -482,7 +506,10 @@ export default {
       tablePageSize: 100,
       tablePageSizes: [100, 200, 500],
       versionPage: 1,
-      versionPageSize: 100
+      versionPageSize: 100,
+      sapModelScope: 'personal',
+      sapModelView: 'current',
+      sapModelSourceRows: []
     }
   },
   computed: {
@@ -504,8 +531,12 @@ export default {
       return span || (grid.length ? 1 : 0)
     },
     dupTableRows() {
+      const checkCols = this.sapModelQuery
+        ? this.headers.map((_, col) => col).filter((col) => col < 2)
+        : this.headers.map((_, col) => col)
       const dupSets = this.headers.map((_, col) => {
         const counts = new Map()
+        if (this.sapModelQuery && col >= 2) return new Set()
         ;(this.rows || []).forEach((row) => {
           const value = String(row && row[col] != null ? row[col] : '').trim()
           if (!value) return
@@ -513,7 +544,7 @@ export default {
         })
         return new Set([...counts.entries()].filter(([, count]) => count > 1).map(([value]) => value))
       })
-      return (this.rows || []).map((row, index) => ({ row, index })).filter(({ row }) => this.headers.some((_, col) => {
+      return (this.rows || []).map((row, index) => ({ row, index })).filter(({ row }) => checkCols.some((col) => {
         const value = String(row && row[col] != null ? row[col] : '').trim()
         return value && dupSets[col].has(value)
       })).map(({ row, index }) => {
@@ -630,6 +661,12 @@ export default {
   },
   methods: {
     async focusVersion(data) {
+      if (this.sapModelQuery) {
+        this.sapModelView = 'current'
+        this.sapModelScope = 'personal'
+        await this.refreshVersions()
+        return
+      }
       await this.refreshVersions()
       const found = (this.versions || []).find((item) =>
         (data && data.id && item.id === data.id) || (data && item.versionNo === data.versionNo)
@@ -648,6 +685,19 @@ export default {
       try {
         const list = await listDeliveryVersions(this.kind)
         this.versions = Array.isArray(list) ? list : []
+        if (this.sapModelQuery && this.sapModelView !== 'history') {
+          this.currentId = null
+          if (this.versions.length) {
+            await this.loadSapModelCurrent()
+          } else {
+            this.headers = []
+            this.rows = []
+            this.sapModelSourceRows = []
+            this.meta = {}
+            this.tablePage = 1
+          }
+          return
+        }
         const next = selectId || this.currentId || (this.versions[0] && this.versions[0].id)
         if (next) {
           this.currentId = next
@@ -670,6 +720,7 @@ export default {
       try {
         const data = await getDeliveryVersion(this.kind, id)
         this.headers = data.headers || []
+        this.sapModelSourceRows = Array.isArray(data.rows) ? data.rows.slice() : []
         this.rows = data.rows || []
         this.meta = data
         this.remark = data.remark || ''
@@ -709,7 +760,7 @@ export default {
       }
     },
     downloadNameOf(item) {
-      if (this.kind === 'sapmodel') return '机种对应.xlsm'
+      if (this.kind === 'sapmodel') return '机种维护.xlsm'
       if (this.downloadBaseName) {
         const raw = (item && item.fileName) || ''
         const lower = String(raw).toLowerCase()
@@ -722,7 +773,7 @@ export default {
     async downloadTemplate() {
       this.downloadingTemplate = true
       try {
-        await downloadDeliveryTemplate(this.kind, this.templateFileName || '机种对应-模板.xlsm')
+        await downloadDeliveryTemplate(this.kind, this.templateFileName || '机种维护-模板.xlsm')
       } catch (e) {
         ElMessage.error(e.message || '下载失败')
       } finally {
@@ -750,6 +801,7 @@ export default {
     async pickVersion(id) {
       this.currentId = id
       this.versionOpen = false
+      if (this.sapModelQuery) this.sapModelView = 'history'
       await this.loadVersion(id)
     },
     async downloadVersion(item) {
@@ -768,6 +820,17 @@ export default {
       }
     },
     async downloadOriginal() {
+      if (this.sapModelQuery && this.sapModelView !== 'history') {
+        this.downloading = true
+        try {
+          await downloadSapModelCurrent(this.sapModelScope, '机种维护.xlsm')
+        } catch (e) {
+          ElMessage.error(e.message || '下载失败')
+        } finally {
+          this.downloading = false
+        }
+        return
+      }
       if (!this.currentId) return
       const current = (this.versions || []).find((item) => item.id === this.currentId)
       if (current && current.hasOriginal === false) {
@@ -781,6 +844,72 @@ export default {
         ElMessage.error(e.message || '下载失败')
       } finally {
         this.downloading = false
+      }
+    },
+    async loadSapModelCurrent() {
+      const data = await getSapModelCurrent(this.sapModelScope)
+      this.headers = data.headers || []
+      this.sapModelSourceRows = Array.isArray(data.rows) ? data.rows.slice() : []
+      this.rows = this.sapModelSourceRows.slice()
+      this.meta = data
+      this.filters = {}
+      this.tablePage = 1
+      this.originRow = 0
+    },
+    async querySapModelPersonal() {
+      this.sapModelScope = 'personal'
+      this.sapModelView = 'current'
+      this.currentId = null
+      this.loading = true
+      try {
+        await this.loadSapModelCurrent()
+      } catch (e) {
+        ElMessage.error(e.message || '查询失败')
+      } finally {
+        this.loading = false
+      }
+    },
+    async querySapModelAll() {
+      this.sapModelScope = 'all'
+      this.sapModelView = 'current'
+      this.currentId = null
+      this.loading = true
+      try {
+        await this.loadSapModelCurrent()
+      } catch (e) {
+        ElMessage.error(e.message || '查询失败')
+      } finally {
+        this.loading = false
+      }
+    },
+    canDeleteSapModelVersion(row) {
+      const me = String(getUsername() || '').trim()
+      const owner = String(row && row.createdBy != null ? row.createdBy : '').trim()
+      return !!me && me === owner
+    },
+    async removeSapModelVersion(row) {
+      if (!row || !row.id || !this.canDeleteSapModelVersion(row)) {
+        ElMessage.warning('只能删除自己上传的版本')
+        return
+      }
+      try {
+        await ElMessageBox.confirm('删除后这个版本不能恢复。', '删除版本', { type: 'warning' })
+      } catch (e) {
+        return
+      }
+      this.deletingId = row.id
+      try {
+        await deleteDeliveryVersion(this.kind, row.id)
+        if (this.currentId === row.id) {
+          this.currentId = null
+          this.sapModelView = 'current'
+        }
+        await this.refreshVersions()
+        ElMessage.success('已删除')
+      } catch (e) {
+        ElMessage.error(e.message || '删除失败')
+      } finally {
+        this.deletingId = null
       }
     },
     async removeVersion() {
@@ -801,7 +930,8 @@ export default {
     },
     checkColumnDuplicates() {
       const result = []
-      for (let col = 0; col < this.headers.length; col += 1) {
+      const lastCol = this.sapModelQuery ? Math.min(2, this.headers.length) : this.headers.length
+      for (let col = 0; col < lastCol; col += 1) {
         const seen = new Map()
         this.rows.forEach((row, index) => {
           const value = String(row && row[col] != null ? row[col] : '').trim()
