@@ -57,6 +57,15 @@ final class DataCleanZipWriter {
      */
     static void rewrite(Path src, Path dst, Map<String, Path> replaced, Set<String> skip)
             throws IOException {
+        rewrite(src, dst, replaced, skip, null);
+    }
+
+    /**
+     * 与 {@link #rewrite} 相同，另外把 {@code added} 里的新部件追加进包
+     * （用于往清洗档插入「光学投产汇总变更」而不整本 POI 重写）。
+     */
+    static void rewrite(Path src, Path dst, Map<String, Path> replaced, Set<String> skip,
+                        Map<String, Path> added) throws IOException {
         List<Entry> entries = readCentral(src);
         Files.deleteIfExists(dst);
         try (RandomAccessFile out = new RandomAccessFile(dst.toFile(), "rw");
@@ -64,6 +73,7 @@ final class DataCleanZipWriter {
             out.setLength(0);
             List<Entry> written = new ArrayList<Entry>();
             List<Long> offsets = new ArrayList<Long>();
+            java.util.HashSet<String> seen = new java.util.HashSet<String>();
             for (Entry e : entries) {
                 if (skip.contains(e.name)) {
                     continue;
@@ -83,14 +93,45 @@ final class DataCleanZipWriter {
                     written.add(ne);
                 } else {
                     // 未改动：整段原字节搬运（本地头含 Zip64 扩展也一并保留）
+                    // POI 写出的包常用 data descriptor（flag bit 3，本地头尺寸为 0）。
+                    // 只拷压缩数据、不带 descriptor 时，必须改写本地头/中央目录，否则 Java/POI 打不开。
                     in.seek(e.localOffset);
                     byte[] head = new byte[e.localHeaderLength];
                     in.readFully(head);
+                    if ((e.flags & 0x8) != 0) {
+                        e.flags = e.flags & ~0x8;
+                        head[6] = (byte) (e.flags & 0xff);
+                        head[7] = (byte) ((e.flags >> 8) & 0xff);
+                        if (e.csize < MAX32 && e.usize < MAX32) {
+                            putInt(head, 14, (int) e.crc);
+                            putInt(head, 18, (int) e.csize);
+                            putInt(head, 22, (int) e.usize);
+                        }
+                    }
                     out.write(head);
                     copyRange(in, out, e.csize);
                     written.add(e);
                 }
                 offsets.add(offset);
+                seen.add(e.name);
+            }
+            if (added != null) {
+                for (Map.Entry<String, Path> add : added.entrySet()) {
+                    if (add.getKey() == null || add.getValue() == null || seen.contains(add.getKey())) {
+                        continue;
+                    }
+                    Entry ne = new Entry();
+                    ne.name = add.getKey();
+                    ne.rawName = add.getKey().getBytes(StandardCharsets.UTF_8);
+                    ne.versionMadeBy = 20;
+                    ne.time = 0;
+                    ne.date = 0;
+                    ne.method = 8;
+                    long offset = out.length();
+                    writeReplaced(out, ne, add.getValue());
+                    written.add(ne);
+                    offsets.add(offset);
+                }
             }
 
             long cdStart = out.length();

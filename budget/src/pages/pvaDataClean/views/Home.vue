@@ -324,6 +324,10 @@ export default {
             || '库内尚无上一份 RD 物料总需求清洗档，本次未比对；下次上传将与本次结果自动比对'
           this.$message?.info?.(info)
         }
+        const srcName = String(file?.name || '')
+        if (/RD\s*物料\s*总需求|RD\s*总需求/i.test(srcName)) {
+          this.$message?.info?.('大替代组与 RD需求汇总正在后台同步，不影响本次下载')
+        }
         await this.reload()
       } catch (e) {
         const msg = readError(e)

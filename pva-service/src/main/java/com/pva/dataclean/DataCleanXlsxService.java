@@ -91,6 +91,10 @@ public class DataCleanXlsxService {
     private static final int PARALLEL_SHEETS_MIN = 2;
     /** 单张工作表解压超过此体积则禁止并行（RD 总需求 sheet8≈8GB，多路同时解压会打爆内存/磁盘）。 */
     private static final long PARALLEL_MAX_SHEET_UNCOMP = 64L * 1024 * 1024;
+    /** 并行时同时解压的工作表张数上限（再多路会把 2g 堆顶满）。 */
+    private static final int PARALLEL_MAX_SHEET_COUNT = 3;
+    /** 全部工作表解压体积之和超过此值则顺序清洗。 */
+    private static final long PARALLEL_MAX_TOTAL_SHEET_UNCOMP = 96L * 1024 * 1024;
 
     private static final byte[] CELL_END = "</c>".getBytes(StandardCharsets.US_ASCII);
     private static final byte[] F_END = "</f>".getBytes(StandardCharsets.US_ASCII);
@@ -474,9 +478,12 @@ public class DataCleanXlsxService {
             return Collections.emptyMap();
         }
         long maxUncomp = maxWorksheetUncompressedBytes(src);
-        if (maxUncomp > PARALLEL_MAX_SHEET_UNCOMP) {
-            log.info("数据清洗：最大工作表解压约 {}MB，改为顺序清洗各 sheet",
-                    maxUncomp / 1024 / 1024);
+        long sumUncomp = sumWorksheetUncompressedBytes(src);
+        if (maxUncomp > PARALLEL_MAX_SHEET_UNCOMP
+                || names.size() > PARALLEL_MAX_SHEET_COUNT
+                || sumUncomp > PARALLEL_MAX_TOTAL_SHEET_UNCOMP) {
+            log.info("数据清洗：{} 张 sheet、最大解压约 {}MB、合计约 {}MB，改为顺序清洗",
+                    names.size(), maxUncomp / 1024 / 1024, sumUncomp / 1024 / 1024);
             return Collections.emptyMap();
         }
         Map<String, Path> out = new ConcurrentHashMap<String, Path>();
@@ -537,6 +544,23 @@ public class DataCleanXlsxService {
             }
         }
         return max;
+    }
+
+    private static long sumWorksheetUncompressedBytes(Path src) throws IOException {
+        long sum = 0L;
+        try (ZipFile zf = new ZipFile(src.toFile())) {
+            Enumeration<ZipArchiveEntry> en = zf.getEntries();
+            while (en.hasMoreElements()) {
+                ZipArchiveEntry e = en.nextElement();
+                if (isWorksheet(e.getName())) {
+                    long sz = e.getSize();
+                    if (sz > 0) {
+                        sum += sz;
+                    }
+                }
+            }
+        }
+        return sum;
     }
 
     private static List<String> listWorksheetNames(Path src) throws IOException {

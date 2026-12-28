@@ -140,5 +140,47 @@ public class PvaAutoFetchProperties {
         public void setCron(String cron) {
             this.cron = cron;
         }
+
+        /**
+         * 解密助手的取件类型：空=默认 BOM（RD需求汇总）；material-master=物料主数据。
+         * 对应 Windows 解密助手 /latest?kind= 参数；PVA_BOM_DECRYPT_URL 配置不需要变。
+         */
+        private String decryptKind = "";
+
+        public String getDecryptKind() {
+            return decryptKind;
+        }
+
+        public void setDecryptKind(String decryptKind) {
+            this.decryptKind = decryptKind == null ? "" : decryptKind.trim();
+        }
+
+        /**
+         * 文件本身是明文（如 SAP 导出的 GBK TSV，扩展名 .xls 的文本）：
+         * 不做 zip 检查、不找解密机，Linux/Windows 都直接读。
+         */
+        private boolean plainText = false;
+
+        public boolean isPlainText() {
+            return plainText;
+        }
+
+        public void setPlainText(boolean plainText) {
+            this.plainText = plainText;
+        }
+
+        /**
+         * watch-dir 下按日期分层目录（如 SAP相关数据\20261227\）：
+         * 先在目录本身找，找不到就在子目录里取修改时间最新的一个接着找。
+         */
+        private boolean latestSubdir = false;
+
+        public boolean isLatestSubdir() {
+            return latestSubdir;
+        }
+
+        public void setLatestSubdir(boolean latestSubdir) {
+            this.latestSubdir = latestSubdir;
+        }
     }
 }

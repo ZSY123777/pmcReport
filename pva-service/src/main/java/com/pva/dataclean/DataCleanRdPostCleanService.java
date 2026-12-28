@@ -14,6 +14,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * RD 物料总需求清洗完成后：单线程后台依次执行大替代组同步、RD需求汇总（BN_DemandSummary）导入。
+ *
+ * <p>不占用上传请求：清洗接口在存档后立刻返回，页面「清洗中」不会等这两步。</p>
  */
 @Service
 public class DataCleanRdPostCleanService {
@@ -47,6 +49,13 @@ public class DataCleanRdPostCleanService {
         final String actor = triggeredBy == null ? "" : triggeredBy.trim();
         final String src = sourceFileName;
         EXECUTOR.execute(() -> {
+            // 先让上传接口把「清洗完成」返回给页面，再开始整本 POI 导入
+            try {
+                Thread.sleep(1500L);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                return;
+            }
             try {
                 int altRows = altGroupSyncService.syncFromFile(cleanedWorkbook, actor, src);
                 if (altRows > 0) {

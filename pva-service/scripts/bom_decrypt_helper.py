@@ -18,16 +18,24 @@ TOKEN = __import__("os").environ.get("PVA_BOM_HELPER_TOKEN", "").strip()
 NAS_DIR = Path(r"\\sznas01\MFGOA\PMC\PMC（物控组&RD物料组)")
 
 
-def latest_bom() -> Path:
+def latest_file(pattern: str, exclude_substr: str = "") -> Path:
     if not NAS_DIR.is_dir():
         raise FileNotFoundError(f"NAS 不可访问: {NAS_DIR}")
     files = [
-        p for p in NAS_DIR.glob("RD需求汇总*.xlsx")
-        if p.is_file() and "DP" not in p.name
+        p for p in NAS_DIR.glob(pattern)
+        if p.is_file() and (not exclude_substr or exclude_substr not in p.name)
     ]
     if not files:
-        raise FileNotFoundError("未找到 RD需求汇总*.xlsx")
+        raise FileNotFoundError(f"未找到 {pattern}")
     return max(files, key=lambda p: p.stat().st_mtime)
+
+
+def latest_bom() -> Path:
+    return latest_file("RD需求汇总*.xlsx", "DP")
+
+
+def latest_material_master() -> Path:
+    return latest_file("物料主数据*.xlsx")
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -62,8 +70,12 @@ class Handler(BaseHTTPRequestHandler):
         if path != "/latest":
             self.send_error(404)
             return
+        kind = ""
+        if "?" in self.path:
+            from urllib.parse import parse_qs
+            kind = (parse_qs(self.path.split("?", 1)[1]).get("kind") or [""])[0]
         try:
-            src = latest_bom()
+            src = latest_material_master() if kind == "material-master" else latest_bom()
             data = src.read_bytes()
         except Exception as ex:
             body = str(ex).encode("utf-8")

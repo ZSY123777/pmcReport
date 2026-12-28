@@ -34,9 +34,6 @@ public class FeishuSheetClient {
 
     private static final Logger log = LoggerFactory.getLogger(FeishuSheetClient.class);
     private static final String BASE = "https://open.feishu.cn/open-apis";
-    /** 大表公式重算、导出中等场景飞书会短暂返回 Data not ready */
-    private static final int RETRY_DATA_NOT_READY = 90235;
-    private static final int GET_RETRY_MAX = 8;
 
     private final ObjectMapper mapper = new ObjectMapper();
     private final HttpClient http = HttpClient.newBuilder()
@@ -464,7 +461,8 @@ public class FeishuSheetClient {
     private JsonNode getJson(String path, String query) throws Exception {
         String url = BASE + path + (query == null || query.isEmpty() ? "" : "?" + query);
         IllegalStateException last = null;
-        for (int attempt = 1; attempt <= GET_RETRY_MAX; attempt++) {
+        int max = FeishuOpenApiRetry.GET_RETRY_MAX;
+        for (int attempt = 1; attempt <= max; attempt++) {
             HttpRequest req = HttpRequest.newBuilder()
                     .uri(URI.create(url))
                     .header("Authorization", "Bearer " + tenantToken())
@@ -479,10 +477,10 @@ public class FeishuSheetClient {
                 return n;
             }
             String msg = n.path("msg").asText("");
-            if (shouldRetryGet(code) && attempt < GET_RETRY_MAX) {
-                long waitMs = Math.min(10_000L, 600L * attempt);
+            if (FeishuOpenApiRetry.shouldRetryHttpGet(code) && attempt < max) {
+                long waitMs = FeishuOpenApiRetry.backoffMs(attempt, code);
                 log.info("飞书 GET 暂不可用，{}ms 后重试 ({}/{}): code={} msg={} path={}",
-                        waitMs, attempt, GET_RETRY_MAX, code, msg, path);
+                        waitMs, attempt, max, code, msg, path);
                 Thread.sleep(waitMs);
                 continue;
             }
@@ -495,12 +493,8 @@ public class FeishuSheetClient {
         throw new IllegalStateException("飞书 GET " + path + " 失败");
     }
 
-    private static boolean shouldRetryGet(int code) {
-        return code == RETRY_DATA_NOT_READY || code == 1254290 || code == 1254291;
-    }
-
     private static String formatGetError(String path, int code, String msg) {
-        if (code == RETRY_DATA_NOT_READY) {
+        if (code == FeishuOpenApiRetry.DATA_NOT_READY) {
             return "飞书表格数据尚未就绪（90235），常见于大表公式重算或同步中，请稍等几秒后刷新。"
                     + " GET " + path + " msg=" + msg;
         }

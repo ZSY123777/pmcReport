@@ -3,6 +3,8 @@ package com.pva.arrivalplanbitable;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pva.config.ArrivalPlanBitableProperties;
+import com.pva.feishu.FeishuBitableReadPacer;
+import com.pva.feishu.FeishuOpenApiRetry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -28,6 +30,8 @@ public class ArrivalPlanBitableFeishuClient {
 
     private static final Logger log = LoggerFactory.getLogger(ArrivalPlanBitableFeishuClient.class);
     private static final String BASE = "https://open.feishu.cn/open-apis";
+    /** 翻页间隔，降低连续 list_records 触发 1254290 的概率 */
+    private static final long PAGE_PAUSE_MS = 520L;
 
     private final ArrivalPlanBitableProperties properties;
     private final ObjectMapper mapper = new ObjectMapper();
@@ -38,6 +42,7 @@ public class ArrivalPlanBitableFeishuClient {
     private volatile String cachedToken = "";
     private volatile long tokenExpireAt;
     private final AtomicReference<String> resolvedTableId = new AtomicReference<>("");
+    private final Object listRecordsLock = new Object();
 
     public ArrivalPlanBitableFeishuClient(ArrivalPlanBitableProperties properties) {
         this.properties = properties;
@@ -47,49 +52,47 @@ public class ArrivalPlanBitableFeishuClient {
         if (!properties.isFeishuConfigured()) {
             throw new IllegalStateException("飞书多维表格未配置（app-id / secret / app-token）");
         }
-        String token = tenantToken();
-        String tableId = resolveTableId(token);
-        String appToken = properties.getAppToken();
-        List<Map<String, Object>> all = new ArrayList<>();
-        String pageToken = "";
-        for (int page = 0; page < 80; page++) {
-            String url = BASE + "/bitable/v1/apps/" + appToken + "/tables/" + tableId
-                    + "/records?page_size=500";
-            if (StringUtils.hasText(pageToken)) {
-                url += "&page_token=" + pageToken;
-            }
-            JsonNode json = getJson(url, token);
-            int code = json.path("code").asInt(-1);
-            if (code != 0) {
-                throw new IllegalStateException("飞书 list_records 失败：code=" + code
-                        + " msg=" + json.path("msg").asText());
-            }
-            JsonNode data = json.path("data");
-            JsonNode items = data.path("items");
-            if (items.isArray()) {
-                for (JsonNode item : items) {
-                    Map<String, Object> row = new LinkedHashMap<>();
-                    row.put("record_id", item.path("record_id").asText(""));
-                    JsonNode fields = item.path("fields");
-                    Map<String, Object> f = new LinkedHashMap<>();
-                    if (fields.isObject()) {
-                        fields.fields().forEachRemaining(e ->
-                                f.put(e.getKey(), jsonNodeToJava(e.getValue())));
-                    }
-                    row.put("fields", f);
-                    all.add(row);
+        synchronized (listRecordsLock) {
+            String token = tenantToken();
+            String tableId = resolveTableId(token);
+            String appToken = properties.getAppToken();
+            List<Map<String, Object>> all = new ArrayList<>();
+            String pageToken = "";
+            for (int page = 0; page < 80; page++) {
+                String url = BASE + "/bitable/v1/apps/" + appToken + "/tables/" + tableId
+                        + "/records?page_size=500";
+                if (StringUtils.hasText(pageToken)) {
+                    url += "&page_token=" + pageToken;
                 }
+                JsonNode json = getJson(url, token);
+                JsonNode data = json.path("data");
+                JsonNode items = data.path("items");
+                if (items.isArray()) {
+                    for (JsonNode item : items) {
+                        Map<String, Object> row = new LinkedHashMap<>();
+                        row.put("record_id", item.path("record_id").asText(""));
+                        JsonNode fields = item.path("fields");
+                        Map<String, Object> f = new LinkedHashMap<>();
+                        if (fields.isObject()) {
+                            fields.fields().forEachRemaining(e ->
+                                    f.put(e.getKey(), jsonNodeToJava(e.getValue())));
+                        }
+                        row.put("fields", f);
+                        all.add(row);
+                    }
+                }
+                if (!data.path("has_more").asBoolean(false)) {
+                    break;
+                }
+                pageToken = data.path("page_token").asText("");
+                if (!StringUtils.hasText(pageToken)) {
+                    break;
+                }
+                Thread.sleep(PAGE_PAUSE_MS);
             }
-            if (!data.path("has_more").asBoolean(false)) {
-                break;
-            }
-            pageToken = data.path("page_token").asText("");
-            if (!StringUtils.hasText(pageToken)) {
-                break;
-            }
+            log.info("飞书到料计划多维表格拉取完成 rows={} appToken={}", all.size(), mask(appToken));
+            return all;
         }
-        log.info("飞书到料计划多维表格拉取完成 rows={} appToken={}", all.size(), mask(appToken));
-        return all;
     }
 
     private String resolveTableId(String token) throws Exception {
@@ -127,6 +130,8 @@ public class ArrivalPlanBitableFeishuClient {
             log.warn("飞书到料计划：未命中表名「{}」，使用第一张表 tableId={}", want, hit);
         }
         resolvedTableId.set(hit);
+        log.info("飞书到料计划：解析数据表 tableId={} name={}（可在 ARRIVAL_PLAN_BITABLE_TABLE_ID 固定以减少 list_tables 调用）",
+                hit, want);
         return hit;
     }
 
@@ -162,14 +167,37 @@ public class ArrivalPlanBitableFeishuClient {
     }
 
     private JsonNode getJson(String url, String token) throws Exception {
-        HttpRequest req = HttpRequest.newBuilder()
-                .uri(URI.create(url))
-                .header("Authorization", "Bearer " + token)
-                .timeout(Duration.ofSeconds(60))
-                .GET()
-                .build();
-        HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-        return mapper.readTree(resp.body());
+        IllegalStateException last = null;
+        int max = FeishuOpenApiRetry.GET_RETRY_MAX;
+        for (int attempt = 1; attempt <= max; attempt++) {
+            FeishuBitableReadPacer.beforeRead();
+            HttpRequest req = HttpRequest.newBuilder()
+                    .uri(URI.create(url))
+                    .header("Authorization", "Bearer " + token)
+                    .timeout(Duration.ofSeconds(60))
+                    .GET()
+                    .build();
+            HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            JsonNode n = mapper.readTree(resp.body());
+            int code = n.path("code").asInt(-1);
+            if (code == 0) {
+                return n;
+            }
+            String msg = n.path("msg").asText("");
+            if (FeishuOpenApiRetry.shouldRetryHttpGet(code) && attempt < max) {
+                long waitMs = FeishuOpenApiRetry.backoffMs(attempt, code);
+                log.info("飞书到料计划 GET 暂不可用，{}ms 后重试 ({}/{}): code={} msg={}",
+                        waitMs, attempt, max, code, msg);
+                Thread.sleep(waitMs);
+                continue;
+            }
+            last = new IllegalStateException("飞书 list_records 失败：code=" + code + " msg=" + msg);
+            break;
+        }
+        if (last != null) {
+            throw last;
+        }
+        throw new IllegalStateException("飞书 GET 失败：" + url);
     }
 
     private static Object jsonNodeToJava(JsonNode n) {

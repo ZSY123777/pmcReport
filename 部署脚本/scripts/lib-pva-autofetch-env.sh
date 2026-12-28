@@ -26,7 +26,7 @@ load_pva_autofetch_config_vars() {
     key="$(strip_cr_val "${line%%=*}")"
     val="$(strip_cr_val "${line#*=}")"
     case "$key" in
-      PVA_AUTO_FETCH_BOM_WATCH_DIR|PVA_AUTO_FETCH_BOM_PLAIN_DIR|PVA_BOM_DECRYPT_URL|PVA_BOM_HELPER_TOKEN)
+      PVA_AUTO_FETCH_BOM_WATCH_DIR|PVA_AUTO_FETCH_BOM_PLAIN_DIR|PVA_BOM_DECRYPT_URL|PVA_BOM_HELPER_TOKEN|PVA_AUTO_FETCH_MAT_WATCH_DIR)
         export "$key=$val"
         ;;
     esac
@@ -38,6 +38,7 @@ apply_pva_autofetch_env() {
   deploy_dir="$(strip_cr_val "$deploy_dir")"
   export PVA_SCRIPTS_DIR="${PVA_SCRIPTS_DIR:-$deploy_dir/scripts}"
   export PVA_AUTO_FETCH_BOM_WATCH_DIR="${PVA_AUTO_FETCH_BOM_WATCH_DIR:-/mnt/pmc_rd}"
+  export PVA_AUTO_FETCH_MAT_WATCH_DIR="${PVA_AUTO_FETCH_MAT_WATCH_DIR:-/mnt/sap_master/08-研发部/物料组资料暂放/MC相关资料-26年/SAP相关数据}"
   export PVA_AUTO_FETCH_BOM_PLAIN_DIR="${PVA_AUTO_FETCH_BOM_PLAIN_DIR:-$deploy_dir/autofetch-inbox}"
   mkdir -p "$PVA_AUTO_FETCH_BOM_PLAIN_DIR" "$PVA_SCRIPTS_DIR"
 }
@@ -46,6 +47,7 @@ log_pva_autofetch_env() {
   local tag="${1:-pva-autofetch}"
   echo "[$tag] PVA_AUTO_FETCH_BOM_PLAIN_DIR=${PVA_AUTO_FETCH_BOM_PLAIN_DIR:-}"
   echo "[$tag] PVA_AUTO_FETCH_BOM_WATCH_DIR=${PVA_AUTO_FETCH_BOM_WATCH_DIR:-}"
+  echo "[$tag] PVA_AUTO_FETCH_MAT_WATCH_DIR=${PVA_AUTO_FETCH_MAT_WATCH_DIR:-}"
   if [[ -n "${PVA_BOM_DECRYPT_URL:-}" ]]; then
     echo "[$tag] PVA_BOM_DECRYPT_URL=${PVA_BOM_DECRYPT_URL}"
   fi

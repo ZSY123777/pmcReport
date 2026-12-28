@@ -99,6 +99,20 @@ public final class ScheduledTaskDefinitions {
                 false));
 
         list.add(ScheduledTaskDefinition.cron(
+                "PvaAutoFetchRemoteJob#runMaterialMasterOnce",
+                "PVA 物料主数据自动抓取",
+                "每周一 07:00 从 server10 SAP 目录取最新 ZMMR001（根目录优先，否则日期目录从新到旧）导入 SAP_MAINMATERIAL；跑在 pva-service，此处可远程立马执行",
+                "pva-service",
+                "com.poi.schedule.PvaAutoFetchRemoteJob",
+                "runMaterialMasterOnce",
+                "PVA",
+                "pva.auto-fetch.sources.material-master.cron",
+                "0 0 7 * * MON",
+                "pva.auto-fetch.enabled",
+                true,
+                true));
+
+        list.add(ScheduledTaskDefinition.cron(
                 "RdDemandWatchJob#scanOnce",
                 "RD共享目录盯盘",
                 "扫描共享盘 PMC（物控组&RD物料组) 下 *.xlsx：新文件或大小变化则入库本地并复制生产；密文走 Excel",

@@ -14,6 +14,7 @@ import com.pva.excel.PvaExportDates;
 import com.pva.excel.PvaEvbBomSheetParser;
 import com.pva.excel.PvaBulkData;
 import com.pva.excel.PvaExcelBytes;
+import com.pva.excel.PvaMaterialMasterTsvParser;
 import com.pva.excel.PvaTableRegistry;
 import com.pva.excel.PvaXlsxStreamParser;
 import com.pva.excel.TableSpec;
@@ -306,6 +307,13 @@ public class PvaImportService {
         requireExcelFileName(name);
         File tmp = null;
         try {
+            // SAP 导出的 GBK TSV（扩展名 .xls 的纯文本）：不经 loadExcelBytes 的 python 解密分支
+            if ("materialMaster".equals(tableKey) && !PvaExcelBytes.hasOfficeMagicOnDisk(sourcePath)) {
+                byte[] data = PvaExcelBytes.readAllBytesFromDisk(sourcePath);
+                tmp = createImportTempFile(name);
+                Files.write(tmp.toPath(), data);
+                return importExcelFromLocalFile(tableKey, tmp, name, data);
+            }
             if (name.toLowerCase().endsWith(".xlsx") || name.toLowerCase().endsWith(".xlsm")) {
                 if (PvaExcelBytes.hasZipMagicOnDisk(sourcePath)) {
                     tmp = PvaExcelBytes.createImportTempFile(name);
@@ -414,7 +422,12 @@ public class PvaImportService {
         List<Object[]> rows;
         int sheetCount;
         try {
-            if (name.toLowerCase().endsWith(".xlsx") || name.toLowerCase().endsWith(".xlsm")) {
+            boolean realExcel = PvaExcelBytes.hasOfficeMagicOnDisk(tmp.toPath());
+            if (!realExcel && "materialMaster".equals(spec.getKey())) {
+                // SAP 导出的 GBK TSV（扩展名 .xls、实为制表符文本）
+                rows = PvaMaterialMasterTsvParser.parse(tmp, spec);
+                sheetCount = rows.isEmpty() ? 0 : 1;
+            } else if (name.toLowerCase().endsWith(".xlsx") || name.toLowerCase().endsWith(".xlsm")) {
                 if ("evbBom".equals(spec.getKey())) {
                     File evbFile = repairXlsxForPoiIfNeeded(tmp);
                     rows = PvaEvbBomSheetParser.parse(evbFile, spec);

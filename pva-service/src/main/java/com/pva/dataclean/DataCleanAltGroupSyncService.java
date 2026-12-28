@@ -60,14 +60,20 @@ public class DataCleanAltGroupSyncService {
                     + DataCleanArchiveStore.humanSize(sheetBytes) + "，超过上限 " + maxSheetMb + "MB");
         }
         ZipSecureFile.setMinInflateRatio(0.001);
-        try (Workbook wb = WorkbookFactory.create(cleanedWorkbook.toFile())) {
-            Sheet sheet = wb.getSheet(BnSheetNames.ALT_GROUP);
-            return new BnAltGroupGlobalImporter(jdbcTemplate).importSheet(sheet, triggeredBy);
+        Path slim = Files.createTempFile("dc-alt-group-", ".xlsx");
+        try {
+            DataCleanSlimWorkbook.extractSheet(cleanedWorkbook, BnSheetNames.ALT_GROUP, slim);
+            try (Workbook wb = WorkbookFactory.create(slim.toFile())) {
+                Sheet sheet = wb.getSheet(BnSheetNames.ALT_GROUP);
+                return new BnAltGroupGlobalImporter(jdbcTemplate).importSheet(sheet, triggeredBy);
+            }
         } catch (Exception ex) {
             if (ex instanceof IOException) {
                 throw (IOException) ex;
             }
             throw new IOException(ex.getMessage(), ex);
+        } finally {
+            Files.deleteIfExists(slim);
         }
     }
 

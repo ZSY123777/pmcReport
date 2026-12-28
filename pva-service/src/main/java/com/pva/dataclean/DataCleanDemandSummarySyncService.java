@@ -67,9 +67,11 @@ public class DataCleanDemandSummarySyncService {
         String actor = triggeredBy == null ? "" : triggeredBy.trim();
         String uploadUser = actor.isEmpty() ? BnAltGroupScope.GLOBAL_UPLOAD_USER : actor;
         ZipSecureFile.setMinInflateRatio(0.001);
+        Path slim = Files.createTempFile("dc-demand-summary-", ".xlsx");
         try {
+            DataCleanSlimWorkbook.extractSheet(cleanedWorkbook, bomSheet, slim);
             Map<String, Object> summary = new DemandSummaryImporter(jdbcTemplate)
-                    .importFromCleanedRdWorkbook(cleanedWorkbook, uploadUser);
+                    .importFromCleanedRdWorkbook(slim, uploadUser);
             Object n = summary.get("importedRows");
             int rows = n instanceof Number ? ((Number) n).intValue() : 0;
             log.info("RD需求汇总同步：importedRows={} sheet={} by={}", rows, summary.get("sheet"), uploadUser);
@@ -79,6 +81,8 @@ public class DataCleanDemandSummarySyncService {
                 throw (IOException) ex;
             }
             throw new IOException(ex.getMessage(), ex);
+        } finally {
+            Files.deleteIfExists(slim);
         }
     }
 

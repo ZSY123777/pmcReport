@@ -9,6 +9,8 @@ import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.Workbook;
 import org.apache.poi.ss.usermodel.WorkbookFactory;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.io.ByteArrayInputStream;
@@ -24,6 +26,8 @@ import java.util.Map;
 import java.util.Set;
 
 public class BottleneckDetailImporter {
+
+    private static final Logger log = LoggerFactory.getLogger(BottleneckDetailImporter.class);
 
     private static final int NV = java.sql.Types.NVARCHAR;
     private static final int DEC = java.sql.Types.DECIMAL;
@@ -63,6 +67,7 @@ public class BottleneckDetailImporter {
                         "INSERT INTO dbo.BN_UploadLog(UploadUser, SheetName, ImportedRows, UploadTime) VALUES (?,?,?,?)",
                         uploadUser, sheetName, rows, now);
             }
+            autoFillMaterialMaster(summary, uploadUser, now, batchId, batchImport);
             BnSheetExtraStore.replaceFromWorkbook(jdbcTemplate, wb, uploadUser, batchId, batchImport);
             if (batchImport) {
                 BnImportBatch.activate(jdbcTemplate, uploadUser, batchId);
@@ -75,6 +80,29 @@ public class BottleneckDetailImporter {
             throw ex;
         }
         return summary;
+    }
+
+    /**
+     * 本人没传「物料主数据」Sheet 时，用主数据总表（SAP_MAINMATERIAL 最新版本）按 BOM 料号自动补齐。
+     * 传了 Sheet 则完全尊重上传内容，不自动补。失败只记日志，不影响本次导入。
+     */
+    private void autoFillMaterialMaster(Map<String, Object> summary, String uploadUser, Timestamp now,
+                                        long batchId, boolean batchImport) {
+        Object matRows = summary.get(BnSheetNames.MATERIAL_MASTER);
+        if (matRows instanceof Number && ((Number) matRows).intValue() > 0) {
+            return;
+        }
+        try {
+            int filled = BnMaterialMasterAutoFill.fillMissing(jdbcTemplate, uploadUser, batchId, batchImport);
+            if (filled > 0) {
+                summary.put("物料主数据(自动补齐)", filled);
+                jdbcTemplate.update(
+                        "INSERT INTO dbo.BN_UploadLog(UploadUser, SheetName, ImportedRows, UploadTime) VALUES (?,?,?,?)",
+                        uploadUser, "物料主数据(自动补齐)", filled, now);
+            }
+        } catch (Exception ex) {
+            log.warn("物料主数据自动补齐失败 user={}: {}", uploadUser, ex.getMessage(), ex);
+        }
     }
 
     private static void requireProdPlanSheet(Workbook wb) {

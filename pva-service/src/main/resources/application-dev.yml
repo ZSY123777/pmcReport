@@ -170,6 +170,20 @@ pva:
           - "*-DP*.xlsx"
           - "* DP*.xlsx"
         env-dir-key: PVA_AUTO_FETCH_BOM_WATCH_DIR
+      material-master:
+        enabled: true
+        table-key: materialMaster
+        label: 物料主数据
+        # server10 SAP 导出目录（本机有权限）；日期子目录自动取最新（latest-subdir）
+        watch-dir: "\\\\server10\\department\\08-研发部\\物料组资料暂放\\MC相关资料-26年\\SAP相关数据"
+        file-pattern: "ZMMR001*.xls"
+        env-dir-key: PVA_AUTO_FETCH_MAT_WATCH_DIR
+        # SAP 导出实为 GBK 制表符文本（假 .xls），不加密，无需解密
+        plain-text: true
+        latest-subdir: true
+        # 每周一 07:00 单独触发（独立 cron 的源不跟全局 08:30 跑）
+        cron: "0 0 7 * * MON"
+        decrypt-kind: material-master
 
 # 飞书开放平台配置；App ID 和 App Secret 已配置。
 # Verification Token、Encrypt Key 在飞书「事件与回调」页面复制。

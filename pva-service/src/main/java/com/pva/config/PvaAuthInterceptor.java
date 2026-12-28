@@ -44,7 +44,7 @@ public class PvaAuthInterceptor implements HandlerInterceptor {
             if (isLoopback(request) && internalTokenOk(request)) {
                 return true;
             }
-            writeUnauthorized(response, "仅本机物耗任务可调用该接口");
+            writeUnauthorized(response, "仅本机内部任务可调用该接口");
             return false;
         }
         if (!securityProperties.getAuth().isEnabled()) {
@@ -151,7 +151,8 @@ public class PvaAuthInterceptor implements HandlerInterceptor {
         String uri = normalizeUri(request);
         return "/internal/rd-consume-file".equals(uri)
                 || "/internal/analysis-summary".equals(uri)
-                || "/internal/analysis-summary-versions".equals(uri);
+                || "/internal/analysis-summary-versions".equals(uri)
+                || "/internal/auto-fetch/run".equals(uri);
     }
 
     private boolean internalTokenOk(HttpServletRequest request) {

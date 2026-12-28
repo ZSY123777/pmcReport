@@ -73,8 +73,10 @@ public class DataCleanMpDemandDiffService {
     private static final int HEADER_ROWS = 4;
     private static final int DATA_START_ROW = 4;
     private static final int COL_MODEL = 1;
+    private static final int COL_FACTORY = 5;
     private static final int COL_TYPE = 7;
     private static final int COL_QTY_START = 8;
+    private static final int IDENTITY_COLS = 8;
     /** Excel 第 2 行「已投」等说明行（0-based = 1）。 */
     private static final int ROW_YITOU = 1;
 
@@ -129,11 +131,19 @@ public class DataCleanMpDemandDiffService {
         }
 
         Path outTmp = Files.createTempFile("dc-demand-diff-", ".xlsx");
+        Path slimCur = Files.createTempFile("dc-demand-cur-", ".xlsx");
+        Path slimPrev = Files.createTempFile("dc-demand-prev-", ".xlsx");
+        Path slimOut = Files.createTempFile("dc-demand-slim-", ".xlsx");
         try {
             ZipSecureFile.setMinInflateRatio(0.001);
-            DemandGrid cur = readDemandSheet(cleanedWorkbook);
-            DemandGrid prev = readDemandSheet(previous);
-            int diffCells = writeDiffIntoWorkbook(cleanedWorkbook, outTmp, cur, prev);
+            // 比对算法仍用原来的 POI 读表；只抽出「光学投产汇总」，避免整本 RD 总需求进堆
+            DataCleanSlimWorkbook.extractSheet(cleanedWorkbook, SHEET_DEMAND, slimCur);
+            DataCleanSlimWorkbook.extractSheet(previous, SHEET_DEMAND, slimPrev);
+            DemandGrid cur = readDemandSheet(slimCur);
+            DemandGrid prev = readDemandSheet(slimPrev);
+            int diffCells = writeDiffIntoWorkbook(slimCur, slimOut, cur, prev);
+            DataCleanSlimWorkbook.mergeChangeSheet(
+                    cleanedWorkbook, slimOut, SHEET_DEMAND, CHANGE_SHEET, outTmp);
             Files.move(outTmp, cleanedWorkbook, StandardCopyOption.REPLACE_EXISTING);
             outTmp = null;
             String prevLabel = previous.getFileName().toString();
@@ -150,6 +160,9 @@ public class DataCleanMpDemandDiffService {
             if (outTmp != null) {
                 Files.deleteIfExists(outTmp);
             }
+            Files.deleteIfExists(slimCur);
+            Files.deleteIfExists(slimPrev);
+            Files.deleteIfExists(slimOut);
         }
     }
 
@@ -349,8 +362,25 @@ public class DataCleanMpDemandDiffService {
                                  Map<String, Integer> curColBySig, QtyStyles qtyStyles,
                                  Drawing<?> drawing, CreationHelper factory, int[] diffCells) {
         Row row = diff.createRow(destRowIdx);
-        setText(row, COL_MODEL, prevRow.model);
-        setText(row, COL_TYPE, prevRow.type);
+        for (int c = 0; c < IDENTITY_COLS; c++) {
+            if (c == COL_FACTORY) {
+                continue;
+            }
+            String text = prevRow.identity[c];
+            if (text == null || text.isEmpty()) {
+                if (c == COL_MODEL) {
+                    text = prevRow.model;
+                } else if (c == COL_TYPE) {
+                    text = prevRow.type;
+                }
+            }
+            if (text != null && !text.isEmpty()) {
+                setText(row, c, text);
+            }
+        }
+        Cell deleted = row.createCell(COL_FACTORY);
+        deleted.setCellValue("已删除");
+        deleted.setCellStyle(qtyStyles.down);
         for (Map.Entry<String, Integer> e : prevColBySig.entrySet()) {
             Integer curCol = curColBySig.get(e.getKey());
             if (curCol == null) {
@@ -675,6 +705,9 @@ public class DataCleanMpDemandDiffService {
                     continue;
                 }
                 RowData rd = new RowData(model, type, r);
+                for (int c = 0; c < IDENTITY_COLS; c++) {
+                    rd.identity[c] = cellText(row, c, fmt);
+                }
                 for (int c = COL_QTY_START; c < grid.lastCol; c++) {
                     rd.values.put(Integer.valueOf(c), numCell(row.getCell(c), fmt));
                 }
@@ -877,6 +910,7 @@ public class DataCleanMpDemandDiffService {
         final String model;
         final String type;
         final int sheetRowIndex;
+        final String[] identity = new String[IDENTITY_COLS];
         final Map<Integer, BigDecimal> values = new HashMap<Integer, BigDecimal>();
 
         RowData(String model, String type, int sheetRowIndex) {

@@ -75,6 +75,9 @@ public class ScheduledTaskSchedulerService implements ApplicationRunner {
     @Autowired(required = false)
     private MtrViewMirrorJob mtrViewMirrorJob;
 
+    @Autowired(required = false)
+    private PvaAutoFetchRemoteJob pvaAutoFetchRemoteJob;
+
     public ScheduledTaskSchedulerService() {
         scheduler.setPoolSize(4);
         scheduler.setThreadNamePrefix("sys-sched-");
@@ -280,6 +283,8 @@ public class ScheduledTaskSchedulerService implements ApplicationRunner {
                 return materialCostAnalysisSyncJob == null ? null : materialCostAnalysisSyncJob::scanOnce;
             case "SysPortKeepaliveJob#scanOnce":
                 return sysPortKeepaliveJob == null ? null : sysPortKeepaliveJob::scanOnce;
+            case "PvaAutoFetchRemoteJob#runMaterialMasterOnce":
+                return pvaAutoFetchRemoteJob == null ? null : pvaAutoFetchRemoteJob::runMaterialMasterOnce;
             case "MtrViewMirrorJob#run":
                 return mtrViewMirrorJob == null ? null : mtrViewMirrorJob::run;
             default:

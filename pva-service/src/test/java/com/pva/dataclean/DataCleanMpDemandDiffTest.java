@@ -114,6 +114,56 @@ class DataCleanMpDemandDiffTest {
         }
     }
 
+    @Test
+    void deletedRowKeepsPrevIdentityAndMarksFactoryDeleted() throws Exception {
+        Path prev = tmp.resolve("prev-del.xlsx");
+        Path cur = tmp.resolve("cur-del.xlsx");
+        writeMiniDemand(prev, 100, false);
+        writeMiniDemand(cur, 100, false);
+        try (XSSFWorkbook wb = new XSSFWorkbook(Files.newInputStream(prev))) {
+            Sheet sh = wb.getSheet("光学投产汇总");
+            Row extra = sh.createRow(5);
+            extra.createCell(1).setCellValue("M-OLD");
+            extra.createCell(2).setCellValue("P-1");
+            extra.createCell(3).setCellValue("PM甲");
+            extra.createCell(4).setCellValue("MC乙");
+            extra.createCell(5).setCellValue("苏州");
+            extra.createCell(6).setCellValue("PIC丙");
+            extra.createCell(7).setCellValue("销售预测");
+            extra.createCell(8).setCellValue(80);
+            try (java.io.OutputStream os = Files.newOutputStream(prev)) {
+                wb.write(os);
+            }
+        }
+
+        DataCleanMpDemandDiffService svc = new DataCleanMpDemandDiffService();
+        setField(svc, "enabled", Boolean.TRUE);
+        setField(svc, "maxSheetMb", Integer.valueOf(96));
+        setField(svc, "configuredPreviousPath", prev.toString());
+        DataCleanXlsxService.Stats st = new DataCleanXlsxService.Stats();
+        svc.appendChangeSheet(cur, "tester", "RD物料总需求.xlsx", st);
+
+        try (XSSFWorkbook wb = new XSSFWorkbook(Files.newInputStream(cur))) {
+            Sheet sheet = wb.getSheet(DataCleanMpDemandDiffService.CHANGE_SHEET);
+            assertNotNull(sheet);
+            Row deleted = null;
+            for (int r = 4; r <= sheet.getLastRowNum(); r++) {
+                Row row = sheet.getRow(r);
+                if (row != null && row.getCell(1) != null
+                        && "M-OLD".equals(row.getCell(1).getStringCellValue())) {
+                    deleted = row;
+                    break;
+                }
+            }
+            assertNotNull(deleted);
+            assertEquals("PM甲", deleted.getCell(3).getStringCellValue());
+            assertEquals("MC乙", deleted.getCell(4).getStringCellValue());
+            assertEquals("已删除", deleted.getCell(5).getStringCellValue());
+            assertEquals("PIC丙", deleted.getCell(6).getStringCellValue());
+            assertEquals("销售预测", deleted.getCell(7).getStringCellValue());
+        }
+    }
+
     private static void writeMiniDemand(Path path, double qty, boolean columnOutline) throws Exception {
         try (XSSFWorkbook wb = new XSSFWorkbook()) {
             XSSFSheet sh = wb.createSheet("光学投产汇总");

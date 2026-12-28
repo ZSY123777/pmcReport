@@ -409,6 +409,27 @@ public final class PvaExcelBytes {
     }
 
     /**
+     * 是否为「真 Excel」：xlsx/xlsm 的 zip（PK）或老 .xls 的 OLE2（D0 CF 11 E0）。
+     * SAP 导出的 GBK TSV（扩展名 .xls 的纯文本）两者都不满足。
+     */
+    public static boolean hasOfficeMagicOnDisk(Path sourcePath) throws IOException {
+        try (InputStream in = new FileInputStream(sourcePath.toFile())) {
+            byte[] head = new byte[8];
+            int n = in.read(head);
+            if (n >= 2 && head[0] == 'P' && head[1] == 'K') {
+                return true;
+            }
+            return n >= 4 && head[0] == (byte) 0xD0 && head[1] == (byte) 0xCF
+                    && head[2] == (byte) 0x11 && head[3] == (byte) 0xE0;
+        }
+    }
+
+    /** 可靠读全量字节（FileInputStream 失败回退 NIO）。供 SAP TSV 等非 Excel 文件用。 */
+    public static byte[] readAllBytesFromDisk(Path sourcePath) throws IOException {
+        return readAllBytesReliable(sourcePath);
+    }
+
+    /**
      * 优先从磁盘流式打开 Excel；仅 DLP 加密包装时才经 python 解出字节。
      */
     public static InputStream openExcelStream(Path sourcePath) throws IOException {

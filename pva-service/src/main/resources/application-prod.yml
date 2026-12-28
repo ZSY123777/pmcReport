@@ -133,6 +133,19 @@ pva:
           - "*-DP*.xlsx"
           - "* DP*.xlsx"
         env-dir-key: PVA_AUTO_FETCH_BOM_WATCH_DIR
+      material-master:
+        enabled: true
+        table-key: materialMaster
+        label: 物料主数据
+        # 服务器把 //server10/department 挂到 /mnt/sap_master 后即可读（无加密，无需解密机）
+        watch-dir: /mnt/sap_master/08-研发部/物料组资料暂放/MC相关资料-26年/SAP相关数据
+        file-pattern: "ZMMR001*.xls"
+        env-dir-key: PVA_AUTO_FETCH_MAT_WATCH_DIR
+        plain-text: true
+        latest-subdir: true
+        # 每周一 07:00 单独触发（独立 cron 的源不跟全局 08:30 跑）
+        cron: "0 0 7 * * MON"
+        decrypt-kind: material-master
 
 feishu:
   app-id: ${FEISHU_APP_ID:}

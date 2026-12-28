@@ -71,7 +71,7 @@ PVA_JAR_NAME="$(strip_cr "${PVA_JAR_NAME:-pva-service.jar}")"
 PVA_JAR_PATH="$DEPLOY_DIR/jar/$PVA_JAR_NAME"
 PVA_NEW_JAR_PATH="${PVA_JAR_NEW_PATH:-$DEPLOY_DIR/jar/${PVA_JAR_NAME}.new}"
 PVA_PORT="$(strip_cr "${PVA_SERVICE_PORT:-8082}")"
-PVA_JAVA_OPTS="$(strip_cr "${PVA_JAVA_OPTS:--Xms256m -Xmx2g -Duser.timezone=Asia/Shanghai}")"
+PVA_JAVA_OPTS="$(strip_cr "${PVA_JAVA_OPTS:--Xms512m -Xmx4g -Duser.timezone=Asia/Shanghai}")"
 if [[ " ${PVA_JAVA_OPTS} " != *" -Duser.timezone="* ]]; then
   PVA_JAVA_OPTS="${PVA_JAVA_OPTS} -Duser.timezone=Asia/Shanghai"
 fi

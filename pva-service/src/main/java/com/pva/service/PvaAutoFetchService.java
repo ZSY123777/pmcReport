@@ -92,18 +92,35 @@ public class PvaAutoFetchService {
             if (source == null || !source.isEnabled()) {
                 continue;
             }
-            try {
-                results.add(runOne(key, "scheduled", resolveTriggerUser(null, true)));
-            } catch (Exception ex) {
-                log.warn("auto-fetch scheduled failed source={}: {}", key, ex.getMessage());
-                Map<String, Object> failed = new LinkedHashMap<String, Object>();
-                failed.put("sourceKey", key);
-                failed.put("status", "FAILED");
-                failed.put("message", ex.getMessage());
-                results.add(failed);
+            // 配了独立 cron 的源由 PvaAutoFetchScheduler 单独触发，不跟全局定时
+            if (source.getCron() != null && !source.getCron().trim().isEmpty()) {
+                continue;
             }
+            results.add(runScheduledSource(key));
         }
         return results;
+    }
+
+    /** 按计划触发单个源（独立 cron 的源走这里）。 */
+    public Map<String, Object> runScheduledSource(String key) {
+        PvaAutoFetchProperties.Source source = properties.getSources().get(key);
+        if (source == null || !source.isEnabled()) {
+            Map<String, Object> skipped = new LinkedHashMap<String, Object>();
+            skipped.put("sourceKey", key);
+            skipped.put("status", "SKIPPED");
+            skipped.put("message", "源未启用");
+            return skipped;
+        }
+        try {
+            return runOne(key, "scheduled", resolveTriggerUser(null, true));
+        } catch (Exception ex) {
+            log.warn("auto-fetch scheduled failed source={}: {}", key, ex.getMessage());
+            Map<String, Object> failed = new LinkedHashMap<String, Object>();
+            failed.put("sourceKey", key);
+            failed.put("status", "FAILED");
+            failed.put("message", ex.getMessage());
+            return failed;
+        }
     }
 
     private String resolveTriggerUser(String triggerUser, boolean scheduled) {
@@ -142,7 +159,8 @@ public class PvaAutoFetchService {
             result.put("fileName", fileName);
             result.put("filePath", picked.toString());
             result.put("fileModifiedAt", modified == null ? null : modified.toInstant().toString());
-            if (isUnchanged(sourceKey, picked, modified) && PvaExcelBytes.hasZipMagicOnDisk(picked)) {
+            if (isUnchanged(sourceKey, picked, modified)
+                    && (PvaExcelBytes.hasZipMagicOnDisk(picked) || source.isPlainText())) {
                 result.put("status", "SKIPPED");
                 result.put("message", "文件未变化，跳过导入");
                 writeLog(sourceKey, triggerType, triggerUser, picked, modified, "SKIPPED",
@@ -151,9 +169,13 @@ public class PvaAutoFetchService {
             }
             Path importPath = picked;
             Path downloaded = null;
-            if (!PvaExcelBytes.hasZipMagicOnDisk(picked)) {
+            // Linux 挂载常为 DLP 密文：找 Windows 解密助手拿明文。
+            // Windows 本机 Java 读不了密文，但不配解密 URL 时直接交给导入（loadExcelBytes 会走 python 解密）。
+            // plainText 源（如 SAP 导出的 GBK TSV）不加密，任何 OS 都直接读。
+            if (!PvaExcelBytes.hasZipMagicOnDisk(picked) && !source.isPlainText()
+                    && (!isWindows() || !decryptUrl().isEmpty())) {
                 String originalName = picked.getFileName().toString();
-                downloaded = downloadDecryptedBom(originalName);
+                downloaded = downloadDecryptedBom(originalName, source.getDecryptKind());
                 importPath = downloaded;
                 fileName = originalName;
                 result.put("fileName", fileName);
@@ -261,13 +283,17 @@ public class PvaAutoFetchService {
     }
 
     /** 挂载上是密文时，向唯一一台 Windows 解密机要明文。所有用户的点击都走这里。 */
-    private Path downloadDecryptedBom(String cacheFileName) throws IOException {
+    private Path downloadDecryptedBom(String cacheFileName, String decryptKind) throws IOException {
         String url = decryptUrl();
         if (url.isEmpty()) {
             throw new IOException("共享目录在服务器上是加密文件，Linux 不能解密。"
                     + "请在一台常开、且能打开 \\\\sznas01\\...\\PMC（物控组&RD物料组) 的 Windows 上运行"
                     + " start-bom-decrypt-helper.ps1 -Lan，并把环境变量 PVA_BOM_DECRYPT_URL 设为 http://该机IP:18765/latest 。"
                     + "设置之后，任何同事在网页上点抓取，都由服务器去问这台机器，不用每人安装。");
+        }
+        String kind = decryptKind == null ? "" : decryptKind.trim();
+        if (!kind.isEmpty()) {
+            url = url + (url.contains("?") ? "&" : "?") + "kind=" + kind;
         }
         HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
         conn.setConnectTimeout(8000);
@@ -351,22 +377,25 @@ public class PvaAutoFetchService {
             if (!Files.isDirectory(dir)) {
                 continue;
             }
-            Path match;
-            try {
-                match = findLatestMatch(dir, source.getFilePattern(), source.getExcludeFilePatterns());
-            } catch (IOException ex) {
-                last = ex;
-                continue;
-            }
-            if (PvaExcelBytes.hasZipMagicOnDisk(match)) {
-                if (encrypted != null) {
-                    log.info("BOM auto-fetch skip encrypted {}, use plaintext {}", encrypted, match);
+            for (Path searchDir : searchDirs(dir, source.isLatestSubdir())) {
+                Path match;
+                try {
+                    match = findLatestMatch(searchDir, source.getFilePattern(), source.getExcludeFilePatterns());
+                } catch (IOException ex) {
+                    last = ex;
+                    continue;
                 }
-                return match;
-            }
-            log.warn("BOM auto-fetch file is not xlsx zip (DLP ciphertext on this OS?): {}", match);
-            if (encrypted == null) {
-                encrypted = match;
+                if (PvaExcelBytes.hasZipMagicOnDisk(match) || source.isPlainText()) {
+                    if (encrypted != null) {
+                        log.info("BOM auto-fetch skip encrypted {}, use plaintext {}", encrypted, match);
+                    }
+                    return match;
+                }
+                log.warn("BOM auto-fetch file is not xlsx zip (DLP ciphertext on this OS?): {}", match);
+                if (encrypted == null) {
+                    encrypted = match;
+                }
+                break;
             }
         }
         // Linux 上挂载常为密文：仍返回路径，由 runOne → downloadDecryptedBom（PVA_BOM_DECRYPT_URL）取明文。
@@ -378,6 +407,44 @@ public class PvaAutoFetchService {
             throw last;
         }
         throw new IOException("没有可访问的 BOM 目录");
+    }
+
+    /** latestSubdir 源：目录本身 + 子目录按修改时间倒序（日期目录名并列时按名字倒序）。 */
+    private static List<Path> searchDirs(Path dir, boolean latestSubdir) throws IOException {
+        if (!latestSubdir) {
+            return java.util.Collections.singletonList(dir);
+        }
+        List<Path> subdirs = new ArrayList<Path>();
+        try (DirectoryStream<Path> stream = Files.newDirectoryStream(dir)) {
+            for (Path entry : stream) {
+                if (Files.isDirectory(entry)) {
+                    subdirs.add(entry);
+                }
+            }
+        }
+        subdirs.sort((a, b) -> {
+            // 日期目录名（如 20261228）从新到旧；非日期名目录排最后
+            int byName = sortKey(b).compareTo(sortKey(a));
+            if (byName != 0) {
+                return byName;
+            }
+            return readModifiedSafe(b).compareTo(readModifiedSafe(a));
+        });
+        List<Path> out = new ArrayList<Path>();
+        out.add(dir);
+        out.addAll(subdirs);
+        return out;
+    }
+
+    /** 8 位日期目录名参与「最新日期优先」排序，其它目录名排最后。 */
+    private static String sortKey(Path path) {
+        String name = path.getFileName() == null ? "" : path.getFileName().toString();
+        return name.matches("\\d{8}") ? name : "";
+    }
+
+    private static FileTime readModifiedSafe(Path path) {
+        FileTime modified = readModified(path);
+        return modified == null ? FileTime.fromMillis(0L) : modified;
     }
 
     private Path resolveWatchDir(PvaAutoFetchProperties.Source source) {

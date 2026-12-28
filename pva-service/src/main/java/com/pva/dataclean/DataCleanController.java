@@ -137,7 +137,7 @@ public class DataCleanController {
             String sourceName = file.getOriginalFilename();
             boolean rdWorkbook = DataCleanRdDemandWorkbook.isRdDemandFileName(sourceName);
 
-            // ②b 仅 RD 物料总需求整包：光学投产汇总 vs 上一版 → 插入「光学投产汇总变更」
+            // ②b 仅 RD 物料总需求整包：光学投产汇总 vs 上一版 → 插入「光学投产汇总变更」（与清洗同请求完成）
             Map<String, Object> demandDiff = null;
             if (rdWorkbook) {
                 demandDiff = demandDiffService.appendChangeSheet(

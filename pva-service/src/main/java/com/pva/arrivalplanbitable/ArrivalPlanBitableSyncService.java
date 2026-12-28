@@ -4,6 +4,8 @@ import com.pva.config.ArrivalPlanBitableProperties;
 import com.pva.feishu.PvaFeishuNotifyClient;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
@@ -24,21 +26,36 @@ public class ArrivalPlanBitableSyncService {
     private final ArrivalPlanBitableStore store;
     private final ArrivalPlanBitableMatrixService matrixService;
     private final PvaFeishuNotifyClient notifyClient;
+    private final ArrivalPlanBitableSyncRecovery recovery;
+    private final Object syncLock = new Object();
 
     public ArrivalPlanBitableSyncService(
             ArrivalPlanBitableProperties properties,
             ArrivalPlanBitableFeishuClient feishuClient,
             ArrivalPlanBitableStore store,
             ArrivalPlanBitableMatrixService matrixService,
-            PvaFeishuNotifyClient notifyClient) {
+            PvaFeishuNotifyClient notifyClient,
+            @Autowired(required = false) @Lazy ArrivalPlanBitableSyncRecovery recovery) {
         this.properties = properties;
         this.feishuClient = feishuClient;
         this.store = store;
         this.matrixService = matrixService;
         this.notifyClient = notifyClient;
+        this.recovery = recovery;
     }
 
     public Map<String, Object> syncNow(String triggerType, String triggeredBy) {
+        synchronized (syncLock) {
+            return syncNowUnlocked(triggerType, triggeredBy);
+        }
+    }
+
+    /** 08:00 定时补跑全部仍失败时由 {@link ArrivalPlanBitableSyncRecovery} 调用 */
+    public void notifyMorningScheduleFailure(String err) {
+        maybeNotifyFailure(err);
+    }
+
+    private Map<String, Object> syncNowUnlocked(String triggerType, String triggeredBy) {
         if (!properties.isEnabled()) {
             throw new IllegalStateException("到料计划飞书同步已关闭（pva.arrival-plan-bitable.enabled=false）");
         }
@@ -101,7 +118,10 @@ public class ArrivalPlanBitableSyncService {
             long duration = System.currentTimeMillis() - t0;
             LocalDateTime finished = LocalDateTime.now();
             store.finishSyncLog(logId, status, fetched, stored, skipped, message, finished, duration);
-            if (shouldNotifyGroup(triggerType, triggeredBy)) {
+            boolean notifyGroup = shouldNotifyGroup(triggerType, triggeredBy);
+            boolean deferred = notifyGroup && recovery != null
+                    && recovery.scheduleIfEligible(triggeredBy, message);
+            if (notifyGroup && !deferred) {
                 maybeNotifyFailure(message);
             }
         }
