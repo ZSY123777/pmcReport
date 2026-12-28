@@ -406,17 +406,29 @@ public final class BnExportContext {
         CompletableFuture<Integer> bom = BnExportPrefetch.supplyAsync(
                 () -> countRows(jdbc, "BN_BomList", user, BnSourceCols.BOM_DATA_START));
         CompletableFuture<Integer> mat = BnExportPrefetch.supplyAsync(
-                () -> countRows(jdbc, "BN_MaterialMaster", user, BnSourceCols.MAT_DATA_START));
+                () -> countScoped(BnBomScopedGlobal.materialMasterCount(jdbc, user), BnSourceCols.MAT_DATA_START));
         CompletableFuture<Integer> stk = BnExportPrefetch.supplyAsync(
-                () -> countRows(jdbc, "BN_Inventory", user, BnSourceCols.STK_DATA_START));
+                () -> countScoped(BnBomScopedGlobal.inventoryCount(jdbc, user), BnSourceCols.STK_DATA_START));
         CompletableFuture<Integer> arr = BnExportPrefetch.supplyAsync(
                 () -> countRows(jdbc, "BN_ArrivalPlan", user, BnSourceCols.ARR_DATA_START));
         CompletableFuture<Integer> plan = BnExportPrefetch.supplyAsync(
                 () -> countRows(jdbc, "BN_ProdPlan", user, BnSourceCols.PLAN_DATA_START));
         CompletableFuture<Integer> invBlk = BnExportPrefetch.supplyAsync(
-                () -> countRows(jdbc, "BN_InventoryBlock", user, BnSheetLayout.InventoryBlock.DATA_START_ROW));
+                () -> countRowsBlock(jdbc, user, BnSheetLayout.InventoryBlock.DATA_START_ROW));
         CompletableFuture.allOf(bom, mat, stk, arr, plan, invBlk).join();
         return new BnExportBounds(bom.join(), mat.join(), rd, stk.join(), arr.join(), plan.join(), invBlk.join());
+    }
+
+    /** 库存禁用行数：公共全表按本人 BOM 料号过滤后的行数。 */
+    private static int countRowsBlock(JdbcTemplate jdbc, String user, int dataStart) {
+        return countScoped(BnBomScopedGlobal.inventoryBlockCount(jdbc, user), dataStart);
+    }
+
+    private static int countScoped(int count, int dataStart) {
+        if (count <= 0) {
+            return dataStart;
+        }
+        return dataStart + count - 1;
     }
 
     private static int countRows(JdbcTemplate jdbc, String table, String user, int dataStart) {

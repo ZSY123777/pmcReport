@@ -61,6 +61,11 @@ public final class BnMaterialMasterAutoFill {
             return 0;
         }
         Set<String> owned = batchImport ? new LinkedHashSet<String>() : ownedPns(jdbc, user);
+        int pruned = pruneNonBom(jdbc, user);
+        if (pruned > 0) {
+            log.info("物料主数据自动补齐：清理非 BOM 料号旧行 {} 条 user={}", pruned, user);
+            owned = batchImport ? owned : ownedPns(jdbc, user);
+        }
         List<Map<String, Object>> rows = globalRows(jdbc, latest, user);
         if (rows.isEmpty()) {
             log.info("物料主数据自动补齐：总表 {} 版无本人 BOM 命中行 user={} bomPns={}", latest, user, bomPns.size());
@@ -116,6 +121,14 @@ public final class BnMaterialMasterAutoFill {
         log.info("物料主数据自动补齐 user={} version={} filled={} bomPns={} missing={}",
                 user, latest, filled.size(), bomPns.size(), missing.size());
         return filled.size();
+    }
+
+    /** 删除本人名下不在 BOM 里的旧行（历史全量上传遗留），返回删除行数。 */
+    private static int pruneNonBom(JdbcTemplate jdbc, String user) {
+        return jdbc.update(
+                "DELETE FROM dbo.BN_MaterialMaster WHERE UploadUser=? AND NOT EXISTS ("
+                        + "SELECT 1 FROM dbo.BN_BomList b WHERE b.UploadUser=? "
+                        + "AND LTRIM(RTRIM(b.MaterialNo))=LTRIM(RTRIM(dbo.BN_MaterialMaster.MaterialNo)))", user, user);
     }
 
     private static String latestVersion(JdbcTemplate jdbc) {

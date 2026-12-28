@@ -147,7 +147,14 @@ public class PvaAutoFetchService {
         FileTime modified = null;
         try {
             PvaAutoFetchProperties.Source source = requireSource(sourceKey);
-            picked = pickImportFile(source);
+            try {
+                picked = pickImportFile(source);
+            } catch (IOException ex) {
+                if (skipWhenSourceUnavailable(sourceKey)) {
+                    return skipUnavailable(sourceKey, triggerType, triggerUser, started, ex.getMessage());
+                }
+                throw ex;
+            }
             Path watchDir = picked.getParent() == null ? picked : picked.getParent();
             String fileName = picked.getFileName().toString();
             modified = readModified(picked);
@@ -211,6 +218,25 @@ public class PvaAutoFetchService {
         } finally {
             runLock.unlock();
         }
+    }
+
+    /** 主数据/库存：目录或文件暂时没有时跳过，保留上次全表，避免定时任务报错。 */
+    private static boolean skipWhenSourceUnavailable(String sourceKey) {
+        return "sap-inventory".equals(sourceKey) || "material-master".equals(sourceKey);
+    }
+
+    private Map<String, Object> skipUnavailable(String sourceKey, String triggerType, String triggerUser,
+                                                long started, String message) {
+        Map<String, Object> result = new LinkedHashMap<String, Object>();
+        result.put("sourceKey", sourceKey);
+        result.put("triggerType", triggerType);
+        result.put("triggerUser", triggerUser);
+        result.put("status", "SKIPPED");
+        result.put("message", "本次未取到文件，保留上次数据：" + message);
+        writeLog(sourceKey, triggerType, triggerUser, null, null, "SKIPPED",
+                result.get("message").toString(), 0, null, started, System.currentTimeMillis());
+        log.warn("auto-fetch skip source={}: {}", sourceKey, message);
+        return result;
     }
 
     private PvaAutoFetchProperties.Source requireSource(String sourceKey) {
@@ -657,8 +683,8 @@ public class PvaAutoFetchService {
                 sourceKey,
                 triggerType,
                 triggerUser,
-                file.getFileName().toString(),
-                file.toString(),
+                file == null ? null : file.getFileName().toString(),
+                file == null ? null : file.toString(),
                 modified == null ? null : Timestamp.from(modified.toInstant()),
                 status,
                 truncate(message, 2000),

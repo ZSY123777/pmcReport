@@ -152,7 +152,8 @@ public class PvaAuthInterceptor implements HandlerInterceptor {
         return "/internal/rd-consume-file".equals(uri)
                 || "/internal/analysis-summary".equals(uri)
                 || "/internal/analysis-summary-versions".equals(uri)
-                || "/internal/auto-fetch/run".equals(uri);
+                || "/internal/auto-fetch/run".equals(uri)
+                || "/internal/location-owner/sync".equals(uri);
     }
 
     private boolean internalTokenOk(HttpServletRequest request) {

@@ -14,7 +14,7 @@ import com.pva.excel.PvaExportDates;
 import com.pva.excel.PvaEvbBomSheetParser;
 import com.pva.excel.PvaBulkData;
 import com.pva.excel.PvaExcelBytes;
-import com.pva.excel.PvaMaterialMasterTsvParser;
+import com.pva.excel.PvaSapTsvParser;
 import com.pva.excel.PvaTableRegistry;
 import com.pva.excel.PvaXlsxStreamParser;
 import com.pva.excel.TableSpec;
@@ -132,7 +132,7 @@ public class PvaImportService {
     /** BOM清册按 VersionNo 分月存储，导入只替换当月，与 useVersionNo 表行为一致。 */
     private static boolean isVersionPartitioned(TableSpec spec) {
         return spec.isUseVersionNo() || "bomCatalog".equals(spec.getKey()) || "evbBom".equals(spec.getKey())
-                || "materialMaster".equals(spec.getKey());
+                || "materialMaster".equals(spec.getKey()) || "sapInventory".equals(spec.getKey());
     }
 
     private static boolean useOpoStyleDateParse(TableSpec spec) {
@@ -179,8 +179,7 @@ public class PvaImportService {
         }
     }
 
-    private void ensureMaterialMasterTable() {
-        jdbcTemplate.execute(
+    private void ensureMaterialMasterTable() {        jdbcTemplate.execute(
                 "IF OBJECT_ID(N'dbo.SAP_MAINMATERIAL', N'U') IS NULL "
                         + "CREATE TABLE dbo.SAP_MAINMATERIAL ("
                         + "CreateDate DATE NULL, MaterialNo NVARCHAR(50) NULL, MaterialRevision NVARCHAR(20) NULL, "
@@ -207,8 +206,32 @@ public class PvaImportService {
                         + "ON dbo.SAP_MAINMATERIAL(VersionNo, MaterialNo)");
     }
 
-    private void createMaterialCategoryTable() {
+    /** SAP_INVENTORY：ZPPR041 全工厂库存（全局一份，按月版本替换；瓶颈自动补齐按料号取）。 */
+    private void ensureSapInventoryTable() {
         jdbcTemplate.execute(
+                "IF OBJECT_ID(N'dbo.SAP_INVENTORY', N'U') IS NULL "
+                        + "CREATE TABLE dbo.SAP_INVENTORY ("
+                        + "Plant NVARCHAR(20) NULL, MaterialNo NVARCHAR(50) NULL, MaterialDesc NVARCHAR(500) NULL, "
+                        + "MaterialRev NVARCHAR(20) NULL, StorageLocation NVARCHAR(40) NULL, "
+                        + "StorageDesc NVARCHAR(200) NULL, ModelName NVARCHAR(300) NULL, "
+                        + "StockQty DECIMAL(18, 4) NULL, ReservedQty DECIMAL(18, 4) NULL, StockTotal DECIMAL(18, 4) NULL, "
+                        + "ExternalOrder DECIMAL(18, 4) NULL, PrPoInReview DECIMAL(18, 4) NULL, "
+                        + "PoInExecution DECIMAL(18, 4) NULL, MesQcStock DECIMAL(18, 4) NULL, "
+                        + "UnitPrice DECIMAL(18, 6) NULL, ShippedQty DECIMAL(18, 4) NULL, InTransitQty DECIMAL(18, 4) NULL, "
+                        + "SoOpen DECIMAL(18, 4) NULL, SoOpenAlt DECIMAL(18, 4) NULL, RdOpr DECIMAL(18, 4) NULL, "
+                        + "NonReservedIssue DECIMAL(18, 4) NULL, StockTotalInclNonReserved DECIMAL(18, 4) NULL, "
+                        + "VersionNo CHAR(6) NOT NULL, "
+                        + "UploadTime DATETIME NOT NULL "
+                        + "CONSTRAINT DF_SAP_INVENTORY_UploadTime DEFAULT (GETDATE()))");
+        ensureVersionIndex("SAP_INVENTORY");
+        jdbcTemplate.execute(
+                "IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_SAP_INVENTORY_Ver_Mat' "
+                        + "AND object_id = OBJECT_ID(N'dbo.SAP_INVENTORY')) "
+                        + "CREATE NONCLUSTERED INDEX IX_SAP_INVENTORY_Ver_Mat "
+                        + "ON dbo.SAP_INVENTORY(VersionNo, MaterialNo)");
+    }
+
+    private void createMaterialCategoryTable() {        jdbcTemplate.execute(
                 "CREATE TABLE dbo.PVA_MaterialCategory ("
                         + "MaterialField NVARCHAR(20) NULL, "
                         + "MaterialCategory NVARCHAR(50) NULL, "
@@ -308,7 +331,8 @@ public class PvaImportService {
         File tmp = null;
         try {
             // SAP 导出的 GBK TSV（扩展名 .xls 的纯文本）：不经 loadExcelBytes 的 python 解密分支
-            if ("materialMaster".equals(tableKey) && !PvaExcelBytes.hasOfficeMagicOnDisk(sourcePath)) {
+            if (("materialMaster".equals(tableKey) || "sapInventory".equals(tableKey))
+                    && !PvaExcelBytes.hasOfficeMagicOnDisk(sourcePath)) {
                 byte[] data = PvaExcelBytes.readAllBytesFromDisk(sourcePath);
                 tmp = createImportTempFile(name);
                 Files.write(tmp.toPath(), data);
@@ -413,6 +437,9 @@ public class PvaImportService {
         if ("materialMaster".equals(spec.getKey())) {
             ensureMaterialMasterTable();
         }
+        if ("sapInventory".equals(spec.getKey())) {
+            ensureSapInventoryTable();
+        }
         if ("wip".equals(spec.getKey())) {
             ensureWipTable();
         }
@@ -423,9 +450,10 @@ public class PvaImportService {
         int sheetCount;
         try {
             boolean realExcel = PvaExcelBytes.hasOfficeMagicOnDisk(tmp.toPath());
-            if (!realExcel && "materialMaster".equals(spec.getKey())) {
-                // SAP 导出的 GBK TSV（扩展名 .xls、实为制表符文本）
-                rows = PvaMaterialMasterTsvParser.parse(tmp, spec);
+            if (!realExcel && ("materialMaster".equals(spec.getKey()) || "sapInventory".equals(spec.getKey()))) {
+                // SAP 导出的 GBK TSV（扩展名 .xls、实为制表符文本）；主数据只取 1000 工厂，库存全工厂
+                String onlyPlant = "materialMaster".equals(spec.getKey()) ? "1000" : null;
+                rows = PvaSapTsvParser.parse(tmp, spec, onlyPlant);
                 sheetCount = rows.isEmpty() ? 0 : 1;
             } else if (name.toLowerCase().endsWith(".xlsx") || name.toLowerCase().endsWith(".xlsm")) {
                 if ("evbBom".equals(spec.getKey())) {
@@ -487,7 +515,7 @@ public class PvaImportService {
             rows = dropDoWipSummaryRows(spec, rows);
         }
         // 库存/OPO：物料号为空的合计行、空行不入库
-        if ("materialMaster".equals(spec.getKey())) {
+        if ("materialMaster".equals(spec.getKey()) || "sapInventory".equals(spec.getKey())) {
             rows = dropRowsWithoutMaterialNo(spec, rows);
         }
         if ("rdInventory".equals(spec.getKey()) || "opo".equals(spec.getKey())) {
@@ -597,6 +625,13 @@ public class PvaImportService {
                 log.warn("persist opo carry fields after import failed: {}", e.getMessage());
             }
         }
+        if ("sapInventory".equals(spec.getKey())) {
+            syncBnQuietly("BN_Inventory", () -> com.pva.bottleneck.BnGlobalBnSync.syncInventoryFromSap(jdbcTemplate));
+        }
+        if ("materialMaster".equals(spec.getKey())) {
+            syncBnQuietly("BN_MaterialMaster",
+                    () -> com.pva.bottleneck.BnGlobalBnSync.syncMaterialMasterFromSap(jdbcTemplate));
+        }
         long insertMs = System.currentTimeMillis() - insertStart;
         long fillMs = System.currentTimeMillis() - fillStart;
         ImportResult result = new ImportResult();
@@ -616,6 +651,20 @@ public class PvaImportService {
             result.setMaterialCostSync(rdConsumeMaterialCostSync.afterImport(version, name, tmp.toPath()));
         }
         return result;
+    }
+
+    /** BN 公共表同步失败只重试一次并记日志，不回滚已成功的 SAP 全表导入。 */
+    private void syncBnQuietly(String label, java.util.function.IntSupplier sync) {
+        try {
+            sync.getAsInt();
+        } catch (Exception first) {
+            log.warn("sync {} failed, retry once: {}", label, first.getMessage());
+            try {
+                sync.getAsInt();
+            } catch (Exception second) {
+                log.warn("sync {} retry failed, keep previous BN table: {}", label, second.getMessage());
+            }
+        }
     }
 
     /** 价值分析里全部研发物料消耗上传。只按版本号计数，避免 MAX(上传时间) 把大表扫超时。 */

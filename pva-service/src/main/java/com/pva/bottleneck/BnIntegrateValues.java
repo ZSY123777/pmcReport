@@ -1322,9 +1322,7 @@ public final class BnIntegrateValues {
     }
 
     private void loadMat(JdbcTemplate jdbc, String user) {
-        loadMatFromRows(BnUserDataScope.queryForList(jdbc,
-                "SELECT MaterialNo, PurchaseGroupDesc, Manufacturer, DeliveryDays, ReceiptProcessDays, "
-                        + "AssemblyScrapRate FROM dbo.BN_MaterialMaster WHERE UploadUser=?", user));
+        loadMatFromRows(BnBomScopedGlobal.materialMaster(jdbc, user));
     }
 
     private void loadMatFromRows(List<Map<String, Object>> rows) {
@@ -1485,12 +1483,8 @@ public final class BnIntegrateValues {
 
     private void loadStock(JdbcTemplate jdbc, String user) {
         loadStockFromRows(
-                BnUserDataScope.queryForList(jdbc,
-                        "SELECT MaterialNo, Plant, LineSide, StockQty, PrPoInReview, RdOpr, PoInExecution, OpoTotal "
-                                + "FROM dbo.BN_Inventory WHERE UploadUser=?", user),
-                BnUserDataScope.queryForList(jdbc,
-                        "SELECT MaterialNo, Plant, Qty, IsBlocked FROM dbo.BN_InventoryBlock WHERE UploadUser=?",
-                        user));
+                BnBomScopedGlobal.inventory(jdbc, user),
+                BnBomScopedGlobal.inventoryBlock(jdbc, user));
     }
 
     private void loadStockFromRows(List<Map<String, Object>> inventoryRows,

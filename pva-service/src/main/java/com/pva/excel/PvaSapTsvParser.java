@@ -12,19 +12,16 @@ import java.util.List;
 /**
  * SAP 清单导出的「非格式化」文件：扩展名 .xls，实为 GBK 制表符分隔文本（无加密、非 OLE2）。
  * 首行为表头，与 {@link TableSpec} 中文列名按名匹配（顺序无关、多余列忽略）。
- * 只保留 1000 工厂的行（ZMMR001 每个工厂各一行，瓶颈口径只用 1000）。
+ * onlyPlant 非 null 时只保留该工厂的行（如 ZMMR001 主数据只取 1000）；null 保留全部工厂（如 ZPPR041 库存）。
  */
-public final class PvaMaterialMasterTsvParser {
+public final class PvaSapTsvParser {
 
     private static final Charset GBK = Charset.forName("GBK");
 
-    /** 只导入该工厂的主数据；文件里没有「工厂」列时不过滤。 */
-    private static final String ONLY_PLANT = "1000";
-
-    private PvaMaterialMasterTsvParser() {
+    private PvaSapTsvParser() {
     }
 
-    public static List<Object[]> parse(File tsv, TableSpec spec) throws IOException {
+    public static List<Object[]> parse(File tsv, TableSpec spec, String onlyPlant) throws IOException {
         List<Object[]> rows = new ArrayList<Object[]>();
         try (BufferedReader reader = new BufferedReader(
                 new InputStreamReader(new FileInputStream(tsv), GBK))) {
@@ -40,21 +37,21 @@ public final class PvaMaterialMasterTsvParser {
                     mapped++;
                 }
             }
-            if (mapped < PvaTableRegistry.headerHitThreshold(spec)) {
-                throw new IllegalArgumentException(spec.getLabel()
-                        + " TSV 表头不匹配：识别到 " + mapped + "/" + spec.getColumns().size()
-                        + " 列，请确认是 SAP 导出的物料主数据（ZMMR001）");
-            }
-            int plantIdx = headerIndexOf(headers, "工厂");
-            String line;
-            while ((line = reader.readLine()) != null) {
-                if (line.isEmpty()) {
-                    continue;
+                if (mapped < PvaTableRegistry.headerHitThreshold(spec)) {
+                    throw new IllegalArgumentException(spec.getLabel()
+                            + " TSV 表头不匹配：识别到 " + mapped + "/" + spec.getColumns().size()
+                            + " 列，请确认是 SAP 导出的清单文件");
                 }
-                String[] cells = line.split("\t", -1);
-                if (plantIdx >= 0 && !ONLY_PLANT.equals(cellAt(cells, plantIdx))) {
-                    continue;
-                }
+                int plantIdx = onlyPlant == null ? -1 : headerIndexOf(headers, "工厂");
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    if (line.isEmpty()) {
+                        continue;
+                    }
+                    String[] cells = line.split("\t", -1);
+                    if (plantIdx >= 0 && !onlyPlant.equals(cellAt(cells, plantIdx))) {
+                        continue;
+                    }
                 Object[] values = new Object[spec.getColumns().size()];
                 boolean any = false;
                 for (int c = 0; c < spec.getColumns().size(); c++) {

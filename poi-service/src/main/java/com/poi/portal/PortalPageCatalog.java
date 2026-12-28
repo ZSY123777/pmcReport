@@ -76,10 +76,10 @@ public final class PortalPageCatalog {
         add(list, "scheduledTasks", "定时任务", "系统与权限", "/scheduledTasks/");
         // 菜单配置里的「待开发」页（custom=true）：登记进目录才能在权限管理里勾选，
         // 否则去掉 custom 放行后这些项对非超管永远不可见。
-        add(list, "mpBasicData", "基础数据（待开发）", "物料计划 · 主数据", "");
+        add(list, "mpBasicData", "物料主数据", "物料计划 · 主数据", "/mpBasicData/");
         add(list, "mpProjectBom", "项目BOM清单", "物料计划 · 主数据", "/mpProjectBom/");
         add(list, "mpAltMaterialLib", "替代料库（待开发）", "物料计划 · 主数据", "");
-        add(list, "mpStockOpoQuery", "库存/OPO数据查询（待开发）", "物料计划 · 主数据", "");
+        add(list, "mpStockOpoQuery", "库存/OPO数据查询", "物料计划 · 主数据", "/mpStockOpoQuery/");
         add(list, "mpProjSapModel", "机种维护", "生产计划 · 机种维护", "/mpProjSapModel/");
         add(list, "mpPartReconcile", "料号对账（待开发）", "物料计划 · 主数据", "");
         add(list, "mpReqMgmt", "需求管理", "物料计划 · 物料需求", "/mpReqMgmt/");

@@ -1,4 +1,4 @@
-server:
+﻿server:
   port: 8082
   servlet:
     context-path: /pva-api
@@ -23,6 +23,13 @@ app:
 
 pva:
   public-api-base: http://127.0.0.1:8082/pva-api
+  # 库位归属：飞书表格每周一同步（BnLocationOwnerFeishuSync）
+  location-owner-feishu:
+    app-id: ${LOCATION_OWNER_FEISHU_APP_ID:cli_abb8bbb772795cf0}
+    app-secret: ${LOCATION_OWNER_FEISHU_APP_SECRET:}
+    spreadsheet-token: ${LOCATION_OWNER_FEISHU_SHEET:CoN8sYCelhAoI3tjozHcuOYFnHd}
+    # 每周一 07:30 同步（poi 定时任务页可改可暂停）
+    cron: "0 30 7 * * MON"
   pp-export-xlsm: true
   # 基础表数据维护的操作权限以「权限矩阵 → pvaUpload 页面」为准；
   # 这里列的是矩阵之外的兜底账号，其余人请去权限矩阵勾选。
@@ -50,6 +57,9 @@ pva:
     python: python
     run-timeout-ms: 600000
     admin-timeout-ms: 120000
+
+  inventory-block:
+    directory: ${INVENTORY_BLOCK_DIR:./data/inventory-block}
 
   data-clean:
     directory: ${DATA_CLEAN_DIR:./data/data-clean}
@@ -184,6 +194,17 @@ pva:
         # 每周一 07:00 单独触发（独立 cron 的源不跟全局 08:30 跑）
         cron: "0 0 7 * * MON"
         decrypt-kind: material-master
+      sap-inventory:
+        enabled: true
+        table-key: sapInventory
+        label: SAP库存数据
+        watch-dir: "\\\\server10\\department\\08-研发部\\物料组资料暂放\\MC相关资料-26年\\SAP相关数据"
+        file-pattern: "ZPPR041*.xls"
+        env-dir-key: PVA_AUTO_FETCH_INV_WATCH_DIR
+        plain-text: true
+        latest-subdir: true
+        # 每天 07:15 全表替换；文件未变或目录暂时不可访问时跳过，保留旧表
+        cron: "0 15 7 * * *"
 
 # 飞书开放平台配置；App ID 和 App Secret 已配置。
 # Verification Token、Encrypt Key 在飞书「事件与回调」页面复制。

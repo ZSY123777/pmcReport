@@ -1,6 +1,9 @@
 package com.pva.controller;
 
 import com.pva.bottleneck.BnExportSession;
+import com.pva.bottleneck.BnInventoryBlockQueryService;
+import com.pva.bottleneck.BnInventoryBlockUploadService;
+import com.pva.bottleneck.BnQueryExcelExport;
 import com.pva.common.Result;
 import com.pva.service.PvaBottleneckDetailService;
 import org.springframework.http.HttpHeaders;
@@ -29,9 +32,15 @@ public class PvaBottleneckDetailController {
             DateTimeFormatter.ofPattern("yyyyMMddHHmmss");
 
     private final PvaBottleneckDetailService service;
+    private final BnInventoryBlockUploadService inventoryBlockUploadService;
+    private final BnInventoryBlockQueryService inventoryBlockQueryService;
 
-    public PvaBottleneckDetailController(PvaBottleneckDetailService service) {
+    public PvaBottleneckDetailController(PvaBottleneckDetailService service,
+                                         BnInventoryBlockUploadService inventoryBlockUploadService,
+                                         BnInventoryBlockQueryService inventoryBlockQueryService) {
         this.service = service;
+        this.inventoryBlockUploadService = inventoryBlockUploadService;
+        this.inventoryBlockQueryService = inventoryBlockQueryService;
     }
 
     @GetMapping("/prod-plan")
@@ -59,6 +68,85 @@ public class PvaBottleneckDetailController {
             @RequestParam(value = "mc", required = false) String mc,
             @RequestParam("file") MultipartFile file) throws Exception {
         return Result.success("导入完成", service.importExcel(mc, file));
+    }
+
+    /** 库存禁用上传（WMS禁用合并 sheet）：一人上传全量，全局替换。 */
+    @PostMapping("/inventory-block/upload")
+    public Result<Map<String, Object>> uploadInventoryBlock(
+            @RequestParam(value = "mc", required = false) String mc,
+            @RequestParam("file") MultipartFile file) throws Exception {
+        return Result.success("导入完成", inventoryBlockUploadService.importWmsBlock(file, mc));
+    }
+
+    /** 库存禁用：全局行数与最近上传历史。 */
+    @GetMapping("/inventory-block/status")
+    public Result<Map<String, Object>> inventoryBlockStatus() {
+        return Result.success(inventoryBlockUploadService.status());
+    }
+
+    /** 下载最近一次上传的库存禁用原 Excel。 */
+    @GetMapping("/inventory-block/original")
+    public ResponseEntity<byte[]> inventoryBlockOriginal() throws Exception {
+        byte[] bytes = inventoryBlockUploadService.originalBytes();
+        String filename = URLEncoder.encode(inventoryBlockUploadService.originalDownloadName(),
+                StandardCharsets.UTF_8.name()).replace("+", "%20");
+        String lower = inventoryBlockUploadService.originalDownloadName().toLowerCase();
+        MediaType type = lower.endsWith(".xls") && !lower.endsWith(".xlsx")
+                ? MediaType.parseMediaType("application/vnd.ms-excel")
+                : MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename*=UTF-8''" + filename)
+                .contentType(type)
+                .body(bytes);
+    }
+
+    /** 库存禁用在线查询：公共 BN_InventoryBlock，料号可粘贴多个。 */
+    @PostMapping("/inventory-block/query")
+    public Result<Map<String, Object>> inventoryBlockQuery(@RequestBody Map<String, Object> body) {
+        return Result.success(inventoryBlockQueryService.query(
+                str(body, "materialNo"), str(body, "plant"), str(body, "storageLocation"), str(body, "keyword"),
+                intVal(body, "page", 1), intVal(body, "size", 50)));
+    }
+
+    @PostMapping("/inventory-block/export")
+    public ResponseEntity<byte[]> inventoryBlockExport(@RequestBody Map<String, Object> body) throws Exception {
+        List<Map<String, Object>> rows = inventoryBlockQueryService.listForExport(
+                str(body, "materialNo"), str(body, "plant"), str(body, "storageLocation"), str(body, "keyword"));
+        String[] headers = {
+                "工厂", "入库时间", "料号", "版次", "条码", "库位", "短描述", "数量", "供应商代码", "供应商名称",
+                "批次", "来料日期", "储位", "有效期", "原厂", "原厂名称", "制造商料号", "MPN", "是否禁用"
+        };
+        String[] keys = {
+                "Plant", "StockInTime", "MaterialNo", "MaterialRev", "Barcode", "StorageLocation", "ShortDesc", "Qty",
+                "VendorCode", "VendorName", "BatchNo", "IncomingDate", "StrLocation", "ValidityDate", "OriginalFactory",
+                "OriginalFactoryName", "MfrPn", "MaterialMpn", "IsBlocked"
+        };
+        byte[] bytes = BnQueryExcelExport.write("库存禁用", headers, keys, rows);
+        String filename = URLEncoder.encode(BnQueryExcelExport.datedFileName("库存禁用查询"), StandardCharsets.UTF_8.name())
+                .replace("+", "%20");
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename*=UTF-8''" + filename)
+                .contentType(MediaType.parseMediaType(
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
+                .body(bytes);
+    }
+
+    private static String str(Map<String, Object> body, String key) {
+        if (body == null || body.get(key) == null) {
+            return "";
+        }
+        return String.valueOf(body.get(key));
+    }
+
+    private static int intVal(Map<String, Object> body, String key, int fallback) {
+        if (body == null || body.get(key) == null) {
+            return fallback;
+        }
+        try {
+            return Integer.parseInt(String.valueOf(body.get(key)));
+        } catch (Exception ex) {
+            return fallback;
+        }
     }
 
     @GetMapping("/template")

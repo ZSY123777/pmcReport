@@ -181,17 +181,7 @@ final class BnStyledRawPrefetch {
 
         CompletableFuture<List<Map<String, Object>>> matFuture = BnExportPrefetch.supplyAsync(() ->
 
-                BnUserDataScope.queryForList(jdbc,
-
-                        "SELECT CreateDate,MaterialNo,MaterialRev,MaterialDesc,PurchaseGroupDesc,MrpControllerName,"
-
-                                + "Manufacturer,BaseUnit,EvalScope,MinOrderQty,MinPackQty,DeliveryDays,ReceiptProcessDays,"
-
-                                + "MaterialGroup,CategoryL1,CategoryL2,CategoryL3,MaterialAttrDesc,AssemblyScrapRate,"
-
-                                + "InHouseMake,PlantStatus,PriceControl,LeadTimeDays FROM dbo.BN_MaterialMaster "
-
-                                + "WHERE UploadUser=? ORDER BY Id", user));
+                BnBomScopedGlobal.materialMaster(jdbc, user));
 
         CompletableFuture<List<BnPeriodCol>> rdPeriodFuture = BnExportPrefetch.supplyAsync(() ->
 
@@ -215,27 +205,11 @@ final class BnStyledRawPrefetch {
 
         CompletableFuture<List<Map<String, Object>>> invFuture = BnExportPrefetch.supplyAsync(() ->
 
-                BnUserDataScope.queryForList(jdbc,
-
-                        "SELECT Plant,MaterialNo,MaterialRev,MaterialDesc,ModelName,StorageLocation,StorageDesc,"
-
-                                + "MesQcStock,StockQty,ReservedQty,StockTotal,ExternalOrder,PrPoInReview,RdOpr,"
-
-                                + "PoInExecution,UnitPrice,ShippedQty,InTransitQty,SoOpen,LineSide,Site,OpoTotal,AuxKey "
-
-                                + "FROM dbo.BN_Inventory WHERE UploadUser=? ORDER BY Id", user));
+                BnBomScopedGlobal.inventory(jdbc, user));
 
         CompletableFuture<List<Map<String, Object>>> invBlockFuture = BnExportPrefetch.supplyAsync(() ->
 
-                BnUserDataScope.queryForList(jdbc,
-
-                        "SELECT Plant,StockInTime,MaterialNo,MaterialRev,Barcode,StorageLocation,ShortDesc,Qty,"
-
-                                + "VendorCode,VendorName,BatchNo,IncomingDate,StrLocation,ValidityDate,OriginalFactory,"
-
-                                + "OriginalFactoryName,MfrPn,MaterialMpn,IsBlocked FROM dbo.BN_InventoryBlock "
-
-                                + "WHERE UploadUser=? ORDER BY Id", user));
+                BnBomScopedGlobal.inventoryBlock(jdbc, user));
 
         CompletableFuture<List<BnPeriodCol>> arrPeriodFuture = BnExportPrefetch.supplyAsync(() ->
 
@@ -259,7 +233,7 @@ final class BnStyledRawPrefetch {
 
         CompletableFuture<List<Map<String, Object>>> locFuture = BnExportPrefetch.supplyAsync(() ->
 
-                BnUserDataScope.queryForList(jdbc,
+                BnLocationOwnerScope.queryForList(jdbc,
 
                         "SELECT Plant,StorageLocation,StorageDesc,AuxKey,Department,CampusOwnership "
 

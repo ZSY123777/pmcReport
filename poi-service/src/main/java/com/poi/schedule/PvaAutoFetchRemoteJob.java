@@ -37,6 +37,42 @@ public class PvaAutoFetchRemoteJob {
         runSource("material-master");
     }
 
+    /** SAP 库存数据（ZPPR041）：每天 07:15 由动态调度触发，全表替换。 */
+    public void runSapInventoryOnce() {
+        runSource("sap-inventory");
+    }
+
+    /** 库位归属：每周一从飞书表格同步（跑在 pva-service /internal/location-owner/sync）。 */
+    public void syncLocationOwnerOnce() {        String base = pvaBaseUrl == null ? "" : pvaBaseUrl.trim().replaceAll("/+$", "");
+        if (base.isEmpty()) {
+            throw new IllegalStateException("未配置 pva.base-url");
+        }
+        if (!running.compareAndSet(false, true)) {
+            log.warn("库位归属远程触发：上一轮仍在执行，本轮跳过");
+            return;
+        }
+        try {
+            HttpURLConnection conn = (HttpURLConnection) new URL(
+                    base + "/internal/location-owner/sync").openConnection();
+            conn.setRequestMethod("POST");
+            conn.setConnectTimeout(5000);
+            conn.setReadTimeout(10 * 60 * 1000);
+            conn.setDoOutput(true);
+            conn.setRequestProperty(INTERNAL_HEADER, internalToken == null ? "" : internalToken.trim());
+            int code = conn.getResponseCode();
+            String body = readLimited(code >= 400 ? conn.getErrorStream() : conn.getInputStream());
+            if (code != 200) {
+                throw new IllegalStateException("pva-service 返回 HTTP " + code + " " + body);
+            }
+            log.info("库位归属远程触发完成 body={}", body);
+        } catch (Exception e) {
+            log.error("库位归属远程触发失败: {}", e.getMessage());
+            throw new IllegalStateException("远程触发库位归属同步失败: " + e.getMessage(), e);
+        } finally {
+            running.set(false);
+        }
+    }
+
     public void runSource(String sourceKey) {
         if (!running.compareAndSet(false, true)) {
             log.warn("PVA 自动抓取远程触发：上一轮仍在执行，本轮跳过");

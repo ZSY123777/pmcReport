@@ -101,13 +101,41 @@ public final class ScheduledTaskDefinitions {
         list.add(ScheduledTaskDefinition.cron(
                 "PvaAutoFetchRemoteJob#runMaterialMasterOnce",
                 "PVA 物料主数据自动抓取",
-                "每周一 07:00 从 server10 SAP 目录取最新 ZMMR001（根目录优先，否则日期目录从新到旧）导入 SAP_MAINMATERIAL；跑在 pva-service，此处可远程立马执行",
+                "每周一 07:00 从 server10 SAP 目录取最新 ZMMR001 全表替换 SAP_MAINMATERIAL / BN_MaterialMaster；跑在 pva-service，此处可远程立马执行",
                 "pva-service",
                 "com.poi.schedule.PvaAutoFetchRemoteJob",
                 "runMaterialMasterOnce",
                 "PVA",
                 "pva.auto-fetch.sources.material-master.cron",
                 "0 0 7 * * MON",
+                "pva.auto-fetch.enabled",
+                true,
+                true));
+
+        list.add(ScheduledTaskDefinition.cron(
+                "PvaAutoFetchRemoteJob#syncLocationOwnerOnce",
+                "PVA 库位归属同步（飞书）",
+                "每周一从飞书在线表格全表替换库位归属（全库统一，各人瓶颈共用）；跑在 pva-service，此处可远程立马执行",
+                "pva-service",
+                "com.poi.schedule.PvaAutoFetchRemoteJob",
+                "syncLocationOwnerOnce",
+                "PVA",
+                "pva.location-owner-feishu.cron",
+                "0 30 7 * * MON",
+                "pva.auto-fetch.enabled",
+                true,
+                true));
+
+        list.add(ScheduledTaskDefinition.cron(
+                "PvaAutoFetchRemoteJob#runSapInventoryOnce",
+                "PVA 库存数据自动抓取（ZPPR041）",
+                "每天 07:15 从 server10 SAP 目录取最新 ZPPR041 全表替换 SAP_INVENTORY / BN_Inventory（全工厂）；文件未变则跳过；跑在 pva-service，此处可远程立马执行",
+                "pva-service",
+                "com.poi.schedule.PvaAutoFetchRemoteJob",
+                "runSapInventoryOnce",
+                "PVA",
+                "pva.auto-fetch.sources.sap-inventory.cron",
+                "0 15 7 * * *",
                 "pva.auto-fetch.enabled",
                 true,
                 true));

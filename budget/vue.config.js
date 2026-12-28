@@ -541,6 +541,27 @@ const allPages = {
     title: 'MRP 生产建议',
     chunks: ['chunk-vendors', 'chunk-common', 'pvaMrpProduction']
   },
+  pvaInventoryBlockUpload: {
+    entry: 'src/pages/pvaInventoryBlockUpload/main.js',
+    template: 'public/index.html',
+    filename: 'pvaInventoryBlockUpload/index.html',
+    title: '库存禁用',
+    chunks: ['chunk-vendors', 'chunk-common', 'pvaInventoryBlockUpload']
+  },
+  mpStockOpoQuery: {
+    entry: 'src/pages/mpStockOpoQuery/main.js',
+    template: 'public/index.html',
+    filename: 'mpStockOpoQuery/index.html',
+    title: '库存/OPO数据查询',
+    chunks: ['chunk-vendors', 'chunk-common', 'mpStockOpoQuery']
+  },
+  mpBasicData: {
+    entry: 'src/pages/mpBasicData/main.js',
+    template: 'public/index.html',
+    filename: 'mpBasicData/index.html',
+    title: '物料主数据',
+    chunks: ['chunk-vendors', 'chunk-common', 'mpBasicData']
+  },
   pvaProdDemandPlan: {
     entry: 'src/pages/pvaProdDemandPlan/main.js',
     template: 'public/index.html',
@@ -696,6 +717,9 @@ module.exports = defineConfig({
         { from: /^\/mtrMirrorBasic/, to: '/mtrMirrorBasic/index.html' },
         { from: /^\/mtrMirrorMpn/, to: '/mtrMirrorMpn/index.html' },
         { from: /^\/mtrMirrorRevs/, to: '/mtrMirrorRevs/index.html' },
+        { from: /^\/pvaInventoryBlockUpload/, to: '/pvaInventoryBlockUpload/index.html' },
+        { from: /^\/mpStockOpoQuery/, to: '/mpStockOpoQuery/index.html' },
+        { from: /^\/mpBasicData/, to: '/mpBasicData/index.html' },
         { from: /^\/userManage/, to: '/userManage/index.html' },
         { from: /^\/outThPerm/, to: '/outThPerm/index.html' },
         { from: /^\/accessMatrix/, to: '/accessMatrix/index.html' },

@@ -43,6 +43,22 @@ class DemandSummaryBomGroupRowNormalizerTest {
     }
 
     @Test
+    void markerOnLastFixedColStillFillsMonthColumns() throws Exception {
+        try (XSSFWorkbook wb = new XSSFWorkbook()) {
+            Sheet sheet = wb.createSheet(DemandSummaryLayout.UPLOAD_SHEET_RD_BOM);
+            Row g = sheet.createRow(0);
+            g.createCell(25).setCellValue("光学投产-DP》");
+            g.createCell(99).setCellValue("《光学投产-DP");
+            g.createCell(100).setCellValue("瓶颈物料》");
+            DemandSummaryBomGroupRowNormalizer.normalize(sheet, 1, 27);
+            assertEquals("光学投产-DP》", text(g, 25));
+            assertEquals(BnDemandSummaryValues.GROUP_OPTICAL_DP, text(g, 26));
+            assertEquals(BnDemandSummaryValues.GROUP_OPTICAL_DP, text(g, 38));
+            assertEquals(BnDemandSummaryValues.GROUP_BN_ALLOC, text(g, 100));
+        }
+    }
+
+    @Test
     void normalizeLabelMapsDecorativeHeaders() {
         assertEquals(BnDemandSummaryValues.GROUP_OPTICAL_DP,
                 DemandSummaryBomGroupRowNormalizer.normalizeLabel("光学投产-DP 周》"));

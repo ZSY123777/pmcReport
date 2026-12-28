@@ -46,9 +46,16 @@ public class FeishuSheetClient {
     private volatile String cachedToken = "";
     private volatile long tokenExpireAt = 0L;
 
+    @org.springframework.beans.factory.annotation.Autowired
     public FeishuSheetClient(
             @Value("${pva.arrival-plan-feishu.app-id:}") String appId,
             @Value("${pva.arrival-plan-feishu.app-secret:}") String appSecret) {
+        this.appId = appId == null ? "" : appId.trim();
+        this.appSecret = appSecret == null ? "" : appSecret.trim();
+    }
+
+    /** 用指定应用凭证创建非 Spring 托管实例（如库位归属同步用独立应用）。 */
+    public FeishuSheetClient(String appId, String appSecret, boolean explicitCredentials) {
         this.appId = appId == null ? "" : appId.trim();
         this.appSecret = appSecret == null ? "" : appSecret.trim();
     }

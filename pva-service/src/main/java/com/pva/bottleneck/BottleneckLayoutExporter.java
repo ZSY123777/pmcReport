@@ -103,12 +103,7 @@ public class BottleneckLayoutExporter {
 
     private void exportMaterialMaster(SXSSFWorkbook wb, String user) {
         Sheet sheet = wb.createSheet(BnSheetNames.MATERIAL_MASTER);
-        List<Map<String, Object>> rows = BnUserDataScope.queryForList(jdbcTemplate,
-                "SELECT CreateDate,MaterialNo,MaterialRev,MaterialDesc,PurchaseGroupDesc,MrpControllerName,"
-                        + "Manufacturer,BaseUnit,EvalScope,MinOrderQty,MinPackQty,DeliveryDays,ReceiptProcessDays,"
-                        + "MaterialGroup,CategoryL1,CategoryL2,CategoryL3,MaterialAttrDesc,AssemblyScrapRate,"
-                        + "InHouseMake,PlantStatus,PriceControl,LeadTimeDays FROM dbo.BN_MaterialMaster "
-                        + "WHERE UploadUser=? ORDER BY Id", user);
+        List<Map<String, Object>> rows = BnBomScopedGlobal.materialMaster(jdbcTemplate, user);
         int r = 2;
         for (Map<String, Object> row : rows) {
             writeRow(sheet, r++, null, row.get("CreateDate"), row.get("MaterialNo"), row.get("MaterialRev"),
@@ -156,11 +151,7 @@ public class BottleneckLayoutExporter {
 
     private void exportInventory(SXSSFWorkbook wb, String user) {
         Sheet sheet = wb.createSheet(BnSheetNames.INVENTORY);
-        List<Map<String, Object>> rows = BnUserDataScope.queryForList(jdbcTemplate,
-                "SELECT Plant,MaterialNo,MaterialRev,MaterialDesc,ModelName,StorageLocation,StorageDesc,"
-                        + "MesQcStock,StockQty,ReservedQty,StockTotal,ExternalOrder,PrPoInReview,RdOpr,"
-                        + "PoInExecution,UnitPrice,ShippedQty,InTransitQty,SoOpen,LineSide,Site,OpoTotal,AuxKey "
-                        + "FROM dbo.BN_Inventory WHERE UploadUser=? ORDER BY Id", user);
+        List<Map<String, Object>> rows = BnBomScopedGlobal.inventory(jdbcTemplate, user);
         int r = 2;
         for (Map<String, Object> row : rows) {
             writeRow(sheet, r++, row.get("Plant"), row.get("MaterialNo"), row.get("MaterialRev"),
@@ -174,7 +165,7 @@ public class BottleneckLayoutExporter {
 
     private void exportInventoryBlock(SXSSFWorkbook wb, String user) {
         Sheet sheet = wb.createSheet(BnSheetNames.INVENTORY_BLOCK);
-        List<Map<String, Object>> rows = BnUserDataScope.queryForList(jdbcTemplate,
+        List<Map<String, Object>> rows = BnInventoryBlockScope.queryForList(jdbcTemplate,
                 "SELECT Plant,StockInTime,MaterialNo,MaterialRev,Barcode,StorageLocation,ShortDesc,Qty,"
                         + "VendorCode,VendorName,BatchNo,IncomingDate,StrLocation,ValidityDate,OriginalFactory,"
                         + "OriginalFactoryName,MfrPn,MaterialMpn,IsBlocked FROM dbo.BN_InventoryBlock "
@@ -223,7 +214,7 @@ public class BottleneckLayoutExporter {
 
     private void exportLocationOwner(SXSSFWorkbook wb, String user) {
         Sheet sheet = wb.createSheet(BnSheetNames.LOCATION_OWNER);
-        List<Map<String, Object>> rows = BnUserDataScope.queryForList(jdbcTemplate,
+        List<Map<String, Object>> rows = BnLocationOwnerScope.queryForList(jdbcTemplate,
                 "SELECT Plant,StorageLocation,StorageDesc,AuxKey,Department,CampusOwnership "
                         + "FROM dbo.BN_LocationOwner WHERE UploadUser=? ORDER BY Id", user);
         int r = 2;

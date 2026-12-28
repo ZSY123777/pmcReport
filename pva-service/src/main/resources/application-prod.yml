@@ -21,6 +21,13 @@ app:
 # Excel 导出 xlsm 时写入 _PVA.ApiBase；用户本地提交会 POST 到此地址（须与浏览器访问的服务器一致）
 pva:
   public-api-base: http://10.162.122.141/pva-api
+  # 库位归属：飞书表格每周一同步（BnLocationOwnerFeishuSync）
+  location-owner-feishu:
+    app-id: ${LOCATION_OWNER_FEISHU_APP_ID:cli_abb8bbb772795cf0}
+    app-secret: ${LOCATION_OWNER_FEISHU_APP_SECRET:}
+    spreadsheet-token: ${LOCATION_OWNER_FEISHU_SHEET:CoN8sYCelhAoI3tjozHcuOYFnHd}
+    # 每周一 07:30 同步（poi 定时任务页可改可暂停）
+    cron: "0 30 7 * * MON"
   # 基础表数据维护的操作权限以「权限矩阵 → pvaUpload 页面」为准，
   # 只有这里列的账号是兜底/超管（矩阵里没勾也给）。加人请在权限矩阵里勾。
   upload:
@@ -69,6 +76,9 @@ pva:
 
   # 数据清洗：上传 → 公式断链转纯值（样式全保留）→ 下载。
   # 一次性工具，产物只保留 30 天，每天 03:10 扫一次删过期文件。
+  inventory-block:
+    directory: ${INVENTORY_BLOCK_DIR:./data/inventory-block}
+
   data-clean:
     directory: ${DATA_CLEAN_DIR:./data/data-clean}
     # 587MB 的「RD物料总需求」要能传，给到 1GB（与 multipart 上限一致）
@@ -146,6 +156,17 @@ pva:
         # 每周一 07:00 单独触发（独立 cron 的源不跟全局 08:30 跑）
         cron: "0 0 7 * * MON"
         decrypt-kind: material-master
+      sap-inventory:
+        enabled: true
+        table-key: sapInventory
+        label: SAP库存数据
+        watch-dir: /mnt/sap_master/08-研发部/物料组资料暂放/MC相关资料-26年/SAP相关数据
+        file-pattern: "ZPPR041*.xls"
+        env-dir-key: PVA_AUTO_FETCH_INV_WATCH_DIR
+        plain-text: true
+        latest-subdir: true
+        # 每天 07:15 全表替换；文件未变或目录暂时不可访问时跳过，保留旧表
+        cron: "0 15 7 * * *"
 
 feishu:
   app-id: ${FEISHU_APP_ID:}

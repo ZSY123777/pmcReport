@@ -285,6 +285,10 @@ public class ScheduledTaskSchedulerService implements ApplicationRunner {
                 return sysPortKeepaliveJob == null ? null : sysPortKeepaliveJob::scanOnce;
             case "PvaAutoFetchRemoteJob#runMaterialMasterOnce":
                 return pvaAutoFetchRemoteJob == null ? null : pvaAutoFetchRemoteJob::runMaterialMasterOnce;
+            case "PvaAutoFetchRemoteJob#syncLocationOwnerOnce":
+                return pvaAutoFetchRemoteJob == null ? null : pvaAutoFetchRemoteJob::syncLocationOwnerOnce;
+            case "PvaAutoFetchRemoteJob#runSapInventoryOnce":
+                return pvaAutoFetchRemoteJob == null ? null : pvaAutoFetchRemoteJob::runSapInventoryOnce;
             case "MtrViewMirrorJob#run":
                 return mtrViewMirrorJob == null ? null : mtrViewMirrorJob::run;
             default:
@@ -294,8 +298,18 @@ public class ScheduledTaskSchedulerService implements ApplicationRunner {
 
     private void seedDefaults() {
         for (ScheduledTaskDefinition def : ScheduledTaskDefinitions.all()) {
-            if (repository.findById(def.id) == null) {
+            ScheduledTaskConfig existing = repository.findById(def.id);
+            if (existing == null) {
                 seedOne(def);
+                continue;
+            }
+            // 库存抓取从每周一改为每天：仅迁移旧默认 cron，不覆盖页面上改过的其它表达式
+            if ("PvaAutoFetchRemoteJob#runSapInventoryOnce".equals(def.id)
+                    && "0 15 7 * * MON".equals(existing.cronExpression)) {
+                existing.cronExpression = resolveDefaultCron(def);
+                existing.description = def.defaultDescription;
+                existing.updatedBy = "system";
+                repository.upsert(existing);
             }
         }
     }

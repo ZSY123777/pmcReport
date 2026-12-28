@@ -99,7 +99,7 @@ public class DemandSummaryImporter {
         }
         String sheetLabel = sheet.getSheetName();
         FormulaEvaluator ev = wb.getCreationHelper().createFormulaEvaluator();
-        if (normalizeBomGroupRow && DemandSummaryLayout.UPLOAD_SHEET_RD_BOM.equals(sheetLabel)) {
+        if (normalizeBomGroupRow && DemandSummarySheetNames.isBomDemandDp(sheetLabel)) {
             SheetImportRows rows = resolveImportRows(sheet, ev);
             Row header = sheet.getRow(rows.headerRow - 1);
             DemandSummaryFixedLayout fixed = DemandSummaryFixedLayout.parse(header, ev);

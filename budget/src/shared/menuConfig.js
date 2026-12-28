@@ -111,7 +111,8 @@ export const MENU_DEFAULT = [
         id: 'mcShortage',
         title: '缺料管理',
         items: [
-          { id: 'pvaBottleneckDetail', pageKey: 'pvaBottleneckDetail', label: '瓶颈明细：上传 Excel 原始表 / 按人替换 / 导出', desc: '瓶颈明细', path: '/pvaBottleneckDetail/', type: 'warning', hint: '大替代组、投产计划、BOM、库存等 9 张原始表；大替代组由数据清洗统一同步' },
+          { id: 'pvaBottleneckDetail', pageKey: 'pvaBottleneckDetail', label: '瓶颈明细：上传 Excel 原始表 / 按人替换 / 导出', desc: '瓶颈明细', path: '/pvaBottleneckDetail/', type: 'warning', hint: '上传投产计划、BOM 与分机种备注；主数据/库存/禁用/RD 从公共大表按 BOM 带出' },
+          { id: 'pvaInventoryBlockUpload', pageKey: 'pvaInventoryBlockUpload', label: '库存禁用：上传全量并在线查询', desc: '库存禁用', path: '/pvaInventoryBlockUpload/', type: 'primary', hint: 'WMS禁用合并一人传全量；可按料号/工厂查询并导出' },
           { id: 'pvaArrivalPlanSheet', pageKey: 'pvaArrivalPlanSheet', label: 'TOP7到料计划（飞书版）：飞书在线表按采购锁定筛选', desc: 'TOP7到料计划（飞书版）', path: '/pvaArrivalPlanSheet/', type: 'success', hint: 'RD瓶颈（汇总）在线编辑；每人只看自己 C 列=本人 的行' },
           { id: 'pvaArrivalPlanArchive', pageKey: 'pvaArrivalPlanArchive', label: 'TOP7瓶颈明细汇总：上传 Excel 留档 / 按采购释放可见行', desc: 'TOP7瓶颈明细汇总', path: '/pvaArrivalPlanArchive/', type: 'primary', hint: '每次上传原样存档（样式公式全保留）；表链接不变，无需重新授权；采购只看到自己 C 列的行' },
           // 数据清洗：走权限矩阵。只有被授权 pvaDataClean 页面的账号才能看到入口、才能上传。
@@ -169,7 +170,15 @@ export const MENU_DEFAULT = [
         id: 'mpMasterData',
         title: '主数据',
         items: [
-          pendingMenuItem('mpBasicData', '基础数据（待开发）', '基础数据：来源 SAP 物料主数据（功能待开发）'),
+          {
+            id: 'mpBasicData',
+            pageKey: 'mpBasicData',
+            label: '物料主数据：按料号/物料组查询',
+            desc: '物料主数据',
+            path: '/mpBasicData/',
+            type: 'primary',
+            hint: '每周一 ZMMR001 全表替换后的公共主数据，仅 1000 工厂'
+          },
           {
             id: 'mpProjectBom',
             pageKey: 'mpProjectBom',
@@ -180,7 +189,15 @@ export const MENU_DEFAULT = [
             hint: '第一张表按 Excel 原样显示；版本可筛选、排序、拖列宽，线上用 Univer 编辑'
           },
           pendingMenuItem('mpAltMaterialLib', '替代料库（待开发）', '替代料库：从项目BOM清单获取（功能待开发）'),
-          pendingMenuItem('mpStockOpoQuery', '库存/OPO数据查询（待开发）', '库存/OPO数据查询：来源 SAP（功能待开发）'),
+          {
+            id: 'mpStockOpoQuery',
+            pageKey: 'mpStockOpoQuery',
+            label: '库存/OPO数据查询：按料号/工厂/库位查询',
+            desc: '库存/OPO数据查询',
+            path: '/mpStockOpoQuery/',
+            type: 'primary',
+            hint: '每天 ZPPR041 全表替换后的公共库存，含各工厂库存与 OPO'
+          },
           // 「料号对应项目/PM查询」本地已有 mtrPartQuery，不重复占位
           pendingMenuItem('mpPartReconcile', '料号对账（待开发）', '料号对账（功能待开发）')
         ]
@@ -823,6 +840,14 @@ function buildCatalogItem(ci, sectionTitle) {
       if (/待开发/.test(String(desc || ''))) desc = def.desc
     }
     if (catalogId === 'mpBottleneckBoard' && !def.custom) {
+      if (/待开发/.test(String(label || ''))) label = def.label
+      if (/待开发/.test(String(desc || ''))) desc = def.desc
+    }
+    if (catalogId === 'mpStockOpoQuery' && !def.custom) {
+      if (/待开发/.test(String(label || ''))) label = def.label
+      if (/待开发/.test(String(desc || ''))) desc = def.desc
+    }
+    if (catalogId === 'mpBasicData' && !def.custom) {
       if (/待开发/.test(String(label || ''))) label = def.label
       if (/待开发/.test(String(desc || ''))) desc = def.desc
     }

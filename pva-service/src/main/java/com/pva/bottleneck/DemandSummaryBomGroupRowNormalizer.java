@@ -16,6 +16,14 @@ public final class DemandSummaryBomGroupRowNormalizer {
     private DemandSummaryBomGroupRowNormalizer() {
     }
 
+    /**
+     * 按标记位填充分组：识别「第一个」与「最后一个」光学投产-DP / 瓶颈分配-物料标记，
+     * 两个标记之间全部填对应组——不依赖《》等装饰符号判断边界。
+     * 第一个光学标记常落在「需求用量」固定列，只用来定位起点，不改该列、也不把它当月度列；
+     * 填充从 {@code firstPeriodCol}（需求用量下一列）开始。
+     * 光学投产-DP 区间 = 第一个光学标记列 ~（第一个瓶颈标记列 - 1）；
+     * 瓶颈分配-物料 区间 = 第一个瓶颈标记列 ~ 行尾。
+     */
     public static void normalize(Sheet sheet, int groupRow1Based, int firstPeriodCol) {
         if (sheet == null || groupRow1Based < 1 || firstPeriodCol < 1) {
             return;
@@ -24,9 +32,40 @@ public final class DemandSummaryBomGroupRowNormalizer {
         if (row == null) {
             return;
         }
-        int lastCol = Math.max(lastUsedCol(row, firstPeriodCol), DemandSummaryLayout.MAX_PERIOD_COL);
-        normalizeSpan(row, firstPeriodCol, lastCol, true);
-        normalizeSpan(row, firstPeriodCol, lastCol, false);
+        int lastCol = Math.max(lastUsedCol(row, 1), DemandSummaryLayout.MAX_PERIOD_COL);
+        int opticalFirst = -1;
+        int bnFirst = -1;
+        // 标记可能落在固定列末（如第 26 列「光学投产-DP》」），不能从 firstPeriodCol 才开始找
+        for (int c = 1; c <= lastCol; c++) {
+            String t = cellText(row, c);
+            if (t.isEmpty()) {
+                continue;
+            }
+            boolean bn = matchesBnKeyword(t);
+            boolean optical = matchesOpticalKeyword(t) && !bn;
+            if (optical && opticalFirst < 0) {
+                opticalFirst = c;
+            }
+            if (bn && bnFirst < 0) {
+                bnFirst = c;
+            }
+            if (opticalFirst >= 0 && bnFirst >= 0) {
+                break;
+            }
+        }
+        if (opticalFirst >= 0) {
+            int opticalEnd = bnFirst > opticalFirst ? bnFirst - 1 : lastCol;
+            int fillFrom = Math.max(opticalFirst, firstPeriodCol);
+            for (int c = fillFrom; c <= opticalEnd; c++) {
+                setCell(row, c, BnDemandSummaryValues.GROUP_OPTICAL_DP);
+            }
+        }
+        if (bnFirst >= 0) {
+            int fillFrom = Math.max(bnFirst, firstPeriodCol);
+            for (int c = fillFrom; c <= lastCol; c++) {
+                setCell(row, c, BnDemandSummaryValues.GROUP_BN_ALLOC);
+            }
+        }
     }
 
     /** 读分配类型时也走同一口径（合并格 / 脏标签）。 */
@@ -61,58 +100,6 @@ public final class DemandSummaryBomGroupRowNormalizer {
             return true;
         }
         return !t.contains("》");
-    }
-
-    private static void normalizeSpan(Row row, int fromCol, int lastCol, boolean optical) {
-        String canonical = optical
-                ? BnDemandSummaryValues.GROUP_OPTICAL_DP
-                : BnDemandSummaryValues.GROUP_BN_ALLOC;
-        int c = fromCol;
-        while (c <= lastCol) {
-            String t = cellText(row, c);
-            if (optical ? !matchesOpticalKeyword(t) : !matchesBnKeyword(t)) {
-                c++;
-                continue;
-            }
-            int start = c;
-            int end = start;
-            while (end < lastCol) {
-                String next = cellText(row, end + 1);
-                if (optical) {
-                    if (matchesBnKeyword(next)) {
-                        break;
-                    }
-                    if (isOpticalRightBoundary(cellText(row, end))) {
-                        break;
-                    }
-                } else {
-                    if (matchesOpticalKeyword(next)) {
-                        break;
-                    }
-                    if (isBnRightBoundary(cellText(row, end))) {
-                        break;
-                    }
-                }
-                end++;
-            }
-            if (optical) {
-                if (!isOpticalRightBoundary(cellText(row, end)) && !matchesOpticalKeyword(cellText(row, end))) {
-                    while (end > start && cellText(row, end).isEmpty()) {
-                        end--;
-                    }
-                }
-            } else {
-                if (!isBnRightBoundary(cellText(row, end)) && !matchesBnKeyword(cellText(row, end))) {
-                    while (end > start && cellText(row, end).isEmpty()) {
-                        end--;
-                    }
-                }
-            }
-            for (int col = start; col <= end; col++) {
-                setCell(row, col, canonical);
-            }
-            c = end + 1;
-        }
     }
 
     static boolean matchesOpticalKeyword(String raw) {

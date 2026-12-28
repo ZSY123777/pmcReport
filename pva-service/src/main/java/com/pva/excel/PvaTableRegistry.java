@@ -28,6 +28,7 @@ public final class PvaTableRegistry {
         map.put("bomCatalog", bomCatalog());
         map.put("evbBom", evbBom());
         map.put("materialMaster", materialMaster());
+        map.put("sapInventory", sapInventory());
         map.put("materialProject", materialProject());
         map.put("opoProject", opoProject());
         map.put("materialCategory", materialCategory());
@@ -777,6 +778,32 @@ public final class PvaTableRegistry {
                 col("工厂状态", "PlantStatus", STRING),
                 col("物料组1", "MaterialGroup1", STRING),
                 col("机种", "ModelName", STRING));
+    }
+
+    private static TableSpec sapInventory() {
+        return TableSpec.of("sapInventory", "SAP_INVENTORY", "SAP库存", true,
+                col("工厂", "Plant", STRING),
+                col("物料号", "MaterialNo", STRING),
+                col("物料描述", "MaterialDesc", STRING),
+                col("版次", "MaterialRev", STRING),
+                col("库位", "StorageLocation", STRING),
+                col("库位描述", "StorageDesc", STRING),
+                col("机种", "ModelName", STRING),
+                col("库存数量", "StockQty", DECIMAL),
+                col("预留数量", "ReservedQty", DECIMAL),
+                col("库存汇总", "StockTotal", DECIMAL),
+                col("在外订单-公司间", "ExternalOrder", DECIMAL),
+                col("审核中的PRPO", "PrPoInReview", DECIMAL),
+                col("执行中的PO", "PoInExecution", DECIMAL),
+                col("MES质检库存", "MesQcStock", DECIMAL),
+                col("单价", "UnitPrice", DECIMAL),
+                col("已发货数量", "ShippedQty", DECIMAL),
+                col("在途数量", "InTransitQty", DECIMAL),
+                col("SO未清", "SoOpen", DECIMAL),
+                col("SO未清1", "SoOpenAlt", DECIMAL),
+                col("RD OPR", "RdOpr", DECIMAL),
+                col("非预留投料数量", "NonReservedIssue", DECIMAL),
+                col("库存汇总（考虑非预留投料）", "StockTotalInclNonReserved", DECIMAL));
     }
 
     private static TableSpec materialProject() {
