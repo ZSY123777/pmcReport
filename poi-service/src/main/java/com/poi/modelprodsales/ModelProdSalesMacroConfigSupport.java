@@ -44,7 +44,35 @@ public class ModelProdSalesMacroConfigSupport {
     @Autowired
     private ModelProdSalesSortMapSupport sortMapSupport;
 
+    @Autowired
+    private ModelProdSalesYearWindowSupport yearWindowSupport;
+
+    private volatile Map<String, Object> cachedView;
+
+    public void clearViewCache() {
+        cachedView = null;
+    }
+
     public Map<String, Object> view() {
+        Map<String, Object> hit = cachedView;
+        if (hit != null) {
+            return copyView(hit);
+        }
+        synchronized (this) {
+            if (cachedView != null) {
+                return copyView(cachedView);
+            }
+            Map<String, Object> built = buildView();
+            cachedView = built;
+            return copyView(built);
+        }
+    }
+
+    private static Map<String, Object> copyView(Map<String, Object> src) {
+        return new LinkedHashMap<String, Object>(src);
+    }
+
+    private Map<String, Object> buildView() {
         Map<String, Object> plantView = plantConfigSupport.getConfigView();
         Map<String, Object> out = new LinkedHashMap<String, Object>();
         out.put("plants", plantView.get("plantCodes"));
@@ -91,6 +119,11 @@ public class ModelProdSalesMacroConfigSupport {
         out.putAll(topLayoutSupport.view());
         out.put("groupBlockDept", ModelProdSalesLayout.GROUP_TOTAL_DEPT);
         putSort(out);
+        if (yearWindowSupport != null) {
+            out.putAll(yearWindowSupport.view());
+        } else {
+            out.putAll(ModelProdSalesYearWindowSupport.defaultsView());
+        }
         return out;
     }
 
@@ -153,8 +186,14 @@ public class ModelProdSalesMacroConfigSupport {
     }
 
     private void putHeaders(Map<String, Object> out, String prefix, String scope) {
+        String[] canonicals = new String[HEADER_ROLES.length];
+        for (int i = 0; i < HEADER_ROLES.length; i++) {
+            canonicals[i] = HEADER_ROLES[i][1];
+        }
+        Map<String, List<String>> aliases = headerMetaSupport.headerAliasesForScope(scope, canonicals);
         for (String[] role : HEADER_ROLES) {
-            out.put(prefix + role[0], headerMetaSupport.headerAliases(scope, role[1]));
+            List<String> names = aliases == null ? null : aliases.get(role[1]);
+            out.put(prefix + role[0], names == null ? headerMetaSupport.headerAliases(scope, role[1]) : names);
         }
     }
 

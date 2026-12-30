@@ -101,7 +101,7 @@ public final class ModelProdSalesRollupHeaderValidator {
                 continue;
             }
             List<String> missing = missingExpected(expected, actual);
-            List<String> unexpected = unexpectedHeaders(actual, expected, new LinkedHashSet<String>());
+            List<String> unexpected = unexpectedHeaders(actual, expected, legacyYearHeaders(actual, period));
             if (!missing.isEmpty() || !unexpected.isEmpty()) {
                 issues.add(new ModelProdSalesRollupHeaderIssues(
                         fileLabel, name, missing, unexpected, null));
@@ -254,7 +254,7 @@ public final class ModelProdSalesRollupHeaderValidator {
      * 只认严格的 {@code 2027-02} / {@code 2027/02}。
      * {@code 2027-01-01}、带时分的日期串一律不算远月列，避免 Excel 日期格误推目标月。
      */
-    static YearMonth parseMonthHeader(String label) {
+    public static YearMonth parseMonthHeader(String label) {
         if (label == null || label.trim().isEmpty()) {
             return null;
         }
@@ -290,7 +290,7 @@ public final class ModelProdSalesRollupHeaderValidator {
     static List<String> expectedProjectActiveHeaders(YearMonth period) {
         List<String> headers = new ArrayList<String>(Arrays.asList(
                 ModelProdSalesHeaderCatalog.fillFixedHeaders()));
-        for (Integer year : ModelProdSalesProdSalesDataSupport.projectWeekYears(period)) {
+        for (Integer year : ModelProdSalesProdSalesDataSupport.projectYearsForPeriod(period)) {
             for (int month = 1; month <= ModelProdSalesLayout.MONTHS_PER_YEAR; month++) {
                 for (int week = 0; week < ModelProdSalesLayout.WEEKS_PER_MONTH; week++) {
                     headers.add(ModelProdSalesLayout.weekHeaderText(year, month, week));
@@ -370,7 +370,7 @@ public final class ModelProdSalesRollupHeaderValidator {
                 headers.add(h);
             }
         }
-        List<Integer> years = ModelProdSalesProdSalesDataSupport.yearsCoveringRollingWindow(period);
+        List<Integer> years = ModelProdSalesProdSalesDataSupport.plantYearsForPeriod(period);
         for (Integer year : years) {
             for (int month = 1; month <= ModelProdSalesLayout.MONTHS_PER_YEAR; month++) {
                 headers.add(ModelProdSalesLayout.monthHeaderText(year, month));
@@ -458,6 +458,31 @@ public final class ModelProdSalesRollupHeaderValidator {
             }
         }
         return missing;
+    }
+
+    /** 旧文件上比当前年窗多出来的月列、周列，上传仍认。 */
+    static Set<String> legacyYearHeaders(List<String> actual, YearMonth period) {
+        Set<String> allowed = new LinkedHashSet<String>();
+        if (actual == null) {
+            return allowed;
+        }
+        List<Integer> plantYears = ModelProdSalesProdSalesDataSupport.plantYearsForPeriod(period);
+        for (String label : actual) {
+            if (label == null) {
+                continue;
+            }
+            String text = label.trim();
+            YearMonth monthYm = parseMonthHeader(text);
+            if (monthYm != null && !plantYears.contains(Integer.valueOf(monthYm.getYear()))) {
+                allowed.add(canonicalHeader(text));
+                continue;
+            }
+            int[] week = ModelProdSalesBundleAlignedLayout.parseWeekLabel(text);
+            if (week != null && week.length > 0 && !plantYears.contains(Integer.valueOf(week[0]))) {
+                allowed.add(canonicalHeader(text));
+            }
+        }
+        return allowed;
     }
 
     private static List<String> unexpectedHeaders(List<String> actual, List<String> expected,

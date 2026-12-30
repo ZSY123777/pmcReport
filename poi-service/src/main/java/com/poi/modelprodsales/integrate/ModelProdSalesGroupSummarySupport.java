@@ -60,7 +60,7 @@ public final class ModelProdSalesGroupSummarySupport {
             if (anchor == null) {
                 anchor = YearMonth.now();
             }
-            yearList = ModelProdSalesProdSalesDataSupport.yearsCoveringRollingWindow(anchor);
+            yearList = ModelProdSalesProdSalesDataSupport.plantYearsForPeriod(anchor);
         }
         ModelProdSalesStyles shared = styles != null ? styles : new ModelProdSalesStyles(wb);
         String[] groupHeaders = ModelProdSalesHeaderCatalog.groupFixedHeaders();
@@ -104,7 +104,7 @@ public final class ModelProdSalesGroupSummarySupport {
         if (anchor == null) {
             anchor = YearMonth.now();
         }
-        List<Integer> years = ModelProdSalesProdSalesDataSupport.yearsCoveringRollingWindow(anchor);
+        List<Integer> years = ModelProdSalesProdSalesDataSupport.plantYearsForPeriod(anchor);
         // 套顺序跟分厂；项目信息字段优先从「项目」表读真值，避免分厂公式缓存成 0
         List<ModelProdSalesRecord> projectRecords = scanProjectRecordsPreferProjectSheet(wb, configuredPlantsOnly);
         List<String> plantIds = scanPlantIds(wb, configuredPlantsOnly);
@@ -359,7 +359,7 @@ public final class ModelProdSalesGroupSummarySupport {
         if (anchor == null) {
             anchor = YearMonth.now();
         }
-        List<Integer> years = ModelProdSalesProdSalesDataSupport.yearsCoveringRollingWindow(anchor);
+        List<Integer> years = ModelProdSalesProdSalesDataSupport.plantYearsForPeriod(anchor);
         ModelProdSalesColumnMap cols = new ModelProdSalesColumnMap(years, anchor);
         int catCol = ModelProdSalesHeaderCatalog.plantCategoryColIndex();
         if (catCol < 0) {
@@ -1330,7 +1330,7 @@ public final class ModelProdSalesGroupSummarySupport {
         if (anchor == null) {
             anchor = YearMonth.now();
         }
-        List<Integer> years = ModelProdSalesProdSalesDataSupport.yearsCoveringRollingWindow(anchor);
+        List<Integer> years = ModelProdSalesProdSalesDataSupport.plantYearsForPeriod(anchor);
         ModelProdSalesColumnMap cols = new ModelProdSalesColumnMap(years, anchor);
         int catCol = ModelProdSalesHeaderCatalog.plantCategoryColIndex();
         if (catCol < 0) {

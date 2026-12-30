@@ -95,6 +95,9 @@ public interface ModelProdSalesService {
                                              java.util.List<java.util.List<String>> topDeptLabelSets,
                                              String username);
 
+    /** 保存年度窗口。仅管理用户。 */
+    Map<String, Object> saveYearWindow(String effectiveFrom, String plantYears, String projectYears, String username);
+
     Map<String, Object> uploadPublicWorkbook(MultipartFile file, String sheetName, String username) throws Exception;
 
     /** 上传主数据模板（追加记录） */

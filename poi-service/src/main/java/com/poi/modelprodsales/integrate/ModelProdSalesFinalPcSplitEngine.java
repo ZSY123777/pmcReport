@@ -361,7 +361,7 @@ public final class ModelProdSalesFinalPcSplitEngine {
         if (anchor == null) {
             anchor = YearMonth.now();
         }
-        List<Integer> years = ModelProdSalesProdSalesDataSupport.yearsCoveringRollingWindow(anchor);
+        List<Integer> years = ModelProdSalesProdSalesDataSupport.plantYearsForPeriod(anchor);
         ModelProdSalesColumnMap cols = new ModelProdSalesColumnMap(years, anchor);
         ModelProdSalesStyles styles = new ModelProdSalesStyles(wb);
         int dataStart0 = ModelProdSalesLayout.rowDataStart() - 1;

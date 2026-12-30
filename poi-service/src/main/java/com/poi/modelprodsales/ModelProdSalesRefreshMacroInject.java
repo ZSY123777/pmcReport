@@ -22,6 +22,7 @@ import java.util.zip.ZipOutputStream;
 public final class ModelProdSalesRefreshMacroInject {
 
     private static final String RESOURCE = "/modelprodsales/vbaProject-refresh.bin";
+    private static final String RESOURCE_PROD = "/modelprodsales/vbaProject-refresh-prod.bin";
     private static final String VBA_BIN = "xl/vbaProject.bin";
     private static final String CONTENT_TYPES = "[Content_Types].xml";
     private static final String WORKBOOK_RELS = "xl/_rels/workbook.xml.rels";
@@ -104,11 +105,15 @@ public final class ModelProdSalesRefreshMacroInject {
     }
 
     private static byte[] readResource() throws IOException {
-        InputStream in = ModelProdSalesRefreshMacroInject.class.getResourceAsStream(RESOURCE);
+        String path = ModelProdSalesMacroLinks.localEnv() ? RESOURCE : RESOURCE_PROD;
+        InputStream in = ModelProdSalesRefreshMacroInject.class.getResourceAsStream(path);
         if (in == null) {
             throw new IllegalStateException(
-                    "缺少宏资源 modelprodsales/vbaProject-refresh.bin；"
-                            + "请先运行 resources/modelprodsales/build-refresh-vba.ps1");
+                    "缺少宏资源 modelprodsales/"
+                            + (ModelProdSalesMacroLinks.localEnv()
+                            ? "vbaProject-refresh.bin"
+                            : "vbaProject-refresh-prod.bin")
+                            + "；请先运行 resources/modelprodsales/build-refresh-vba.ps1");
         }
         try {
             return readAll(in);

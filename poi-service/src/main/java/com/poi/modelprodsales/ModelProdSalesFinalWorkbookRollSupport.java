@@ -307,7 +307,7 @@ final class ModelProdSalesFinalWorkbookRollSupport {
             Collections.sort(out);
             return out;
         }
-        return ModelProdSalesProdSalesDataSupport.yearsCoveringRollingWindow(period);
+        return ModelProdSalesProdSalesDataSupport.plantYearsForPeriod(period);
     }
 
     private static SheetPlan buildPlan(Sheet sheet, String name, YearMonth srcYm, YearMonth dstYm) {

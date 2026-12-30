@@ -40,7 +40,7 @@ public final class ModelProdSalesRollupTopRebuildSupport {
                 wb.removeSheetAt(groupIdx);
             }
 
-            List<Integer> years = ModelProdSalesProdSalesDataSupport.yearsCoveringRollingWindow(anchor);
+            List<Integer> years = ModelProdSalesProdSalesDataSupport.plantYearsForPeriod(anchor);
             ModelProdSalesColumnMap cols = new ModelProdSalesColumnMap(years, anchor);
             ModelProdSalesStyles styles = new ModelProdSalesStyles(wb);
             int dataStart0 = ModelProdSalesLayout.rowDataStart() - 1;

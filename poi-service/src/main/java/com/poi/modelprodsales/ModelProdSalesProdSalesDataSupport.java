@@ -54,6 +54,38 @@ public final class ModelProdSalesProdSalesDataSupport {
         return years;
     }
 
+    /**
+     * 分厂、集团汇总该用的年。月版本早于配置的生效起始月时，仍走 {@link #yearsCoveringRollingWindow}。
+     */
+    public static List<Integer> plantYearsForPeriod(YearMonth periodYm) {
+        YearMonth ym = periodYm != null ? periodYm : YearMonth.now();
+        ModelProdSalesYearWindowSupport.Snapshot snap = yearWindow();
+        if (snap.beforeEffective(ym)) {
+            return yearsCoveringRollingWindow(ym);
+        }
+        return new ArrayList<Integer>(snap.plantYears);
+    }
+
+    /**
+     * 项目表该用的年。月版本早于配置的生效起始月时，仍走 {@link #projectWeekYears}。
+     */
+    public static List<Integer> projectYearsForPeriod(YearMonth periodYm) {
+        YearMonth ym = periodYm != null ? periodYm : YearMonth.now();
+        ModelProdSalesYearWindowSupport.Snapshot snap = yearWindow();
+        if (snap.beforeEffective(ym)) {
+            return projectWeekYears(ym);
+        }
+        return new ArrayList<Integer>(snap.projectYears);
+    }
+
+    private static ModelProdSalesYearWindowSupport.Snapshot yearWindow() {
+        ModelProdSalesYearWindowSupport support = ModelProdSalesYearWindowSupport.tryGet();
+        if (support == null) {
+            return ModelProdSalesYearWindowSupport.defaults();
+        }
+        return support.current();
+    }
+
     public static List<ModelProdSalesRecord> extractRecords(Workbook wb) {
         if (wb == null) {
             return List.of();

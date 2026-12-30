@@ -84,6 +84,7 @@ public class ModelProdSalesCapacityService {
         String name = file.getOriginalFilename();
         List<Captured> captured;
         try (Workbook workbook = ModelProdSalesPoiBootstrap.openWorkbook(file.getBytes(), "产能上传")) {
+            com.poi.modelprodsales.integrate.ModelProdSalesPeriodHeaderStandardizeSupport.normalizeWorkbook(workbook);
             captured = ModelProdSalesCapacityCaptureSupport.read(workbook);
         }
         if (captured.isEmpty()) {

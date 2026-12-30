@@ -913,15 +913,21 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
      */
     static List<java.time.YearMonth> resolveRollingMonths(java.time.YearMonth anchor) {
         java.time.YearMonth start = anchor == null ? java.time.YearMonth.now() : anchor;
-        java.util.List<Integer> years = ModelProdSalesProdSalesDataSupport.projectWeekYears(start);
+        java.util.List<Integer> years = ModelProdSalesProdSalesDataSupport.projectYearsForPeriod(start);
         int endYear = years.get(years.size() - 1);
         java.time.YearMonth windowEnd = java.time.YearMonth.of(endYear, 12);
+        java.time.YearMonth windowStart = java.time.YearMonth.of(years.get(0), 1);
+        if (start.isBefore(windowStart)) {
+            start = windowStart;
+        }
         if (start.isAfter(windowEnd)) {
             start = windowEnd;
         }
         List<java.time.YearMonth> out = new ArrayList<>();
         for (java.time.YearMonth ym = start; !ym.isAfter(windowEnd); ym = ym.plusMonths(1)) {
-            out.add(ym);
+            if (years.contains(Integer.valueOf(ym.getYear()))) {
+                out.add(ym);
+            }
         }
         return out;
     }
@@ -931,7 +937,7 @@ public final class ModelProdSalesPersonalDateTemplateSupport {
      */
     public static List<java.time.YearMonth> resolveHistoryMonths(java.time.YearMonth anchor) {
         java.time.YearMonth start = anchor == null ? java.time.YearMonth.now() : anchor;
-        java.util.List<Integer> years = ModelProdSalesProdSalesDataSupport.projectWeekYears(start);
+        java.util.List<Integer> years = ModelProdSalesProdSalesDataSupport.projectYearsForPeriod(start);
         java.time.YearMonth windowStart = java.time.YearMonth.of(years.get(0), 1);
         List<java.time.YearMonth> out = new ArrayList<>();
         for (java.time.YearMonth ym = windowStart; ym.isBefore(start); ym = ym.plusMonths(1)) {

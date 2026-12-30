@@ -51,7 +51,7 @@ public final class ModelProdSalesFinalRollupGroupSummarySupport {
         if (ym == null) {
             ym = YearMonth.now();
         }
-        List<Integer> years = ModelProdSalesProdSalesDataSupport.yearsCoveringRollingWindow(ym);
+        List<Integer> years = ModelProdSalesProdSalesDataSupport.plantYearsForPeriod(ym);
         ModelProdSalesColumnMap cols = new ModelProdSalesColumnMap(years, ym);
 
         YearMonth previous = ModelProdSalesLayout.periodAnchor();

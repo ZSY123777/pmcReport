@@ -224,7 +224,7 @@ public final class ModelProdSalesGroupCheckColumnSupport {
 
     private static int tailColumn(Sheet sheet, YearMonth anchor) {
         try {
-            List<Integer> years = ModelProdSalesProdSalesDataSupport.yearsCoveringRollingWindow(anchor);
+            List<Integer> years = ModelProdSalesProdSalesDataSupport.plantYearsForPeriod(anchor);
             ModelProdSalesColumnMap cols = new ModelProdSalesColumnMap(years, anchor);
             if (cols.weekCount() > 0) {
                 return cols.weekEnd() + 1;
@@ -438,7 +438,7 @@ public final class ModelProdSalesGroupCheckColumnSupport {
         if (anchor == null) {
             return out;
         }
-        List<Integer> years = ModelProdSalesProdSalesDataSupport.yearsCoveringRollingWindow(anchor);
+        List<Integer> years = ModelProdSalesProdSalesDataSupport.plantYearsForPeriod(anchor);
         ModelProdSalesColumnMap cols = new ModelProdSalesColumnMap(years, anchor);
         int yearIdx = years.indexOf(Integer.valueOf(anchor.getYear()));
         if (yearIdx < 0) {

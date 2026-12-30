@@ -166,6 +166,8 @@ final class ModelProdSalesPersonalCollectSupport {
             ModelProdSalesFilledBundleValidateSupport.validate(sheet);
             validateDataSuiteRows(sheet, headerRow0, actual);
             int dataRows = countDataRows(sheet, headerRow0);
+            com.poi.modelprodsales.integrate.ModelProdSalesPeriodHeaderStandardizeSupport
+                    .normalizeWorkbook(wb);
             // 保留原页签名，不再改成「产销数据」或「项目」
             byte[] bytes = ModelProdSalesPublicSheetSupport.keepOnlySheet(
                     wb, sheet, sheet.getSheetName());
@@ -417,6 +419,8 @@ final class ModelProdSalesPersonalCollectSupport {
                 continue;
             }
             try (Workbook src = ModelProdSalesPoiBootstrap.openWorkbook(bytes, "月集成#" + (sourceIdx + 1))) {
+                com.poi.modelprodsales.integrate.ModelProdSalesPeriodHeaderStandardizeSupport
+                        .normalizeWorkbook(src);
                 Sheet sheet = src.getNumberOfSheets() > 0 ? src.getSheetAt(0) : null;
                 if (sheet == null) {
                     continue;
@@ -546,6 +550,11 @@ final class ModelProdSalesPersonalCollectSupport {
             String canon = ModelProdSalesConstants.canonicalFixedHeader(h);
             if (!canon.equals(h)) {
                 out.putIfAbsent(canon, v);
+            }
+            String periodKey = com.poi.modelprodsales.integrate.ModelProdSalesPeriodHeaderStandardizeSupport
+                    .canonicalPeriodHeader(h);
+            if (!periodKey.isEmpty() && !periodKey.equals(h)) {
+                out.putIfAbsent(periodKey, v);
             }
         }
         return out;

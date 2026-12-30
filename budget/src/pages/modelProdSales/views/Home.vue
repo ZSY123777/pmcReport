@@ -87,6 +87,24 @@
                 style="display: none"
                 @change="onMacroInjectFile"
               />
+              <button
+                v-if="authenticated && showLocalYearChange"
+                type="button"
+                class="mps-flow-config-btn"
+                :title="feishuInAppUploadBlocked ? FEISHU_UPLOAD_BLOCK_TIP : '选择本机 Excel，按产销配置年窗出新文件并注入宏。原文件不动，不保存记录'"
+                :disabled="backendOnline === false || yearChanging || feishuInAppUploadBlocked"
+                @click="pickYearChangeFile"
+              >
+                {{ yearChanging ? '改年度中...' : '改年度' }}
+              </button>
+              <input
+                v-if="showLocalYearChange"
+                ref="yearChangeInputRef"
+                type="file"
+                accept=".xlsx,.xlsm,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel.sheet.macroEnabled.12"
+                style="display: none"
+                @change="onYearChangeFile"
+              />
               <ul class="mps-color-legend mps-color-legend--side">
                 <li>
                   <span class="mps-swatch mps-swatch--yellow" aria-hidden="true"></span>
@@ -1741,7 +1759,7 @@
         @closed="onPlantConfigClosed"
       >
         <p v-if="!plantConfigPane" class="mps-dialog-lead">
-          一次只进一块。厂别名称、排序映射、上部 Total、表头、公共数据、产能分开看。
+          一次只进一块。厂别名称、排序映射、上部 Total、表头、年度窗口、公共数据、产能分开看。
         </p>
         <el-alert
           v-if="!mpsIsPageManager"
@@ -1777,6 +1795,13 @@
             <span class="mps-config-entry-main">
               <span class="mps-config-entry-title">表头</span>
               <span class="mps-config-entry-note">项目、分厂、集团汇总各一套。改名和换位只改这一套，旧名字留在「旧表头」。</span>
+            </span>
+            <span class="mps-config-entry-go">进入</span>
+          </button>
+          <button type="button" class="mps-config-entry" @click="plantConfigPane = 'year'">
+            <span class="mps-config-entry-main">
+              <span class="mps-config-entry-title">年度窗口</span>
+              <span class="mps-config-entry-note">从哪个月版本起，项目、分厂、集团汇总各留哪些年。2026 各月仍用原来的两年、三年。</span>
             </span>
             <span class="mps-config-entry-go">进入</span>
           </button>
@@ -1872,6 +1897,26 @@
           >
             添加工厂
           </button>
+          </section>
+        </div>
+        <div v-else-if="plantConfigPane === 'year'" class="mps-config-grid mps-config-grid--single">
+          <section class="mps-config-module">
+            <div class="mps-config-module-head">
+              <h3 class="mps-config-module-title">年度窗口</h3>
+            </div>
+            <p class="mps-config-module-note">生效月及之后，新生成按这里的年出列。分厂和集团汇总用分厂年，项目用项目年。项目年要包含全部分厂年。</p>
+            <label class="mps-year-field">
+              <span>生效起始月</span>
+              <input v-model="yearEffectiveFrom" class="mps-year-input" :disabled="!mpsIsPageManager || plantConfigSaving" placeholder="2027-01">
+            </label>
+            <label class="mps-year-field">
+              <span>分厂、集团汇总年度</span>
+              <input v-model="yearPlantYearsText" class="mps-year-input" :disabled="!mpsIsPageManager || plantConfigSaving" placeholder="2027">
+            </label>
+            <label class="mps-year-field">
+              <span>项目年度</span>
+              <input v-model="yearProjectYearsText" class="mps-year-input" :disabled="!mpsIsPageManager || plantConfigSaving" placeholder="2027,2028">
+            </label>
           </section>
         </div>
         <div v-else-if="plantConfigPane === 'sort'" class="mps-config-grid mps-config-grid--single">
@@ -2378,7 +2423,7 @@
               :disabled="plantConfigPane === 'header'
                 ? (stepHeadersSaving || stepHeadersLoading || !stepHeadersDirtyCount)
                 : (plantConfigSaving || plantConfigLoading)"
-              @click="plantConfigPane === 'header' ? saveStepHeaders() : savePlantConfig()"
+              @click="plantConfigPane === 'header' ? saveStepHeaders() : (plantConfigPane === 'year' ? saveYearWindow() : savePlantConfig())"
             >
               {{ (plantConfigPane === 'header' ? stepHeadersSaving : plantConfigSaving) ? '保存中...' : '保存' }}
             </button>
@@ -2488,6 +2533,7 @@ import {
   downloadRollupSplit,
   downloadRollupSplitAll,
   injectRefreshMacro,
+  yearChangeWorkbook,
   listRollupSplitPeople,
   downloadModelProdSalesMasterDateTemplate,
   downloadModelProdSalesMasterTemplate,
@@ -2525,6 +2571,7 @@ import {
   saveModelProdSalesHeaderMeta,
   getModelProdSalesPlantConfig,
   saveModelProdSalesPlantConfig,
+  saveModelProdSalesYearWindow,
   integrateModelProdSalesPeriod,
   rollupModelProdSales,
   uploadFinalRollup,
@@ -3093,6 +3140,9 @@ const topGroupLabels = ref(TOP_GROUP_DEFAULT.slice())
 const topDeptLabels = ref(TOP_GROUP_FALLBACK.slice())
 const topDeptLabelSets = ref([TOP_GROUP_FALLBACK.slice(), TOP_GROUP_FALLBACK.slice(), TOP_GROUP_FALLBACK.slice()])
 const topDeptNames = ref(['量产', 'RD', '智禾'])
+const yearEffectiveFrom = ref('2027-01')
+const yearPlantYearsText = ref('2027')
+const yearProjectYearsText = ref('2027,2028')
 
 function orderTopLabels(raw) {
   const picked = Array.isArray(raw) ? raw.map((item) => String(item)) : []
@@ -3259,6 +3309,9 @@ async function openPlantConfig() {
       const ordered = orderTopLabels(raw)
       return ordered.length ? ordered : sharedLabels.slice()
     })
+    yearEffectiveFrom.value = String(data?.yearEffectiveFrom || '2027-01')
+    yearPlantYearsText.value = String(data?.yearPlantYearsText || '2027')
+    yearProjectYearsText.value = String(data?.yearProjectYearsText || '2027,2028')
   } catch (e) {
     ElMessage.error(e?.message || String(e))
     plantConfigRows.value = [blankPlantRow('', [])]
@@ -3267,6 +3320,9 @@ async function openPlantConfig() {
     topDeptLabels.value = TOP_GROUP_FALLBACK.slice()
     topDeptNames.value = ['量产', 'RD', '智禾']
     topDeptLabelSets.value = topDeptNames.value.map(() => TOP_GROUP_FALLBACK.slice())
+    yearEffectiveFrom.value = '2027-01'
+    yearPlantYearsText.value = '2027'
+    yearProjectYearsText.value = '2027,2028'
   } finally {
     plantConfigLoading.value = false
   }
@@ -3613,6 +3669,35 @@ function moveTopDept(idx, delta) {
   sets[to] = tmpSet
   topDeptNames.value = next
   topDeptLabelSets.value = sets
+}
+
+async function saveYearWindow() {
+  if (!mpsIsPageManager.value) {
+    ElMessage.warning('仅管理用户可保存产销配置')
+    return
+  }
+  plantConfigSaving.value = true
+  try {
+    const res = await saveModelProdSalesYearWindow(
+      yearEffectiveFrom.value,
+      yearPlantYearsText.value,
+      yearProjectYearsText.value
+    )
+    const code = res?.code
+    const ok = code === undefined || code === 0 || code === 200 || code === '0' || code === '200'
+    if (!ok) {
+      throw new Error(res?.message || '保存失败')
+    }
+    const data = res?.data
+    yearEffectiveFrom.value = String(data?.yearEffectiveFrom || yearEffectiveFrom.value)
+    yearPlantYearsText.value = String(data?.yearPlantYearsText || yearPlantYearsText.value)
+    yearProjectYearsText.value = String(data?.yearProjectYearsText || yearProjectYearsText.value)
+    ElMessage.success(res?.message || '年度窗口已保存')
+  } catch (e) {
+    ElMessage.error(e?.message || String(e))
+  } finally {
+    plantConfigSaving.value = false
+  }
 }
 
 async function savePlantConfig() {
@@ -4706,6 +4791,11 @@ function onWindowResizeForLayout() {
  */
 const embedInParent = isEmbedInParentFrame()
 const showLocalMpsHeader = computed(() => !embedInParent)
+const showLocalYearChange = (() => {
+  if (typeof window === 'undefined') return false
+  const host = String(window.location.hostname || '').toLowerCase()
+  return host === 'localhost' || host === '127.0.0.1' || host === '::1'
+})()
 
 function onEmbedParentShellMessage(ev) {
   if (typeof window === 'undefined') return
@@ -5342,8 +5432,7 @@ async function uploadMineFileCore(file, period, acceptHeaderMismatch, overwriteF
     clearUploadIssues()
     return 'NEED_CONFIRM'
   }
-  const issues = Array.isArray(meta?.header_issues) ? meta.header_issues : []
-  showUploadIssues(issues)
+  clearUploadIssues()
   if (meta?.file_id) {
     personalFiles.value = [meta, ...personalFiles.value.filter(row => row.file_id !== meta.file_id)]
     collectPeriod.value = period
@@ -7161,6 +7250,8 @@ async function downloadMetaFile(meta, options = {}) {
 const splittingRollupFileId = ref(null)
 const macroInjecting = ref(false)
 const macroInjectInputRef = ref(null)
+const yearChanging = ref(false)
+const yearChangeInputRef = ref(null)
 
 function pickMacroInjectFile() {
   if (feishuInAppUploadBlocked.value) {
@@ -7191,6 +7282,38 @@ async function onMacroInjectFile(event) {
     mpsTip('error', error.message || '注入宏失败')
   } finally {
     macroInjecting.value = false
+  }
+}
+
+function pickYearChangeFile() {
+  if (feishuInAppUploadBlocked.value) {
+    mpsTip('warning', FEISHU_UPLOAD_BLOCK_TIP)
+    return
+  }
+  const input = yearChangeInputRef.value
+  if (!input) return
+  input.value = ''
+  input.click()
+}
+
+async function onYearChangeFile(event) {
+  const file = event.target && event.target.files ? event.target.files[0] : null
+  if (event.target) event.target.value = ''
+  if (!file) return
+  const name = String(file.name || '')
+  if (!/\.(xlsx|xlsm)$/i.test(name)) {
+    mpsTip('warning', '请选择 xlsx 或 xlsm')
+    return
+  }
+  const base = name.replace(/\.(xlsx|xlsm)$/i, '') || '产销'
+  yearChanging.value = true
+  try {
+    await yearChangeWorkbook(file, `${base}_改年度.xlsm`)
+    mpsTip('success', '已下载新文件，原文件未改')
+  } catch (error) {
+    mpsTip('error', error.message || '改年度失败')
+  } finally {
+    yearChanging.value = false
   }
 }
 
@@ -9193,6 +9316,22 @@ label.paper-btn.is-disabled {
   color: var(--paper-text-secondary, #6b6458);
   font-size: 12px;
   line-height: 1.55;
+}
+
+.mps-year-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0 0 12px;
+  font-size: 13px;
+}
+
+.mps-year-input {
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid #d8d0c4;
+  border-radius: 6px;
+  font-size: 13px;
 }
 
 .mps-config-list {

@@ -37,6 +37,11 @@ public class ModelProdSalesMacroLinks {
         return value;
     }
 
+    /** 本机接口根才开放改年度。正式环境的宏列表不出现「一键改年度」。 */
+    public static boolean localEnv() {
+        return LOCAL_BASE.equals(currentBase());
+    }
+
     /**
      * 部署启动后读一次源码并算好版本号。之后查询只返回这份，不再读文件、不再重算。
      */
@@ -81,6 +86,9 @@ public class ModelProdSalesMacroLinks {
             String base = normalize(apiBase);
             if (!LOCAL_BASE.equals(base)) {
                 source = source.replace(LOCAL_BASE, base);
+                source = source.replace(
+                        "Public Sub 一键改年度()",
+                        "Public Sub 一键改年度(Optional ByVal 占位 As Byte)");
             }
             return source.getBytes(StandardCharsets.UTF_8);
         } catch (java.io.IOException ex) {

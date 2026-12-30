@@ -21,6 +21,17 @@
       "source": "macroinject/suite-pad/MiSuitePad.bas",
       "customUi": "macroinject/suite-pad/customUI14.xml",
       "customUiTabId": "tabMiSuitePad"
+    },
+    {
+      "id": "rdCheck",
+      "title": "校验表头、机种客户配置表头、月份和日期表头",
+      "summary": "校验投产规划-RD 与销售预测&销售目标的表头、机种客户配置和月份数据。服务端只写宏，不改格子。",
+      "runHint": "下载后用 Excel 打开并启用宏。点「工具 → 识别月份日期表头」看主表月份、日期和副表月份能否对应。点「工具 → 校验表头、机种客户配置表头、月份和日期表头」做分类校验。点「工具 → 校验月份格子数值」比较主副表月份值，不相等只标主表月格。点「工具 → 月份平均到日期」把主表销售预测、销售目标的月份值按当月天数平均写进日期格。点「工具 → 清除校验底色」可还原这些格子原来的底色。",
+      "replaceWarning": "原来的宏会留下。同名模块或同名宏会换成这次注入的。",
+      "bin": "macroinject/rd-check/vbaProject.bin",
+      "source": "macroinject/rd-check/MiRdCheck.bas",
+      "customUi": "macroinject/rd-check/customUI14.xml",
+      "customUiTabId": "tabMiRdCheck"
     }
   ]
 }

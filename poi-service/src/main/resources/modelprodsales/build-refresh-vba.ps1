@@ -20,47 +20,60 @@ if ($code -match 'Public Sub [0-9]') {
 if ($code -match '(?m)^Public Sub[^\r\n]*⑪') {
     throw 'MpsRefresh.bas Public Sub contains ⑪ (not in GBK; becomes ? in bin / inject)'
 }
+if ($code -notmatch '(?m)^Public Sub 一键改年度\(\)\r?$') {
+    throw 'MpsRefresh.bas missing Public Sub 一键改年度()'
+}
+# 正式环境：Optional Byte 后不进 Alt+F8，过程仍在。
+$codeProd = $code -replace '(?m)^Public Sub 一键改年度\(\)\r?$', 'Public Sub 一键改年度(Optional ByVal 占位 As Byte)'
 
 $sec = 'HKCU:\Software\Microsoft\Office\16.0\Excel\Security'
 if (-not (Test-Path $sec)) { New-Item -Path $sec -Force | Out-Null }
 $prev = (Get-ItemProperty -Path $sec -Name AccessVBOM -ErrorAction SilentlyContinue).AccessVBOM
 Set-ItemProperty -Path $sec -Name AccessVBOM -Value 1 -Type DWord
 
-$excel = New-Object -ComObject Excel.Application
-$excel.Visible = $false
-$excel.DisplayAlerts = $false
+function Build-RefreshBin([string]$moduleCode, [string]$outName) {
+    $excel = New-Object -ComObject Excel.Application
+    $excel.Visible = $false
+    $excel.DisplayAlerts = $false
+    try {
+        $wb = $excel.Workbooks.Add()
+        $comp = $wb.VBProject.VBComponents.Add(1)
+        $comp.Name = 'MpsRefresh'
+        $comp.CodeModule.AddFromString($moduleCode)
+        $lines = $comp.CodeModule.CountOfLines
+        if ($lines -lt 1000) { throw ("MpsRefresh too small after AddFromString: lines=" + $lines) }
+        if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
+        $wb.SaveAs($zipPath, 52)
+        $wb.Close($false)
+    } finally {
+        $excel.Quit()
+        [System.Runtime.InteropServices.Marshal]::ReleaseComObject($excel) | Out-Null
+    }
+
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $out = Join-Path $here $outName
+    if (Test-Path $out) { Remove-Item $out -Force }
+    $zip = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
+    try {
+        $entry = $zip.GetEntry('xl/vbaProject.bin')
+        if ($null -eq $entry) { throw 'vbaProject.bin missing' }
+        $fs = [System.IO.File]::Create($out)
+        try {
+            $src = $entry.Open()
+            try { $src.CopyTo($fs) } finally { $src.Close() }
+        } finally { $fs.Close() }
+    } finally { $zip.Dispose() }
+
+    $len = (Get-Item $out).Length
+    if ($len -lt 500000) { throw ("bin too small: " + $len) }
+    Write-Output ($outName + " " + $len)
+}
+
 try {
-    $wb = $excel.Workbooks.Add()
-    $comp = $wb.VBProject.VBComponents.Add(1)
-    $comp.Name = 'MpsRefresh'
-    $comp.CodeModule.AddFromString($code)
-    $lines = $comp.CodeModule.CountOfLines
-    if ($lines -lt 1000) { throw ("MpsRefresh too small after AddFromString: lines=" + $lines) }
-    if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
-    $wb.SaveAs($zipPath, 52)
-    $wb.Close($false)
+    Build-RefreshBin $code 'vbaProject-refresh.bin'
+    Build-RefreshBin $codeProd 'vbaProject-refresh-prod.bin'
 } finally {
-    $excel.Quit()
-    [System.Runtime.InteropServices.Marshal]::ReleaseComObject($excel) | Out-Null
     if ($null -ne $prev) {
         Set-ItemProperty -Path $sec -Name AccessVBOM -Value $prev -Type DWord
     }
 }
-
-Add-Type -AssemblyName System.IO.Compression.FileSystem
-$out = Join-Path $here 'vbaProject-refresh.bin'
-if (Test-Path $out) { Remove-Item $out -Force }
-$zip = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
-try {
-    $entry = $zip.GetEntry('xl/vbaProject.bin')
-    if ($null -eq $entry) { throw 'vbaProject.bin missing' }
-    $fs = [System.IO.File]::Create($out)
-    try {
-        $src = $entry.Open()
-        try { $src.CopyTo($fs) } finally { $src.Close() }
-    } finally { $fs.Close() }
-} finally { $zip.Dispose() }
-
-$len = (Get-Item $out).Length
-if ($len -lt 500000) { throw ("bin too small: " + $len) }
-Write-Output ("BIN " + $len)

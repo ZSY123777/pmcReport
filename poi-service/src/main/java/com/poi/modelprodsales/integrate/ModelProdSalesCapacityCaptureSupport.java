@@ -405,6 +405,9 @@ public final class ModelProdSalesCapacityCaptureSupport {
             }
             String value = values.get(title);
             if (value == null || value.trim().isEmpty()) {
+                value = values.get(ModelProdSalesPeriodHeaderStandardizeSupport.canonicalPeriodHeader(title));
+            }
+            if (value == null || value.trim().isEmpty()) {
                 continue;
             }
             found++;
@@ -428,6 +431,9 @@ public final class ModelProdSalesCapacityCaptureSupport {
                 continue;
             }
             String value = values.get(title);
+            if (value == null || value.trim().isEmpty()) {
+                value = values.get(ModelProdSalesPeriodHeaderStandardizeSupport.canonicalPeriodHeader(title));
+            }
             if (value == null || value.trim().isEmpty()) {
                 continue;
             }
@@ -470,6 +476,10 @@ public final class ModelProdSalesCapacityCaptureSupport {
                 continue;
             }
             into.put(title, value);
+            String canon = ModelProdSalesPeriodHeaderStandardizeSupport.canonicalPeriodHeader(title);
+            if (!canon.isEmpty()) {
+                into.putIfAbsent(canon, value);
+            }
         }
     }
 
@@ -490,11 +500,11 @@ public final class ModelProdSalesCapacityCaptureSupport {
     }
 
     static boolean isMonthHeader(String text) {
-        return text != null && text.trim().matches("\\d{4}-\\d{2}");
+        return com.poi.modelprodsales.rollup.ModelProdSalesRollupHeaderValidator.parseMonthHeader(text) != null;
     }
 
     static boolean isWeekHeader(String text) {
-        return text != null && text.trim().matches("\\d{2}/\\d{1,2}/\\d{1,2}");
+        return ModelProdSalesBundleAlignedLayout.parseWeekLabel(text) != null;
     }
 
     private static boolean skipSheet(String name) {

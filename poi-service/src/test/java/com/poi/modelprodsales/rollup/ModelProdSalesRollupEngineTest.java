@@ -19,7 +19,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ModelProdSalesRollupEngineTest {
@@ -165,14 +164,12 @@ class ModelProdSalesRollupEngineTest {
     }
 
     @Test
-    void rejectsMisalignedHeadersAcrossSources() throws Exception {
-        ModelProdSalesRollupHeaderException ex = assertThrows(ModelProdSalesRollupHeaderException.class,
-                () -> ModelProdSalesRollupEngine.rollup(Arrays.asList(
-                        new ModelProdSalesRollupEngine.NamedBytes("a.xlsx", fullWorkbook("k1", false)),
-                        new ModelProdSalesRollupEngine.NamedBytes("b.xlsx", fullWorkbookWithExtraHeader())),
-                        PERIOD, null));
-        assertTrue(ex.getMessage().contains("表头不一致") || ex.getMessage().contains("对齐"),
-                ex.getMessage());
+    void misalignedHeadersAcrossSourcesStillRollup() throws Exception {
+        ModelProdSalesRollupResult result = ModelProdSalesRollupEngine.rollup(Arrays.asList(
+                new ModelProdSalesRollupEngine.NamedBytes("a.xlsx", fullWorkbook("k1", false)),
+                new ModelProdSalesRollupEngine.NamedBytes("b.xlsx", fullWorkbookWithExtraHeader())),
+                PERIOD, null);
+        assertNotNull(result.getBytes());
     }
 
     @Test

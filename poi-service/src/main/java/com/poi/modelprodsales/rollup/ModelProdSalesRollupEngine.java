@@ -80,11 +80,14 @@ public final class ModelProdSalesRollupEngine {
             boolean keepFormulas) throws Exception {
         List<OpenSource> opened = openSources(sources);
         try {
-            List<ModelProdSalesRollupHeaderIssues> alignIssues = validateSourcesAligned(opened);
-            if (!alignIssues.isEmpty()) {
-                // 最终汇总不按月标准验表头，也不反推「选错月」；只拦各文件同名表表头不对齐
-                throw new ModelProdSalesRollupHeaderException(alignIssues, period, null);
+            List<org.apache.poi.ss.usermodel.Workbook> books = new ArrayList<org.apache.poi.ss.usermodel.Workbook>();
+            for (OpenSource source : opened) {
+                if (source != null && source.workbook != null) {
+                    books.add(source.workbook);
+                }
             }
+            // 周/月表头不齐不拦；先收成同一套标准列再叠。
+            com.poi.modelprodsales.integrate.ModelProdSalesPeriodHeaderStandardizeSupport.alignSources(books);
             try (XSSFWorkbook output = new XSSFWorkbook();
                  ByteArrayOutputStream bytes = new ByteArrayOutputStream()) {
                 List<String> names = targetSheetNames(opened);

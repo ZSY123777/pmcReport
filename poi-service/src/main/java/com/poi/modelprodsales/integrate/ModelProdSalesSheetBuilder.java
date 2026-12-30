@@ -1239,7 +1239,7 @@ public final class ModelProdSalesSheetBuilder {
         YearMonth saved = ModelProdSalesLayout.periodAnchor();
         ModelProdSalesLayout.setPeriodAnchor(anchor);
         try {
-            List<Integer> years = ModelProdSalesProdSalesDataSupport.yearsCoveringRollingWindow(anchor);
+            List<Integer> years = ModelProdSalesProdSalesDataSupport.plantYearsForPeriod(anchor);
             Sheet sheet = wb.createSheet(layoutName);
             ModelProdSalesStyles styles = new ModelProdSalesStyles(wb);
             ModelProdSalesColumnMap cols = new ModelProdSalesColumnMap(years, anchor);

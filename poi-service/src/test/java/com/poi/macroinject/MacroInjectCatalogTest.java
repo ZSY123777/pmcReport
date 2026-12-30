@@ -81,4 +81,45 @@ class MacroInjectCatalogTest {
         assertTrue(bas.contains("匹配上了则不动"));
         assertTrue(bas.contains("按原供应商回填"));
     }
+
+    @Test
+    void rdCheckPackListedAndCompiled() {
+        List<Map<String, Object>> packs = MacroInjectCatalog.listPublicPacks();
+        Map<String, Object> rdCheck = packs.stream()
+                .filter(row -> "rdCheck".equals(row.get("id")))
+                .findFirst()
+                .orElseThrow();
+        assertEquals("校验表头、机种客户配置表头、月份和日期表头", rdCheck.get("title"));
+        MacroInjectPack pack = MacroInjectCatalog.requirePack("rdCheck");
+        byte[] bin = MacroInjectCatalog.readResource(pack.getBinResource(), "missing bin");
+        assertTrue(bin.length > 1000);
+        byte[] ui = MacroInjectCatalog.readResource(pack.getCustomUiResource(), "missing ui");
+        String xml = new String(ui, StandardCharsets.UTF_8);
+        assertTrue(xml.contains("tabMiRdCheck"));
+        assertTrue(xml.contains("校验表头、机种客户配置表头、月份和日期表头"));
+        assertTrue(xml.contains("清除校验底色"));
+        assertTrue(xml.contains("MiClearRdCheck"));
+        assertTrue(xml.contains("识别月份日期表头"));
+        assertTrue(xml.contains("MiRunRdHeaderCheck"));
+        assertTrue(xml.contains("校验月份格子数值"));
+        assertTrue(xml.contains("MiRunRdMonthValueCheck"));
+        assertTrue(xml.contains("月份平均到日期"));
+        assertTrue(xml.contains("MiRunRdMonthToDate"));
+        byte[] source = MacroInjectCatalog.readResource(pack.getSourceResource(), "missing source");
+        assertEquals(MacroInjectCatalog.sha256Hex(source), MacroInjectCatalog.revisionOf(pack));
+        String bas = new String(source, StandardCharsets.UTF_8);
+        assertTrue(bas.contains("宏版本可用"));
+        assertTrue(bas.contains("MiRev_rdCheck"));
+        assertTrue(bas.contains("投产规划-RD"));
+        assertTrue(bas.contains("销售预测&销售目标"));
+        assertTrue(bas.contains("业务分类"));
+        assertTrue(bas.contains("销售预测"));
+        assertTrue(bas.contains("销售目标"));
+        assertTrue(bas.contains("CustomXMLParts"));
+        assertTrue(bas.contains("清除校验底色"));
+        assertTrue(bas.contains("识别月份日期表头"));
+        assertTrue(bas.contains("校验月份格子数值"));
+        assertTrue(bas.contains("月份平均到日期"));
+        assertFalse(bas.contains("Worksheets.Add"));
+    }
 }

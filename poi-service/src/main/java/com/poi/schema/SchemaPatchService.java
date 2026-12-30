@@ -96,6 +96,7 @@ public class SchemaPatchService {
             new PatchDef("model_prod_sales_capacity", "model_prod_sales_capacity.sql"),
             new PatchDef("model_prod_sales_plant_former", "model_prod_sales_plant_former.sql"),
             new PatchDef("model_prod_sales_top_layout", "model_prod_sales_top_layout.sql"),
+            new PatchDef("model_prod_sales_year_window", "model_prod_sales_year_window.sql"),
             new PatchDef("model_prod_sales_page_manager", "model_prod_sales_page_manager.sql"),
             new PatchDef("sys_biz_audit_log", "sys_biz_audit_log.sql"),
             new PatchDef("sys_log_query_perf", "sys_log_query_perf_patch.sql"),

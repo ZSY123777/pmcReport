@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<customUI xmlns="http://schemas.microsoft.com/office/2009/07/customui">
+  <ribbon>
+    <tabs>
+      <tab id="tabMiRdCheck" label="工具" insertAfterMso="TabHome">
+        <group id="grpMiRdCheck" label="校验">
+          <button id="btnMiRdCheck" label="校验表头、机种客户配置表头、月份和日期表头" imageMso="ReviewCompareTwoVersions" onAction="MiRunRdCheck"/>
+          <button id="btnMiClearRdCheck" label="清除校验底色" imageMso="ClearFormatting" onAction="MiClearRdCheck"/>
+          <button id="btnMiRdHeaderCheck" label="识别月份日期表头" imageMso="HeaderFooterCurrentDate" onAction="MiRunRdHeaderCheck"/>
+          <button id="btnMiRdMonthValueCheck" label="校验月份格子数值" imageMso="ShowFormulas" onAction="MiRunRdMonthValueCheck"/>
+          <button id="btnMiRdMonthToDate" label="月份平均到日期" imageMso="TableColumnsInsertLeft" onAction="MiRunRdMonthToDate"/>
+        </group>
+      </tab>
+    </tabs>
+  </ribbon>
+</customUI>

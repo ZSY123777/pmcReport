@@ -120,7 +120,7 @@ public final class ModelProdSalesLegacyConfigAlignSupport {
         }
         List<Integer> years = yearsOnSheets(xssf);
         if (years.isEmpty()) {
-            years = ModelProdSalesProdSalesDataSupport.yearsCoveringRollingWindow(anchor);
+            years = ModelProdSalesProdSalesDataSupport.plantYearsForPeriod(anchor);
         }
         ModelProdSalesColumnMap cols = new ModelProdSalesColumnMap(years, anchor);
         ModelProdSalesStyles styles = new ModelProdSalesStyles(xssf);

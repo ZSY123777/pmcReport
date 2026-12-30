@@ -53,25 +53,23 @@ class ModelProdSalesPersonalDateTemplateSupportTest {
     void historyWindow_januaryCoversPreviousFullYear() throws Exception {
         YearMonth anchor = YearMonth.of(2027, 1);
         List<YearMonth> hist = ModelProdSalesPersonalDateTemplateSupport.resolveHistoryMonths(anchor);
-        assertEquals(12, hist.size());
-        assertEquals(YearMonth.of(2026, 1), hist.get(0));
-        assertEquals(YearMonth.of(2026, 12), hist.get(11));
+        assertEquals(0, hist.size());
         List<YearMonth> rolling = ModelProdSalesPersonalDateTemplateSupport.resolveRollingMonths(anchor);
         assertEquals(24, rolling.size());
         assertEquals(YearMonth.of(2027, 1), rolling.get(0));
         assertEquals(YearMonth.of(2028, 12), rolling.get(23));
         ModelProdSalesPersonalDateTemplateSupport.DateCols cols =
                 ModelProdSalesPersonalDateTemplateSupport.DateCols.of(anchor);
-        assertEquals(YearMonth.of(2026, 1), cols.historyWeeks.get(0));
+        assertTrue(cols.historyWeeks.isEmpty());
         assertEquals(YearMonth.of(2028, 12), cols.weekOnly.get(cols.weekOnly.size() - 1));
-        assertEquals("26/1/1", ModelProdSalesLayout.weekHeaderText(2026, 1, 0));
+        assertEquals("27/1/1", ModelProdSalesLayout.weekHeaderText(2027, 1, 0));
         assertEquals("28/12/22", ModelProdSalesLayout.weekHeaderText(2028, 12, 3));
         byte[] bytes = ModelProdSalesPersonalDateTemplateSupport.buildHeaderOnlyDateTemplate(anchor);
         try (Workbook wb = new XSSFWorkbook(new java.io.ByteArrayInputStream(bytes))) {
             Sheet sheet = wb.getSheet(ModelProdSalesConstants.PROJECT_SUMMARY_SHEET_NAME);
             int headerIdx = ModelProdSalesConstants.DATE_TEMPLATE_HEADER_ROW - 1;
             Row header = sheet.getRow(headerIdx);
-            assertEquals("26/1/1", header.getCell(cols.historyStart).getStringCellValue());
+            assertEquals("27/1/1", header.getCell(cols.weekStart).getStringCellValue());
             assertEquals("28/12/22", header.getCell(cols.totalCols - 1).getStringCellValue());
             assertEquals("@", header.getCell(cols.weekStart).getCellStyle().getDataFormatString());
         }

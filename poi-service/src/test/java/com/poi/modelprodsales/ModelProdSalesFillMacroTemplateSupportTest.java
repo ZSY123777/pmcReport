@@ -32,7 +32,7 @@ class ModelProdSalesFillMacroTemplateSupportTest {
             Row header = values.getRow(1);
             Cell first = header.getCell(cols.historyStart);
             Cell last = header.getCell(cols.totalCols - 1);
-            assertEquals(ModelProdSalesLayout.weekHeaderText(2026, 1, 0), first.getStringCellValue());
+            assertEquals(ModelProdSalesLayout.weekHeaderText(2027, 1, 0), first.getStringCellValue());
             assertEquals(ModelProdSalesLayout.weekHeaderText(2028, 12, 3), last.getStringCellValue());
             assertEquals(0, first.getCellStyle().getIndex());
             assertEquals(0, last.getCellStyle().getDataFormat());

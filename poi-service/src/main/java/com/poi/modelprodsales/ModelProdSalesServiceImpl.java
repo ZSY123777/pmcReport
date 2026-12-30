@@ -70,6 +70,9 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
     private ModelProdSalesTopLayoutSupport topLayoutSupport;
 
     @Autowired
+    private ModelProdSalesYearWindowSupport yearWindowSupport;
+
+    @Autowired
     private ModelProdSalesMacroConfigSupport macroConfigSupport;
 
     @Autowired
@@ -96,7 +99,9 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
 
     @Override
     public Map<String, Object> saveHeaderColEdits(List<Map<String, Object>> edits, List<Long> order) {
-        return headerMetaSupport.saveColEdits(edits, order);
+        Map<String, Object> saved = headerMetaSupport.saveColEdits(edits, order);
+        macroConfigSupport.clearViewCache();
+        return saved;
     }
 
     @Override
@@ -105,6 +110,7 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
         view.put("sortRows", sortMapSupport.viewRows());
         view.put("sortSource", sortMapSupport.source());
         view.putAll(topLayoutSupport.view());
+        view.putAll(yearWindowSupport.view());
         return view;
     }
 
@@ -124,6 +130,7 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
         if (topGroupLabels != null || topDeptNames != null || topDeptLabels != null) {
             topLayoutSupport.replace(topGroupLabels, topDeptNames, topDeptLabels, actor);
         }
+        macroConfigSupport.clearViewCache();
         return getPlantConfig();
     }
 
@@ -143,12 +150,22 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
         if (topDeptLabelSets != null) {
             topLayoutSupport.replaceEach(topGroupLabels, topDeptNames, topDeptLabelSets, actor);
         }
+        macroConfigSupport.clearViewCache();
         return getPlantConfig();
     }
 
     @Override
     public Map<String, Object> getMacroConfig() {
         return macroConfigSupport.view();
+    }
+
+    @Override
+    public Map<String, Object> saveYearWindow(String effectiveFrom, String plantYears, String projectYears,
+                                              String username) {
+        String actor = requireManager(username, "仅管理用户可保存产销配置");
+        yearWindowSupport.replace(effectiveFrom, plantYears, projectYears, actor);
+        macroConfigSupport.clearViewCache();
+        return getPlantConfig();
     }
 
     @Override
@@ -366,30 +383,7 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
         String periodLabel = ModelProdSalesPersonalCollectSupport.periodVersionLabel(ym);
         ModelProdSalesPersonalCollectSupport.ExtractResult extracted = ModelProdSalesPersonalCollectSupport
                 .extractAndValidate(file.getBytes(), ym);
-
-        if (!extracted.headerOk() && !acceptHeaderMismatch) {
-            Map<String, Object> confirm = new java.util.LinkedHashMap<>();
-            confirm.put("need_header_confirm", true);
-            confirm.put("header_ok", false);
-            // 前端只展示反推文案，不罗列缺列
-            confirm.put("header_issues", java.util.Collections.emptyList());
-            confirm.put("period", periodKey);
-            confirm.put("period_label", periodLabel);
-            confirm.put("data_row_count", extracted.dataRowCount);
-            confirm.put("file_name", file.getOriginalFilename());
-            confirm.put("overwrite_file_id", overwriteFileId);
-            java.time.YearMonth suggested = extracted.suggestedPeriod;
-            if (suggested != null) {
-                confirm.put("suggested_period", ModelProdSalesPersonalCollectSupport.periodKey(suggested));
-                confirm.put("suggested_period_label",
-                        ModelProdSalesPersonalCollectSupport.periodVersionLabel(suggested));
-            }
-            confirm.put("message", ModelProdSalesPersonalCollectSupport.formatHeaderMismatchMessage(
-                    ym, suggested));
-            log.info("机种产销个人上传表头确认 period={} suggested={} issueCount={}",
-                    periodKey, suggested, extracted.headerIssues == null ? 0 : extracted.headerIssues.size());
-            return confirm;
-        }
+        // 周/月表头不齐也入库；月集成按表头名落到当月标准列。
 
         String orig = file.getOriginalFilename();
         String safeName = (orig == null || orig.isBlank())
@@ -425,22 +419,9 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
         meta.put("header_issues", extracted.headerIssues);
         meta.put("header_forced", acceptHeaderMismatch && !extracted.headerOk());
         if (overwritten) {
-            if (!extracted.headerOk()) {
-                meta.put("message", "已覆盖「" + periodLabel
-                        + "」本条记录（表头与模板不一致，已按确认入库；覆盖前版本可在历史记录查看）");
-                meta.put("remark", String.join("；", extracted.headerIssues));
-            } else {
-                meta.put("message", "已覆盖「" + periodLabel + "」本条记录（覆盖前版本可在历史记录查看）");
-                meta.put("remark", "");
-            }
+            meta.put("message", "已覆盖「" + periodLabel + "」本条记录（覆盖前版本可在历史记录查看）");
+            meta.put("remark", "");
             log.info("机种产销个人产销数据已覆盖 fileId={} user={} period={} headerOk={} forced={}",
-                    excelFile.getId(), actor, periodKey, extracted.headerOk(),
-                    acceptHeaderMismatch && !extracted.headerOk());
-        } else if (!extracted.headerOk()) {
-            meta.put("message", "已上传到「" + periodLabel
-                    + "」（表头与模板不一致，已按确认入库；建议修正后重传）");
-            meta.put("remark", String.join("；", extracted.headerIssues));
-            log.info("机种产销个人产销数据已追加 fileId={} user={} period={} headerOk={} forced={}",
                     excelFile.getId(), actor, periodKey, extracted.headerOk(),
                     acceptHeaderMismatch && !extracted.headerOk());
         } else {
@@ -610,16 +591,7 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
             if (f == null || f.getFileData() == null || f.getFileData().length == 0) {
                 continue;
             }
-            ModelProdSalesPersonalCollectSupport.ExtractResult checked = ModelProdSalesPersonalCollectSupport
-                    .extractAndValidate(f.getFileData(), ym);
-            if (!checked.headerOk()) {
-                Map<String, Object> one = new LinkedHashMap<>();
-                one.put("file_id", f.getId());
-                one.put("file_name", f.getFileName());
-                one.put("uploader_username", f.getUploaderUsername());
-                one.put("header_issues", checked.headerIssues);
-                headerFileIssues.add(one);
-            }
+            ModelProdSalesPersonalCollectSupport.extractAndValidate(f.getFileData(), ym);
             blobs.add(f.getFileData());
             String u = normalizeUsername(f.getUploaderUsername());
             if (StringUtils.hasText(u)) {
@@ -629,20 +601,7 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
         if (blobs.isEmpty()) {
             throw new IllegalArgumentException("「" + periodLabel + "」文件内容为空，无法叠加");
         }
-        if (!headerFileIssues.isEmpty() && !acceptStandardHeader) {
-            Map<String, Object> meta = new LinkedHashMap<>();
-            meta.put("need_header_confirm", true);
-            meta.put("period", periodKey);
-            meta.put("period_label", periodLabel);
-            meta.put("header_file_issues", headerFileIssues);
-            meta.put("bad_file_count", headerFileIssues.size());
-            meta.put("message", "「" + periodLabel + "」有 "
-                    + headerFileIssues.size()
-                    + " 个上传 Excel 的表头与该月标准表头不一致。是否仍按标准表头去集成数据？");
-            log.info("机种产销月集成表头确认 period={} badFiles={}", periodKey, headerFileIssues.size());
-            return meta;
-        }
-
+        // 周/月表头不齐不再确认；叠加时按表头名落到当月标准列。
         ModelProdSalesPersonalCollectSupport.StackResult stacked = ModelProdSalesPersonalCollectSupport
                 .stackPeriodFiles(blobs, ym);
 
@@ -1351,7 +1310,7 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
         java.time.YearMonth ym = ModelProdSalesPersonalCollectSupport.parsePeriod(bundle.getSheetName());
         String periodKey = ModelProdSalesPersonalCollectSupport.periodKey(ym);
         String periodLabel = ModelProdSalesPersonalCollectSupport.periodVersionLabel(ym);
-        List<Integer> yearList = ModelProdSalesProdSalesDataSupport.yearsCoveringRollingWindow(ym);
+        List<Integer> yearList = ModelProdSalesProdSalesDataSupport.plantYearsForPeriod(ym);
         boolean formulaMode = !ModelProdSalesConstants.isDataMode(mode);
         // 页面上的公式版、数据版都走落点周写入。A/B/C 只留给仍显式传入的旧入口。
         // 数据版与公式版同一套公式，生成后再把厂别周格固化成数值。
@@ -2005,18 +1964,8 @@ public class ModelProdSalesServiceImpl implements ModelProdSalesService {
             openMs = System.currentTimeMillis() - tAll;
             sheetCount = wb.getNumberOfSheets();
             long t1 = System.currentTimeMillis();
-            com.poi.modelprodsales.rollup.ModelProdSalesRollupHeaderValidator.ValidateResult vr = com.poi.modelprodsales.rollup.ModelProdSalesRollupHeaderValidator
-                    .validateDetailed(
-                            wb, fileName, ym);
+            // 只确认文件能打开。周/月表头不齐不拦，汇总时再收成同一套列。
             headerMs = System.currentTimeMillis() - t1;
-            // 全周表没有「窗口起点」可反推：以用户选的目标月为准。
-            // 表头对所选月通过就入库；对不上只报表头不对，不再弹「上传到X月去」。
-            if (!vr.issues.isEmpty()) {
-                throw new com.poi.modelprodsales.rollup.ModelProdSalesRollupHeaderException(
-                        vr.issues, ym, null);
-            }
-        } catch (com.poi.modelprodsales.rollup.ModelProdSalesRollupHeaderException hex) {
-            throw new IllegalArgumentException(formatRollupHeaderMessage(hex), hex);
         }
         long tDb = System.currentTimeMillis();
         ExcelFile saved = saveUploadedBytes(fileName, bytes,

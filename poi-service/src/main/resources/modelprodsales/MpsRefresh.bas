@@ -1,5 +1,5 @@
 Attribute VB_Name = "MpsRefresh"
-' 宏列表顺序：⑴拆分 ⑵项目增删 ⑶提交手改 ⑷生成产销 ⑸刷新月格 ⑹映射排序 ⑺校验 ⑻去掉底色 ⑼同步项目信息 ⑽批量统一格式 ⑾公式转数值 ⑿修复瓶颈公式。
+' 宏列表顺序：⑴拆分 ⑵项目增删 ⑶提交手改 ⑷生成产销 ⑸刷新月格 ⑹映射排序 ⑺校验 ⑻去掉底色 ⑼同步项目信息 ⑽批量统一格式 ⑾公式转数值 ⑿修复瓶颈公式 一键改年度。
 ' 公式转数值：列出本工作簿里的表，可选几张，也可全部。不读产销配置。
 ' ⑽批量统一格式：数据区项目信息列先整块拆开，再检查空行并补公式，然后假合并。已有内容不改。
 ' ⑿修复瓶颈公式：独立写公式（不调用刷新项目瓶颈合计）；只改项目表瓶颈物料周/月，其它表/行不动。
@@ -7,7 +7,7 @@ Attribute VB_Name = "MpsRefresh"
 ' ②数值版与⑤算法相同，但月格、上部、返修写成数。⑤本身仍写公式。数值版和重新下载不出现在宏列表。
 ' 各宏开始时自己核对版本。旧表认源码仍靠 Sub ①生成产销模板 这几个字，不认宏自己的编号。
 ' 格式只交给「样式格式刷」（及逻辑宏收尾调用的同一套）。其它宏只写数/公式/增删行，不中途假合并、不铺数据区边框。
-' 厂别、表头、上部类别、套内类别都从产销配置接口读，不在这里写死。
+' 厂别、表头、上部类别、套内类别、年度窗口都从产销配置接口读，不在这里写死。
 ' 每个宏开始时读一次产销配置，进到各张表之后不再读。公式用相对引用，不写 $。
 ' 执行前对一下宏版本。对不上服务器上的号，当前这份不改表；换上服务器的宏之后才继续。
 
@@ -46,9 +46,14 @@ Private 配置上部各自 As Collection
 Private 配置分厂表头 As Collection
 Private 配置分厂合计名 As String
 Private 配置分厂备注名 As String
+Private 配置生效月 As String
+Private 配置分厂年 As Collection
+Private 配置项目年 As Collection
+Private 本次月版本 As String
 Private 配置表头行 As Long
 Private 配置数据起 As Long
 Private 配置已读 As Boolean
+Private 上次配置读取秒 As Single
 Private 销售前缀 As String
 Private PMC名 As String
 Private 项目瓶颈名 As String
@@ -81,6 +86,10 @@ Private 进度名 As String
 Private 进度已做 As Long
 Private 进度一共 As Long
 Private 最后一步 As String
+Private 改年度失败位置 As String
+Private 改年度失败原公式 As String
+Private 改年度失败新公式 As String
+Private 改年度失败日志 As String
 ' 亮状态栏为了先画出左下角，会临时改成手动计算。结束时按这里还原，避免把用户原来的自动重算留成手动。
 Private 按住过计算 As Boolean
 Private 按住前计算 As XlCalculation
@@ -209,6 +218,13 @@ End Function
 
 Private Function 配置地址() As String
     配置地址 = 接口根() & "/model-prod-sales/macro-config"
+End Function
+
+' 改年度只在本机接口根可用。正式环境的宏列表不出现这一项。
+Private Function 本地改年度可用() As Boolean
+    Dim root As String
+    root = LCase$(接口根())
+    本地改年度可用 = (InStr(root, "127.0.0.1") > 0) Or (InStr(root, "localhost") > 0)
 End Function
 
 Private Function 读名称(ByVal name As String) As String
@@ -515,6 +531,11 @@ End Sub
 ' Alt+F8：修复瓶颈公式。只重写「项目」瓶颈物料周/月合计。各分厂按当前表头同名列取「瓶颈投产-物料」，行按套对齐。
 Public Sub ⑿修复瓶颈公式()
     修复项目瓶颈物料实现
+End Sub
+
+' Alt+F8：按产销配置的年度窗口改表。旧表改名为「旧_原名」，新表仍用原名。
+Public Sub 一键改年度()
+    一键改年度实现
 End Sub
 
 ' 旧名。写成 Byte 后不进宏列表；已有调用仍转到同一套实现。
@@ -3046,6 +3067,8 @@ Public Sub 样式格式刷(Optional ByVal 占位 As Byte)
     Dim secAll As Single
 
     If Not 读取配置(True) Then Exit Sub
+    本次月版本 = ""
+    If Not 确保月版本("样式格式刷") Then Exit Sub
     准备快查
     On Error GoTo Clean
     oldCalc = Application.Calculation
@@ -3940,6 +3963,14 @@ Private Sub 刷分厂集团表头内容样式(ByVal ws As Worksheet, ByVal heade
     On Error GoTo 0
     ' 正式表头：按位置套自己的标准格式。月区 yyyy-MM，周区 yy/m/d；现字不对才改，不看格子里填了啥来猜。
     firstYear = 按位置对齐月周表头(ws, header, catCol, lastCol, totalCol, remarkCol)
+    ' 列数对不上年窗时，仍把能认出来的月格、周格收成标准字。
+    For c = 1 To lastCol
+        Set target = 可刷格(ws.Cells(header, c))
+        If target Is Nothing Then GoTo NextCanonHead
+        hint = 月周区位置提示(c, catCol, totalCol, remarkCol)
+        If hint = 1 Or hint = 2 Then 规范一格月周表头 target, hint, yy, mm, dd
+NextCanonHead:
+    Next c
     清表头字缓存 ws
     For c = 1 To lastCol
         Set target = 可刷格(ws.Cells(header, c))
@@ -4059,7 +4090,7 @@ Private Function 表头最早年(ByVal ws As Worksheet, ByVal header As Long, By
             If firstYear = 0 Or yy < firstYear Then firstYear = yy
         End If
     Next c
-    If firstYear = 0 Then firstYear = Year(Date)
+    If firstYear = 0 Then firstYear = 厂别标准起始年()
     表头最早年 = firstYear
 End Function
 
@@ -4151,17 +4182,205 @@ Private Function 月周区位置提示(ByVal col As Long, ByVal catCol As Long, 
     End If
 End Function
 
-' 对齐 Java yearsCoveringRollingWindow：返回厂别两个自然年的起始年。
+' 分厂年窗的起始年。早于生效月仍按旧两年；否则取配置里第一个分厂年。
 Private Function 厂别标准起始年() As Long
     Dim y As Long
     Dim m As Long
-    y = Year(Date)
-    m = Month(Date)
-    If m = 1 Or y >= 2027 Then
-        厂别标准起始年 = y - 1
-    Else
-        厂别标准起始年 = y
+    Dim period As String
+    period = 本次月版本
+    If Len(period) = 0 Then period = Format$(Date, "yyyy-mm")
+    If 月版本早于生效(period) Then
+        y = CLng(Left$(period, 4))
+        m = CLng(Right$(period, 2))
+        If m = 1 Or y >= 2027 Then
+            厂别标准起始年 = y - 1
+        Else
+            厂别标准起始年 = y
+        End If
+        Exit Function
     End If
+    If Not 配置分厂年 Is Nothing Then
+        If 配置分厂年.Count > 0 Then
+            厂别标准起始年 = CLng(配置分厂年(1))
+            Exit Function
+        End If
+    End If
+    厂别标准起始年 = 2027
+End Function
+
+Private Function 月版本早于生效(ByVal period As String) As Boolean
+    Dim p As String
+    Dim e As String
+    p = 规范年月(period)
+    e = 规范年月(配置生效月)
+    If Len(p) = 0 Or Len(e) = 0 Then Exit Function
+    月版本早于生效 = (p < e)
+End Function
+
+Private Function 年在配置里(ByVal years As Collection, ByVal y As Long) As Boolean
+    Dim i As Long
+    If years Is Nothing Then Exit Function
+    For i = 1 To years.Count
+        If CLng(years(i)) = y Then
+            年在配置里 = True
+            Exit Function
+        End If
+    Next i
+End Function
+
+Private Function 确保月版本(ByVal 标题 As String) As Boolean
+    Dim raw As String
+    Dim period As String
+    If Len(本次月版本) > 0 Then
+        确保月版本 = True
+        Exit Function
+    End If
+    raw = InputBox("本文件月版本（年-月）：", 标题, Format$(Date, "yyyy-mm"))
+    period = 规范年月(raw)
+    If Len(period) = 0 Then
+        弹出 "月份请按年-月填写，例如 2027-01。", vbExclamation, 标题
+        Exit Function
+    End If
+    本次月版本 = period
+    确保月版本 = True
+End Function
+
+Private Function 本次分厂年列表() As Collection
+    Dim result As New Collection
+    Dim period As String
+    Dim y As Long
+    Dim m As Long
+    Dim i As Long
+    Set 本次分厂年列表 = result
+    period = 本次月版本
+    If Len(period) = 0 Then period = Format$(Date, "yyyy-mm")
+    period = 规范年月(period)
+    If Len(period) = 0 Then period = Format$(Date, "yyyy-mm")
+    If 月版本早于生效(period) Then
+        y = CLng(Left$(period, 4))
+        m = CLng(Right$(period, 2))
+        If m = 1 Or y >= 2027 Then
+            result.Add CStr(y - 1)
+            result.Add CStr(y)
+        Else
+            result.Add CStr(y)
+            result.Add CStr(y + 1)
+        End If
+        Exit Function
+    End If
+    If Not 配置分厂年 Is Nothing Then
+        For i = 1 To 配置分厂年.Count
+            result.Add CStr(配置分厂年(i))
+        Next i
+    End If
+    If result.Count = 0 Then result.Add "2027"
+End Function
+
+Private Function 本次项目年列表() As Collection
+    Dim result As New Collection
+    Dim plant As Collection
+    Dim period As String
+    Dim y As Long
+    Dim firstY As Long
+    Dim lastY As Long
+    Dim i As Long
+    Set 本次项目年列表 = result
+    period = 本次月版本
+    If Len(period) = 0 Then period = Format$(Date, "yyyy-mm")
+    period = 规范年月(period)
+    If Len(period) = 0 Then period = Format$(Date, "yyyy-mm")
+    If 月版本早于生效(period) Then
+        Set plant = 本次分厂年列表()
+        firstY = CLng(plant(1))
+        lastY = CLng(plant(plant.Count)) + 1
+        For y = firstY To lastY
+            result.Add CStr(y)
+        Next y
+        Exit Function
+    End If
+    If Not 配置项目年 Is Nothing Then
+        For i = 1 To 配置项目年.Count
+            result.Add CStr(配置项目年(i))
+        Next i
+    End If
+    If result.Count = 0 Then
+        result.Add "2027"
+        result.Add "2028"
+    End If
+End Function
+
+Private Function 年窗对得上() As Boolean
+    Dim ws As Worksheet
+    Dim bad As String
+    准备快查
+    For Each ws In 本工作簿.Worksheets
+        If Right$(ws.Name, Len("_新年度")) = "_新年度" Then GoTo NextSheet
+        If 年度是旧表名(ws.Name) Then GoTo NextSheet
+        If 是五百零一表(ws) Then GoTo NextSheet
+        If 是项目表(ws) Then
+            If Not 一张表年窗对得上(ws, True) Then
+                bad = bad & "「" & ws.Name & "」"
+            End If
+        ElseIf 是分厂表(ws) Or 是集团汇总表(ws.Name) Then
+            If Not 一张表年窗对得上(ws, False) Then
+                bad = bad & "「" & ws.Name & "」"
+            End If
+        End If
+NextSheet:
+    Next ws
+    If Len(bad) = 0 Then
+        年窗对得上 = True
+        Exit Function
+    End If
+    弹出 bad & " 的年度列和配置对不上。请先跑「一键改年度」，这次不改格子。", vbExclamation, "样式格式刷"
+End Function
+
+Private Function 一张表年窗对得上(ByVal ws As Worksheet, ByVal 是项目 As Boolean) As Boolean
+    Dim header As Long
+    Dim lastCol As Long
+    Dim c As Long
+    Dim title As String
+    Dim y As Long
+    Dim years As Collection
+    Dim monthN As Long
+    Dim weekN As Long
+    Dim i As Long
+    Dim seen As Object
+    header = 找到表头(ws)
+    If header < 1 Then Exit Function
+    lastCol = ws.Cells(header, ws.Columns.Count).End(xlToLeft).Column
+    If 是项目 Then
+        Set years = 本次项目年列表()
+    Else
+        Set years = 本次分厂年列表()
+    End If
+    Set seen = CreateObject("Scripting.Dictionary")
+    For c = 1 To lastCol
+        title = 表头格现字(ws.Cells(header, c))
+        If 文本是月列(title) Then
+            If 是项目 Then Exit Function
+            y = CLng(Left$(title, 4))
+            If Not 年在配置里(years, y) Then Exit Function
+            monthN = monthN + 1
+            If Not seen.Exists("Y" & CStr(y)) Then seen.Add "Y" & CStr(y), 1
+        ElseIf 文本是周列(title) Then
+            y = 周列年(title)
+            If y < 1 Then Exit Function
+            If Not 年在配置里(years, y) Then Exit Function
+            weekN = weekN + 1
+            If Not seen.Exists("Y" & CStr(y)) Then seen.Add "Y" & CStr(y), 1
+        End If
+    Next c
+    For i = 1 To years.Count
+        If Not seen.Exists("Y" & CStr(years(i))) Then Exit Function
+    Next i
+    If 是项目 Then
+        If weekN <> years.Count * 48 Then Exit Function
+    Else
+        If monthN <> years.Count * 12 Then Exit Function
+        If weekN <> years.Count * 48 Then Exit Function
+    End If
+    一张表年窗对得上 = True
 End Function
 
 Private Function 周序日(ByVal weekIndex As Long) As Long
@@ -4216,36 +4435,42 @@ Private Function 区段非空起止(ByVal ws As Worksheet, ByVal header As Long,
     区段非空起止 = (lastCol >= firstCol)
 End Function
 
-' 按位置对齐月/周标准字。返回月区起始年（刷底色用）。
+' 按位置对齐月/周标准字。返回月区起始年（刷底色用）。年序跟本次年窗，不从写死的起始年一年一年往下推。
 Private Function 按位置对齐月周表头(ByVal ws As Worksheet, ByVal header As Long, _
     ByVal catCol As Long, ByVal lastCol As Long, ByVal totalCol As Long, ByVal remarkCol As Long) As Long
+    Dim years As Collection
     Dim baseYear As Long
     Dim firstCol As Long
     Dim endCol As Long
     Dim n As Long
     Dim i As Long
-    Dim c As Long
+    Dim yi As Long
     Dim yy As Long
     Dim mm As Long
     Dim w As Long
     Dim want As String
     Dim target As Range
-    baseYear = 厂别标准起始年()
+    Set years = 本次分厂年列表()
+    baseYear = CLng(years(1))
     按位置对齐月周表头 = baseYear
     If ws Is Nothing Or header < 1 Then Exit Function
-    ' 月区：类别后～Total 前，标准 yyyy-MM，按列序一年 12 月。
+    ' 月区：类别后～Total 前，标准 yyyy-MM，按年窗一年 12 月。
     If totalCol > catCol + 1 Then
         firstCol = catCol + 1
         endCol = totalCol - 1
         If 区段非空起止(ws, header, firstCol, endCol) Then
             n = endCol - firstCol + 1
-            For i = 0 To n - 1
-                yy = baseYear + (i \ 12)
-                mm = (i Mod 12) + 1
-                want = 月表头规范字(yy, mm)
-                Set target = 可刷格(ws.Cells(header, firstCol + i))
-                若不对则写标准表头 target, want
-            Next i
+            If n <> years.Count * 12 Then Exit Function
+            i = 0
+            For yi = 1 To years.Count
+                yy = CLng(years(yi))
+                For mm = 1 To 12
+                    want = 月表头规范字(yy, mm)
+                    Set target = 可刷格(ws.Cells(header, firstCol + i))
+                    若不对则写标准表头 target, want
+                    i = i + 1
+                Next mm
+            Next yi
         End If
     End If
     ' 周区：备注后（或无备注时 Total 后），标准 yy/m/d，每月 1/8/15/22。
@@ -4259,20 +4484,19 @@ Private Function 按位置对齐月周表头(ByVal ws As Worksheet, ByVal header
         endCol = lastCol
         If 区段非空起止(ws, header, firstCol, endCol) Then
             n = endCol - firstCol + 1
+            If n <> years.Count * 48 Then Exit Function
             i = 0
-            yy = baseYear
-            Do While i < n
+            For yi = 1 To years.Count
+                yy = CLng(years(yi))
                 For mm = 1 To 12
                     For w = 0 To 3
-                        If i >= n Then Exit Do
                         want = 周表头规范字(yy, mm, 周序日(w))
                         Set target = 可刷格(ws.Cells(header, firstCol + i))
                         若不对则写标准表头 target, want
                         i = i + 1
                     Next w
                 Next mm
-                yy = yy + 1
-            Loop
+            Next yi
         End If
     End If
 End Function
@@ -5264,6 +5488,9 @@ Public Sub 项目增删实现(Optional ByVal 占位 As Byte)
     只写起始行 = 0
     进度说 "正在统一格式"
     执行批量统一格式 False
+    ' 信息列是 @。新套和⑩补空行写进去的 =项目! / =套首行 会当字显示。统一格式后再改回真公式。
+    进度说 "正在把文本公式改回真公式"
+    项目增删文本公式改回 本工作簿
     结束进度
     还原计算方式 oldCalc
     Application.EnableEvents = True
@@ -5288,6 +5515,50 @@ Clean:
     Application.DisplayAlerts = True
     Application.ScreenUpdating = True
     弹出 "项目增删实现失败：" & Err.Description & vbCrLf & "停在：" & 最后一步, vbExclamation, "项目增删实现"
+End Sub
+
+' 项目增删收尾：⑩之后信息列已是 @。把当字的 =… 改回真公式，再刷回 @，格子里才会算出项目名。
+' 拆分仍走「文本公式改回真公式」，这里不改那一套。
+Private Sub 项目增删文本公式改回(ByVal wb As Workbook)
+    Dim ws As Worksheet
+    Dim area As Range
+    Dim cell As Range
+    Dim v As Variant
+    Dim s As String
+    Dim keepText As Boolean
+    If wb Is Nothing Then Exit Sub
+    For Each ws In wb.Worksheets
+        If Not (名单含(配置项目表, Trim$(ws.Name)) Or 是分厂表(ws) Or 是集团汇总表(ws.Name)) Then GoTo NextAddDelTextWs
+        Set area = Nothing
+        On Error Resume Next
+        Set area = ws.UsedRange.SpecialCells(xlCellTypeConstants, xlTextValues)
+        Err.Clear
+        On Error GoTo 0
+        If area Is Nothing Then GoTo NextAddDelTextWs
+        For Each cell In area.Cells
+            v = cell.Value2
+            If VarType(v) <> vbString Then GoTo NextAddDelTextCell
+            s = CStr(v)
+            If Left$(s, 1) <> "=" Then GoTo NextAddDelTextCell
+            keepText = False
+            On Error Resume Next
+            keepText = (CStr(cell.NumberFormat) = "@")
+            Err.Clear
+            On Error GoTo 0
+            格子去掉文本格式 cell
+            On Error Resume Next
+            cell.Formula2 = s
+            If Err.Number <> 0 Then
+                Err.Clear
+                cell.Formula = s
+            End If
+            If keepText Then cell.NumberFormat = "@"
+            Err.Clear
+            On Error GoTo 0
+NextAddDelTextCell:
+        Next cell
+NextAddDelTextWs:
+    Next ws
 End Sub
 
 ' 把当前工作簿按网页「上传手改」入库。不改格子，不把公式收成数值。
@@ -7237,6 +7508,7 @@ End Sub
 ' 按「RD/智禾 PC」只另存一个人的项目表和分厂表。当前工作簿不改，也不上传。
 ' 副本只复制项目表和分厂表，不带集团汇总，所以不用删那张表。复制表本身不带宏，存盘前再把本簿的宏装上去。
 ' 再按范围清空分厂上部 Total、返修行，然后删掉分厂和项目上没选中的套。
+' 删行前会整表解开合并。收尾在副本上补套内空着的项目信息，再按套假合并。
 Public Sub 拆分实现(Optional ByVal 占位 As Byte)
     If Not 宏是最新("拆分实现") Then Exit Sub
     Dim project As Worksheet
@@ -7480,10 +7752,113 @@ NextPlant:
     If kept < 1 Then Err.Raise vbObjectError + 514, , "没有留下这个人的套。"
     进度说 "正在刷新项目瓶颈合计"
     刷新项目瓶颈合计 copyWb
+    进度说 "正在补项目信息并假合并"
+    拆分后补信息并假合并 copyWb
     进度说 "正在把文本公式改回真公式"
     文本公式改回真公式 copyWb
     拆一份给人 = kept
 End Function
+
+' 拆分在副本上做。找到项目表认的是原工作簿，这里只认传入的副本。
+' 空着的项目信息：项目表写成等于套首行，分厂写成等于副本项目表同列套首行。已有内容不改。
+' 然后按套假合并，和⑩同一套贴格式。
+Private Sub 拆分后补信息并假合并(ByVal wb As Workbook)
+    Dim ws As Worksheet
+    Dim project As Worksheet
+    Dim header As Long
+    Dim catCol As Long
+    Dim deptCol As Long
+    Dim dataStart As Long
+    Dim lastR As Long
+    Dim r As Long
+    Dim n As Long
+    Dim starts() As Long
+    Dim ends() As Long
+    Dim onProject As Boolean
+    If wb Is Nothing Then Exit Sub
+    On Error Resume Next
+    wb.Activate
+    Err.Clear
+    On Error GoTo 0
+    Set project = 工作簿里的项目表(wb)
+    For Each ws In wb.Worksheets
+        If Not (是项目表(ws) Or 是分厂表(ws)) Then GoTo NextSplitFmt
+        header = 找到表头(ws)
+        If header < 1 Then GoTo NextSplitFmt
+        catCol = 表上类别列(ws, header)
+        If catCol < 2 Then GoTo NextSplitFmt
+        deptCol = 找到列(ws, header, "部门")
+        dataStart = header + 1
+        onProject = 是项目表(ws)
+        If Not onProject Then
+            If 配置数据起 > dataStart Then dataStart = 配置数据起
+        End If
+        lastR = 有限向上末行(ws, catCol, dataStart)
+        If lastR > dataStart + 扫描行上限 Then lastR = dataStart + 扫描行上限
+        If lastR >= dataStart Then
+            For r = dataStart To lastR
+                If 行含返修标记(ws, r, catCol, deptCol) _
+                    Or 是排序停行(格子文字(ws.Cells(r, catCol))) _
+                    Or 是排序停行(格子文字(ws.Cells(r, deptCol))) Then
+                    lastR = r - 1
+                    Exit For
+                End If
+            Next r
+        End If
+        If lastR < dataStart Then GoTo NextSplitFmt
+        n = 收集数据套起止(ws, dataStart, lastR, catCol, starts, ends)
+        If n < 1 Then GoTo NextSplitFmt
+        拆分补一张表空行 ws, project, header, catCol, starts, ends, n, onProject
+        假合并本表 ws, header, catCol, starts, ends, n, True
+NextSplitFmt:
+    Next ws
+    Application.CutCopyMode = False
+End Sub
+
+Private Sub 拆分补一张表空行(ByVal ws As Worksheet, ByVal project As Worksheet, _
+    ByVal header As Long, ByVal catCol As Long, _
+    ByRef starts() As Long, ByRef ends() As Long, ByVal n As Long, ByVal onProject As Boolean)
+    Dim i As Long
+    Dim c As Long
+    Dim r As Long
+    Dim r1 As Long
+    Dim r2 As Long
+    Dim title As String
+    Dim projHeader As Long
+    Dim projRow As Long
+    Dim srcCol As Long
+    Dim f As String
+    If ws Is Nothing Or catCol < 2 Or n < 1 Then Exit Sub
+    整块拆开信息列 ws, header, catCol, starts(1), ends(n)
+    If Not onProject And Not project Is Nothing Then projHeader = 找到表头(project)
+    For i = 1 To n
+        r1 = starts(i)
+        r2 = ends(i)
+        If r2 < r1 Then GoTo NextSplitFill
+        projRow = 0
+        If Not onProject Then projRow = 公式里的项目行(ws, r1)
+        For c = 1 To catCol - 1
+            title = 表头文本(ws, header, c)
+            If Not (是项目信息列(title) Or title = "Total良率") Then GoTo NextSplitFillCol
+            If onProject Then
+                补项目套空行 ws, r1, r2, c
+            ElseIf Not project Is Nothing And projHeader > 0 And projRow > 0 Then
+                srcCol = 找到列(project, projHeader, title)
+                If srcCol < 1 Then srcCol = c
+                f = "=" & 引用表(project.Name) & "!" & 列字母(srcCol) & CStr(projRow)
+                For r = r1 To r2
+                    If Len(Trim$(CStr(ws.Cells(r, c).Formula))) = 0 Then
+                        ws.Cells(r, c).Formula = f
+                    End If
+                Next r
+            Else
+                补套内空行 ws, r1, r2, c
+            End If
+NextSplitFillCol:
+        Next c
+NextSplitFill:
+    Next i
+End Sub
 
 ' 文本格式下写入的「=SUMIFS…」会当字显示。拆分后扫一遍改回真公式。
 Private Sub 文本公式改回真公式(ByVal wb As Workbook)
@@ -7667,6 +8042,10 @@ Private Function 是集团汇总表(ByVal name As String) As Boolean
     name = Trim$(name)
     If Len(集团表名) = 0 Or Len(name) = 0 Then Exit Function
     If StrComp(name, 集团表名, vbTextCompare) = 0 Then
+        是集团汇总表 = True
+        Exit Function
+    End If
+    If StrComp(年度原名(name), 集团表名, vbTextCompare) = 0 Then
         是集团汇总表 = True
         Exit Function
     End If
@@ -8300,6 +8679,9 @@ End Sub
 Private Function 读取配置(Optional ByVal 重新读 As Boolean) As Boolean
     Dim http As Object
     Dim body As String
+    Dim tCfg As Single
+    tCfg = Timer
+    上次配置读取秒 = 0
     If 配置已读 And Not 重新读 Then
         读取配置 = True
         Exit Function
@@ -8313,6 +8695,7 @@ Private Function 读取配置(Optional ByVal 重新读 As Boolean) As Boolean
     Set http = CreateObject("MSXML2.XMLHTTP")
     On Error GoTo Fail
     If http Is Nothing Then
+        上次配置读取秒 = 格式耗时秒(tCfg)
         弹出 "这台 Excel 不能访问产销配置。", vbExclamation, "产销配置"
         Exit Function
     End If
@@ -8322,12 +8705,19 @@ Private Function 读取配置(Optional ByVal 重新读 As Boolean) As Boolean
     http.send
     If Err.Number <> 0 Then GoTo Fail
     If http.Status <> 200 Then
+        上次配置读取秒 = 格式耗时秒(tCfg)
         弹出 "读取产销配置失败，HTTP " & http.Status & "。", vbExclamation, "产销配置"
         Exit Function
     End If
     body = CStr(http.responseText)
     If InStr(1, body, """code"":200") = 0 Then
+        上次配置读取秒 = 格式耗时秒(tCfg)
         弹出 "产销配置没有返回成功。", vbExclamation, "产销配置"
+        Exit Function
+    End If
+    If 配置已读 And body = 配置正文 Then
+        上次配置读取秒 = 格式耗时秒(tCfg)
+        读取配置 = True
         Exit Function
     End If
     配置正文 = body
@@ -8357,6 +8747,7 @@ Private Function 读取配置(Optional ByVal 重新读 As Boolean) As Boolean
     集团表名 = JsonText(body, "groupSheet")
     旧前缀 = JsonText(body, "legacyPlantPrefix")
     If 配置厂别.Count = 0 Or 配置套.Count = 0 Or Len(销售前缀) = 0 Or Len(集团表名) = 0 Then
+        上次配置读取秒 = 格式耗时秒(tCfg)
         弹出 "产销配置缺少厂别或套起点。", vbExclamation, "产销配置"
         Exit Function
     End If
@@ -8365,16 +8756,28 @@ Private Function 读取配置(Optional ByVal 重新读 As Boolean) As Boolean
     配置分厂备注名 = JsonText(body, "plantRemarkName")
     If Len(配置分厂合计名) = 0 Then 配置分厂合计名 = "Total"
     If Len(配置分厂备注名) = 0 Then 配置分厂备注名 = "备注"
+    配置生效月 = JsonText(body, "yearEffectiveFrom")
+    If Len(配置生效月) = 0 Then 配置生效月 = "2027-01"
+    Set 配置分厂年 = JsonStrings(body, "yearPlantYears")
+    Set 配置项目年 = JsonStrings(body, "yearProjectYears")
+    If 配置分厂年.Count = 0 Then 配置分厂年.Add "2027"
+    If 配置项目年.Count = 0 Then
+        配置项目年.Add "2027"
+        配置项目年.Add "2028"
+    End If
     If JsonStrings(body, "plantDept").Count = 0 Or JsonStrings(body, "plantCategory").Count = 0 _
         Or 配置分厂表头.Count = 0 Then
+        上次配置读取秒 = 格式耗时秒(tCfg)
         弹出 "产销配置缺少表头。", vbExclamation, "产销配置"
         Exit Function
     End If
     装好列别名
     配置已读 = True
+    上次配置读取秒 = 格式耗时秒(tCfg)
     读取配置 = True
     Exit Function
 Fail:
+    上次配置读取秒 = 格式耗时秒(tCfg)
     弹出 "没有连上产销配置：" & Err.Description, vbExclamation, "产销配置"
     Err.Clear
 End Function
@@ -8450,10 +8853,227 @@ Private Function 名单含(ByVal names As Collection, ByVal text As String) As B
     名单含 = 名称命中(text, names)
 End Function
 
+Private Function 年度原名(ByVal name As String) As String
+    name = Trim$(name)
+    If Len(name) > Len("_新年度") Then
+        If Right$(name, Len("_新年度")) = "_新年度" Then
+            年度原名 = Left$(name, Len(name) - Len("_新年度"))
+            Exit Function
+        End If
+    End If
+    年度原名 = name
+End Function
+
+' 改公式时，「旧_项目」「项目_新年度」都对回「项目」。⑩认表仍用原来的年度原名，旧表不当成当前表。
+Private Function 年度公式表名(ByVal name As String) As String
+    name = Trim$(name)
+    If 年度是旧表名(name) Then name = Mid$(name, 3)
+    年度公式表名 = 年度原名(name)
+End Function
+
+Private Function 年度是旧表名(ByVal name As String) As Boolean
+    name = Trim$(CStr(name))
+    If Len(name) < 3 Then Exit Function
+    年度是旧表名 = (Left$(name, 2) = "旧_")
+End Function
+
+Private Function 年度旧名(ByVal name As String) As String
+    Dim base As String
+    base = Trim$(CStr(name))
+    If 年度是旧表名(base) Then base = Mid$(base, 3)
+    base = 年度原名(base)
+    If Len("旧_" & base) > 31 Then
+        年度旧名 = "旧_" & Left$(base, 31 - Len("旧_"))
+    Else
+        年度旧名 = "旧_" & base
+    End If
+End Function
+
+Private Function 年度有表(ByVal name As String) As Boolean
+    Dim ws As Worksheet
+    name = Trim$(CStr(name))
+    If Len(name) = 0 Then Exit Function
+    On Error Resume Next
+    Set ws = 本工作簿.Worksheets(name)
+    On Error GoTo 0
+    年度有表 = Not ws Is Nothing
+End Function
+
+Private Function 年度名单有(ByVal todo As Collection, ByVal name As String) As Boolean
+    Dim item As Variant
+    If todo Is Nothing Then Exit Function
+    For Each item In todo
+        If StrComp(CStr(item), CStr(name), vbTextCompare) = 0 Then
+            年度名单有 = True
+            Exit Function
+        End If
+    Next item
+End Function
+
+' 表名是 2000 这种数字时，Worksheets(2000) 会按下标找第 2000 张表，Excel 报下标越界。
+Private Function 年度工作表(ByVal name As String) As Worksheet
+    Dim key As String
+    key = Trim$(CStr(name))
+    If Len(key) = 0 Then
+        Err.Raise vbObjectError + 702, , "表名是空的，对不上要改年度的表。"
+    End If
+    On Error Resume Next
+    Set 年度工作表 = 本工作簿.Worksheets(key)
+    On Error GoTo 0
+    If 年度工作表 Is Nothing Then
+        Err.Raise vbObjectError + 703, , "找不到表「" & key & "」。"
+    End If
+End Function
+
+Private Function 年度当前表名() As Object
+    Dim bag As Object
+    Dim ws As Worksheet
+    Set bag = CreateObject("Scripting.Dictionary")
+    bag.CompareMode = 1
+    For Each ws In 本工作簿.Worksheets
+        bag.Add CStr(ws.Name), 1
+    Next ws
+    Set 年度当前表名 = bag
+End Function
+
+' 复制后不要按最后一张表取。Excel 可能把新表插在原表旁边，默认名是「项目 (2)」。
+Private Function 年度是复制残留名(ByVal name As String, ByVal todo As Collection) As Boolean
+    Dim srcName As Variant
+    Dim prefix As String
+    Dim tail As String
+    Dim p As Long
+    name = Trim$(CStr(name))
+    p = InStrRev(name, " (")
+    If p < 2 Then Exit Function
+    If Right$(name, 1) <> ")" Then Exit Function
+    prefix = Left$(name, p - 1)
+    tail = Mid$(name, p + 2, Len(name) - p - 2)
+    If Len(tail) = 0 Or Not IsNumeric(tail) Then Exit Function
+    For Each srcName In todo
+        If StrComp(prefix, CStr(srcName), vbTextCompare) = 0 Then
+            年度是复制残留名 = True
+            Exit Function
+        End If
+    Next srcName
+End Function
+
+Private Function 年度新出现的表(ByVal before As Object) As Worksheet
+    Dim ws As Worksheet
+    If before Is Nothing Then Exit Function
+    For Each ws In 本工作簿.Worksheets
+        If Not before.Exists(CStr(ws.Name)) Then
+            Set 年度新出现的表 = ws
+            Exit Function
+        End If
+    Next ws
+End Function
+
+Private Function 年度表头种类(ByVal ws As Worksheet, ByVal headerRow As Long, ByVal col As Long, _
+    ByRef yy As Long, ByRef mm As Long, ByRef dd As Long) As Long
+    Dim title As String
+    Dim v As Variant
+    Dim n As Double
+    yy = 0
+    mm = 0
+    dd = 0
+    If ws Is Nothing Or headerRow < 1 Or col < 1 Then Exit Function
+    title = 格子文字(ws.Cells(headerRow, col))
+    title = Replace(title, "／", "/")
+    title = Replace(title, "－", "-")
+    If 解析月表头(title, yy, mm) Then
+        dd = 1
+        年度表头种类 = 1
+        Exit Function
+    End If
+    If 解析周表头(title, yy, mm, dd) Then
+        年度表头种类 = 2
+        Exit Function
+    End If
+    On Error Resume Next
+    v = ws.Cells(headerRow, col).Value2
+    On Error GoTo 0
+    If IsNumeric(v) Then
+        n = CDbl(v)
+        If n >= 32874 And n <= 73050 Then
+            yy = Year(CDate(n))
+            mm = Month(CDate(n))
+            dd = Day(CDate(n))
+            If InStr(title, "/") > 0 Then
+                年度表头种类 = 2
+            ElseIf dd = 8 Or dd = 15 Or dd = 22 Then
+                年度表头种类 = 2
+            ElseIf dd = 1 Then
+                年度表头种类 = 1
+            End If
+        End If
+    End If
+End Function
+
+' 改年度只扫表头末列。远列样例残留不当末列；配置年的月列周列要扫到，不能按 256 截掉。
+Private Function 年度末列(ByVal ws As Worksheet, ByVal headerRow As Long) As Long
+    Dim lastCol As Long
+    Dim c As Long
+    Dim title As String
+    Dim keep As Long
+    Dim y As Long
+    Dim m As Long
+    Dim d As Long
+    If ws Is Nothing Or headerRow < 1 Then Exit Function
+    lastCol = ws.Cells(headerRow, ws.Columns.Count).End(xlToLeft).Column
+    If lastCol < 1 Then lastCol = 1
+    If lastCol > 扫描列上限 Then
+        keep = 扫描列上限
+        For c = 扫描列上限 + 1 To lastCol
+            title = 格子文字(ws.Cells(headerRow, c))
+            If 年度表头种类(ws, headerRow, c, y, m, d) > 0 Then
+                keep = c
+            ElseIf title = "Total" Or title = "备注" Then
+                keep = c
+            ElseIf Len(配置分厂合计名) > 0 And title = 配置分厂合计名 Then
+                keep = c
+            End If
+        Next c
+        lastCol = keep
+    End If
+    年度末列 = lastCol
+End Function
+
+' 改年度末行含返修。类别列从下往上找，不超过表头下 5000 行，不写到表底。
+Private Function 年度末行(ByVal ws As Worksheet, ByVal headerRow As Long) As Long
+    Dim catCol As Long
+    Dim lastRow As Long
+    Dim cap As Long
+    If ws Is Nothing Or headerRow < 1 Then Exit Function
+    catCol = 找到列(ws, headerRow, "类别")
+    If catCol < 1 Then catCol = 找到列(ws, headerRow, "业务分类")
+    If catCol < 1 Then catCol = 1
+    lastRow = 有限向上末行(ws, catCol, headerRow)
+    cap = headerRow + 扫描行上限
+    If cap > ws.Rows.Count Then cap = ws.Rows.Count
+    If lastRow > cap Then lastRow = cap
+    If lastRow < headerRow Then lastRow = headerRow
+    年度末行 = lastRow
+End Function
+
+Private Function 年度对照名(ByVal names As Object, ByVal srcName As String) As String
+    Dim key As String
+    key = CStr(srcName)
+    If names Is Nothing Or Len(key) = 0 Then
+        Err.Raise vbObjectError + 704, , "「" & key & "」没有对应的新表。"
+    End If
+    If Not names.Exists(key) Then
+        Err.Raise vbObjectError + 704, , "「" & key & "」没有对应的新表。"
+    End If
+    年度对照名 = CStr(names(key))
+    If Len(年度对照名) = 0 Then
+        Err.Raise vbObjectError + 704, , "「" & key & "」没有对应的新表。"
+    End If
+End Function
+
 Private Function 是项目表(ByVal ws As Worksheet) As Boolean
     Dim name As String
     If ws Is Nothing Then Exit Function
-    name = Trim$(ws.Name)
+    name = 年度原名(ws.Name)
     If 名单含(配置项目表, name) Then
         是项目表 = True
         Exit Function
@@ -9059,7 +9679,7 @@ Private Function 厂别本名(ByVal name As String) As String
     tail = Mid$(name, p + 1)
     If Len(tail) = 0 Then Exit Function
     If 是配置厂(head) Then
-        If tail = "旧" Or IsNumeric(tail) Then 厂别本名 = head
+        If tail = "旧" Or tail = "新年度" Or IsNumeric(tail) Then 厂别本名 = head
     End If
 End Function
 
@@ -9512,7 +10132,7 @@ Private Sub 合并组合相同字(ByVal ws As Worksheet, ByVal rowNum As Long, B
     Next c
 End Sub
 
-' 分厂、集团汇总只留最早周所在年和紧接着的下一年。项目上更后面的年不抄。
+' 分厂、集团汇总只留本次年窗里的周列。早于生效月仍留最早周所在年和紧接着的下一年。
 Private Sub 只留两年周列(ByVal project As Worksheet, ByVal headerRow As Long, _
     ByRef weekSrc() As Long, ByRef weekN As Long)
     Dim i As Long
@@ -9520,6 +10140,13 @@ Private Sub 只留两年周列(ByVal project As Worksheet, ByVal headerRow As Lo
     Dim minY As Long
     Dim n As Long
     Dim kept() As Long
+    Dim years As Collection
+    Dim period As String
+    Dim useConfig As Boolean
+    period = 本次月版本
+    If Len(period) = 0 Then period = Format$(Date, "yyyy-mm")
+    useConfig = Not 月版本早于生效(period)
+    If useConfig Then Set years = 本次分厂年列表()
     minY = 0
     For i = 1 To weekN
         y = 周列年(格子文字(project.Cells(headerRow, weekSrc(i))))
@@ -9527,12 +10154,17 @@ Private Sub 只留两年周列(ByVal project As Worksheet, ByVal headerRow As Lo
             If minY = 0 Or y < minY Then minY = y
         End If
     Next i
-    If minY = 0 Then Exit Sub
+    If minY = 0 And Not useConfig Then Exit Sub
     ReDim kept(1 To weekN)
     n = 0
     For i = 1 To weekN
         y = 周列年(格子文字(project.Cells(headerRow, weekSrc(i))))
-        If y >= minY And y <= minY + 1 Then
+        If useConfig Then
+            If 年在配置里(years, y) Then
+                n = n + 1
+                kept(n) = weekSrc(i)
+            End If
+        ElseIf y >= minY And y <= minY + 1 Then
             n = n + 1
             kept(n) = weekSrc(i)
         End If
@@ -9552,7 +10184,7 @@ Private Function 周列年(ByVal text As String) As Long
 End Function
 
 ' 周列覆盖到的月份，从最早排到最晚，中间缺的月也补上。已有的 yyyy-mm 列算进同一段。
-' 最晚只到最早那一年的下一年 12 月，不再排进第三年。
+' 早于生效月最晚只到最早年的下一年 12 月；否则只排到本次分厂年窗。
 Private Function 周列排成月份(ByVal project As Worksheet, ByVal headerRow As Long, _
     ByRef weekSrc() As Long, ByVal weekN As Long, ByVal catCol As Long, ByVal lastCol As Long) As Collection
     Dim result As Collection
@@ -9566,6 +10198,9 @@ Private Function 周列排成月份(ByVal project As Worksheet, ByVal headerRow 
     Dim endY As Long
     Dim endM As Long
     Dim cap As String
+    Dim floorKey As String
+    Dim years As Collection
+    Dim period As String
     Set result = New Collection
     Set 周列排成月份 = result
     minKey = ""
@@ -9584,9 +10219,21 @@ Private Function 周列排成月份(ByVal project As Worksheet, ByVal headerRow 
             If title > maxKey Then maxKey = title
         End If
     Next i
-    If Len(minKey) = 7 Then
-        cap = Format$(CLng(Left$(minKey, 4)) + 1, "0000") & "-12"
-        If Len(maxKey) = 7 And maxKey > cap Then maxKey = cap
+    period = 本次月版本
+    If Len(period) = 0 Then period = Format$(Date, "yyyy-mm")
+    If 月版本早于生效(period) Then
+        If Len(minKey) = 7 Then
+            cap = Format$(CLng(Left$(minKey, 4)) + 1, "0000") & "-12"
+            If Len(maxKey) = 7 And maxKey > cap Then maxKey = cap
+        End If
+    Else
+        Set years = 本次分厂年列表()
+        floorKey = CStr(years(1)) & "-01"
+        cap = CStr(years(years.Count)) & "-12"
+        If Len(minKey) <> 7 Or minKey < floorKey Then minKey = floorKey
+        If Len(maxKey) <> 7 Or maxKey > cap Then maxKey = cap
+        If minKey < floorKey Then minKey = floorKey
+        If maxKey > cap Then maxKey = cap
     End If
     If Len(minKey) <> 7 Or Len(maxKey) <> 7 Then Exit Function
     yy = CLng(Left$(minKey, 4))
@@ -9595,7 +10242,9 @@ Private Function 周列排成月份(ByVal project As Worksheet, ByVal headerRow 
     endM = CLng(Right$(maxKey, 2))
     Do
         key = Format$(yy, "0000") & "-" & Format$(mm, "00")
-        result.Add key
+        If 月版本早于生效(period) Or 年在配置里(本次分厂年列表(), yy) Then
+            result.Add key
+        End If
         If yy = endY And mm = endM Then Exit Do
         mm = mm + 1
         If mm > 12 Then
@@ -11498,7 +12147,7 @@ End Function
 ' 模块投入：每个周都写两笔。数量和光良率取源周，比例取本周。源周 = 本周往前光周期；跨段再往前一周。
 ' 模块产出：源周 = 本周往前模周期。取本表那一周的模块投入 × 项目表同一周的 Module 良率。
 ' PMC回复出货和两行产能的周格不写。
-Private Function 写套内周公式(ByVal ws As Worksheet) As Long
+Private Function 写套内周公式(ByVal ws As Worksheet, Optional ByVal 项目表 As Worksheet, Optional ByVal 限定末行 As Long = 0, Optional ByVal 限定末列 As Long = 0) As Long
     Dim project As Worksheet
     Dim headerRow As Long
     Dim projHeader As Long
@@ -11536,7 +12185,11 @@ Private Function 写套内周公式(ByVal ws As Worksheet) As Long
     Dim optMulti As Boolean
     Dim colP As Long
     Dim suiteLabel As String
-    Set project = 找到项目表()
+    If 项目表 Is Nothing Then
+        Set project = 找到项目表()
+    Else
+        Set project = 项目表
+    End If
     If project Is Nothing Then Exit Function
     headerRow = 找到表头(ws)
     catCol = 找到列(ws, headerRow, "类别")
@@ -11548,6 +12201,8 @@ Private Function 写套内周公式(ByVal ws As Worksheet) As Long
     lastCol = ws.Cells(headerRow, ws.Columns.Count).End(xlToLeft).Column
     projLast = project.Cells(projHeader, project.Columns.Count).End(xlToLeft).Column
     lastRow = ws.Cells(ws.Rows.Count, catCol).End(xlUp).Row
+    If 限定末列 > 0 And lastCol > 限定末列 Then lastCol = 限定末列
+    If 限定末行 > 0 And lastRow > 限定末行 Then lastRow = 限定末行
     span = 套跨度(ws)
     If span < 1 Or lastRow <= headerRow Or lastCol <= catCol Then Exit Function
     nWeek = 0
@@ -11592,10 +12247,10 @@ Private Function 写套内周公式(ByVal ws As Worksheet) As Long
             optRP = 0
             modRP = 0
             If srcRow > 0 Then
-                认项目套行 project, projCat, srcRow, ws.Name, salesP, bnP, optYP, modYP, optCP, modCP, optRP, modRP
+                认项目套行 project, projCat, srcRow, 年度原名(ws.Name), salesP, bnP, optYP, modYP, optCP, modCP, optRP, modRP
             End If
             salesHere = False
-            If salesP > 0 Then salesHere = 厂别对上(格子文字(project.Cells(salesP, projCat)), ws.Name)
+            If salesP > 0 Then salesHere = 厂别对上(格子文字(project.Cells(salesP, projCat)), 年度原名(ws.Name))
             optMulti = False
             If srcRow > 0 Then optMulti = 光学多家(project, projCat, srcRow, pCol, nWeek)
             salesR = 区内类别行(ws, r, r2, catCol, 套内原文("销售预测"))
@@ -15316,4 +15971,985 @@ Private Sub 解开区域合并(ByVal ws As Worksheet, ByVal r1 As Long, ByVal r2
             End If
         End If
     Next cell
+End Sub
+
+Private Function 改年度耗时(ByVal secVer As Single, ByVal secCfg As Single, _
+        ByVal secCopy As Single, ByVal secLayout As Single, ByVal secFormula As Single, _
+        ByVal tAll As Single, ByVal 有改表 As Boolean) As String
+    Dim line As String
+    line = "【耗时】核对=" & Format$(secVer, "0.0") & "s｜读配置=" & Format$(secCfg, "0.0") & "s"
+    If 有改表 Then
+        line = line & "｜复制=" & Format$(secCopy, "0.0") & "s｜重排=" & Format$(secLayout, "0.0") _
+            & "s｜公式=" & Format$(secFormula, "0.0") & "s"
+    End If
+    line = line & "｜共" & Format$(格式耗时秒(tAll), "0.0") & "s"
+    改年度耗时 = line
+End Function
+
+' 按配置年窗改表。旧表改名为「旧_原名」，新表仍用原名。先复制全部新表，再一张一张重排、一张一张改公式。
+Private Sub 一键改年度实现()
+    Dim ws As Worksheet
+    Dim src As Worksheet
+    Dim dest As Worksheet
+    Dim todo As Collection
+    Dim names As Object
+    Dim maps As Object
+    Dim existed As Boolean
+    Dim existedOld As Boolean
+    Dim destName As Variant
+    Dim newName As String
+    Dim tempName As String
+    Dim oldName As String
+    Dim origName As String
+    Dim made As Long
+    Dim oldCalc As XlCalculation
+    Dim kill As Collection
+    Dim killName As Variant
+    Dim tAll As Single
+    Dim t0 As Single
+    Dim tSheet As Single
+    Dim secVer As Single
+    Dim secCfg As Single
+    Dim secCopy As Single
+    Dim secLayout As Single
+    Dim secFormula As Single
+    Dim 分表耗时 As String
+    Dim 当前步 As String
+    Dim 当前表 As String
+    Dim errN As Long
+    Dim errD As String
+    Dim failMsg As String
+    Dim leftNew As String
+    Dim 耗时行 As String
+    Dim beforeNames As Object
+    Dim beforeCount As Long
+    Dim nSheet As Long
+    If 状态让出中 Then Exit Sub
+    If Not 本地改年度可用() Then Exit Sub
+    tAll = Timer
+    t0 = Timer
+    If Not 宏是最新("一键改年度") Then Exit Sub
+    secVer = 格式耗时秒(t0)
+    t0 = Timer
+    If Not 读取配置(True) Then Exit Sub
+    secCfg = 上次配置读取秒
+    If secCfg <= 0 Then secCfg = 格式耗时秒(t0)
+    耗时行 = 改年度耗时(secVer, secCfg, 0, 0, 0, tAll, False)
+    本次月版本 = 规范年月(配置生效月)
+    If Len(本次月版本) = 0 Then 本次月版本 = "2027-01"
+    准备快查
+    Set todo = New Collection
+    existed = False
+    existedOld = False
+    For Each ws In 本工作簿.Worksheets
+        If Right$(ws.Name, Len("_新年度")) = "_新年度" Then
+            existed = True
+        ElseIf 年度是旧表名(ws.Name) Then
+            origName = Mid$(Trim$(ws.Name), 3)
+            If Len(origName) > 0 Then
+                If origName = "项目" Or origName = "项目汇总" Or 名单含(配置项目表, origName) _
+                    Or 是配置厂(origName) Or 是集团汇总表(origName) Then
+                    existedOld = True
+                    If Not 年度名单有(todo, origName) Then todo.Add origName
+                End If
+            End If
+        ElseIf Not 是五百零一表(ws) Then
+            If 是项目表(ws) Or 是分厂表(ws) Or 是集团汇总表(ws.Name) Then
+                If Not 年度名单有(todo, ws.Name) Then todo.Add ws.Name
+            End If
+        End If
+    Next ws
+    If todo.Count < 1 Then
+        弹出 改年度耗时(secVer, secCfg, 0, 0, 0, tAll, False) & vbCrLf & vbCrLf _
+            & "没有可改年度的项目表、厂别表或集团汇总。", vbInformation, "一键改年度"
+        Exit Sub
+    End If
+    If existedOld Then
+        If MsgBox(改年度耗时(secVer, secCfg, 0, 0, 0, tAll, False) & vbCrLf & vbCrLf _
+                & "已经有「旧_原名」表。覆盖现在的原名表，从旧表再改一次年度？", vbYesNo + vbQuestion, "一键改年度") <> vbYes Then Exit Sub
+        Application.DisplayAlerts = False
+        For Each destName In todo
+            origName = CStr(destName)
+            oldName = 年度旧名(origName)
+            If 年度有表(oldName) Then
+                If 年度有表(origName) Then 年度工作表(origName).Delete
+                年度工作表(oldName).Name = origName
+            End If
+        Next destName
+        Application.DisplayAlerts = True
+        准备快查
+    End If
+    If existed Then
+        If MsgBox(改年度耗时(secVer, secCfg, 0, 0, 0, tAll, False) & vbCrLf & vbCrLf _
+                & "发现上次留下的「_新年度」表。删掉这些表再改年度？", vbYesNo + vbQuestion, "一键改年度") <> vbYes Then Exit Sub
+        Set kill = New Collection
+        For Each ws In 本工作簿.Worksheets
+            If Right$(ws.Name, Len("_新年度")) = "_新年度" Then kill.Add ws.Name
+        Next ws
+        Application.DisplayAlerts = False
+        For Each killName In kill
+            年度工作表(CStr(killName)).Delete
+        Next killName
+        Application.DisplayAlerts = True
+        准备快查
+    End If
+    Set kill = New Collection
+    For Each ws In 本工作簿.Worksheets
+        If 年度是复制残留名(ws.Name, todo) Then kill.Add ws.Name
+    Next ws
+    If kill.Count > 0 Then
+        If MsgBox(耗时行 & vbCrLf & vbCrLf & "发现上次复制留下的表，例如「项目 (2)」。删掉这些表再改年度？", _
+                vbYesNo + vbQuestion, "一键改年度") <> vbYes Then Exit Sub
+        Application.DisplayAlerts = False
+        For Each killName In kill
+            年度工作表(CStr(killName)).Delete
+        Next killName
+        Application.DisplayAlerts = True
+        准备快查
+    End If
+    On Error GoTo Clean
+    oldCalc = Application.Calculation
+    Application.ScreenUpdating = False
+    Application.EnableEvents = False
+    Application.DisplayAlerts = False
+    Application.Calculation = xlCalculationManual
+    Set names = CreateObject("Scripting.Dictionary")
+    Set maps = CreateObject("Scripting.Dictionary")
+    改年度失败位置 = ""
+    改年度失败原公式 = ""
+    改年度失败新公式 = ""
+    改年度失败日志 = ""
+    本工作簿.Activate
+    开始进度 "一键改年度", todo.Count * 3
+    t0 = Timer
+    当前步 = "复制原表"
+    For Each destName In todo
+        Set src = 年度工作表(CStr(destName))
+        origName = src.Name
+        当前表 = origName
+        tempName = origName & "_新年度"
+        If Len(tempName) > 31 Then tempName = Left$(origName, 31 - Len("_新年度")) & "_新年度"
+        oldName = 年度旧名(origName)
+        进度说 origName & " · 复制"
+        beforeCount = 本工作簿.Worksheets.Count
+        Set beforeNames = 年度当前表名()
+        src.Copy After:=src
+        If 本工作簿.Worksheets.Count < beforeCount + 1 Then
+            Set dest = ActiveSheet
+            If dest Is Nothing Then
+                Err.Raise vbObjectError + 706, , "复制「" & origName & "」后找不到新表。"
+            End If
+            If Not dest.Parent Is 本工作簿 Then
+                dest.Move After:=本工作簿.Worksheets(本工作簿.Worksheets.Count)
+            End If
+        End If
+        Set dest = 年度新出现的表(beforeNames)
+        If dest Is Nothing Then
+            Err.Raise vbObjectError + 706, , "复制「" & origName & "」后找不到新表。"
+        End If
+        dest.Name = tempName
+        If StrComp(dest.Name, tempName, vbTextCompare) <> 0 Then
+            Err.Raise vbObjectError + 707, , "新表没改成「" & tempName & "」，现在是「" & dest.Name & "」。"
+        End If
+        src.Name = oldName
+        If StrComp(src.Name, oldName, vbTextCompare) <> 0 Then
+            Err.Raise vbObjectError + 707, , "旧表没改成「" & oldName & "」，现在是「" & src.Name & "」。"
+        End If
+        dest.Name = origName
+        If StrComp(dest.Name, origName, vbTextCompare) <> 0 Then
+            Err.Raise vbObjectError + 707, , "新表没改成「" & origName & "」，现在是「" & dest.Name & "」。"
+        End If
+        names.Add origName, origName
+        清表缓存 dest
+        进度一步 origName & " 复制完成"
+    Next destName
+    secCopy = 格式耗时秒(t0)
+    t0 = Timer
+    当前步 = "按年窗重排"
+    nSheet = 0
+    For Each destName In todo
+        nSheet = nSheet + 1
+        origName = CStr(destName)
+        Set src = 年度工作表(年度旧名(origName))
+        Set dest = 年度工作表(origName)
+        当前表 = origName
+        进度说 CStr(nSheet) & "/" & CStr(todo.Count) & " · " & origName & " · 按年窗重排"
+        tSheet = Timer
+        按年窗重排一张表 src, dest, 是项目表(dest)
+        maps.Add origName, 年度列对照(src, dest)
+        made = made + 1
+        If Len(分表耗时) > 0 Then 分表耗时 = 分表耗时 & "；"
+        分表耗时 = 分表耗时 & origName & "=" & Format$(格式耗时秒(tSheet), "0.0") & "s"
+        清表缓存 src
+        清表缓存 dest
+        进度一步 origName & " 重排完成"
+    Next destName
+    secLayout = 格式耗时秒(t0)
+    t0 = Timer
+    当前步 = "改公式"
+    nSheet = 0
+    For Each destName In todo
+        nSheet = nSheet + 1
+        origName = CStr(destName)
+        Set src = 年度工作表(年度旧名(origName))
+        Set dest = 年度工作表(origName)
+        当前表 = origName
+        进度说 CStr(nSheet) & "/" & CStr(todo.Count) & " · " & origName & " · 改公式"
+        改年度表公式 dest, src, names, maps
+        改年度失败位置 = ""
+        改年度失败原公式 = ""
+        改年度失败新公式 = ""
+        If 是分厂表(dest) Then 写年度分厂周公式 dest, names
+        If Not 是项目表(dest) Then 补年度月合计和Total dest
+        清表缓存 src
+        清表缓存 dest
+        进度一步 origName & " 公式完成"
+    Next destName
+    secFormula = 格式耗时秒(t0)
+    结束进度
+    Application.Calculation = oldCalc
+    Application.DisplayAlerts = True
+    Application.EnableEvents = True
+    Application.ScreenUpdating = True
+    弹出 改年度耗时(secVer, secCfg, secCopy, secLayout, secFormula, tAll, True) _
+        & vbCrLf & "各表重排：" & 分表耗时 _
+        & vbCrLf & vbCrLf & "【结果】已改 " & CStr(made) & " 张表。新表仍是原名，旧表改成「旧_原名」。", _
+        vbInformation, "一键改年度"
+    Exit Sub
+Clean:
+    errN = Err.Number
+    errD = Err.Description
+    结束进度
+    Application.DisplayAlerts = True
+    Application.EnableEvents = True
+    Application.ScreenUpdating = True
+    On Error Resume Next
+    Application.Calculation = oldCalc
+    leftNew = ""
+    For Each ws In 本工作簿.Worksheets
+        If Right$(ws.Name, Len("_新年度")) = "_新年度" Or 年度是旧表名(ws.Name) Then
+            If Len(leftNew) > 0 Then leftNew = leftNew & "、"
+            leftNew = leftNew & ws.Name
+        End If
+    Next ws
+    On Error GoTo 0
+    failMsg = 改年度耗时(secVer, secCfg, secCopy, secLayout, secFormula, tAll, True) _
+        & vbCrLf & vbCrLf & "一键改年度没有做完。"
+    If Len(当前步) > 0 Then failMsg = failMsg & vbCrLf & "做到：" & 当前步
+    If Len(当前表) > 0 Then failMsg = failMsg & vbCrLf & "当前表：" & 当前表
+    If Len(最后一步) > 0 Then failMsg = failMsg & vbCrLf & "进度：" & 最后一步
+    failMsg = failMsg & vbCrLf & "错误号：" & CStr(errN)
+    If Len(errD) > 0 Then
+        failMsg = failMsg & vbCrLf & "说明：" & errD
+    Else
+        failMsg = failMsg & vbCrLf & "说明：Excel 没有给出具体原因。"
+    End If
+    failMsg = failMsg & vbCrLf & "旧表内容没有改列。"
+    If Len(改年度失败位置) > 0 Then failMsg = failMsg & vbCrLf & "失败格子：" & 改年度失败位置
+    If Len(改年度失败原公式) > 0 Then failMsg = failMsg & vbCrLf & "原公式：" & 年度公式摘要(改年度失败原公式)
+    If Len(改年度失败新公式) > 0 Then failMsg = failMsg & vbCrLf & "改后公式：" & 年度公式摘要(改年度失败新公式)
+    写改年度失败日志 failMsg
+    If Len(改年度失败日志) > 0 Then failMsg = failMsg & vbCrLf & "日志：" & 改年度失败日志
+    If Len(leftNew) > 0 Then
+        failMsg = failMsg & vbCrLf & "已经出现的表：" & leftNew & "。再跑一次可选择从旧表再改。"
+    End If
+    弹出 failMsg, vbExclamation, "一键改年度"
+End Sub
+
+Private Sub 按年窗重排一张表(ByVal src As Worksheet, ByVal dest As Worksheet, ByVal 是项目 As Boolean)
+    Dim header As Long
+    Dim lastCol As Long
+    Dim c As Long
+    Dim title As String
+    Dim y As Long
+    Dim years As Collection
+    Dim yi As Long
+    Dim mm As Long
+    Dim w As Long
+    Dim want As String
+    Dim found As Long
+    Dim insertAt As Long
+    Dim sample As Long
+    Dim runStart As Long
+    Dim runEnd As Long
+    Dim lastRow As Long
+    header = 找到表头(dest)
+    If header < 1 Then header = 找到表头(src)
+    If header < 1 Then
+        Err.Raise vbObjectError + 701, , "「" & dest.Name & "」找不到表头，没法按年窗重排。"
+    End If
+    年度表先摊开 dest
+    清表缓存 dest
+    lastRow = 年度末行(dest, header)
+    If 是项目 Then
+        Set years = 本次项目年列表()
+    Else
+        Set years = 本次分厂年列表()
+    End If
+    lastCol = 年度末列(dest, header)
+    If lastCol < 1 Then lastCol = 1
+    runEnd = 0
+    For c = lastCol To 1 Step -1
+        If 年度列该去掉(dest, header, c, 是项目, years) Then
+            If runEnd = 0 Then runEnd = c
+            runStart = c
+        ElseIf runEnd > 0 Then
+            dest.Range(dest.Columns(runStart), dest.Columns(runEnd)).Delete
+            runEnd = 0
+        End If
+    Next c
+    If runEnd > 0 Then dest.Range(dest.Columns(runStart), dest.Columns(runEnd)).Delete
+    清表缓存 dest
+    If Not 是项目 Then
+        For yi = 1 To years.Count
+            y = CLng(years(yi))
+            For mm = 1 To 12
+                want = 月表头规范字(y, mm)
+                found = 年度表头列(dest, header, want)
+                If found < 1 Then
+                    insertAt = 年度月列插入位(dest, header, want)
+                    If insertAt < 1 Then insertAt = 1
+                    dest.Columns(insertAt).Insert
+                    sample = 年度样例月列(dest, header)
+                    If sample > 0 Then
+                        dest.Range(dest.Cells(1, sample), dest.Cells(lastRow, sample)).Copy dest.Cells(1, insertAt)
+                    End If
+                    dest.Cells(header, insertAt).Value = want
+                    If lastRow > header Then
+                        dest.Range(dest.Cells(header + 1, insertAt), dest.Cells(lastRow, insertAt)).ClearContents
+                    End If
+                    清表缓存 dest
+                End If
+            Next mm
+        Next yi
+    End If
+    For yi = 1 To years.Count
+        y = CLng(years(yi))
+        For mm = 1 To 12
+            For w = 0 To 3
+                want = 周表头规范字(y, mm, 周序日(w))
+                found = 年度表头列(dest, header, want)
+                If found < 1 Then
+                    insertAt = 年度周列插入位(dest, header, want)
+                    If insertAt < 1 Then insertAt = 1
+                    dest.Columns(insertAt).Insert
+                    sample = 年度样例周列(dest, header)
+                    If sample > 0 Then
+                        dest.Range(dest.Cells(1, sample), dest.Cells(lastRow, sample)).Copy dest.Cells(1, insertAt)
+                    End If
+                    dest.Cells(header, insertAt).Value = want
+                    If lastRow > header Then
+                        dest.Range(dest.Cells(header + 1, insertAt), dest.Cells(lastRow, insertAt)).ClearContents
+                    End If
+                    清表缓存 dest
+                End If
+            Next w
+        Next mm
+    Next yi
+    Application.CutCopyMode = False
+End Sub
+
+' 新表上的筛选、隐藏列会挡住按表头删列插列。只摊开新表行界列界内，旧表不动。
+Private Sub 年度表先摊开(ByVal ws As Worksheet)
+    Dim header As Long
+    Dim lastCol As Long
+    Dim lastRow As Long
+    If ws Is Nothing Then Exit Sub
+    On Error Resume Next
+    If ws.FilterMode Then ws.ShowAllData
+    If ws.AutoFilterMode Then ws.AutoFilterMode = False
+    header = 找到表头(ws)
+    lastCol = 年度末列(ws, header)
+    lastRow = 年度末行(ws, header)
+    If lastCol < 1 Then lastCol = 1
+    If lastRow < 1 Then lastRow = 1
+    ws.Range(ws.Columns(1), ws.Columns(lastCol)).Hidden = False
+    ws.Range(ws.Rows(1), ws.Rows(lastRow)).Hidden = False
+    Err.Clear
+    On Error GoTo 0
+End Sub
+
+Private Function 年度列该去掉(ByVal ws As Worksheet, ByVal header As Long, ByVal col As Long, _
+    ByVal 是项目 As Boolean, ByVal years As Collection) As Boolean
+    Dim kind As Long
+    Dim y As Long
+    Dim m As Long
+    Dim d As Long
+    kind = 年度表头种类(ws, header, col, y, m, d)
+    If kind = 1 Then
+        年度列该去掉 = 是项目 Or Not 年在配置里(years, y)
+        Exit Function
+    End If
+    If kind = 2 Then
+        年度列该去掉 = (y < 1 Or Not 年在配置里(years, y))
+    End If
+End Function
+
+Private Function 年度表头列(ByVal ws As Worksheet, ByVal header As Long, ByVal want As String) As Long
+    Dim lastCol As Long
+    Dim c As Long
+    Dim title As String
+    lastCol = 年度末列(ws, header)
+    For c = 1 To lastCol
+        title = 表头文本(ws, header, c)
+        If title = want Then
+            年度表头列 = c
+            Exit Function
+        End If
+        If 文本是周列(want) And 文本是周列(title) Then
+            If 周列年(title) = 周列年(want) And 周所属月(title) = 周所属月(want) Then
+                If 周第几(title) = 周第几(want) Then
+                    年度表头列 = c
+                    Exit Function
+                End If
+            End If
+        End If
+    Next c
+End Function
+
+Private Function 年度月列插入位(ByVal ws As Worksheet, ByVal header As Long, ByVal want As String) As Long
+    Dim lastCol As Long
+    Dim c As Long
+    Dim title As String
+    Dim totalCol As Long
+    lastCol = 年度末列(ws, header)
+    totalCol = 找到列(ws, header, 配置分厂合计名)
+    If totalCol < 1 Then totalCol = 找到列(ws, header, "Total")
+    For c = 1 To lastCol
+        title = 表头文本(ws, header, c)
+        If 文本是月列(title) And title > want Then
+            年度月列插入位 = c
+            Exit Function
+        End If
+    Next c
+    If totalCol > 0 Then
+        年度月列插入位 = totalCol
+    Else
+        年度月列插入位 = lastCol + 1
+    End If
+End Function
+
+Private Function 年度周列插入位(ByVal ws As Worksheet, ByVal header As Long, ByVal want As String) As Long
+    Dim lastCol As Long
+    Dim c As Long
+    Dim title As String
+    lastCol = 年度末列(ws, header)
+    For c = 1 To lastCol
+        title = 表头文本(ws, header, c)
+        If 文本是周列(title) Then
+            If 周所属月(title) > 周所属月(want) Or (周所属月(title) = 周所属月(want) And 周第几(title) > 周第几(want)) Then
+                年度周列插入位 = c
+                Exit Function
+            End If
+        End If
+    Next c
+    年度周列插入位 = lastCol + 1
+End Function
+
+Private Function 年度样例月列(ByVal ws As Worksheet, ByVal header As Long) As Long
+    Dim lastCol As Long
+    Dim c As Long
+    lastCol = 年度末列(ws, header)
+    For c = 1 To lastCol
+        If 文本是月列(表头文本(ws, header, c)) Then
+            年度样例月列 = c
+            Exit Function
+        End If
+    Next c
+End Function
+
+Private Function 年度样例周列(ByVal ws As Worksheet, ByVal header As Long) As Long
+    Dim lastCol As Long
+    Dim c As Long
+    lastCol = 年度末列(ws, header)
+    For c = 1 To lastCol
+        If 文本是周列(表头文本(ws, header, c)) Then
+            年度样例周列 = c
+            Exit Function
+        End If
+    Next c
+End Function
+
+Private Sub 从源表按表头抄格(ByVal src As Worksheet, ByVal dest As Worksheet, ByVal header As Long)
+    Dim lastRow As Long
+    Dim lastSrc As Long
+    Dim lastDst As Long
+    Dim c As Long
+    Dim destCol As Long
+    Dim r As Long
+    Dim title As String
+    Dim srcTitle As String
+    lastRow = 年度末行(src, header)
+    If lastRow < header Then lastRow = header
+    lastSrc = 年度末列(src, header)
+    lastDst = 年度末列(dest, header)
+    For c = 1 To lastDst
+        title = 表头格现字(dest.Cells(header, c))
+        If Len(title) = 0 Then GoTo NextDest
+        destCol = 0
+        For r = 1 To lastSrc
+            srcTitle = 表头格现字(src.Cells(header, r))
+            If srcTitle = title Then
+                destCol = r
+                Exit For
+            End If
+            If 文本是周列(title) And 文本是周列(srcTitle) Then
+                If 周列年(srcTitle) = 周列年(title) And 周所属月(srcTitle) = 周所属月(title) Then
+                    If 周第几(srcTitle) = 周第几(title) Then
+                        destCol = r
+                        Exit For
+                    End If
+                End If
+            End If
+        Next r
+        If destCol < 1 Then GoTo NextDest
+        If destCol = c Then
+            ' 列位置没变时仍按源表重写一遍，后面再改公式。
+        End If
+        dest.Range(dest.Cells(1, c), dest.Cells(lastRow, c)).ClearContents
+        src.Range(src.Cells(1, destCol), src.Cells(lastRow, destCol)).Copy dest.Cells(1, c)
+NextDest:
+    Next c
+    Application.CutCopyMode = False
+End Sub
+
+Private Function 年度列对照(ByVal src As Worksheet, ByVal dest As Worksheet) As Object
+    Dim bag As Object
+    Dim header As Long
+    Dim lastSrc As Long
+    Dim c As Long
+    Dim title As String
+    Dim destCol As Long
+    Dim destHeader As Long
+    Set bag = CreateObject("Scripting.Dictionary")
+    header = 找到表头(src)
+    destHeader = 找到表头(dest)
+    If header < 1 Or destHeader < 1 Then
+        Err.Raise vbObjectError + 705, , "「" & src.Name & "」重排后找不到表头，没法对列。"
+    End If
+    lastSrc = 年度末列(src, header)
+    For c = 1 To lastSrc
+        title = 表头文本(src, header, c)
+        If Len(title) = 0 Then GoTo NextMap
+        destCol = 年度表头列(dest, destHeader, title)
+        If destCol < 1 And 文本是周列(title) Then destCol = 年度表头列(dest, destHeader, 周表头规范字(周列年(title), CLng(Mid$(周所属月(title), 6, 2)), 周序日(周第几(title))))
+        If destCol > 0 Then bag.Add CStr(c), destCol
+NextMap:
+    Next c
+    Set 年度列对照 = bag
+End Function
+
+Private Function 周第几(ByVal text As String) As Long
+    Dim key As String
+    Dim dd As Long
+    key = 周所属月(text)
+    If Len(key) <> 7 Then Exit Function
+    dd = CLng(Mid$(text, InStrRev(text, "/") + 1))
+    Select Case dd
+        Case 1: 周第几 = 0
+        Case 8: 周第几 = 1
+        Case 15: 周第几 = 2
+        Case 22: 周第几 = 3
+        Case Else: 周第几 = 0
+    End Select
+End Function
+
+Private Sub 写年度分厂周公式(ByVal dest As Worksheet, ByVal names As Object)
+    Dim proj As Worksheet
+    Dim key As Variant
+    Dim projName As String
+    If dest Is Nothing Or names Is Nothing Then Exit Sub
+    If Not 配置项目表 Is Nothing Then
+        For Each key In 配置项目表
+            If names.Exists(CStr(key)) Then
+                projName = CStr(names(CStr(key)))
+                Exit For
+            End If
+        Next key
+    End If
+    If Len(projName) = 0 And names.Exists("项目") Then projName = CStr(names("项目"))
+    If Len(projName) = 0 And names.Exists("项目汇总") Then projName = CStr(names("项目汇总"))
+    If Len(projName) = 0 Then Exit Sub
+    On Error Resume Next
+    Set proj = 年度工作表(projName)
+    On Error GoTo 0
+    If proj Is Nothing Then Exit Sub
+    写套内周公式 dest, proj, 年度末行(dest, 找到表头(dest)), 年度末列(dest, 找到表头(dest))
+End Sub
+
+Private Function 年度格子可写(ByVal cell As Range) As Boolean
+    If cell Is Nothing Then Exit Function
+    If cell.MergeCells Then
+        If cell.Address <> cell.MergeArea.Cells(1, 1).Address Then Exit Function
+    End If
+    年度格子可写 = True
+End Function
+
+Private Function 年度公式摘要(ByVal formula As String) As String
+    If Len(formula) > 180 Then
+        年度公式摘要 = Left$(formula, 180) & "..."
+    Else
+        年度公式摘要 = formula
+    End If
+End Function
+
+Private Sub 写改年度失败日志(ByVal text As String)
+    Dim path As String
+    Dim f As Integer
+    On Error Resume Next
+    If Len(本工作簿.Path) > 0 Then
+        path = 本工作簿.Path & "\一键改年度-失败.log"
+    Else
+        path = Environ$("TEMP") & "\一键改年度-失败.log"
+    End If
+    f = FreeFile
+    Open path For Output As #f
+    Print #f, Format$(Now, "yyyy-mm-dd hh:nn:ss")
+    Print #f, text
+    Close #f
+    If Err.Number = 0 Then 改年度失败日志 = path
+    Err.Clear
+    On Error GoTo 0
+End Sub
+
+' 列已经重排过。先把原表公式按表头一格一格抄到新列，再一格一格改表名和列号。
+' 一张表做完再做下一张，不把整列公式装进数组。
+Private Sub 按对照抄回公式(ByVal dest As Worksheet, ByVal src As Worksheet, ByVal maps As Object)
+    Dim bag As Object
+    Dim header As Long
+    Dim lastRow As Long
+    Dim lastCol As Long
+    Dim srcCol As Long
+    Dim destCol As Long
+    Dim r As Long
+    If dest Is Nothing Or src Is Nothing Or maps Is Nothing Then Exit Sub
+    If Not maps.Exists(CStr(dest.Name)) Then Exit Sub
+    Set bag = maps(CStr(dest.Name))
+    header = 找到表头(src)
+    lastRow = 年度末行(src, header)
+    lastCol = 年度末列(src, header)
+    If header < 1 Or lastRow < 1 Or lastCol < 1 Then Exit Sub
+    For srcCol = 1 To lastCol
+        If bag.Exists(CStr(srcCol)) Then
+            destCol = CLng(bag(CStr(srcCol)))
+            进度说 dest.Name & " · 抄公式 列" & CStr(srcCol) & "/" & CStr(lastCol)
+            For r = 1 To lastRow
+                If 年度格子可写(dest.Cells(r, destCol)) Then
+                    改年度失败位置 = dest.Name & "!" & 列字母(destCol) & CStr(r)
+                    改年度失败原公式 = CStr(src.Cells(r, srcCol).Formula)
+                    改年度失败新公式 = 改年度失败原公式
+                    dest.Cells(r, destCol).Formula = src.Cells(r, srcCol).Formula
+                End If
+            Next r
+        End If
+    Next srcCol
+End Sub
+
+Private Sub 改年度表公式(ByVal dest As Worksheet, ByVal src As Worksheet, ByVal names As Object, ByVal maps As Object)
+    Dim header As Long
+    Dim lastRow As Long
+    Dim lastCol As Long
+    Dim c As Long
+    Dim r As Long
+    Dim one As String
+    按对照抄回公式 dest, src, maps
+    header = 找到表头(dest)
+    lastRow = 年度末行(dest, header)
+    lastCol = 年度末列(dest, header)
+    If header < 1 Or lastRow < 1 Or lastCol < 1 Then Exit Sub
+    For c = 1 To lastCol
+        进度说 dest.Name & " · 改公式 列" & CStr(c) & "/" & CStr(lastCol)
+        For r = 1 To lastRow
+            If 年度格子可写(dest.Cells(r, c)) Then
+                If dest.Cells(r, c).HasFormula Then
+                    one = CStr(dest.Cells(r, c).Formula)
+                    改年度失败位置 = dest.Name & "!" & 列字母(c) & CStr(r)
+                    改年度失败原公式 = one
+                    改年度失败新公式 = 改年度公式(one, dest.Name, names, maps)
+                    dest.Cells(r, c).Formula = 改年度失败新公式
+                End If
+            End If
+        Next r
+    Next c
+End Sub
+
+Private Function 改年度公式(ByVal formula As String, ByVal srcName As String, ByVal names As Object, ByVal maps As Object) As String
+    Dim i As Long
+    Dim out As String
+    Dim ch As String
+    Dim sheetName As String
+    Dim col As Long
+    Dim rowNum As Long
+    Dim col2 As Long
+    Dim row2 As Long
+    Dim start As Long
+    Dim ident As String
+    If Len(formula) = 0 Then Exit Function
+    i = 1
+    Do While i <= Len(formula)
+        ch = Mid$(formula, i, 1)
+        If ch = "'" Then
+            start = i
+            sheetName = ""
+            i = i + 1
+            Do While i <= Len(formula)
+                If Mid$(formula, i, 1) = "'" Then
+                    If i < Len(formula) And Mid$(formula, i + 1, 1) = "'" Then
+                        sheetName = sheetName & "'"
+                        i = i + 2
+                    Else
+                        i = i + 1
+                        Exit Do
+                    End If
+                Else
+                    sheetName = sheetName & Mid$(formula, i, 1)
+                    i = i + 1
+                End If
+            Loop
+            If i <= Len(formula) And Mid$(formula, i, 1) = "!" Then
+                i = i + 1
+                out = out & 改一处年度引用(sheetName, formula, i, srcName, names, maps)
+            Else
+                out = out & Mid$(formula, start, i - start)
+            End If
+        ElseIf 是年度表名起(ch) Or ch = "$" Then
+            start = i
+            ident = ""
+            If ch = "$" Then
+                If 读年度引用(formula, i, col, rowNum) Then
+                    out = out & 落年度引用(srcName, col, rowNum, srcName, names, maps)
+                    If i <= Len(formula) And Mid$(formula, i, 1) = ":" Then
+                        i = i + 1
+                        If 读年度引用(formula, i, col2, row2) Then
+                            out = out & ":" & 落年度引用(srcName, col2, row2, srcName, names, maps)
+                        Else
+                            out = out & ":"
+                        End If
+                    End If
+                Else
+                    out = out & ch
+                    i = i + 1
+                End If
+            Else
+                Do While i <= Len(formula)
+                    ch = Mid$(formula, i, 1)
+                    If 是年度表名字符(ch) Then
+                        ident = ident & ch
+                        i = i + 1
+                    Else
+                        Exit Do
+                    End If
+                Loop
+                If i <= Len(formula) And Mid$(formula, i, 1) = "!" Then
+                    i = i + 1
+                    out = out & 改一处年度引用(ident, formula, i, srcName, names, maps)
+                Else
+                    i = start
+                    If 读年度引用(formula, i, col, rowNum) Then
+                        ' 函数名后面跟括号的不当成列。
+                        If i <= Len(formula) And Mid$(formula, i, 1) = "(" Then
+                            out = out & ident
+                            i = start + Len(ident)
+                        Else
+                            out = out & 落年度引用(srcName, col, rowNum, srcName, names, maps)
+                            If i <= Len(formula) And Mid$(formula, i, 1) = ":" Then
+                                i = i + 1
+                                If 读年度引用(formula, i, col2, row2) Then
+                                    out = out & ":" & 落年度引用(srcName, col2, row2, srcName, names, maps)
+                                Else
+                                    out = out & ":"
+                                End If
+                            End If
+                        End If
+                    Else
+                        out = out & ident
+                        i = start + Len(ident)
+                    End If
+                End If
+            End If
+        Else
+            start = i
+            i = i + 1
+            Do While i <= Len(formula)
+                ch = Mid$(formula, i, 1)
+                If ch = "'" Or ch = "$" Or 是年度表名起(ch) Then Exit Do
+                i = i + 1
+            Loop
+            out = out & Mid$(formula, start, i - start)
+        End If
+    Loop
+    改年度公式 = out
+End Function
+
+Private Function 改一处年度引用(ByVal sheetName As String, ByVal formula As String, ByRef i As Long, _
+    ByVal srcName As String, ByVal names As Object, ByVal maps As Object) As String
+    Dim col As Long
+    Dim rowNum As Long
+    Dim col2 As Long
+    Dim row2 As Long
+    Dim leftPart As String
+    Dim rightPart As String
+    If Not 读年度引用(formula, i, col, rowNum) Then
+        改一处年度引用 = 引用表(sheetName) & "!"
+        Exit Function
+    End If
+    leftPart = 落年度引用(sheetName, col, rowNum, srcName, names, maps)
+    If i <= Len(formula) And Mid$(formula, i, 1) = ":" Then
+        i = i + 1
+        If 读年度引用(formula, i, col2, row2) Then
+            rightPart = 落年度引用(sheetName, col2, row2, srcName, names, maps)
+            ' 范围写成 新表!A1:B1，去掉重复表名。
+            If InStr(leftPart, "!") > 0 And InStr(rightPart, "!") > 0 Then
+                rightPart = Mid$(rightPart, InStr(rightPart, "!") + 1)
+            End If
+            改一处年度引用 = leftPart & ":" & rightPart
+            Exit Function
+        End If
+    End If
+    改一处年度引用 = leftPart
+End Function
+
+Private Function 落年度引用(ByVal sheetName As String, ByVal col As Long, ByVal rowNum As Long, _
+    ByVal srcName As String, ByVal names As Object, ByVal maps As Object) As String
+    Dim newName As String
+    Dim newCol As Long
+    Dim bag As Object
+    Dim key As String
+    Dim srcKey As String
+    key = 年度公式表名(sheetName)
+    srcKey = 年度公式表名(srcName)
+    newName = key
+    If names.Exists(key) Then newName = CStr(names(key))
+    newCol = col
+    If maps.Exists(key) Then
+        Set bag = maps(key)
+        If bag.Exists(CStr(col)) Then
+            newCol = CLng(bag(CStr(col)))
+        Else
+            落年度引用 = "#REF!"
+            Exit Function
+        End If
+    ElseIf StrComp(key, srcKey, vbTextCompare) = 0 And maps.Exists(srcKey) Then
+        Set bag = maps(srcKey)
+        If bag.Exists(CStr(col)) Then newCol = CLng(bag(CStr(col)))
+    End If
+    If StrComp(newName, srcKey, vbTextCompare) = 0 Or (names.Exists(srcKey) And StrComp(newName, CStr(names(srcKey)), vbTextCompare) = 0 And StrComp(key, srcKey, vbTextCompare) = 0) Then
+        落年度引用 = 列字母(newCol) & CStr(rowNum)
+    ElseIf names.Exists(key) Then
+        落年度引用 = 引用表(newName) & "!" & 列字母(newCol) & CStr(rowNum)
+    ElseIf maps.Exists(key) Then
+        落年度引用 = 引用表(newName) & "!" & 列字母(newCol) & CStr(rowNum)
+    Else
+        落年度引用 = 引用表(sheetName) & "!" & 列字母(col) & CStr(rowNum)
+    End If
+End Function
+
+Private Function 是年度表名起(ByVal ch As String) As Boolean
+    Dim code As Long
+    If Len(ch) = 0 Then Exit Function
+    code = AscW(ch)
+    ' VBA 的 AscW 是有符号整数，「项」这类字会得到负数，不能只写 AscW > 127。
+    If code < 0 Then code = code + 65536
+    If (code >= 65 And code <= 90) Or (code >= 97 And code <= 122) Then
+        是年度表名起 = True
+    ElseIf (code >= 48 And code <= 57) Or code = 95 Then
+        是年度表名起 = True
+    ElseIf code > 127 Then
+        是年度表名起 = True
+    End If
+End Function
+
+Private Function 是年度表名字符(ByVal ch As String) As Boolean
+    是年度表名字符 = 是年度表名起(ch)
+End Function
+
+Private Function 读年度引用(ByVal formula As String, ByRef i As Long, ByRef col As Long, ByRef rowNum As Long) As Boolean
+    Dim n As Long
+    Dim letters As String
+    Dim digits As String
+    Dim ch As String
+    n = i
+    If n <= Len(formula) And Mid$(formula, n, 1) = "$" Then n = n + 1
+    Do While n <= Len(formula)
+        ch = UCase$(Mid$(formula, n, 1))
+        If ch >= "A" And ch <= "Z" Then
+            letters = letters & ch
+            n = n + 1
+        Else
+            Exit Do
+        End If
+    Loop
+    If Len(letters) < 1 Or Len(letters) > 3 Then Exit Function
+    If n <= Len(formula) And Mid$(formula, n, 1) = "$" Then n = n + 1
+    Do While n <= Len(formula)
+        ch = Mid$(formula, n, 1)
+        If ch >= "0" And ch <= "9" Then
+            digits = digits & ch
+            n = n + 1
+        Else
+            Exit Do
+        End If
+    Loop
+    If Len(digits) = 0 Then Exit Function
+    col = 列字母转号(letters)
+    rowNum = CLng(digits)
+    i = n
+    读年度引用 = True
+End Function
+
+Private Sub 补年度月合计和Total(ByVal ws As Worksheet)
+    Dim header As Long
+    Dim lastRow As Long
+    Dim lastCol As Long
+    Dim c As Long
+    Dim r As Long
+    Dim title As String
+    Dim monthKey As String
+    Dim w1 As Long
+    Dim w2 As Long
+    Dim firstM As Long
+    Dim lastM As Long
+    Dim totalCol As Long
+    Dim catCol As Long
+    header = 找到表头(ws)
+    If header < 1 Then Exit Sub
+    catCol = 找到列(ws, header, "类别")
+    If catCol < 1 Then catCol = 找到列(ws, header, "业务分类")
+    lastCol = 年度末列(ws, header)
+    lastRow = 年度末行(ws, header)
+    totalCol = 找到列(ws, header, 配置分厂合计名)
+    If totalCol < 1 Then totalCol = 找到列(ws, header, "Total")
+    firstM = 0
+    lastM = 0
+    For c = 1 To lastCol
+        title = 表头文本(ws, header, c)
+        If 文本是月列(title) Then
+            If firstM = 0 Then firstM = c
+            lastM = c
+        End If
+    Next c
+    If lastRow <= header Then Exit Sub
+    For c = firstM To lastM
+        If firstM < 1 Then Exit For
+        If ws.Cells(header + 1, c).HasFormula Then GoTo NextMonthCol
+        If Len(Trim$(CStr(ws.Cells(header + 1, c).Value2))) > 0 Then GoTo NextMonthCol
+        monthKey = 表头文本(ws, header, c)
+        w1 = 0
+        w2 = 0
+        For r = 1 To lastCol
+            If 周所属月(表头文本(ws, header, r)) = monthKey Then
+                If w1 = 0 Then w1 = r
+                w2 = r
+            End If
+        Next r
+        If w1 > 0 And w2 >= w1 Then
+            ws.Range(ws.Cells(header + 1, c), ws.Cells(lastRow, c)).FormulaR1C1 = _
+                "=SUM(RC" & CStr(w1) & ":RC" & CStr(w2) & ")"
+        End If
+NextMonthCol:
+    Next c
+    If totalCol > 0 And firstM > 0 And lastM >= firstM Then
+        ws.Range(ws.Cells(header + 1, totalCol), ws.Cells(lastRow, totalCol)).FormulaR1C1 = _
+            "=SUM(RC" & CStr(firstM) & ":RC" & CStr(lastM) & ")"
+    End If
 End Sub

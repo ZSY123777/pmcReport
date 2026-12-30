@@ -37,4 +37,16 @@ class ModelProdSalesProdSalesDataSupportTest {
                 ModelProdSalesProdSalesDataSupport.yearsCoveringRollingWindow(YearMonth.of(2026, 12)),
                 ModelProdSalesProdSalesDataSupport.yearsCoveringRollingWindow(YearMonth.of(2027, 1)));
     }
+
+    @Test
+    void plantYearsForPeriod_2026KeepsOldWindow_2027UsesConfigDefault() {
+        assertEquals(List.of(2026, 2027),
+                ModelProdSalesProdSalesDataSupport.plantYearsForPeriod(YearMonth.of(2026, 12)));
+        assertEquals(List.of(2027),
+                ModelProdSalesProdSalesDataSupport.plantYearsForPeriod(YearMonth.of(2027, 1)));
+        assertEquals(List.of(2026, 2027, 2028),
+                ModelProdSalesProdSalesDataSupport.projectYearsForPeriod(YearMonth.of(2026, 12)));
+        assertEquals(List.of(2027, 2028),
+                ModelProdSalesProdSalesDataSupport.projectYearsForPeriod(YearMonth.of(2027, 1)));
+    }
 }

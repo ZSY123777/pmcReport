@@ -219,6 +219,15 @@ export function saveModelProdSalesPlantConfig(plantCodes, sortRows, plantRows, t
   return poiRequest.post('/model-prod-sales/plant-config/save', body)
 }
 
+/** 保存年度窗口（管理用户） */
+export function saveModelProdSalesYearWindow(yearEffectiveFrom, yearPlantYearsText, yearProjectYearsText) {
+  return poiRequest.post('/model-prod-sales/plant-config/save', {
+    yearEffectiveFrom: yearEffectiveFrom || '',
+    yearPlantYearsText: yearPlantYearsText || '',
+    yearProjectYearsText: yearProjectYearsText || ''
+  })
+}
+
 export function getModelProdSalesMasterLatest() {
   return poiRequest.get('/model-prod-sales/master/latest')
 }
@@ -531,6 +540,34 @@ export async function injectRefreshMacro(file, fallbackName) {
     throw new Error(await readBlobError(response.data, '注入宏失败'))
   }
   return triggerBlobDownload(response.data, fallback, response.headers)
+}
+
+/** 外部 Excel 按产销配置年窗出新文件。服务端不入库，原文件不动。 */
+export async function yearChangeWorkbook(file, fallbackName) {
+  const fallback = (fallbackName && String(fallbackName).trim()) || '产销_改年度.xlsm'
+  const form = new FormData()
+  form.append('file', file)
+  const response = await axios.post(`${POI_BASE_URL}/model-prod-sales/year-change`, form, {
+    responseType: 'blob',
+    timeout: POI_INTEGRATE_TIMEOUT_MS,
+    withCredentials: true,
+    headers: authHeaders(),
+    validateStatus: () => true
+  })
+  rejectUnauthorized(response)
+  if (response.status < 200 || response.status >= 300) {
+    throw new Error(await readBlobError(response.data, `改年度失败(${response.status})`))
+  }
+  const ct = String(response.headers?.['content-type'] || '')
+  if (ct.includes('application/json')) {
+    throw new Error(await readBlobError(response.data, '改年度失败'))
+  }
+  const blob = response.data instanceof Blob ? response.data : new Blob([response.data])
+  const head = new Uint8Array(await blob.slice(0, 2).arrayBuffer())
+  if (head.length < 2 || head[0] !== 0x50 || head[1] !== 0x4b) {
+    throw new Error(await readBlobError(blob, '改年度失败'))
+  }
+  return triggerBlobDownload(blob, fallback, response.headers)
 }
 
 export async function downloadRollupSplit(fileId, pc, fallbackName) {

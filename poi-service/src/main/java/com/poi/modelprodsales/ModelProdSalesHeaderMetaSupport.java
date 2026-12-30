@@ -759,10 +759,8 @@ public class ModelProdSalesHeaderMetaSupport {
      * 宏按这份去认表，不自己写死表头。
      */
     public List<String> headerAliases(String scope, String canonical) {
-        LinkedHashSet<String> out = new LinkedHashSet<String>();
         if ("业务分类".equals(canonical)) {
-            out.addAll(headerAliases(scope, "类别"));
-            return new ArrayList<String>(out);
+            return new ArrayList<String>(headerAliases(scope, "类别"));
         }
         List<ModelProdSalesHeaderCol> cols;
         try {
@@ -770,6 +768,36 @@ public class ModelProdSalesHeaderMetaSupport {
         } catch (RuntimeException ex) {
             cols = Collections.emptyList();
         }
+        return aliasesOf(scope, canonical, cols);
+    }
+
+    /**
+     * 同一套表头只读一次库，再按列角色拆别名。宏配置一次要很多列，走这里。
+     * 旧的 {@link #headerAliases(String, String)} 仍按原来每次读库。
+     */
+    public Map<String, List<String>> headerAliasesForScope(String scope, String[] canonicals) {
+        Map<String, List<String>> out = new LinkedHashMap<String, List<String>>();
+        if (canonicals == null) {
+            return out;
+        }
+        List<ModelProdSalesHeaderCol> cols;
+        try {
+            cols = loadScope(scope);
+        } catch (RuntimeException ex) {
+            cols = Collections.emptyList();
+        }
+        for (String canonical : canonicals) {
+            if (canonical == null) {
+                continue;
+            }
+            String role = "业务分类".equals(canonical) ? "类别" : canonical;
+            out.put(canonical, aliasesOf(scope, role, cols));
+        }
+        return out;
+    }
+
+    private List<String> aliasesOf(String scope, String canonical, List<ModelProdSalesHeaderCol> cols) {
+        LinkedHashSet<String> out = new LinkedHashSet<String>();
         if (cols != null) {
             for (ModelProdSalesHeaderCol col : cols) {
                 if (col == null || hasExpand(col)) {
@@ -1004,7 +1032,7 @@ public class ModelProdSalesHeaderMetaSupport {
         switch (rule) {
             case "plant_months": {
                 List<String> out = new ArrayList<>();
-                for (Integer y : ModelProdSalesProdSalesDataSupport.yearsCoveringRollingWindow(period)) {
+                for (Integer y : ModelProdSalesProdSalesDataSupport.plantYearsForPeriod(period)) {
                     for (int m = 1; m <= 12; m++) {
                         out.add(ModelProdSalesLayout.monthHeaderText(y, m));
                     }
@@ -1017,7 +1045,7 @@ public class ModelProdSalesHeaderMetaSupport {
                 return List.of(StringUtils.hasText(configuredName) ? configuredName.trim() : "备注");
             case "plant_weeks": {
                 List<String> out = new ArrayList<>();
-                for (Integer y : ModelProdSalesProdSalesDataSupport.yearsCoveringRollingWindow(period)) {
+                for (Integer y : ModelProdSalesProdSalesDataSupport.plantYearsForPeriod(period)) {
                     for (int m = 1; m <= 12; m++) {
                         for (int w = 0; w < ModelProdSalesLayout.WEEKS_PER_MONTH; w++) {
                             out.add(ModelProdSalesLayout.weekHeaderText(y, m, w));

@@ -413,6 +413,49 @@ public class ModelProdSalesController {
     }
 
     /**
+     * 选择外部 Excel，按产销配置年窗出一份新文件并注入宏。原文件不改，不入库。
+     */
+    @PostMapping("/year-change")
+    public void yearChange(@RequestParam("file") MultipartFile file,
+                           HttpServletRequest request,
+                           HttpServletResponse response) {
+        try {
+            if (username(request).isBlank()) {
+                writeDownloadError(response, HttpServletResponse.SC_UNAUTHORIZED, "请先登录");
+                return;
+            }
+            if (!com.poi.modelprodsales.ModelProdSalesMacroLinks.localEnv()) {
+                writeDownloadError(response, HttpServletResponse.SC_NOT_FOUND, "正式环境不提供改年度");
+                return;
+            }
+            if (file == null || file.isEmpty()) {
+                writeDownloadError(response, HttpServletResponse.SC_BAD_REQUEST, "请选择 Excel");
+                return;
+            }
+            String original = file.getOriginalFilename();
+            String lower = original == null ? "" : original.toLowerCase(java.util.Locale.ROOT);
+            if (!lower.endsWith(".xlsx") && !lower.endsWith(".xlsm")) {
+                writeDownloadError(response, HttpServletResponse.SC_BAD_REQUEST, "请选择 xlsx 或 xlsm");
+                return;
+            }
+            com.poi.modelprodsales.integrate.ModelProdSalesYearChangeSupport.Named named =
+                    com.poi.modelprodsales.integrate.ModelProdSalesYearChangeSupport.apply(
+                            file.getBytes(), original);
+            writeBinaryDownload(response, new ModelProdSalesService.ExcelFileWithAccess(
+                    named.bytes,
+                    named.fileName,
+                    "application/vnd.ms-excel.sheet.macroEnabled.12"));
+        } catch (IllegalArgumentException e) {
+            writeDownloadError(response, HttpServletResponse.SC_BAD_REQUEST,
+                    e.getMessage() == null ? "改年度失败" : e.getMessage());
+        } catch (Exception e) {
+            log.error("改年度失败", e);
+            writeDownloadError(response, HttpServletResponse.SC_BAD_REQUEST,
+                    e.getMessage() == null ? "改年度失败" : e.getMessage());
+        }
+    }
+
+    /**
      * GET /poi-api/model-prod-sales/macro-version
      * 部署时算好的版本号。查询只对比这个号，对不上才替换宏。
      */
@@ -512,6 +555,19 @@ public class ModelProdSalesController {
             @org.springframework.web.bind.annotation.RequestBody Map<String, Object> body,
             HttpServletRequest request) {
         try {
+            if (body != null && body.containsKey("yearEffectiveFrom")
+                    && !body.containsKey("plantRows") && !body.containsKey("plantCodes")) {
+                String plantYears = body.get("yearPlantYearsText") == null
+                        ? joinYearField(body.get("yearPlantYears"))
+                        : String.valueOf(body.get("yearPlantYearsText"));
+                String projectYears = body.get("yearProjectYearsText") == null
+                        ? joinYearField(body.get("yearProjectYears"))
+                        : String.valueOf(body.get("yearProjectYearsText"));
+                return Result.success("已保存",
+                        modelProdSalesService.saveYearWindow(
+                                String.valueOf(body.get("yearEffectiveFrom")),
+                                plantYears, projectYears, username(request)));
+            }
             List<String> codes = null;
             List<List<String>> formers = null;
             Object rowsRaw = body == null ? null : body.get("plantRows");
@@ -607,6 +663,23 @@ public class ModelProdSalesController {
             }
         }
         return out;
+    }
+
+    private static String joinYearField(Object raw) {
+        if (raw instanceof List) {
+            StringBuilder sb = new StringBuilder();
+            for (Object item : (List<?>) raw) {
+                if (item == null) {
+                    continue;
+                }
+                if (sb.length() > 0) {
+                    sb.append(',');
+                }
+                sb.append(String.valueOf(item).trim());
+            }
+            return sb.toString();
+        }
+        return raw == null ? "" : String.valueOf(raw);
     }
 
     private static List<String> readFormerCodes(Object raw) {
