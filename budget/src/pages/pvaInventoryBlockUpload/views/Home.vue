@@ -14,121 +14,102 @@
     </header>
 
     <main class="ops-main ops-main--stack">
-      <div class="ib-grid">
-        <section class="ops-panel">
-          <div class="ops-panel__head">
-            <h2>上传 WMS 禁用导出</h2>
-            <span class="ops-panel__meta">xlsx · 只读「WMS禁用合并」sheet · 按表头名解析</span>
+      <section class="ops-panel ib-toolbar">
+        <div class="ib-stats">
+          <div class="ib-stat">
+            <div class="ib-stat__num">{{ Number(status.globalRows || 0).toLocaleString() }}</div>
+            <div class="ib-stat__label">当前禁用行数</div>
           </div>
-          <div class="ops-panel__body">
-            <div
-              class="ib-drop"
-              :class="{ 'is-over': dragging, 'is-disabled': importing }"
-              @dragover.prevent="dragging = true"
-              @dragleave.prevent="dragging = false"
-              @drop.prevent="onDrop"
-              @click="$refs.fileInput.click()"
-            >
-              <div class="ib-drop__icon">⇪</div>
-              <div class="ib-drop__text">
-                <template v-if="selectedFile">
-                  已选择：<b>{{ selectedFile.name }}</b>
-                  <span class="ib-drop__size">{{ formatSize(selectedFile.size) }}</span>
-                </template>
-                <template v-else>
-                  把 WMS 禁用导出的 xlsx 拖到这里，或 <u>点击选择文件</u>
-                </template>
-              </div>
-              <div class="ib-drop__hint">
-                建议用 Chrome / Edge 上传；飞书内置浏览器可能送加密文件导致解析失败
-              </div>
-              <input
-                ref="fileInput"
-                type="file"
-                accept=".xlsx,.xls"
-                class="ib-drop__input"
-                :disabled="importing"
-                @change="onFileChange"
-              />
-            </div>
-
-            <div class="ib-actions">
-              <el-button
-                type="primary"
-                :loading="importing"
-                :disabled="!selectedFile"
-                @click="doUpload"
-              >
-                {{ importing ? '替换中…' : '上传并全表替换' }}
-              </el-button>
-              <el-button :disabled="importing" @click="clearFile">重选</el-button>
-            </div>
-
-            <transition name="ib-fade">
-              <div v-if="lastResult" class="ib-result ib-result--ok">
-                <b>✓ 替换完成</b>{{ lastResult }}
-              </div>
-            </transition>
-            <transition name="ib-fade">
-              <div v-if="lastError" class="ib-result ib-result--err">
-                <b>✕ 失败</b>{{ lastError }}
-              </div>
-            </transition>
+          <div class="ib-stat">
+            <div class="ib-stat__num ib-stat__num--sm">{{ lastUpload.time }}</div>
+            <div class="ib-stat__label">最近更新</div>
           </div>
-        </section>
-
-        <section class="ops-panel">
-          <div class="ops-panel__head">
-            <h2>原 Excel 下载</h2>
-          </div>
-          <div class="ops-panel__body ib-original">
-            <template v-if="originalAvailable">
-              <div class="ib-original__name">{{ original.fileName }}</div>
-              <div class="ib-original__meta">
+          <div class="ib-stat ib-stat--file">
+            <div class="ib-stat__num ib-stat__num--sm">{{ originalAvailable ? original.fileName : '尚未留下原文件' }}</div>
+            <div class="ib-stat__label">
+              <template v-if="originalAvailable">
                 {{ formatSize(original.size) }}
                 <span v-if="original.savedAt"> · {{ original.savedAt }}</span>
-              </div>
-              <el-button type="primary" :loading="downloadingOriginal" @click="downloadOriginal">
-                下载原 Excel
-              </el-button>
-            </template>
-            <p v-else class="ib-empty">还没有留下原 Excel。上传一次后，其他人可以在这里下载原文件。</p>
-            <div class="ib-steps">
-              <div class="ib-step">
-                <span class="ib-step__n">1</span>
-                <div>上传的内容覆盖上一次的全量禁用数据。</div>
-              </div>
-              <div class="ib-step">
-                <span class="ib-step__n">2</span>
-                <div>每个人<b>下次上传瓶颈表</b>时，系统自动按其 BOM 料号把禁用行补齐到个人数据，BOM 外的行不会出现。</div>
-              </div>
-              <div class="ib-step">
-                <span class="ib-step__n">3</span>
-                <div>生成瓶颈并导出时，库存禁用即按补齐后的数据计算。</div>
-              </div>
-              <div class="ib-note">
-                列对应：fac→工厂、strPartNumber→料号、Qty→数量、numIsDisabled→是否禁用……
-                与瓶颈模板「库存禁用」19 列一一对应，列顺序无关。
-              </div>
+              </template>
+              <template v-else>上传一次后，其他人可在此下载原 Excel</template>
             </div>
           </div>
-        </section>
-      </div>
+          <el-button
+            v-if="originalAvailable"
+            :loading="downloadingOriginal"
+            @click="downloadOriginal"
+          >下载原 Excel</el-button>
+        </div>
 
-      <section class="ops-panel">
+        <div class="ib-gate">
+          <FeishuUploadGate label="上传 WMS 禁用导出" block>
+            <div class="ib-upload">
+              <div
+                class="ib-drop"
+                :class="{ 'is-over': dragging, 'is-disabled': importing }"
+                @dragover.prevent="dragging = true"
+                @dragleave.prevent="dragging = false"
+                @drop.prevent="onDrop"
+                @click="$refs.fileInput.click()"
+              >
+                <span class="ib-drop__icon">⇪</span>
+                <span class="ib-drop__text">
+                  <template v-if="selectedFile">
+                    已选择 <b>{{ selectedFile.name }}</b>
+                    <span class="ib-drop__size">{{ formatSize(selectedFile.size) }}</span>
+                  </template>
+                  <template v-else>把「WMS禁用合并」xlsx 拖到这里，或点击选择</template>
+                </span>
+                <input
+                  ref="fileInput"
+                  type="file"
+                  accept=".xlsx,.xls"
+                  class="ib-drop__input"
+                  :disabled="importing"
+                  @change="onFileChange"
+                />
+              </div>
+              <div class="ib-actions">
+                <el-button
+                  type="primary"
+                  :loading="importing"
+                  :disabled="!selectedFile"
+                  @click="doUpload"
+                >
+                  {{ importing ? '替换中…' : '上传并全表替换' }}
+                </el-button>
+                <el-button :disabled="importing || !selectedFile" @click="clearFile">重选</el-button>
+              </div>
+            </div>
+          </FeishuUploadGate>
+        </div>
+        <p class="ib-note">上传会覆盖上次全量。各人下次上传瓶颈表时，按本人 BOM 料号自动补齐。只读「WMS禁用合并」sheet，按表头名识别，列顺序无关。</p>
+        <transition name="ib-fade">
+          <div v-if="lastResult" class="ib-result ib-result--ok">
+            <b>替换完成</b>{{ lastResult }}
+          </div>
+        </transition>
+        <transition name="ib-fade">
+          <div v-if="lastError" class="ib-result ib-result--err">
+            <b>失败</b>{{ lastError }}
+          </div>
+        </transition>
+      </section>
+
+      <section class="ops-panel ib-query">
         <div class="ops-panel__head">
           <h2>在线查询</h2>
-          <span class="ops-panel__meta">料号可粘贴多个 · 导出当前筛选结果</span>
+          <span class="ops-panel__meta">单个料号模糊匹配，多个料号精确筛选 · 导出当前结果</span>
         </div>
         <div class="ops-panel__body">
           <el-form class="ib-filters" @submit.prevent="search">
-            <el-form-item label="料号">
+            <el-form-item label="料号" class="ib-filters__pn">
               <el-input
                 v-model="filters.materialNo"
                 type="textarea"
-                :rows="3"
+                :rows="2"
                 clearable
-                placeholder="可粘贴多个料号，换行、逗号或空格分隔。单个料号按模糊匹配，多个按完整料号精确筛选"
+                placeholder="可粘贴多个料号，换行、逗号或空格分隔"
               />
               <div v-if="parsedPnCount > 1" class="ib-pn-hint">已识别 {{ parsedPnCount }} 个料号</div>
             </el-form-item>
@@ -158,7 +139,7 @@
             border
             stripe
             v-loading="querying"
-            height="480"
+            height="420"
             :header-cell-style="headerCellStyle"
             :cell-style="bodyCellStyle"
           >
@@ -198,20 +179,6 @@
           <el-button text type="primary" size="small" :loading="loadingStatus" @click="loadStatus">刷新</el-button>
         </div>
         <div class="ops-panel__body ib-history">
-          <div class="ib-stats">
-            <div class="ib-stat">
-              <div class="ib-stat__num">{{ status.globalRows.toLocaleString() }}</div>
-              <div class="ib-stat__label">禁用行数</div>
-            </div>
-            <div class="ib-stat">
-              <div class="ib-stat__num">{{ lastUpload.rows || '—' }}</div>
-              <div class="ib-stat__label">最近一次行数</div>
-            </div>
-            <div class="ib-stat">
-              <div class="ib-stat__num ib-stat__num--sm">{{ lastUpload.time }}</div>
-              <div class="ib-stat__label">最近更新时间</div>
-            </div>
-          </div>
           <el-table v-if="status.history.length" :data="status.history" size="small" border>
             <el-table-column label="上传时间" width="200">
               <template #default="{ row }">{{ formatBeijingTime(row.UploadTime) }}</template>
@@ -240,6 +207,8 @@ import {
   readPvaError,
   uploadInventoryBlock
 } from '../api/pva'
+import FeishuUploadGate from '../../pvaShared/FeishuUploadGate.vue'
+import { isFeishuInAppBrowser, feishuRedirectUploadToSystemBrowser } from '../../../utils/feishuInAppBrowser'
 
 function formatBeijingTime(value) {
   if (value == null || value === '') return '—'
@@ -261,6 +230,7 @@ function formatBeijingTime(value) {
 
 export default {
   name: 'PvaInventoryBlockUploadHome',
+  components: { FeishuUploadGate },
   data() {
     return {
       backendOk: false,
@@ -344,6 +314,10 @@ export default {
       }
     },
     onFileChange(e) {
+      if (isFeishuInAppBrowser()) {
+        feishuRedirectUploadToSystemBrowser()
+        return
+      }
       const file = e.target?.files?.[0]
       if (file) {
         this.selectedFile = file
@@ -353,6 +327,10 @@ export default {
     },
     onDrop(e) {
       this.dragging = false
+      if (isFeishuInAppBrowser()) {
+        feishuRedirectUploadToSystemBrowser()
+        return
+      }
       if (this.importing) return
       const file = e.dataTransfer?.files?.[0]
       if (file && /\.xlsx?$/i.test(file.name)) {
@@ -368,6 +346,10 @@ export default {
       if (this.$refs.fileInput) this.$refs.fileInput.value = ''
     },
     async doUpload() {
+      if (isFeishuInAppBrowser()) {
+        await feishuRedirectUploadToSystemBrowser()
+        return
+      }
       if (!this.selectedFile || this.importing) return
       this.importing = true
       this.lastError = ''
@@ -459,19 +441,6 @@ export default {
 </script>
 
 <style scoped>
-.ib-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 3fr) minmax(260px, 2fr);
-  gap: var(--ops-space-4);
-  align-items: stretch;
-}
-
-@media (max-width: 1100px) {
-  .ib-grid {
-    grid-template-columns: 1fr;
-  }
-}
-
 .ops-header__title h1 {
   color: #2e74a8;
 }
@@ -481,16 +450,70 @@ export default {
   color: var(--ops-text-muted);
 }
 
-/* 拖拽区 */
+.ib-toolbar {
+  padding: 14px 16px 12px;
+}
+
+.ib-stats {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px 28px;
+  margin-bottom: 12px;
+}
+
+.ib-stat__num {
+  font-size: 22px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  color: var(--ops-text);
+  line-height: 1.2;
+}
+
+.ib-stat__num--sm {
+  font-size: 14px;
+  font-weight: 600;
+  max-width: 360px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ib-stat__label {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--ops-text-muted);
+}
+
+.ib-stat--file {
+  min-width: 0;
+  flex: 1;
+}
+
+.ib-gate :deep(.feishu-upload-gate.is-block) {
+  display: block;
+  width: 100%;
+}
+
+.ib-upload {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 8px;
+}
+
 .ib-drop {
   position: relative;
-  border: 1.5px dashed var(--ops-border);
-  border-radius: var(--ops-radius);
-  background: #fafbfd;
-  padding: 28px 16px;
-  text-align: center;
+  flex: 1 1 280px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  border: 1px dashed var(--ops-border);
+  border-radius: var(--ops-radius-sm);
+  background: #f7f9fc;
+  padding: 8px 12px;
   cursor: pointer;
-  transition: border-color 0.15s ease, background 0.15s ease;
 }
 
 .ib-drop:hover,
@@ -505,13 +528,14 @@ export default {
 }
 
 .ib-drop__icon {
-  font-size: 26px;
-  line-height: 1;
+  flex-shrink: 0;
   color: var(--ops-primary);
-  margin-bottom: 8px;
+  font-size: 16px;
+  line-height: 1;
 }
 
 .ib-drop__text {
+  min-width: 0;
   font-size: 13px;
   color: var(--ops-text);
 }
@@ -522,13 +546,6 @@ export default {
 
 .ib-drop__size {
   margin-left: 8px;
-  font-family: var(--ops-font-mono);
-  font-size: 12px;
-  color: var(--ops-text-muted);
-}
-
-.ib-drop__hint {
-  margin-top: 8px;
   font-size: 12px;
   color: var(--ops-text-muted);
 }
@@ -542,14 +559,20 @@ export default {
 
 .ib-actions {
   display: flex;
-  gap: var(--ops-space-2);
-  margin-top: var(--ops-space-3);
+  align-items: center;
+  gap: 8px;
 }
 
-/* 结果条 */
+.ib-note {
+  margin: 8px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ops-text-muted);
+}
+
 .ib-result {
-  margin-top: var(--ops-space-3);
-  padding: 10px 12px;
+  margin-top: 10px;
+  padding: 8px 12px;
   border-radius: var(--ops-radius-sm);
   font-size: 13px;
   line-height: 1.5;
@@ -580,89 +603,6 @@ export default {
   opacity: 0;
 }
 
-.ib-original {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.ib-original__name {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--ops-text);
-  word-break: break-all;
-}
-.ib-original__meta {
-  font-size: 12px;
-  color: var(--ops-text-muted);
-}
-.ib-original .ib-steps {
-  margin-top: 8px;
-}
-
-/* 步骤卡 */
-.ib-steps {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ops-space-3);
-  font-size: 13px;
-  line-height: 1.55;
-  color: var(--ops-text);
-}
-
-.ib-step {
-  display: flex;
-  gap: 10px;
-  align-items: flex-start;
-}
-
-.ib-step__n {
-  flex-shrink: 0;
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  background: var(--ops-primary-soft);
-  color: var(--ops-primary);
-  font-size: 12px;
-  font-weight: 600;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  margin-top: 1px;
-}
-
-.ib-note {
-  border-top: 1px solid var(--ops-border);
-  padding-top: var(--ops-space-3);
-  font-size: 12px;
-  color: var(--ops-text-muted);
-}
-
-/* 统计 + 历史 */
-.ib-stats {
-  display: flex;
-  gap: var(--ops-space-6);
-  margin-bottom: var(--ops-space-4);
-}
-
-.ib-stat__num {
-  font-size: 22px;
-  font-weight: 650;
-  font-family: var(--ops-font-mono);
-  color: var(--ops-text);
-  line-height: 1.2;
-}
-
-.ib-stat__num--sm {
-  font-size: 14px;
-  font-weight: 500;
-}
-
-.ib-stat__label {
-  margin-top: 2px;
-  font-size: 12px;
-  color: var(--ops-text-muted);
-}
-
 .ib-empty {
   font-size: 13px;
   color: var(--ops-text-muted);
@@ -672,23 +612,38 @@ export default {
 .ib-filters {
   margin-bottom: 12px;
 }
+
+.ib-filters__pn {
+  margin-bottom: 8px;
+}
+
 .ib-filters-row {
   display: flex;
   flex-wrap: wrap;
+  align-items: flex-end;
   gap: 0 12px;
 }
+
 .ib-pn-hint {
   margin-top: 4px;
   color: var(--ops-text-muted);
   font-size: 12px;
 }
+
 .ib-query-error {
   color: var(--ops-danger);
   margin: 0 0 8px;
 }
+
 .ib-pager {
   display: flex;
   justify-content: flex-end;
   margin-top: 12px;
+}
+
+@media (max-width: 720px) {
+  .ib-actions {
+    width: 100%;
+  }
 }
 </style>

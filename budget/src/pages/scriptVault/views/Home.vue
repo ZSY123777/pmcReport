@@ -186,6 +186,8 @@
 
         <el-form-item label="Excel" required>
 
+          <FeishuUploadGate label="上传 Excel" block>
+
           <el-upload
 
             drag
@@ -205,6 +207,8 @@
             <div class="upload-hint">拖入或点击，支持 .xlsm / .xlsx（最大 50MB）</div>
 
           </el-upload>
+
+          </FeishuUploadGate>
 
           <div v-if="pickedFileName" class="picked-name">{{ pickedFileName }}</div>
 
@@ -235,6 +239,8 @@ import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 
 import { Search } from '@element-plus/icons-vue'
+
+import FeishuUploadGate from '../../pvaShared/FeishuUploadGate.vue'
 
 import {
 

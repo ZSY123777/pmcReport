@@ -1925,13 +1925,15 @@
       @open="loadFileRecords">
       <p class="page-admin-hint">仅物料管理员可查看。上传与下载均为源文件原样，不做任何转换。</p>
       <div class="file-record-upload">
-        <el-upload
-          :auto-upload="false"
-          :show-file-list="false"
-          :disabled="fileRecordUploading"
-          :on-change="onFileRecordPick">
-          <el-button type="primary" :loading="fileRecordUploading">选择并上传</el-button>
-        </el-upload>
+        <FeishuUploadGate label="选择并上传">
+          <el-upload
+            :auto-upload="false"
+            :show-file-list="false"
+            :disabled="fileRecordUploading"
+            :on-change="onFileRecordPick">
+            <el-button type="primary" :loading="fileRecordUploading">选择并上传</el-button>
+          </el-upload>
+        </FeishuUploadGate>
         <el-input
           v-model="fileRecordRemark"
           class="file-record-remark"
@@ -2135,6 +2137,7 @@ import FormEditorDialog from '../components/FormEditorDialog.vue'
 import FormGuideDialog from '../components/FormGuideDialog.vue'
 import ExportDialog from '../components/ExportDialog.vue'
 import ImportExcelDialog from '../components/ImportExcelDialog.vue'
+import FeishuUploadGate from '../../pvaShared/FeishuUploadGate.vue'
 import { EXPORT_SHEET_OPTIONS } from '../exportSheetOptions'
 import FormMergeDialog from '../components/FormMergeDialog.vue'
 import FormSplitDialog from '../components/FormSplitDialog.vue'

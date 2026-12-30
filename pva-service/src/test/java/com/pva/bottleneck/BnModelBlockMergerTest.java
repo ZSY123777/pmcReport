@@ -29,6 +29,10 @@ class BnModelBlockMergerTest {
             assertEquals(0, countMergedRegionsInCol(sheet, BnOutLayout.COL_RD_OPEN - 1));
             assertEquals(0, countMergedRegionsInCol(sheet, BnOutLayout.COL_RD_OPR - 1));
             assertTrue(countMergedRegionsInCol(sheet, BnOutLayout.COL_PN - 1) >= 1);
+            assertTrue(countMergedRegionsInCol(sheet, BnOutLayout.COL_SUPP - 1) >= 1);
+            assertTrue(countMergedRegionsInCol(sheet, BnOutLayout.COL_BUY - 1) >= 1);
+            assertTrue(countMergedRegionsInCol(sheet, BnOutLayout.COL_PROD_RISK - 1) >= 1);
+            assertTrue(countMergedRegionsInCol(sheet, BnOutLayout.COL_ORD_RISK - 1) >= 1);
         }
     }
 
@@ -39,6 +43,10 @@ class BnModelBlockMergerTest {
             fillThreePnBuy(sheet, 4, "张奇", "张奇", "张奇");
             BnModelBlockMerger.apply(sheet, 4, true, 12);
             assertTrue(countMergedRegionsInCol(sheet, BnOutLayout.COL_BUY - 1) >= 1);
+            assertEquals(0, countMergedRegionsInCol(sheet, BnOutLayout.COL_PN - 1));
+            assertEquals(0, countMergedRegionsInCol(sheet, BnOutLayout.COL_SUPP - 1));
+            assertTrue(countMergedRegionsInCol(sheet, BnOutLayout.COL_PROD_RISK - 1) >= 1);
+            assertTrue(countMergedRegionsInCol(sheet, BnOutLayout.COL_ORD_RISK - 1) >= 1);
         }
     }
 

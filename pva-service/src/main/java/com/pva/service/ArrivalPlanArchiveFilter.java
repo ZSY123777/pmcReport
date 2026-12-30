@@ -103,6 +103,32 @@ public final class ArrivalPlanArchiveFilter {
     public static final String SUMMARY_SHEET_CANONICAL = "RD瓶颈（汇总)";
 
     /**
+     * 采购分发名单：优先用上传时从「RD瓶颈（汇总)」采购列提取的名单。
+     *
+     * <p>不要用全工作簿扫描的 {@code owners}：其它 Sheet 的说明文字、分类名
+     * 也会被当成采购，导致上传后白白生成几十份无效视图、预热进度一直等不到头。</p>
+     */
+    public static List<String> distributionOwners(Map<String, Object> entry) {
+        Object raw = entry == null ? null : entry.get("summaryOwners");
+        if (!(raw instanceof List)) {
+            raw = entry == null ? null : entry.get("owners");
+        }
+        List<String> out = new java.util.ArrayList<String>();
+        if (!(raw instanceof List)) {
+            return out;
+        }
+        java.util.Set<String> seen = new java.util.LinkedHashSet<String>();
+        for (Object o : (List<?>) raw) {
+            String name = plainName(o == null ? "" : String.valueOf(o));
+            if (isLikelyPersonName(name)) {
+                seen.add(name);
+            }
+        }
+        out.addAll(seen);
+        return out;
+    }
+
+    /**
      * 从存档 Sheet 列表里解析「RD瓶颈（汇总)」页名（兼容轻微命名差异）。
      *
      * @return 匹配到的 sheet 名；没有则 null

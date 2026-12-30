@@ -61,7 +61,7 @@ final class BnWorksheetFormulaInjector {
             fTags.remove(addr);
             changed = true;
             if (openTag.endsWith("/>")) {
-                String open = withFormulaCellAttrs(openTag.substring(0, openTag.length() - 2) + ">");
+                String open = withFormulaCellAttrs(openTag.substring(0, openTag.length() - 2) + ">", false);
                 out.append(open).append(fTag).append(formulaCachedValue()).append("</c>");
                 i = tagEnd + 1;
                 continue;
@@ -71,10 +71,13 @@ final class BnWorksheetFormulaInjector {
                 out.append(s.substring(cStart));
                 break;
             }
-            String inner = stripTag(stripTag(s.substring(tagEnd + 1, cEnd), "f"), "v");
-            out.append(withFormulaCellAttrs(openTag))
+            String rawInner = s.substring(tagEnd + 1, cEnd);
+            String cached = existingCachedValue(rawInner);
+            boolean stringResult = hasInlineString(rawInner) || openTag.contains(" t=\"str\"");
+            String inner = stripTag(stripTag(stripTag(rawInner, "f"), "v"), "is");
+            out.append(withFormulaCellAttrs(openTag, stringResult))
                     .append(fTag)
-                    .append(formulaCachedValue())
+                    .append(cached)
                     .append(inner)
                     .append("</c>");
             i = cEnd + 4;
@@ -91,16 +94,80 @@ final class BnWorksheetFormulaInjector {
         return "<v>0</v>";
     }
 
+    /** 投产计划等格子若已写入真实值，注入公式时保留该缓存，不改成 0。 */
+    private static String existingCachedValue(String inner) {
+        if (inner == null || inner.isEmpty()) {
+            return formulaCachedValue();
+        }
+        int vStart = inner.indexOf("<v>");
+        if (vStart >= 0) {
+            int vEnd = inner.indexOf("</v>", vStart);
+            if (vEnd > vStart) {
+                return inner.substring(vStart, vEnd + 4);
+            }
+        }
+        int isStart = inner.indexOf("<is>");
+        if (isStart >= 0) {
+            int isEnd = inner.indexOf("</is>", isStart);
+            if (isEnd > isStart) {
+                // 公式格字符串缓存必须是 t="str" + <v>文本</v>，不能保留内联 <is>。
+                String is = inner.substring(isStart + 4, isEnd);
+                StringBuilder text = new StringBuilder();
+                int p = 0;
+                while (true) {
+                    int tStart = is.indexOf("<t", p);
+                    if (tStart < 0) {
+                        break;
+                    }
+                    int gt = is.indexOf('>', tStart);
+                    if (gt < 0) {
+                        break;
+                    }
+                    int tEnd = is.indexOf("</t>", gt + 1);
+                    if (tEnd < 0) {
+                        break;
+                    }
+                    text.append(is, gt + 1, tEnd);
+                    p = tEnd + 4;
+                }
+                return "<v>" + text + "</v>";
+            }
+        }
+        return formulaCachedValue();
+    }
+
+    private static boolean hasInlineString(String inner) {
+        return inner != null && inner.contains("<is>");
+    }
+
     /**
-     * 公式格开标签：去掉 {@code cm="1"}（表级富数据指针，POI 写出后无对应 metadata 会触发修复），
-     * 且**不能**给公式格加 {@code t="e"}：{@code t="e"} 要求缓存值为错误文本（{@code #VALUE!} 等），
-     * 配 {@code <v>0</v>} 属非法单元格，Excel 会删掉整张 sheet 的公式。
+     * 公式格开标签：去掉 {@code cm="1"}（表级富数据指针，POI 写出后无对应 metadata 会触发修复）。
+     *
+     * <p>字符串缓存必须是 {@code t="str"}；数值/布尔/错误缓存不能留 {@code inlineStr}。
+     * 否则 Excel 会把整张 sheet 当损坏内容修复。</p>
      */
     private static String withFormulaCellAttrs(String openTag) {
+        return withFormulaCellAttrs(openTag, false);
+    }
+
+    private static String withFormulaCellAttrs(String openTag, boolean stringResult) {
         if (openTag == null) {
             return null;
         }
-        return openTag.replace(" cm=\"1\"", "");
+        String tag = openTag.replace(" cm=\"1\"", "");
+        if (stringResult) {
+            if (tag.matches("<c\\b[^>]*\\bt=\"[^\"]*\"[^>]*>")) {
+                tag = tag.replaceFirst("\\s+t=\"[^\"]*\"", " t=\"str\"");
+            } else {
+                tag = tag.replaceFirst("<c\\b", "<c t=\"str\"");
+            }
+            return tag;
+        }
+        if (tag.contains(" t=\"inlineStr\"") || tag.contains(" t=\"str\"")) {
+            tag = tag.replace(" t=\"inlineStr\"", " t=\"n\"")
+                    .replace(" t=\"str\"", " t=\"n\"");
+        }
+        return tag;
     }
 
     /** SXSSF flush 后占位格可能不在 XML 中，在对应 {@code <row>} 或 sheetData 末尾补写公式格。 */

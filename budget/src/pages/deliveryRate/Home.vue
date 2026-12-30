@@ -35,15 +35,17 @@
             :disabled="downloadingTemplate"
             @click="downloadTemplate"
           >{{ downloadingTemplate ? '下载中…' : '下载模板' }}</el-button>
-          <el-upload
-            :auto-upload="false"
-            :show-file-list="false"
-            accept=".xlsx,.xlsm,.xls"
-            :disabled="uploading"
-            :on-change="onFile"
-          >
-            <el-button type="primary" :loading="uploading">上传</el-button>
-          </el-upload>
+          <FeishuUploadGate label="上传">
+            <el-upload
+              :auto-upload="false"
+              :show-file-list="false"
+              accept=".xlsx,.xlsm,.xls"
+              :disabled="uploading"
+              :on-change="onFile"
+            >
+              <el-button type="primary" :loading="uploading">上传</el-button>
+            </el-upload>
+          </FeishuUploadGate>
           <el-button
             v-if="currentId || (sapModelQuery && headers.length)"
             :disabled="downloading"
@@ -106,17 +108,19 @@
           clearable
           placeholder="新版本备注"
         />
-        <el-upload
-          :auto-upload="false"
-          :show-file-list="false"
-          accept=".xlsx,.xlsm,.xls"
-          :disabled="uploading"
-          :on-change="onFile"
-        >
-          <button type="button" class="dr-btn dr-btn--primary" :disabled="uploading">
-            {{ uploading ? '上传中…' : '上传' }}
-          </button>
-        </el-upload>
+        <FeishuUploadGate label="上传">
+          <el-upload
+            :auto-upload="false"
+            :show-file-list="false"
+            accept=".xlsx,.xlsm,.xls"
+            :disabled="uploading"
+            :on-change="onFile"
+          >
+            <button type="button" class="dr-btn dr-btn--primary" :disabled="uploading">
+              {{ uploading ? '上传中…' : '上传' }}
+            </button>
+          </el-upload>
+        </FeishuUploadGate>
         <button
           v-if="currentId"
           type="button"
@@ -307,15 +311,17 @@
             :disabled="downloadingTemplate"
             @click="downloadTemplate"
           >{{ downloadingTemplate ? '下载中…' : '下载模板' }}</el-button>
-          <el-upload
-            :auto-upload="false"
-            :show-file-list="false"
-            accept=".xlsx,.xlsm,.xls"
-            :disabled="uploading"
-            :on-change="onFile"
-          >
-            <el-button type="primary" :loading="uploading">上传 Excel</el-button>
-          </el-upload>
+          <FeishuUploadGate label="上传 Excel">
+            <el-upload
+              :auto-upload="false"
+              :show-file-list="false"
+              accept=".xlsx,.xlsm,.xls"
+              :disabled="uploading"
+              :on-change="onFile"
+            >
+              <el-button type="primary" :loading="uploading">上传 Excel</el-button>
+            </el-upload>
+          </FeishuUploadGate>
         </template>
         <template v-else>
         <button
@@ -325,17 +331,19 @@
           :disabled="downloadingTemplate"
           @click="downloadTemplate"
         >{{ downloadingTemplate ? '下载中…' : '下载模板' }}</button>
-        <el-upload
-          :auto-upload="false"
-          :show-file-list="false"
-          accept=".xlsx,.xlsm,.xls"
-          :disabled="uploading"
-          :on-change="onFile"
-        >
-          <button type="button" class="dr-btn dr-btn--primary" :disabled="uploading">
-            {{ uploading ? '上传中…' : '上传 Excel' }}
-          </button>
-        </el-upload>
+        <FeishuUploadGate label="上传 Excel">
+          <el-upload
+            :auto-upload="false"
+            :show-file-list="false"
+            accept=".xlsx,.xlsm,.xls"
+            :disabled="uploading"
+            :on-change="onFile"
+          >
+            <button type="button" class="dr-btn dr-btn--primary" :disabled="uploading">
+              {{ uploading ? '上传中…' : '上传 Excel' }}
+            </button>
+          </el-upload>
+        </FeishuUploadGate>
         </template>
       </div>
     </section>
@@ -496,6 +504,7 @@
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { getUsername } from '@/modules/fileVaultAuth/session'
 import DeliverySheet from './DeliverySheet.vue'
+import FeishuUploadGate from '../pvaShared/FeishuUploadGate.vue'
 import {
   deleteDeliveryVersion,
   downloadDeliveryOriginal,
@@ -522,7 +531,7 @@ import {
 
 export default {
   name: 'DeliveryRateHome',
-  components: { DeliverySheet },
+  components: { DeliverySheet, FeishuUploadGate },
   props: {
     kind: { type: String, required: true },
     pageTitle: { type: String, required: true },

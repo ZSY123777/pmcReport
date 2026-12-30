@@ -33,16 +33,18 @@
 
     <main class="ooe-main">
       <section v-if="canUpload" class="ooe-toolbar">
-        <el-upload
-          :show-file-list="false"
-          :before-upload="beforeUpload"
-          accept=".xlsx,.xlsm"
-          :disabled="uploading"
-        >
-          <el-button type="primary" size="default" :loading="uploading">
-            {{ uploading ? `上传中 ${uploadPercent}%` : '上传 Excel' }}
-          </el-button>
-        </el-upload>
+        <FeishuUploadGate label="上传 Excel">
+          <el-upload
+            :show-file-list="false"
+            :before-upload="beforeUpload"
+            accept=".xlsx,.xlsm"
+            :disabled="uploading"
+          >
+            <el-button type="primary" size="default" :loading="uploading">
+              {{ uploading ? `上传中 ${uploadPercent}%` : '上传 Excel' }}
+            </el-button>
+          </el-upload>
+        </FeishuUploadGate>
         <span class="ooe-hint">仅支持 .xlsx / .xlsm。保存会经文档服务器写回本机，请先保持 19080 隧道开着。</span>
       </section>
 
@@ -138,9 +140,11 @@ import {
   uploadFile
 } from '../api/ooExcel'
 import { relayoutOnlyOfficeIframe } from '../../pvaShared/onlyOfficeRelayout'
+import FeishuUploadGate from '../../pvaShared/FeishuUploadGate.vue'
 
 export default {
   name: 'OoExcelHome',
+  components: { FeishuUploadGate },
   data () {
     return {
       loading: false,

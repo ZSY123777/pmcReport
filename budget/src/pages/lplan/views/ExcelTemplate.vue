@@ -8,15 +8,17 @@
     <div class="toolbar">
       <div class="section">
         <span class="label">导入模板：</span>
-        <el-upload
-          ref="uploadRef"
-          :auto-upload="false"
-          :limit="1"
-          accept=".xlsx,.xls"
-          :on-change="handleFileChange"
-          :show-file-list="true">
-          <el-button type="primary" :icon="Upload">选择 Excel 文件</el-button>
-        </el-upload>
+        <FeishuUploadGate label="选择 Excel 文件">
+          <el-upload
+            ref="uploadRef"
+            :auto-upload="false"
+            :limit="1"
+            accept=".xlsx,.xls"
+            :on-change="handleFileChange"
+            :show-file-list="true">
+            <el-button type="primary" :icon="Upload">选择 Excel 文件</el-button>
+          </el-upload>
+        </FeishuUploadGate>
       </div>
     </div>
 
@@ -67,6 +69,7 @@ import { ref, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Upload, Download, Refresh } from '@element-plus/icons-vue'
 import { uploadExcelTemplate, downloadExcelTemplate, downloadExcelTemplateWithSheets, getExcelFileList } from '../api/poi'
+import FeishuUploadGate from '../../pvaShared/FeishuUploadGate.vue'
 
 const templateFileId = ref(null)
 const templateFileName = ref('')

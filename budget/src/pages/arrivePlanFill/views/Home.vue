@@ -12,17 +12,19 @@
         <div class="apf-upload-block">
           <div class="apf-upload-label">Excel · 瓶颈+订单看板</div>
           <div class="apf-upload-row">
-            <el-upload
-              ref="uploadRef"
-              :auto-upload="false"
-              :show-file-list="false"
-              :limit="1"
-              accept=".xlsx,.xls"
-              :on-change="onFileChange"
-              :on-exceed="onExceed"
-            >
-              <button type="button" class="apf-btn apf-btn--soft">选择文件</button>
-            </el-upload>
+            <FeishuUploadGate label="选择文件" type="default">
+              <el-upload
+                ref="uploadRef"
+                :auto-upload="false"
+                :show-file-list="false"
+                :limit="1"
+                accept=".xlsx,.xls"
+                :on-change="onFileChange"
+                :on-exceed="onExceed"
+              >
+                <button type="button" class="apf-btn apf-btn--soft">选择文件</button>
+              </el-upload>
+            </FeishuUploadGate>
             <span class="apf-file-name">{{ fileName || '未选择' }}</span>
           </div>
         </div>
@@ -66,10 +68,11 @@ import {
   resolveFileNameFromDisposition
 } from '../api/poi'
 import OpsGuideDialog from '../components/OpsGuideDialog.vue'
+import FeishuUploadGate from '../../pvaShared/FeishuUploadGate.vue'
 
 export default {
   name: 'ArrivePlanFillHome',
-  components: { OpsGuideDialog },
+  components: { OpsGuideDialog, FeishuUploadGate },
   data() {
     return {
       file: null,

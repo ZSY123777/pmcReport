@@ -127,6 +127,18 @@ public class OnlyOfficeEditorController {
     @Autowired
     private com.pva.service.ArrivalPlanLastSaveStore lastSaveStore;
 
+    @Autowired
+    private com.pva.service.ArrivalPlanSubmitLogStore submitLogStore;
+
+    @Autowired
+    private com.pva.service.ArrivalPlanSessionBaseStore sessionBaseStore;
+
+    @Autowired
+    private com.pva.service.ArrivalPlanMcMergeService mcMergeService;
+
+    @Autowired
+    private com.pva.service.ArrivalPlanMcOverlayStore mcOverlayStore;
+
     /** 编辑器是否可用（前端据此决定是否显示「在线编辑」按钮）。 */
     @GetMapping("/status")
     public Result<Map<String, Object>> status() {
@@ -166,9 +178,11 @@ public class OnlyOfficeEditorController {
         String bust = body != null && body.get("bust") != null
                 ? String.valueOf(body.get("bust")).trim() : "";
         Object personalRaw = body == null ? null : body.get("personal");
-        boolean personalOnly = isPersonalScope(personalRaw == null ? null : String.valueOf(personalRaw));
-        boolean seeAll = seeAllForViewer(actor, entry, personalOnly);
-        String canonical = documentKey(id, actor, bust, seeAll);
+        Object mcRaw = body == null ? null : body.get("mc");
+        boolean mcScope = isTruthy(mcRaw == null ? null : String.valueOf(mcRaw));
+        boolean personalOnly = isPersonalScope(personalRaw == null ? null : String.valueOf(personalRaw)) || mcScope;
+        boolean seeAll = !mcScope && seeAllForViewer(actor, entry, personalOnly);
+        String canonical = documentKey(id, actor, bust, seeAll, mcScope);
         if (!StringUtils.hasText(docKey)) {
             docKey = canonical;
         } else if (!docKey.equals(canonical)) {
@@ -202,6 +216,7 @@ public class OnlyOfficeEditorController {
                                               @RequestParam(value = "mode", required = false) String mode,
                                               @RequestParam(value = "v", required = false) String bust,
                                               @RequestParam(value = "personal", required = false) String personal,
+                                              @RequestParam(value = "mc", required = false) String mc,
                                               HttpServletRequest request) {
         if (!props.isEnabled() || !StringUtils.hasText(props.getServerUrl())) {
             return Result.error("ONLYOFFICE 未启用，请检查 pva.onlyoffice.enabled / server-url");
@@ -217,8 +232,9 @@ public class OnlyOfficeEditorController {
         if (!ArrivalPlanArchiveStore.canView(entry, actor, isAdmin(actor))) {
             return Result.error("这份到料计划没有释放给你，请联系上传人");
         }
-        boolean personalOnly = isPersonalScope(personal);
-        boolean seeAll = seeAllForViewer(actor, entry, personalOnly);
+        boolean mcScope = isTruthy(mc);
+        boolean personalOnly = isPersonalScope(personal) || mcScope;
+        boolean seeAll = !mcScope && seeAllForViewer(actor, entry, personalOnly);
         boolean viewOnly = "view".equalsIgnoreCase(mode);
         // 列/行大纲 +/- 在 DS 里属于「编辑类」交互；permissions.edit=false 时按钮会显示但点不动。
         // 「查看」也要能点大纲：仍用 edit 界面，且 edit 权限为 true（可与改格配置解耦，见下）。
@@ -239,9 +255,9 @@ public class OnlyOfficeEditorController {
 
         Map<String, Object> document = new LinkedHashMap<String, Object>();
         document.put("fileType", fileTypeOf(fileName));
-        document.put("key", documentKey(id, actor, bust, seeAll));
+        document.put("key", documentKey(id, actor, bust, seeAll, mcScope));
         document.put("title", fileName);
-        String scopeQ = personalOnly ? "&personal=1" : "";
+        String scopeQ = mcScope ? "&mc=1" : (personalOnly ? "&personal=1" : "");
         String downloadUrl = base + "/pva-api/onlyoffice/" + id + "/download?t=" + enc + scopeQ;
         String callbackUrl = base + "/pva-api/onlyoffice/" + id + "/callback?t=" + enc + scopeQ;
         document.put("url", downloadUrl);
@@ -373,7 +389,9 @@ public class OnlyOfficeEditorController {
         out.put("config", cfg);
         out.put("editable", allowCellEdit);
         out.put("seeAll", seeAll);
-        out.put("rowScope", seeAll ? "全部行" : "仅「采购 = " + ArrivalPlanArchiveFilter.plainName(actor) + "」的行");
+        out.put("rowScope", mcScope
+                ? "基表共享，仅本人填写行"
+                : (seeAll ? "全部行" : "仅「采购 = " + ArrivalPlanArchiveFilter.plainName(actor) + "」的行"));
 
         // ── 诊断：把 DS 将要访问的地址 + 本机自检结果写日志 ──────────
         // 出问题时看这几条即可判断「地址配错」还是「网络不通」
@@ -384,6 +402,16 @@ public class OnlyOfficeEditorController {
         log.info("ONLYOFFICE callbackUrl = {}", callbackUrl);
         // 不要在这里再去 GET downloadUrl。那次自检读超时只有 8 秒，超时后会把
         // 正在写给文档服务的同一个下载掐断，编辑器就报 errorCode -4。
+        // 记下打开时的视图：管理员稍后保存时，只把相对这份基线改过的格子写回总表。
+        // MC 模式不需要：保存走 mc-view 基线。
+        if (!mcScope) {
+            try {
+                byte[] opened = ownerViewService.openFromCache(id, actor, seeAll);
+                sessionBaseStore.save(id, actor, seeAll, opened);
+            } catch (Exception e) {
+                log.warn("记录打开时基线失败 id={} viewer={}: {}", id, actor, e.getMessage());
+            }
+        }
 
         return Result.success(out);
     }
@@ -397,6 +425,7 @@ public class OnlyOfficeEditorController {
     public void download(@PathVariable("id") String id,
                          @RequestParam(value = "t", required = false) String token,
                          @RequestParam(value = "personal", required = false) String personal,
+                         @RequestParam(value = "mc", required = false) String mc,
                          HttpServletResponse response) {
         String viewer = tokenService.verify(token, id);
         if (!StringUtils.hasText(viewer)) {
@@ -411,11 +440,19 @@ public class OnlyOfficeEditorController {
                 writeText(response, HttpServletResponse.SC_NOT_FOUND, "存档不存在");
                 return;
             }
+            boolean mcScope = isTruthy(mc);
             boolean personalOnly = isPersonalScope(personal);
-            boolean seeAll = seeAllForViewer(viewer, entry, personalOnly);
+            boolean seeAll = !mcScope && seeAllForViewer(viewer, entry, personalOnly);
             long t0 = System.currentTimeMillis();
-            // 只读上传/保存时已经生成好的缓存，不在 DS 下载这条请求里现场生成。
-            byte[] viewData = ownerViewService.openFromCache(id, viewer, seeAll);
+            byte[] viewData;
+            if (mcScope) {
+                // MC 视图 = 基础包 + 本人增量，文件小，现场生成可接受（首次几秒）
+                viewData = mcMergeService.personalView(id,
+                        ArrivalPlanArchiveFilter.plainName(viewer));
+            } else {
+                // 只读上传/保存时已经生成好的缓存，不在 DS 下载这条请求里现场生成。
+                viewData = ownerViewService.openFromCache(id, viewer, seeAll);
+            }
             if (viewData == null) {
                 log.info("ONLYOFFICE 下发跳过（缓存还没有） id={} viewer={} 耗时={}ms",
                         id, viewer, System.currentTimeMillis() - t0);
@@ -458,6 +495,7 @@ public class OnlyOfficeEditorController {
     public void callback(@PathVariable("id") String id,
                          @RequestParam(value = "t", required = false) String token,
                          @RequestParam(value = "personal", required = false) String personal,
+                         @RequestParam(value = "mc", required = false) String mc,
                          @RequestBody(required = false) Map<String, Object> body,
                          HttpServletResponse response) {
         Map<String, Object> ack = new LinkedHashMap<String, Object>();
@@ -522,6 +560,55 @@ public class OnlyOfficeEditorController {
             Map<String, Object> entry = store.findRaw(id);
             if (entry == null) {
                 writeJson(response, ack);
+                return;
+            }
+            // ── MC 保存：基表只读校验 + 增量文件，同步做完（增量小，秒级）──
+            if (isTruthy(mc)) {
+                writeJsonAndFlush(response, ack);
+                String me = ArrivalPlanArchiveFilter.plainName(viewer);
+                // 与管理员/采购保存共用同一把存档锁：MC 保存只写本人增量，
+                // 合并时按锁顺序把各人的行叠上去，后保存的人不会覆盖先保存的人。
+                java.util.concurrent.locks.ReentrantLock queue = store.writeLock(id);
+                queue.lock();
+                try {
+                    rememberSave(id, viewer, "processing", 0, 0, null, null, null);
+                    byte[] baseline = mcMergeService.personalView(id, me);
+                    Map<String, Object> detail = mcMergeService.saveFromEditor(
+                            id, me, edited, baseline);
+                    int rows = detail.get("appendedRows") instanceof Number
+                            ? ((Number) detail.get("appendedRows")).intValue() : 0;
+                    List<Map<String, Object>> changes = new ArrayList<Map<String, Object>>();
+                    Map<String, Object> hit = new LinkedHashMap<String, Object>();
+                    hit.put("sheet", "我的填写区");
+                    hit.put("message", "贴入/更新 " + rows + " 行");
+                    changes.add(hit);
+                    Object sheets = detail.get("sheets");
+                    if (sheets instanceof List) {
+                        for (Object s : (List<?>) sheets) {
+                            Map<String, Object> sh = new LinkedHashMap<String, Object>();
+                            sh.put("sheet", String.valueOf(s));
+                            sh.put("message", "导入/更新 SHEET " + s);
+                            changes.add(sh);
+                        }
+                    }
+                    submitLogStore.append(id, viewer, "mc", "merged", rows, 0, "", changes);
+                    // MC 行可能分给任意采购：必须按最新合并视图重做全部采购视图。
+                    ownerViewService.refreshAfterMcSave(id, me);
+                    rememberSave(id, viewer, "merged", rows, 0, null, null, null);
+                } catch (IllegalArgumentException e) {
+                    List<Map<String, Object>> blockedModel = new ArrayList<Map<String, Object>>();
+                    Map<String, Object> hit = new LinkedHashMap<String, Object>();
+                    hit.put("message", e.getMessage());
+                    blockedModel.add(hit);
+                    rememberSave(id, viewer, "modelRejected", 0, 0, null, blockedModel, null);
+                    log.info("MC 保存被拒 id={} mc={} {}", id, me, e.getMessage());
+                } catch (Exception e) {
+                    log.warn("MC 保存失败 id={} mc={}: {}", id, me, e.getMessage(), e);
+                    rememberSave(id, viewer, "error", 0, 0, null, null,
+                            java.util.Collections.singletonList("保存失败：" + e.getMessage()));
+                } finally {
+                    queue.unlock();
+                }
                 return;
             }
             boolean personalOnly = isPersonalScope(personal);
@@ -614,21 +701,38 @@ public class OnlyOfficeEditorController {
             byte[] masterNow = fresh.getData() != null ? fresh.getData()
                     : (raw == null ? null : raw.getData());
             log.info("ONLYOFFICE 保存开始排队执行 id={} actor={} seeAll={}", id, viewer, seeAll);
+            java.util.List<java.util.Map<String, Object>> cellChanges = null;
+            // 有效总表 = 基表 + MC 增量（没有增量时就是总表本身）
+            byte[] effective = mcMergeService == null ? masterNow
+                    : mcMergeService.mergedOrRaw(id, masterNow);
             if (seeAll) {
-                // 管理员/上传人拿到的是整表视图，直接整份替换（保留他自己做的所有改动）。
-                // 保存前瘦身：把编辑器带回来的死样式再清一次，主表不会越存越大。
-                next = compactBeforeWrite(id, edited);
-                log.info("ONLYOFFICE 保存（整表） id={} actor={} size={} -> {}",
-                        id, viewer, edited.length, next.length);
-                rememberSave(id, viewer, "all", 0, 0, null, null, null);
+                // 管理员打开汇总页后，采购/MC 可能已经把行写进共享层。
+                // 只把相对「打开时基线」改过的格子写回当前有效总表，避免整表覆盖把别人的保存盖掉。
+                // 管理员保存 = 固化：MC 增量随新总表并入基表，overlay 清空。
+                byte[] openedBase = sessionBaseStore.load(id, viewer, true);
+                if (openedBase == null) {
+                    openedBase = sheetCache.getOwnerView(id, "_all");
+                }
+                if (openedBase == null) {
+                    openedBase = effective;
+                }
+                com.pva.service.ArrivalPlanWorkbookDiff.ApplyResult applied =
+                        com.pva.service.ArrivalPlanWorkbookDiff.applyAdminEdits(
+                                effective, openedBase, edited);
+                next = compactBeforeWrite(id, applied.bytes);
+                cellChanges = applied.changes;
+                procWritten = applied.changes == null ? 0 : applied.changes.size();
+                log.info("ONLYOFFICE 保存（整表按格合并） id={} actor={} 改动格={} size={} -> {}",
+                        id, viewer, procWritten, edited.length, next.length);
+                rememberSave(id, viewer, "all", procWritten, 0, null, null, null);
             } else {
                 ArrivalPlanEditorMergeService.MergeResult mr;
                 String summarySheet = ArrivalPlanArchiveFilter.pickSummarySheetFromEntry(entry);
                 try {
                     String sheet = summarySheet;
                     byte[] baseline = com.pva.service.ArrivalPlanProcurementRowGuard
-                            .ownerBaseline(sheetCache, id, viewer, masterNow);
-                    byte[] master = ownerViewService.compactionForMerge(id, masterNow);
+                            .ownerBaseline(sheetCache, id, viewer, effective);
+                    byte[] master = ownerViewService.compactionForMerge(id, effective);
                     java.util.List<java.util.Map<String, Object>> blocked =
                             importService.probeProcurementNewRows(
                                     baseline, master, edited, viewer, sheet);
@@ -669,16 +773,34 @@ public class OnlyOfficeEditorController {
                         mr.detail == null ? null : mr.detail.blockedInserts,
                         mr.detail == null ? null : mr.detail.blockedModelEdits,
                         mr.detail == null ? null : mr.detail.skipped);
+                cellChanges = mr.detail == null ? null : mr.detail.cellChanges;
             }
             log.info("ONLYOFFICE merge 完成 id={} actor={} 后台耗时={}ms",
                     id, viewer, System.currentTimeMillis() - tStart);
             boolean touchMaster = seeAll || procWritten > 0 || procInserted > 0;
             if (touchMaster) {
+                if (seeAll) {
+                    // 管理员基于合并视图保存 = 固化：MC 增量已并入新总表，清空增量。
+                    mcMergeService.foldIntoMaster(id);
+                } else {
+                    // 采购保存基于合并视图合并，但只把「相对合并视图的格子改动」写回
+                    // 总表基表 —— MC 行留在增量里，不固化。
+                    next = mcMergeService.applyCellChangesToMaster(
+                            id, masterNow, effective, next);
+                }
                 String backup = sheetCache.replaceArchive(id, next);
                 log.info("ONLYOFFICE 已覆盖主文件 id={} backup={} 总耗时={}ms",
                         id, backup, System.currentTimeMillis() - tStart);
+                submitLogStore.append(id, viewer, "online", seeAll ? "all" : "merged",
+                        procWritten < 0 ? 0 : procWritten, procInserted, backup, cellChanges);
                 // 锁还没放：先把汇总视图和本人视图生成完，队列里的下一个人读到的才是这份新总表。
                 ownerViewService.refreshAfterSaveNow(id, viewer, seeAll);
+                try {
+                    byte[] refreshed = ownerViewService.openFromCache(id, viewer, seeAll);
+                    sessionBaseStore.save(id, viewer, seeAll, refreshed);
+                } catch (Exception ignore) {
+                    // 基线刷新失败不影响本次保存
+                }
             } else if (!seeAll) {
                 log.info("ONLYOFFICE 采购保存无改动，跳过写主文件 id={}", id);
             }
@@ -710,9 +832,10 @@ public class OnlyOfficeEditorController {
         if (!ArrivalPlanArchiveStore.canView(entry, actor, isAdmin(actor))) {
             return Result.error("这份到料计划没有释放给你");
         }
-        Map<String, Object> last = lastSaveByArchive.get(id);
+        String saveKey = id + "\0" + ArrivalPlanArchiveFilter.plainName(actor);
+        Map<String, Object> last = lastSaveByArchive.get(saveKey);
         if (last == null) {
-            last = lastSaveStore.get(id);
+            last = lastSaveStore.get(id, actor);
         }
         if (last == null) {
             return Result.success(null);
@@ -754,7 +877,7 @@ public class OnlyOfficeEditorController {
         m.put("blockedModelEdits", blockedModelEdits == null ? new ArrayList<>() : blockedModelEdits);
         m.put("skipped", skipped == null ? new ArrayList<String>() : skipped);
         m.put("at", System.currentTimeMillis());
-        lastSaveByArchive.put(id, m);
+        lastSaveByArchive.put(id + "\0" + ArrivalPlanArchiveFilter.plainName(viewer), m);
         // 排队/落盘中的握手状态不落盘，避免重启后永远显示「处理中」。
         if ("processing".equals(type) || "saving".equals(type)) {
             return;
@@ -791,6 +914,14 @@ public class OnlyOfficeEditorController {
             return false;
         }
         String p = personal.trim();
+        return "1".equals(p) || "true".equalsIgnoreCase(p);
+    }
+
+    private static boolean isTruthy(String v) {
+        if (v == null) {
+            return false;
+        }
+        String p = v.trim();
         return "1".equals(p) || "true".equalsIgnoreCase(p);
     }
 
@@ -874,17 +1005,26 @@ public class OnlyOfficeEditorController {
      * 上传人不是采购时，个人页是空表；再开汇总在线编辑仍是那份空表。</p>
      */
     private String documentKey(String id, String viewer, String bust, boolean seeAll) {
+        return documentKey(id, viewer, bust, seeAll, false);
+    }
+
+    private String documentKey(String id, String viewer, String bust, boolean seeAll, boolean mc) {
         Map<String, Object> entry = store.findRaw(id);
         String uploadedAt = str(entry, "uploadedAt");
         String size = str(entry, "size");
         String who = ArrivalPlanArchiveFilter.plainName(viewer);
-        String scope = seeAll ? "all" : "mine";
+        String scope = mc ? "mc" : (seeAll ? "all" : "mine");
         String cacheKey = seeAll ? "_all" : who;
+        long viewMtime = sheetCache.ownerViewModifiedMs(id, cacheKey);
+        if (mc) {
+            // MC 视图文件在 mc-view 目录，mtime 直接取文件（没有增量时=基础包时间）
+            viewMtime = mcMergeService.viewMtime(id, who);
+        }
         // s1：发版后让文档服务器丢掉「上次下载失败」的旧钥匙，重新来取磁盘上的现成文件。
         // 不改视图内容，只换钥匙。
         String raw = id + "|" + who + "|" + scope
                 + "|" + uploadedAt + "|" + size
-                + "|" + sheetCache.ownerViewModifiedMs(id, cacheKey)
+                + "|" + viewMtime
                 + "|s2"
                 + (StringUtils.hasText(bust) ? "|" + bust.trim() : "");
         return java.util.UUID.nameUUIDFromBytes(

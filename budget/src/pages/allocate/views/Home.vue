@@ -54,6 +54,7 @@
           </ul>
         </div>
 
+        <FeishuUploadGate label="上传模板" block>
         <el-upload
           ref="templateUploadRef"
           :auto-upload="false"
@@ -72,6 +73,7 @@
             </div>
           </template>
         </el-upload>
+        </FeishuUploadGate>
 
         <div v-if="templateSelectedName" class="selected-file-row">
           <div class="selected-file-label">已选择：</div>
@@ -119,6 +121,7 @@
           <div class="job-stage mono">{{ jobStage }}</div>
         </div>
 
+        <FeishuUploadGate label="上传 Excel" block>
         <el-upload
           ref="importUploadRef"
           :auto-upload="false"
@@ -135,6 +138,7 @@
             <div class="el-upload__tip">选择要处理的瓶颈 Excel，设置好上方工作表范围后点击「开始处理」。</div>
           </template>
         </el-upload>
+        </FeishuUploadGate>
 
         <div v-if="importSelectedName" class="selected-file-row">
           <div class="selected-file-label">已选择：</div>
@@ -167,9 +171,11 @@ import {
   uploadAllocateSharedTemplate,
   getAllocateSharedTemplateInfo
 } from '../api/poi'
+import FeishuUploadGate from '../../pvaShared/FeishuUploadGate.vue'
 
 export default {
   name: 'AllocateHome',
+  components: { FeishuUploadGate },
   setup() {
     const templateDialogVisible = ref(false)
     const importDialogVisible = ref(false)

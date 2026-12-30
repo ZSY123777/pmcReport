@@ -30,17 +30,21 @@ final class BnModelBlockMerger {
         int r1 = baseRow - 1;
         int r2 = baseRow + Math.max(1, blockSize) - 2;
         int tailStart = BnOutLayout.tailStartCol(weekCount);
-        mergeCol(sheet, r1, r2, BnOutLayout.COL_PROD_RISK - 1);
+        // 风险/订单风险跟料号一样整组合并；块内其余行仍留同值，筛选才能整组留下
         mergeCol(sheet, r1, r2, BnOutLayout.COL_ORD_RISK - 1);
+        mergeCol(sheet, r1, r2, BnOutLayout.COL_PROD_RISK - 1);
         mergeCol(sheet, r1, r2, BnOutLayout.COL_SHARED - 1);
         mergeCol(sheet, r1, r2, BnOutLayout.COL_CATEGORY - 1);
-        // 大替代竖排：有料号行的采购员不一致时不合并
+        // 采购跟料号一样：一个料号时合并；大替代竖排且采购员不一致时不合并
         if (!altGroupSiblings || sameBuyOnPnRows(sheet, r1, r2)) {
             mergeCol(sheet, r1, r2, BnOutLayout.COL_BUY - 1);
         }
         mergeCol(sheet, r1, r2, BnOutLayout.COL_VER - 1);
         mergeCol(sheet, r1, r2, BnOutLayout.COL_DESC - 1);
-        mergeCol(sheet, r1, r2, BnOutLayout.COL_SUPP - 1);
+        // 供应商跟原来料号一样：只有一个料号时合并，多个料号分开写
+        if (!altGroupSiblings) {
+            mergeCol(sheet, r1, r2, BnOutLayout.COL_SUPP - 1);
+        }
         if (mergeLt) {
             mergeCol(sheet, r1, r2, BnOutLayout.COL_LT - 1);
         }

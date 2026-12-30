@@ -85,7 +85,8 @@ import {
   getLastSave,
   prepareMyExportView,
   getMyViewReady,
-  forceSaveOnlyOffice
+  forceSaveOnlyOffice,
+  getArchiveRevision
 } from './api'
 
 export default {
@@ -115,7 +116,8 @@ export default {
       saving: false,
       saveHint: '',
       feishuInApp: isFeishuInAppBrowser(),
-      openingBrowser: false
+      openingBrowser: false,
+      editorRevision: 0
     }
   },
   mounted () {
@@ -180,6 +182,7 @@ export default {
       if (!this.activeId || this._checkingLastSave) return
       this.checkLastSave(true)
     }, 300)
+    this._revisionWatch = setInterval(() => { this.checkEditorRevision() }, 1500)
   },
   beforeUnmount () {
     clearTimeout(this._relayoutTimer)
@@ -191,6 +194,10 @@ export default {
     if (this._saveWatch) {
       clearInterval(this._saveWatch)
       this._saveWatch = null
+    }
+    if (this._revisionWatch) {
+      clearInterval(this._revisionWatch)
+      this._revisionWatch = null
     }
     if (this._onCtrlS) {
       window.removeEventListener('keydown', this._onCtrlS, true)
@@ -296,6 +303,7 @@ export default {
               this.frameSrc = ''
             } else {
               this.buildFrame()
+              this.captureEditorRevision(latest.id)
             }
           }
         }
@@ -503,6 +511,31 @@ export default {
       }
       input.click()
     },
+    async captureEditorRevision (id) {
+      if (!id) return
+      try {
+        const res = await getArchiveRevision(id, true)
+        this.editorRevision = Number(res.data?.data?.mtime || 0)
+      } catch (e) { /* 忽略 */ }
+    },
+    async checkEditorRevision () {
+      if (!this.activeId || !this.frameSrc || this.saving || this.busy || this.loading) return
+      try {
+        const res = await getArchiveRevision(this.activeId, true)
+        const data = res.data?.data || {}
+        const mtime = Number(data.mtime || 0)
+        const viewsReady = !!data.viewsReady
+        if (!mtime) return
+        if (!this.editorRevision) {
+          this.editorRevision = mtime
+        }
+        if (mtime === this.editorRevision && viewsReady && this.frameSrc) return
+        this.frameSrc = ''
+        this.loadPhase = '总表正在同步，完成后显示…'
+        this.loading = true
+        await this.reload(true)
+      } catch (e) { /* 忽略 */ }
+    },
     /** 同步「上次已成功落盘」时间戳，进页/刷新时调用，不弹窗。 */
     async syncSaveBaseline () {
       if (!this.activeId) return
@@ -616,6 +649,8 @@ export default {
       this.closeSavingOverlay()
       this._awaitingSaveAck = false
       this.clearSavePollTimers()
+      // 保存结束后同步版本基线，避免自己的保存触发自动刷新
+      if (this.activeId) { this.captureEditorRevision(this.activeId) }
     },
     scheduleSaveResultPoll () {
       // 先清掉上一轮所有定时器（包括那串 setTimeout），否则每次保存都会

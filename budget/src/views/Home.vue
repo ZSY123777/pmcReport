@@ -281,19 +281,21 @@
             </el-form-item>
             
             <el-form-item label="Excel文件" prop="file" class="file-item">
-              <el-upload
-                ref="upload"
-                :auto-upload="false"
-                :limit="1"
-                :on-change="handleFileChange"
-                :on-remove="handleFileRemove"
-                :file-list="fileList"
-                accept=".xlsx,.xls"
-                class="upload-demo">
-                <el-button type="primary" size="medium">
-                  <i class="el-icon-upload2"></i> 选择文件
-                </el-button>
-              </el-upload>
+              <FeishuUploadGate label="选择文件">
+                <el-upload
+                  ref="upload"
+                  :auto-upload="false"
+                  :limit="1"
+                  :on-change="handleFileChange"
+                  :on-remove="handleFileRemove"
+                  :file-list="fileList"
+                  accept=".xlsx,.xls"
+                  class="upload-demo">
+                  <el-button type="primary" size="medium">
+                    <i class="el-icon-upload2"></i> 选择文件
+                  </el-button>
+                </el-upload>
+              </FeishuUploadGate>
               <div class="file-tip">
                 <i class="el-icon-info"></i> 支持 .xlsx / .xls
               </div>
@@ -389,10 +391,12 @@
 
 <script>
 import { categoryData, projectData } from '../budgetData'
+import FeishuUploadGate from '../pages/pvaShared/FeishuUploadGate.vue'
 import { analyzeExcel, importBudget, getCellValues, getBudgetByYearRange, getBudgetDetails, getAllImports, getYearVersionList, uploadExcelFile, downloadExcelFile } from '../api/poi'
 
 export default {
   name: 'Budget',
+  components: { FeishuUploadGate },
   data() {
     return {
       selectedCategory: '',

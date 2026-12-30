@@ -9,6 +9,7 @@ import org.apache.poi.xssf.streaming.SXSSFWorkbook;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -436,7 +437,7 @@ public final class BnIntegrateExporter {
         for (int w = 1; w <= ctx.weekCount(); w++) {
             int outCol = BnOutLayout.COL_WEEK_START + w - 1;
             BnExportCells.formula(sheet, targetRow, outCol,
-                    BnFormulaBuilder.planWeekRefByKey(ctx, modelKeyExpr, procKeyAddr, planExcelRow, w),
+                    BnFormulaBuilder.planWeekRefByKey(ctx, modelKeyExpr, procKeyAddr, displayProc, planExcelRow, w),
                     theme.pcbaRow);
         }
         BnOutSheetTheme.setProcGroupRowHeight(sheet, targetRow);
@@ -589,12 +590,16 @@ public final class BnIntegrateExporter {
         Map<String, BigDecimal> ordGapByPeriod = BnModelGapCalculator.orderGapByPeriod(
                 ctx, values, periodQty, demandSummary, demands, factory, mat.materialNo,
                 periodLabels, altMembers, altGroupSiblings, blockSize);
-        String prodRisk = BnRiskEvaluator.evaluate(periodLabels, gapByPeriod, ltDays);
-        String ordRisk = BnOrdGapRiskEvaluator.evaluate(periodLabels, ordGapByPeriod, ltDays);
-        writeBlockRiskLabels(sheet, ctx, mainRow, prodRow, ordRow, prodRisk, ordRisk, theme);
+        // 块内其余行要留下与 Excel 公式相同的风险字，筛选才能整组留下。
+        // 旧的日历口径会把「拆周后周缺口为负」判成潜在风险，和公式的高风险对不上。
+        String prodRisk = BnRiskEvaluator.evaluateLikeSheetFormula(periodLabels, gapByPeriod, ltDays);
+        String ordRisk = BnOrdGapRiskEvaluator.evaluateLikeSheetFormula(
+                periodLabels, ordGapByPeriod, ltDays, LocalDate.now());
+        writeBlockRiskLabels(sheet, ctx, mainRow, blockEnd, prodRow, ordRow, prodRisk, ordRisk, theme);
         repeatMetaColumnsForMerge(sheet, ctx, baseRow, blockEnd, altGroupSiblings);
         if (altGroupSiblings) {
             writeAltGroupPns(sheet, baseRow, arrRow, blockEnd, altMembers, theme);
+            writeAltGroupSuppliers(sheet, ctx, theme, baseRow, arrRow, blockEnd);
             writeAltGroupStocks(sheet, ctx, theme, anchorModel, planProc, baseRow, arrRow, altMembers, factory,
                     modelAddrs);
             if (!sameLt) {
@@ -605,13 +610,7 @@ public final class BnIntegrateExporter {
         BnModelBlockMerger.apply(sheet, baseRow, altGroupSiblings, ctx.weekCount(), blockSize, mergeLt);
         BnModelBlockBorderPainter.paintBlock(sheet, baseRow, blockEnd, theme, prodRisk, ordRisk, mergePn, mergeLt,
                 tailStart);
-        if ((prodRisk != null && !prodRisk.isEmpty()) || (ordRisk != null && !ordRisk.isEmpty())) {
-            // 两列已不相邻（风险在 A，订单风险在折叠组首），分别复制
-            BnFilterableMerge.repeatColumns(sheet, baseRow, blockEnd, BnOutLayout.COL_PROD_RISK,
-                    BnOutLayout.COL_PROD_RISK);
-            BnFilterableMerge.repeatColumns(sheet, baseRow, blockEnd, BnOutLayout.COL_ORD_RISK,
-                    BnOutLayout.COL_ORD_RISK);
-        }
+        fillMergedFilterValues(sheet, theme, baseRow, blockEnd, values.matBuy(mat.materialNo));
         writeBlockUserExtras(sheet, extras, theme, sheetName, baseRow, blockEnd, mat.materialNo, userCols);
         paintMaterialBlock(sheet, theme, baseRow, blockSize);
     }
@@ -859,7 +858,6 @@ public final class BnIntegrateExporter {
                 BnOutLayout.COL_ORD_RISK, BnOutLayout.COL_MFG_STK_M1000);
         BnFilterableMerge.repeatColumns(sheet, baseRow, blockEnd,
                 BnOutLayout.COL_BUY, BnOutLayout.COL_LT);
-        // 公式列逐行重写：每行各自引用本行料号，合并后筛选仍能命中组内任意行
         writeMetaFormulasEveryRow(sheet, ctx, baseRow, blockEnd);
     }
 
@@ -890,6 +888,31 @@ public final class BnIntegrateExporter {
                 BnFormulaBuilder.bomDescVlookup(ctx, pnAddr), textStyle);
         BnExportCells.formula(sheet, baseRow, BnOutLayout.COL_SUPP,
                 BnFormulaBuilder.bomSupplierVlookup(ctx, pnAddr), textStyle);
+    }
+
+    /** 采购列合并后，块内其余行仍留下同值，筛选时整组保留。风险列整组都是公式，不在这里写文字。 */
+    private static void fillMergedFilterValues(Sheet sheet, BnOutSheetTheme theme, int baseRow, int blockEnd,
+                                               String buy) {
+        if (!isColumnMerged(sheet, baseRow, blockEnd, BnOutLayout.COL_BUY)) {
+            return;
+        }
+        for (int row = baseRow + 1; row <= blockEnd; row++) {
+            if (buy != null && !buy.isEmpty()) {
+                BnExportCells.textValue(sheet, row, BnOutLayout.COL_BUY, buy, theme.metaText);
+            }
+        }
+    }
+
+    private static boolean isColumnMerged(Sheet sheet, int blockFirst, int blockEnd, int col1) {
+        int col0 = col1 - 1;
+        for (int i = 0; i < sheet.getNumMergedRegions(); i++) {
+            org.apache.poi.ss.util.CellRangeAddress m = sheet.getMergedRegion(i);
+            if (m.getFirstColumn() == col0 && m.getLastColumn() == col0
+                    && m.getFirstRow() + 1 <= blockFirst && m.getLastRow() + 1 >= blockEnd) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static String cellText(Cell cell) {
@@ -930,6 +953,24 @@ public final class BnIntegrateExporter {
         }
     }
 
+    /** 供应商跟原来料号一样：各料号行写各自供应商，缺口行留空。 */
+    private static void writeAltGroupSuppliers(Sheet sheet, BnExportContext ctx, BnOutSheetTheme theme,
+                                               int baseRow, int arrRow, int blockEnd) {
+        for (int row = baseRow; row <= arrRow; row++) {
+            String pn = cellText(ensureCell(sheet, row, BnOutLayout.COL_PN));
+            if (pn.isEmpty()) {
+                BnExportCells.value(sheet, row, BnOutLayout.COL_SUPP, null, theme.metaText, theme.metaQty);
+                continue;
+            }
+            BnExportCells.formula(sheet, row, BnOutLayout.COL_SUPP,
+                    BnFormulaBuilder.bomSupplierVlookup(ctx, BnExcelRef.addr(BnOutLayout.COL_PN, row)),
+                    theme.metaText);
+        }
+        for (int row = arrRow + 1; row <= blockEnd; row++) {
+            BnExportCells.value(sheet, row, BnOutLayout.COL_SUPP, null, theme.metaText, theme.metaQty);
+        }
+    }
+
     /** 主/替代 L/T 不同时：各竖排料号行写各自 VLOOKUP；缺口行留空。 */
     private void writeAltGroupLts(Sheet sheet, BnExportContext ctx, BnOutSheetTheme theme,
                                   int baseRow, int arrRow, int blockEnd, List<String> altMembers) {
@@ -965,28 +1006,32 @@ public final class BnIntegrateExporter {
     }
 
     /**
-     * 风险列写<b>公式</b>（不再写死文字）：删掉日期列后，缺口列范围随之收缩，
+     * 风险列整组先写<b>同一条公式</b>，再合并：每行都带自己的公式，筛选时整组一起留下。
      * 风险等级按当前列重新判定，配合同列条件格式自动换色。
      *
      * <p>列范围用相对引用（本表周列首列 ~ 末列），删列时 Excel 自动收紧。
-     * 找不到公式生成条件时退回 Java 预写文字，避免整列空白。</p>
+     * 找不到公式生成条件时退回与公式同口径的预写文字，避免整列空白。</p>
      */
-    private static void writeBlockRiskLabels(Sheet sheet, BnExportContext ctx, int mainRow, int prodGapRow,
-                                             int ordGapRow, String prodRisk, String ordRisk,
+    private static void writeBlockRiskLabels(Sheet sheet, BnExportContext ctx, int mainRow, int blockEnd,
+                                             int prodGapRow, int ordGapRow, String prodRisk, String ordRisk,
                                              BnOutSheetTheme theme) {
         int lastWeekCol = BnOutLayout.periodEndCol(ctx.weekCount());
         if (lastWeekCol >= BnOutLayout.COL_WEEK_START) {
-            BnExportCells.formula(sheet, mainRow, BnOutLayout.COL_PROD_RISK,
-                    BnModelRiskFormula.prodRiskFormula(mainRow, prodGapRow, lastWeekCol), theme.metaText);
-            BnExportCells.formula(sheet, mainRow, BnOutLayout.COL_ORD_RISK,
-                    BnModelRiskFormula.ordRiskFormula(mainRow, ordGapRow, lastWeekCol), theme.metaText);
+            String prodFormula = BnModelRiskFormula.prodRiskFormula(mainRow, prodGapRow, lastWeekCol);
+            String ordFormula = BnModelRiskFormula.ordRiskFormula(mainRow, ordGapRow, lastWeekCol);
+            for (int row = mainRow; row <= blockEnd; row++) {
+                BnExportCells.formula(sheet, row, BnOutLayout.COL_PROD_RISK, prodFormula, theme.metaText);
+                BnExportCells.formula(sheet, row, BnOutLayout.COL_ORD_RISK, ordFormula, theme.metaText);
+            }
             return;
         }
-        if (prodRisk != null && !prodRisk.isEmpty()) {
-            BnExportCells.textValue(sheet, mainRow, BnOutLayout.COL_PROD_RISK, prodRisk, theme.metaText);
-        }
-        if (ordRisk != null && !ordRisk.isEmpty()) {
-            BnExportCells.textValue(sheet, mainRow, BnOutLayout.COL_ORD_RISK, ordRisk, theme.metaText);
+        for (int row = mainRow; row <= blockEnd; row++) {
+            if (prodRisk != null && !prodRisk.isEmpty()) {
+                BnExportCells.textValue(sheet, row, BnOutLayout.COL_PROD_RISK, prodRisk, theme.metaText);
+            }
+            if (ordRisk != null && !ordRisk.isEmpty()) {
+                BnExportCells.textValue(sheet, row, BnOutLayout.COL_ORD_RISK, ordRisk, theme.metaText);
+            }
         }
     }
 

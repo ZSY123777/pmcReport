@@ -40,6 +40,7 @@ public final class PortalPageCatalog {
         add(list, "pvaArrivalPlanArchive", "TOP7瓶颈明细汇总", "瓶颈", "/pvaArrivalPlanArchive/");
         add(list, "pvaDataClean", "数据清洗", "瓶颈", "/pvaDataClean/");
         add(list, "pvaArrivalPlanMine", "TOP7瓶颈到料计划", "瓶颈", "/pvaArrivalPlanMine/");
+        add(list, "pvaArrivalPlanMc", "TOP7瓶颈明细MC填写", "瓶颈", "/pvaArrivalPlanMc/");
         add(list, "pvaArrivalPlanBitable", "到料计划", "物料计划", "/pvaArrivalPlanBitable/");
         add(list, "pvaArrivalPlanSheet", "TOP7到料计划（飞书版）", "瓶颈", "/pvaArrivalPlanSheet/");
         add(list, "bottleneck", "瓶颈集成", "脚本与工具", "/bottleneck");
@@ -110,6 +111,7 @@ public final class PortalPageCatalog {
                 "pvaArrivalPlanArchive",
                 "pvaDataClean",
                 "pvaArrivalPlanMine",
+                "pvaArrivalPlanMc",
                 "pvaArrivalPlanBitable",
                 "pvaDemandSummary",
                 "pvaProdDemandPlan",
@@ -119,6 +121,8 @@ public final class PortalPageCatalog {
                 "pvaMpDemandSummary",
                 "pvaMpAltGroupLarge",
                 "pvaMrpRun",
+                "pvaMrpInvUpload",
+                "pvaMrpInventory",
                 "pvaMrpResult",
                 "pvaMrpDemand",
                 "pvaMrpSupply",

@@ -29,6 +29,8 @@ public final class PvaPageCatalog {
             "pvaMrpPlanInput",
             "pvaMrpBomMaintain",
             "pvaMrpStockOpo",
+            "pvaMrpInvUpload",
+            "pvaMrpInventory",
             "pvaMrpRouting",
             "pvaMrpRun",
             "pvaMrpDemandGrid",
@@ -60,6 +62,8 @@ public final class PvaPageCatalog {
         add(list, "pvaDataClean", "数据清洗", "瓶颈", "/pvaDataClean/");
         add(list, "pvaArrivalPlanMine", "TOP7瓶颈到料计划", "瓶颈",
                 "/pvaArrivalPlanMine/");
+        add(list, "pvaArrivalPlanMc", "TOP7瓶颈明细MC填写", "瓶颈",
+                "/pvaArrivalPlanMc/");
         add(list, "pvaArrivalPlanBitable", "到料计划", "物料计划",
                 "/pvaArrivalPlanBitable/");
         add(list, "pvaDemandSummary", "RD需求汇总", "瓶颈", "/pvaDemandSummary/");
@@ -72,6 +76,8 @@ public final class PvaPageCatalog {
         add(list, "pvaMrpPlanInput", "计划输入", "MRP · 计划输入", "/pvaMrpPlanInput/");
         add(list, "pvaMrpBomMaintain", "BOM维护", "MRP · 基础参数", "/pvaMrpBomMaintain/");
         add(list, "pvaMrpStockOpo", "库存与在途", "MRP · 基础参数", "/pvaMrpStockOpo/");
+        add(list, "pvaMrpInvUpload", "库存原始表上传", "MRP · 基础参数", "/pvaMrpInvUpload/");
+        add(list, "pvaMrpInventory", "库存查询", "MRP · 基础参数", "/pvaMrpInventory/");
         add(list, "pvaMrpRouting", "制程参数", "MRP · 基础参数", "/pvaMrpRouting/");
         add(list, "pvaMrpRun", "运算触发", "MRP · 运算", "/pvaMrpRun/");
         add(list, "pvaMrpDemandGrid", "需求查询", "MRP · 需求与供给", "/pvaMrpDemandGrid/");

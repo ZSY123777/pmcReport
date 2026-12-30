@@ -59,7 +59,19 @@
       <section class="apa-card">
         <div class="apa-card-head">
           <span class="apa-card-title">存档列表</span>
-          <span v-if="archives.length" class="apa-card-meta">共 {{ archives.length }} 份</span>
+          <span class="apa-card-head-right">
+            <el-button
+              v-if="archives.some(a => a.canManage)"
+              size="small"
+              type="warning"
+              plain
+              :loading="kitRateBusy"
+              @click="generateKitRate"
+            >
+              生成齐套率
+            </el-button>
+            <span v-if="archives.length" class="apa-card-meta">共 {{ archives.length }} 份</span>
+          </span>
         </div>
         <el-table
           :data="archives"
@@ -67,7 +79,49 @@
           class="apa-table"
           stripe
           empty-text="还没有存档"
+          row-key="id"
+          @expand-change="onExpandChange"
         >
+          <el-table-column type="expand">
+            <template #default="{ row }">
+              <div class="apa-expand">
+                <div class="apa-expand-head">
+                  <span>提交记录</span>
+                  <span class="apa-expand-meta">展开后可看到哪一行、哪一格、谁改的</span>
+                </div>
+                <div v-if="!row.canManage" class="apa-expand-empty">只有上传人或管理员可以查看提交记录</div>
+                <div v-else-if="submitLogLoading[row.id]" class="apa-expand-empty">正在读取提交记录…</div>
+                <div v-else-if="!(submitLogs[row.id] && submitLogs[row.id].length)" class="apa-expand-empty">还没有提交记录</div>
+                <el-collapse v-else>
+                  <el-collapse-item
+                    v-for="item in submitLogs[row.id]"
+                    :key="item.id"
+                    :name="item.id"
+                  >
+                    <template #title>
+                      <span class="apa-log-title">
+                        {{ item.atText || '时间未知' }}
+                        · {{ item.actor || '未记录操作人' }}
+                        · {{ sourceLabel(item) }}
+                        · {{ item.changeCount || (item.changes && item.changes.length) || 0 }} 格
+                      </span>
+                    </template>
+                    <el-table :data="item.changes || []" size="small" max-height="320" empty-text="这次没有格子变化">
+                      <el-table-column prop="sheet" label="Sheet" min-width="120" show-overflow-tooltip />
+                      <el-table-column prop="rowNo" label="行" width="64" />
+                      <el-table-column prop="cell" label="单元格" width="80" />
+                      <el-table-column prop="header" label="列名" min-width="110" show-overflow-tooltip />
+                      <el-table-column prop="partNo" label="料号" min-width="110" show-overflow-tooltip />
+                      <el-table-column prop="owner" label="采购" width="80" show-overflow-tooltip />
+                      <el-table-column prop="oldValue" label="原值" min-width="120" show-overflow-tooltip />
+                      <el-table-column prop="newValue" label="新值" min-width="120" show-overflow-tooltip />
+                    </el-table>
+                    <div v-if="item.truncated" class="apa-expand-meta">改动较多，这里只列出前一部分。</div>
+                  </el-collapse-item>
+                </el-collapse>
+              </div>
+            </template>
+          </el-table-column>
           <el-table-column prop="fileName" label="文件名" min-width="220" show-overflow-tooltip>
             <template #default="{ row }">
               <span class="apa-file-name">{{ row.fileName }}</span>
@@ -129,7 +183,7 @@
         />
         <div v-else class="apa-editor-loading">
           <span class="apa-sheet-spin" />
-          <span>正在打开表格…</span>
+          <span>{{ editorSyncHint || '正在同步总表，完成后显示…' }}</span>
         </div>
       </main>
     </div>
@@ -147,6 +201,11 @@ import {
   onlyOfficeFrameUrl,
   getLastSave,
   forceSaveOnlyOffice,
+  getArchiveRevision,
+  getSubmitLogs,
+  getMyViewReady,
+  getWarmupStatus,
+  generateKitRate,
   readError,
   uploadArchive
 } from '../api/arrivalPlanArchive'
@@ -181,7 +240,12 @@ export default {
       editorLayerFullscreen: false,
       _ooRelayoutState: { lastDpr: undefined },
       ooSaveHint: '',
-      ooSaving: false
+      ooSaving: false,
+      submitLogs: {},
+      submitLogLoading: {},
+      editorRevision: 0,
+      editorSyncHint: '',
+      kitRateBusy: false
     }
   },
   created () {
@@ -195,6 +259,7 @@ export default {
     })
     document.title = 'TOP7瓶颈明细汇总'
     this.reload()
+    this._revisionWatch = setInterval(() => { this.checkEditorRevision() }, 1500)
     // ⚠️ 不再自动轮询保存结果（startWatch 已停用）。
     // 之前它会定时拉 /last-save，把历史记录当新结果弹出来，
     // 用户缩放一下页面就会看到「保存」相关提示。
@@ -244,6 +309,10 @@ export default {
     if (this._ooSavePoll) {
       this._ooSavePoll.dispose()
     }
+    if (this._revisionWatch) {
+      clearInterval(this._revisionWatch)
+      this._revisionWatch = null
+    }
     this.closeSheetEditor()
   },
   methods: {
@@ -267,10 +336,134 @@ export default {
       this.sheetEditorMode = m
       this.sheetFrameSrc = ''
       this.sheetDialog = true
-      this.$nextTick(() => {
-        this.sheetFrameSrc = onlyOfficeFrameUrl(a.id, m)
+      this.editorRevision = 0
+      this.editorSyncHint = '正在同步总表，完成后显示…'
+      this.sheetFrameSrc = ''
+      this.waitThenShowEditor(a.id, m)
+    },
+    async waitViewsReady (id) {
+      const deadline = Date.now() + 90000
+      while (Date.now() < deadline) {
+        try {
+          const rev = await getArchiveRevision(id)
+          const d = rev.data?.data || {}
+          if (d.viewsReady) {
+            this.editorRevision = Number(d.mtime || 0)
+            return true
+          }
+        } catch (e) { /* 下一轮 */ }
+        try {
+          const st = await getMyViewReady(id, false)
+          if (st.data?.data?.ready) return true
+        } catch (e) { /* 下一轮 */ }
+        this.editorSyncHint = '总表正在同步，完成后显示…'
+        await new Promise((resolve) => setTimeout(resolve, 800))
+      }
+      return false
+    },
+    async waitThenShowEditor (id, mode) {
+      this._editorSyncing = true
+      const ready = await this.waitViewsReady(id)
+      if (!this.sheetDialog || !this.currentRow || this.currentRow.id !== id) {
+        this._editorSyncing = false
+        return
+      }
+      if (!ready) {
+        this.editorSyncHint = '总表还在同步，请稍后再打开'
+        this._editorSyncing = false
+        return
+      }
+      this.editorSyncHint = ''
+      this.sheetFrameSrc = onlyOfficeFrameUrl(id, mode, Date.now())
+      setTimeout(() => this.relayoutSheetFrame(), 400)
+      this._editorSyncing = false
+    },
+    async captureEditorRevision (id) {
+      if (!id) return
+      try {
+        const res = await getArchiveRevision(id)
+        this.editorRevision = Number(res.data?.data?.mtime || 0)
+      } catch (e) { /* 忽略 */ }
+    },
+    async checkEditorRevision () {
+      if (!this.sheetDialog || !this.currentRow || this.ooSaving || this._editorSyncing) return
+      const id = this.currentRow.id
+      this._editorSyncing = true
+      try {
+        const res = await getArchiveRevision(id)
+        const data = res.data?.data || {}
+        const mtime = Number(data.mtime || 0)
+        const mcMerged = Number(data.mcMerged || 0)
+        const ver = Math.max(mtime, mcMerged)
+        const viewsReady = !!data.viewsReady
+        if (!ver) return
+        if (!this.editorRevision) {
+          this.editorRevision = ver
+        }
+        if (ver === this.editorRevision && viewsReady && this.sheetFrameSrc) return
+        this.sheetFrameSrc = ''
+        this.editorSyncHint = '总表正在同步，完成后显示…'
+        const ready = await this.waitViewsReady(id)
+        if (!this.sheetDialog || !this.currentRow || this.currentRow.id !== id) return
+        if (!ready) {
+          this.editorSyncHint = '总表还在同步，请稍后再打开'
+          this._editorSyncing = false
+          return
+        }
+        this.editorSyncHint = ''
+        this.editorRevision = ver
+        this.sheetFrameSrc = onlyOfficeFrameUrl(id, this.sheetEditorMode, Date.now())
         setTimeout(() => this.relayoutSheetFrame(), 400)
-      })
+        if (this.currentRow.canManage) {
+          this.loadSubmitLogs(id, true)
+        }
+      } catch (e) { /* 忽略 */ }
+      finally {
+        this._editorSyncing = false
+      }
+    },
+    sourceLabel (item) {
+      const src = String(item && item.source || '')
+      if (src === 'import') return '线下导入'
+      if (src === 'restore') return '回退版本'
+      if (src === 'history') return '历史保存'
+      if (src === 'kitRate') return '生成齐套率'
+      if (src === 'mc') return 'MC填写'
+      if (item && item.type === 'all') return '汇总页保存'
+      return '在线保存'
+    },
+    async onExpandChange (row, expandedRows) {
+      const opened = (expandedRows || []).some((r) => r && row && r.id === row.id)
+      if (!opened || !row || !row.canManage) return
+      await this.loadSubmitLogs(row.id, false)
+    },
+    async loadSubmitLogs (id, force) {
+      if (!id) return
+      if (!force && this.submitLogs[id]) return
+      this.submitLogLoading = { ...this.submitLogLoading, [id]: true }
+      try {
+        const res = await getSubmitLogs(id)
+        this.submitLogs = { ...this.submitLogs, [id]: res.data?.data || [] }
+      } catch (e) {
+        this.errorText = readError(e)
+      } finally {
+        this.submitLogLoading = { ...this.submitLogLoading, [id]: false }
+      }
+    },
+    async generateKitRate () {
+      const row = this.archives.find((a) => a.canManage)
+      if (!row) return
+      if (this.kitRateBusy) return
+      this.kitRateBusy = true
+      try {
+        const res = await generateKitRate(row.id)
+        this.$message?.success?.(res.data?.message || '齐套率已生成')
+        await this.reload()
+      } catch (e) {
+        this.errorText = readError(e)
+      } finally {
+        this.kitRateBusy = false
+      }
     },
     closeSheetEditor () {
       if (this._ooSavePoll) {
@@ -373,6 +566,13 @@ export default {
         const res = await uploadArchive(file, (p) => { this.uploadPercent = p })
         const item = res.data?.data || {}
         const sheets = (item.sheetNames && item.sheetNames.length) || 0
+        if (item.id) {
+          // 上传本身已完成；采购视图预热放后台，不再让按钮一直转圈。
+          this.$message?.info?.('已上传，采购视图正在后台生成，可先继续操作')
+          this.waitUploadSynced(item.id).then((ok) => {
+            if (ok) this.$message?.success?.('采购视图已生成完成')
+          }).catch(() => {})
+        }
         this.$message?.success?.(`已存档：${item.fileName || file.name}（${sheets} 个 Sheet）`)
         await this.reload()
       } catch (e) {
@@ -380,6 +580,20 @@ export default {
       } finally {
         this.uploading = false
         this.uploadPercent = 0
+      }
+      return false
+    },
+    async waitUploadSynced (id) {
+      const deadline = Date.now() + 180000
+      while (Date.now() < deadline) {
+        try {
+          const st = await getWarmupStatus(id)
+          const d = st.data?.data || {}
+          const total = Number(d.total || 0)
+          const finished = Number(d.finished || 0)
+          if (d.allReady && total > 0 && finished >= total) return true
+        } catch (e) { /* 下一轮 */ }
+        await new Promise((resolve) => setTimeout(resolve, 1000))
       }
       return false
     },
@@ -572,6 +786,12 @@ export default {
   border-bottom: 1px solid #f0f1f3;
 }
 
+.apa-card-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
 .apa-card-title {
   font-size: 14px;
   font-weight: 600;
@@ -601,6 +821,32 @@ export default {
 .apa-file-name {
   color: #1f2937;
   font-weight: 500;
+}
+
+.apa-expand {
+  padding: 8px 16px 16px 48px;
+}
+
+.apa-expand-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #374151;
+}
+
+.apa-expand-meta,
+.apa-expand-empty {
+  font-size: 12px;
+  color: #9ca3af;
+  font-weight: 400;
+}
+
+.apa-log-title {
+  font-size: 13px;
+  color: #374151;
 }
 
 .apa-ops {

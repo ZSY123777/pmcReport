@@ -517,6 +517,7 @@ public class PvaImportService {
         // 库存/OPO：物料号为空的合计行、空行不入库
         if ("materialMaster".equals(spec.getKey()) || "sapInventory".equals(spec.getKey())) {
             rows = dropRowsWithoutMaterialNo(spec, rows);
+            rows = stripSapMaterialRevisionSuffix(spec, rows);
         }
         if ("rdInventory".equals(spec.getKey()) || "opo".equals(spec.getKey())) {
             rows = dropRowsWithoutMaterialNo(spec, rows);
@@ -2384,6 +2385,123 @@ public class PvaImportService {
                     spec.getLabel(), Integer.valueOf(skipped), Integer.valueOf(kept.size()));
         }
         return kept;
+    }
+
+    /**
+     * 公盘 SAP 库存/主数据：物料号去掉 {@code #A}/{@code #B} 等版次后缀，
+     * {@code 280-0051#A} 写成 {@code 280-0051}。库存按工厂+料号+库位合并数量；主数据同料号留一行。
+     */
+    private List<Object[]> stripSapMaterialRevisionSuffix(TableSpec spec, List<Object[]> rows) {
+        int mat = colIndex(spec, "MaterialNo");
+        if (mat < 0 || rows == null || rows.isEmpty()) {
+            return rows;
+        }
+        int stripped = 0;
+        for (Object[] row : rows) {
+            if (row == null || mat >= row.length) {
+                continue;
+            }
+            String raw = cellText(row, mat);
+            String clean = CellValues.stripRevisionSuffix(raw).trim();
+            if (!clean.equals(raw)) {
+                stripped++;
+            }
+            row[mat] = clean.isEmpty() ? null : clean;
+        }
+        List<Object[]> out;
+        if ("sapInventory".equals(spec.getKey())) {
+            out = mergeSapInventoryAfterStrip(spec, rows);
+        } else {
+            out = dedupeMaterialMasterAfterStrip(spec, rows);
+        }
+        if (stripped > 0 || out.size() != rows.size()) {
+            log.info("{} 去掉物料号#后缀: {} 条，合并后 {} 条",
+                    spec.getLabel(), Integer.valueOf(stripped), Integer.valueOf(out.size()));
+        }
+        return out;
+    }
+
+    private List<Object[]> mergeSapInventoryAfterStrip(TableSpec spec, List<Object[]> rows) {
+        int plant = colIndex(spec, "Plant");
+        int mat = colIndex(spec, "MaterialNo");
+        int storage = colIndex(spec, "StorageLocation");
+        Map<String, Object[]> merged = new LinkedHashMap<String, Object[]>();
+        for (Object[] row : rows) {
+            if (row == null) {
+                continue;
+            }
+            String key = cellText(row, plant) + "\t" + cellText(row, mat) + "\t" + cellText(row, storage);
+            Object[] exist = merged.get(key);
+            if (exist == null) {
+                merged.put(key, row);
+                continue;
+            }
+            for (int c = 0; c < spec.getColumns().size() && c < exist.length && c < row.length; c++) {
+                ColumnDef col = spec.getColumns().get(c);
+                if (col.getType() == ColumnType.DECIMAL && !"UnitPrice".equals(col.getDbColumn())) {
+                    exist[c] = addDecimal(exist[c], row[c]);
+                } else if (isBlankCell(exist[c]) && !isBlankCell(row[c])) {
+                    exist[c] = row[c];
+                }
+            }
+        }
+        return new ArrayList<Object[]>(merged.values());
+    }
+
+    private List<Object[]> dedupeMaterialMasterAfterStrip(TableSpec spec, List<Object[]> rows) {
+        int mat = colIndex(spec, "MaterialNo");
+        Map<String, Object[]> kept = new LinkedHashMap<String, Object[]>();
+        for (Object[] row : rows) {
+            if (row == null) {
+                continue;
+            }
+            String pn = cellText(row, mat);
+            if (pn.isEmpty()) {
+                continue;
+            }
+            String key = pn.toUpperCase(Locale.ROOT);
+            if (!kept.containsKey(key)) {
+                kept.put(key, row);
+            }
+        }
+        return new ArrayList<Object[]>(kept.values());
+    }
+
+    private static boolean isBlankCell(Object value) {
+        return value == null || String.valueOf(value).trim().isEmpty();
+    }
+
+    private static Object addDecimal(Object a, Object b) {
+        java.math.BigDecimal left = toDecimal(a);
+        java.math.BigDecimal right = toDecimal(b);
+        if (left == null) {
+            return right;
+        }
+        if (right == null) {
+            return left;
+        }
+        return left.add(right);
+    }
+
+    private static java.math.BigDecimal toDecimal(Object value) {
+        if (value == null) {
+            return null;
+        }
+        if (value instanceof java.math.BigDecimal) {
+            return (java.math.BigDecimal) value;
+        }
+        if (value instanceof Number) {
+            return java.math.BigDecimal.valueOf(((Number) value).doubleValue());
+        }
+        String text = String.valueOf(value).trim().replace(",", "");
+        if (text.isEmpty()) {
+            return null;
+        }
+        try {
+            return new java.math.BigDecimal(text);
+        } catch (NumberFormatException ex) {
+            return null;
+        }
     }
 
     private List<Object[]> dedupeOpoRows(TableSpec spec, List<Object[]> rows) {

@@ -118,6 +118,7 @@ export const MENU_DEFAULT = [
           // 数据清洗：走权限矩阵。只有被授权 pvaDataClean 页面的账号才能看到入口、才能上传。
           { id: 'pvaDataClean', pageKey: 'pvaDataClean', label: '数据清洗：公式断链转纯值 / 样式保留 / 下载', desc: '数据清洗', path: '/pvaDataClean/', type: 'success', hint: 'xlsx/xlsm：除 PIC需求 外公式转值；RD 表首次仅清洗、第二次起出光学投产汇总变更；大文件多核加速；权限矩阵授权；保留 30 天' },
           { id: 'pvaArrivalPlanMine', pageKey: 'pvaArrivalPlanMine', label: 'TOP7瓶颈到料计划：打开即见本人的 Excel 内容', desc: 'TOP7瓶颈到料计划', path: '/pvaArrivalPlanMine/', type: 'primary', hint: '采购专用入口；按飞书登录名自动匹配采购列，各看各自的，无需专属链接；支持在线改与导出/导入回流' },
+          { id: 'pvaArrivalPlanMc', pageKey: 'pvaArrivalPlanMc', label: 'TOP7瓶颈明细MC填写：基表只读，贴自己的行/导入 sheet', desc: 'TOP7瓶颈明细MC填写', path: '/pvaArrivalPlanMc/', type: 'primary', hint: 'MC 专用入口；共享最新上传总表的「RD瓶颈（汇总)」，只能改自己贴的行和自己导入的 sheet；互不冲突，保存秒级合并' },
           { id: 'bottleneck', pageKey: 'bottleneck', label: '6.24 集成数据（公式版）', desc: '瓶颈集成', path: '/bottleneck', type: 'danger' }
         ]
       },
@@ -554,9 +555,23 @@ export const PAGE_REGISTRY = {
   pvaMrpStockOpo: {
     path: '/pvaMrpStockOpo/',
     pageKey: 'pvaMrpStockOpo',
-    label: '库存与在途（mrp_stock_opo）只读查询',
+    label: '库存与在途：按 RD 物料库存数据模板查询与导出',
     desc: '库存与在途',
-    hint: '对应规划书基础数据 · 库存到料一张表'
+    hint: '本页上传临时料号库存 / 临时料号PO / PIC OPO，显示和导出对齐库存数据模板'
+  },
+  pvaMrpInvUpload: {
+    path: '/pvaMrpInvUpload/',
+    pageKey: 'pvaMrpInvUpload',
+    label: '库存原始表上传：临时料号库存 / 临时料号PO / PIC OPO',
+    desc: '库存原始表上传',
+    hint: '三张表分别上传，全表替换；SAP、MES禁用、库位归属用系统已有数据'
+  },
+  pvaMrpInventory: {
+    path: '/pvaMrpInventory/',
+    pageKey: 'pvaMrpInventory',
+    label: '库存查询：按 RD 物料库存数据模板合并',
+    desc: '库存查询',
+    hint: '合并 SAP、MES禁用、库位归属、临时料号库存、临时料号PO、PIC OPO'
   },
   pvaMrpRouting: {
     path: '/pvaMrpRouting/',

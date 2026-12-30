@@ -38,13 +38,15 @@
         <el-button :loading="exporting" title="导出当前表格全部数据（按列标题）" @click="exportExcel">
           {{ exporting ? '导出中…' : '导出 Excel' }}
         </el-button>
-        <el-button
-          :loading="importing"
-          title="支持「BOM维护」单页导出；整包 RD 物料总需求会自动读「BOM清单&需求-DP」页（第4行表头）"
-          @click="pickImportFile"
-        >
-          {{ importing ? '导入中…' : '导入 Excel' }}
-        </el-button>
+        <FeishuUploadGate label="导入 Excel" type="default">
+          <el-button
+            :loading="importing"
+            title="支持「BOM维护」单页导出；整包 RD 物料总需求会自动读「BOM清单&需求-DP」页（第4行表头）"
+            @click="pickImportFile"
+          >
+            {{ importing ? '导入中…' : '导入 Excel' }}
+          </el-button>
+        </FeishuUploadGate>
         <input
           ref="importInput"
           type="file"
@@ -81,6 +83,8 @@
 <script>
 import { ElMessage, ElMessageBox } from 'element-plus'
 import MpUniverSheet from '../../pvaMpShared/MpUniverSheet.vue'
+import FeishuUploadGate from '../../pvaShared/FeishuUploadGate.vue'
+import { isFeishuInAppBrowser, feishuRedirectUploadToSystemBrowser } from '../../../utils/feishuInAppBrowser'
 import { loadMpBom, readMpError, saveMpBom, getMpVersionNo, importMpBomExcel } from '../../pvaMpShared/mpApi'
 import { exportBomExcel, parseBomExcel } from '../../pvaMpShared/mpBomExcel'
 import { loadMcScope } from '../../pvaShared/mc'
@@ -89,7 +93,7 @@ const SHEET_ID = 'mp-bom'
 
 export default {
   name: 'MpBomMaintainHome',
-  components: { MpUniverSheet },
+  components: { MpUniverSheet, FeishuUploadGate },
   data() {
     return {
       backendOk: false,
@@ -187,6 +191,10 @@ export default {
       }
     },
     pickImportFile() {
+      if (isFeishuInAppBrowser()) {
+        feishuRedirectUploadToSystemBrowser()
+        return
+      }
       this.lastError = ''
       const el = this.$refs.importInput
       if (!el) return

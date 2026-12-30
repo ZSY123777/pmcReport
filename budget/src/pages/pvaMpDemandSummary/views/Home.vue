@@ -64,9 +64,11 @@
           {{ exporting ? '导出中…' : (viewMode === 'all' ? '导出全部' : '导出我的') }}
         </el-button>
         <!-- 导入：只在个人视图（可编辑）出现 -->
-        <el-button v-if="canEditHere" :loading="importing" @click="pickImportFile">
-          {{ importing ? '导入中…' : '导入 Excel' }}
-        </el-button>
+        <FeishuUploadGate v-if="canEditHere" label="导入 Excel" type="default">
+          <el-button :loading="importing" @click="pickImportFile">
+            {{ importing ? '导入中…' : '导入 Excel' }}
+          </el-button>
+        </FeishuUploadGate>
         <input
           ref="importInput"
           type="file"
@@ -156,6 +158,8 @@
 import { Search } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import MpUniverSheet from '../../pvaMpShared/MpUniverSheet.vue'
+import FeishuUploadGate from '../../pvaShared/FeishuUploadGate.vue'
+import { isFeishuInAppBrowser, feishuRedirectUploadToSystemBrowser } from '../../../utils/feishuInAppBrowser'
 import {
   getMpPeriods,
   loadMpDemand,
@@ -172,7 +176,7 @@ const BOM_SHEET_ID = 'mp-bom'
 
 export default {
   name: 'MpDemandSummaryHome',
-  components: { MpUniverSheet },
+  components: { MpUniverSheet, FeishuUploadGate },
   data() {
     return {
       Search,
@@ -621,6 +625,10 @@ export default {
       return merged
     },
     pickImportFile() {
+      if (isFeishuInAppBrowser()) {
+        feishuRedirectUploadToSystemBrowser()
+        return
+      }
       if (!this.canEditHere) return
       this.lastError = ''
       const el = this.$refs.importInput

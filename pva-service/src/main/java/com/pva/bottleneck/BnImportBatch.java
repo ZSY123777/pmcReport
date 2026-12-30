@@ -17,7 +17,8 @@ public final class BnImportBatch {
 
     private static final String[] DATA_TABLES = {
             "BN_AltGroup", "BN_ProdPlan", "BN_BomList", "BN_MaterialMaster",
-            "BN_Inventory", "BN_InventoryBlock", "BN_ArrivalPlan", "BN_LocationOwner", "BN_SheetExtra"
+            "BN_Inventory", "BN_InventoryBlock", "BN_ArrivalPlan", "BN_LocationOwner", "BN_SheetExtra",
+            "BN_ProdPlanFormula"
     };
 
     private static final ExecutorService PURGE_EXECUTOR = Executors.newSingleThreadExecutor(new ThreadFactory() {

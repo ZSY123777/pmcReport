@@ -3,6 +3,7 @@ package com.pva.config;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pva.service.RdConsumeMaterialCostSync;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
 import org.springframework.stereotype.Component;
@@ -19,16 +20,25 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 校验文件库登录：转发 Cookie / X-Budget-Fv-Auth 到 poi-service /file-vault/auth/me。
  */
+@Slf4j
 @Component
 public class PvaAuthInterceptor implements HandlerInterceptor {
 
     public static final String AUTH_HEADER = "X-Budget-Fv-Auth";
     public static final String COOKIE_NAME = "budget_fv_auth_token";
     public static final String ATTR_USERNAME = "fileVaultUsername";
+
+    /** 新鲜缓存：轮询接口不必每次请求都打到 poi。 */
+    private static final long AUTH_FRESH_MS = 30_000L;
+    /** poi 短暂超时/数据库抖动时，允许用近期缓存兜底，避免误弹登录。 */
+    private static final long AUTH_STALE_MS = 5 * 60_000L;
+
+    private final Map<String, AuthCacheEntry> authCache = new ConcurrentHashMap<String, AuthCacheEntry>();
 
     @Autowired
     private SecurityHardeningProperties securityProperties;
@@ -67,19 +77,48 @@ public class PvaAuthInterceptor implements HandlerInterceptor {
             writeUnauthorized(response, "请先登录");
             return false;
         }
-        String username = validateWithPoi(token);
-        if (!StringUtils.hasText(username)) {
-            writeUnauthorized(response, "登录已失效，请重新登录");
-            return false;
+        long now = System.currentTimeMillis();
+        String username = freshCached(token, now);
+        if (username == null) {
+            AuthCheck check = validateWithPoi(token);
+            if (check.username != null) {
+                username = check.username;
+                authCache.put(token, new AuthCacheEntry(
+                        username, now + AUTH_FRESH_MS, now + AUTH_STALE_MS));
+            } else if (check.transientFailure) {
+                // poi 只是暂时不可达/数据库抖动，不是登录失效：绝不能返回 401，
+                // 否则前端会把正常登录态清掉，突然弹登录框。
+                username = staleCached(token, now);
+                if (username == null) {
+                    log.warn("登录校验暂时不可用，返回 503: {}", check.reason);
+                    writeServiceUnavailable(response, "登录校验暂时不可用，请稍后重试");
+                    return false;
+                }
+                log.warn("登录校验暂时不可用，使用缓存会话放行: {}", check.reason);
+            } else {
+                authCache.remove(token);
+                writeUnauthorized(response, "登录已失效，请重新登录");
+                return false;
+            }
         }
         request.setAttribute(ATTR_USERNAME, username);
         return true;
     }
 
-    private String validateWithPoi(String token) {
+    private String freshCached(String token, long now) {
+        AuthCacheEntry entry = authCache.get(token);
+        return entry != null && now <= entry.freshUntil ? entry.username : null;
+    }
+
+    private String staleCached(String token, long now) {
+        AuthCacheEntry entry = authCache.get(token);
+        return entry != null && now <= entry.staleUntil ? entry.username : null;
+    }
+
+    private AuthCheck validateWithPoi(String token) {
         String base = securityProperties.getAuth().getPoiBaseUrl();
         if (!StringUtils.hasText(base)) {
-            return null;
+            return AuthCheck.temporary("poi-base-url 未配置");
         }
         HttpURLConnection conn = null;
         try {
@@ -93,20 +132,33 @@ public class PvaAuthInterceptor implements HandlerInterceptor {
             int code = conn.getResponseCode();
             InputStream in = code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream();
             if (in == null) {
-                return null;
+                if (code == 401 || code == 403) {
+                    return AuthCheck.invalid();
+                }
+                return AuthCheck.temporary("HTTP " + code);
             }
-            JsonNode root = objectMapper.readTree(in);
-            if (root == null || root.path("code").asInt(-1) != 200) {
-                return null;
+            JsonNode root;
+            try {
+                root = objectMapper.readTree(in);
+            } catch (Exception e) {
+                return AuthCheck.temporary("响应解析失败");
             }
-            JsonNode data = root.path("data");
-            String username = text(data, "username");
-            if (!StringUtils.hasText(username)) {
-                username = text(data, "name");
+            int resultCode = root == null ? -1 : root.path("code").asInt(-1);
+            if (code == 401 || code == 403 || resultCode == 401) {
+                return AuthCheck.invalid();
             }
-            return StringUtils.hasText(username) ? username.trim() : null;
+            if (code >= 200 && code < 300 && resultCode == 200) {
+                JsonNode data = root.path("data");
+                String username = text(data, "username");
+                if (!StringUtils.hasText(username)) {
+                    username = text(data, "name");
+                }
+                return StringUtils.hasText(username)
+                        ? AuthCheck.success(username.trim()) : AuthCheck.invalid();
+            }
+            return AuthCheck.temporary("HTTP " + code + " code=" + resultCode);
         } catch (Exception e) {
-            return null;
+            return AuthCheck.temporary(e.getClass().getSimpleName() + ": " + e.getMessage());
         } finally {
             if (conn != null) {
                 conn.disconnect();
@@ -222,15 +274,60 @@ public class PvaAuthInterceptor implements HandlerInterceptor {
     }
 
     private void writeUnauthorized(HttpServletResponse response, String message) throws Exception {
-        response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+        writeJson(response, HttpServletResponse.SC_UNAUTHORIZED, 401, message);
+    }
+
+    private void writeServiceUnavailable(HttpServletResponse response, String message) throws Exception {
+        writeJson(response, HttpServletResponse.SC_SERVICE_UNAVAILABLE, 503, message);
+    }
+
+    private void writeJson(HttpServletResponse response, int status, int code, String message)
+            throws Exception {
+        response.setStatus(status);
         response.setContentType("application/json;charset=UTF-8");
         Map<String, Object> body = new LinkedHashMap<>();
-        body.put("code", 401);
+        body.put("code", code);
         body.put("message", message);
         body.put("data", null);
         byte[] bytes = objectMapper.writeValueAsString(body).getBytes(StandardCharsets.UTF_8);
         OutputStream out = response.getOutputStream();
         out.write(bytes);
         out.flush();
+    }
+
+    private static final class AuthCacheEntry {
+        final String username;
+        final long freshUntil;
+        final long staleUntil;
+
+        AuthCacheEntry(String username, long freshUntil, long staleUntil) {
+            this.username = username;
+            this.freshUntil = freshUntil;
+            this.staleUntil = staleUntil;
+        }
+    }
+
+    private static final class AuthCheck {
+        final String username;
+        final boolean transientFailure;
+        final String reason;
+
+        private AuthCheck(String username, boolean transientFailure, String reason) {
+            this.username = username;
+            this.transientFailure = transientFailure;
+            this.reason = reason;
+        }
+
+        static AuthCheck success(String username) {
+            return new AuthCheck(username, false, "");
+        }
+
+        static AuthCheck invalid() {
+            return new AuthCheck(null, false, "");
+        }
+
+        static AuthCheck temporary(String reason) {
+            return new AuthCheck(null, true, reason == null ? "" : reason);
+        }
     }
 }

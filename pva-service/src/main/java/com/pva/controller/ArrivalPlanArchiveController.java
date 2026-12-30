@@ -3,6 +3,7 @@ package com.pva.controller;
 import com.pva.common.Result;
 import com.pva.config.PvaAuthInterceptor;
 import com.pva.service.ArrivalPlanArchiveFilter;
+import com.pva.service.ArrivalPlanKitRateService;
 import com.pva.service.ArrivalPlanArchiveStore;
 import com.pva.service.ArrivalPlanCellWriter;
 import com.pva.service.ArrivalPlanSheetCacheStore;
@@ -71,6 +72,21 @@ public class ArrivalPlanArchiveController {
 
     @Autowired
     private com.pva.service.ArrivalPlanSheetOutlineMetaService outlineMetaService;
+
+    @Autowired
+    private com.pva.service.ArrivalPlanSubmitLogStore submitLogStore;
+
+    @Autowired
+    private com.pva.service.ArrivalPlanSessionBaseStore sessionBaseStore;
+
+    @Autowired
+    private com.pva.service.ArrivalPlanKitRateService kitRateService;
+
+    @Autowired
+    private com.pva.service.ArrivalPlanMcOverlayStore mcOverlayStore;
+
+    @Autowired
+    private com.pva.service.ArrivalPlanMcMergeService mcMergeService;
 
     /**
      * 行/列大纲层级（ONLYOFFICE 自带 +/- 在 7.5 上对 Excel 分组常点不动，前端用 API 折叠）。
@@ -302,14 +318,37 @@ public class ArrivalPlanArchiveController {
             java.util.concurrent.locks.ReentrantLock queue = store.writeLock(id);
             queue.lock();
             try {
+            String mcTag = request.getParameter("mc");
+            if (isMcImport(mcTag, actor)) {
+                Integer pasteRow = parsePasteRow(request.getParameter("pasteRow"));
+                Map<String, Object> detail = mcMergeService.importPastedWorkbook(
+                        id, ArrivalPlanArchiveFilter.plainName(actor), uploaded, pasteRow);
+                int rows = detail.get("appendedRows") instanceof Number
+                        ? ((Number) detail.get("appendedRows")).intValue() : 0;
+                ownerViewService.refreshAfterMcSave(id, ArrivalPlanArchiveFilter.plainName(actor));
+                List<Map<String, Object>> changes = new ArrayList<Map<String, Object>>();
+                Map<String, Object> hit = new LinkedHashMap<String, Object>();
+                hit.put("message", "Excel 导入 " + rows + " 行（含公式）");
+                changes.add(hit);
+                submitLogStore.append(id, actor, "mc-import", "merged", rows, rows, "", changes);
+                log.info("MC Excel 导入 id={} actor={} 追加行={}", id, actor, rows);
+                Map<String, Object> out = new LinkedHashMap<String, Object>();
+                out.put("insertedRows", rows);
+                out.put("appendedRows", rows);
+                out.put("mcImport", true);
+                return Result.success("已导入 " + rows + " 行（公式已按 Excel 规则平移）", out);
+            }
             byte[] master = store.read(id).getData();
+            // 有效总表 = 基表 + MC 增量；采购视图/导出都基于它，行号对齐必须用它
+            byte[] effective = mcMergeService.mergedOrRaw(id, master);
             String summarySheet = ArrivalPlanArchiveFilter.pickSummarySheetFromEntry(entry);
             com.pva.service.ArrivalPlanImportService.ImportResult ir;
+            byte[] next;
             if (!allowInsertRows) {
                 long tProbe = System.currentTimeMillis();
                 byte[] baseline = com.pva.service.ArrivalPlanProcurementRowGuard
-                        .ownerBaseline(sheetCache, id, actor, master);
-                byte[] masterCompact = ownerViewService.compactionForMerge(id, master);
+                        .ownerBaseline(sheetCache, id, actor, effective);
+                byte[] masterCompact = ownerViewService.compactionForMerge(id, effective);
                 java.util.List<java.util.Map<String, Object>> blocked =
                         importService.probeProcurementNewRows(
                                 baseline, masterCompact, uploaded, actor, summarySheet);
@@ -320,8 +359,13 @@ public class ArrivalPlanArchiveController {
                         id, actor, summarySheet, System.currentTimeMillis() - tProbe);
                 master = masterCompact;
                 ir = importService.merge(master, uploaded, actor, false, summarySheet);
+                // 采购改动只写回总表基表区，MC 行不固化
+                next = mcMergeService.applyCellChangesToMaster(id, master, effective, ir.bytes);
             } else {
-                ir = importService.merge(master, uploaded, actor, true);
+                ir = importService.merge(effective, uploaded, actor, true);
+                next = ir.bytes;
+                // 管理员导入 = 固化：MC 增量已并入新总表
+                mcMergeService.foldIntoMaster(id);
             }
             if (ir.changedCells <= 0 && ir.insertedRows <= 0) {
                 String why = ir.skipped.isEmpty()
@@ -330,8 +374,10 @@ public class ArrivalPlanArchiveController {
                 return Result.error("没有检测到属于你的修改。" + why);
             }
             // 合并结果写回总表，并留版本备份
-            String backup = sheetCache.replaceArchive(id, ir.bytes);
+            String backup = sheetCache.replaceArchive(id, next);
             ownerViewService.refreshAfterSaveNow(id, actor, allowInsertRows);
+            submitLogStore.append(id, actor, "import", allowInsertRows ? "all" : "merged",
+                    ir.changedCells, ir.insertedRows, backup, ir.cellChanges);
             log.info("到料计划线下导入成功 id={} actor={} 允许插行={} 改动={} 新增行={} 备份={}",
                     id, actor, allowInsertRows, ir.changedCells, ir.insertedRows, backup);
             Map<String, Object> out = new LinkedHashMap<String, Object>();
@@ -377,6 +423,115 @@ public class ArrivalPlanArchiveController {
     }
 
     /**
+     * 提交记录：谁在何时改了哪一行哪一格。
+     * 汇总页展开文件时读取；仅上传人/管理员可看。
+     */
+    @GetMapping("/{id}/submit-logs")
+    public Result<List<Map<String, Object>>> submitLogs(@PathVariable("id") String id,
+                                                        HttpServletRequest request) {
+        Map<String, Object> entry = store.findRaw(id);
+        if (entry == null) {
+            return Result.error("存档不存在或已被删除");
+        }
+        if (!canManage(entry, username(request))) {
+            return Result.error("只有上传人或管理员可以查看提交记录");
+        }
+        return Result.success(submitLogStore.list(id));
+    }
+
+    /**
+     * 总表版本号。采购保存后汇总页、管理员保存后个人页，都靠它发现「该刷新了」。
+     */
+    @GetMapping("/{id}/revision")
+    public Result<Map<String, Object>> revision(@PathVariable("id") String id,
+                                                @RequestParam(value = "personal", required = false) String personal,
+                                                @RequestParam(value = "mc", required = false) String mc,
+                                                HttpServletRequest request) {
+        String actor = username(request);
+        Map<String, Object> entry = store.findRaw(id);
+        if (entry == null) {
+            return Result.error("存档不存在或已被删除");
+        }
+        if (!ArrivalPlanArchiveStore.canView(entry, actor, isAdmin(actor))) {
+            return Result.error("这份到料计划没有释放给你");
+        }
+        try {
+            Map<String, Object> out = new LinkedHashMap<String, Object>();
+            out.put("id", id);
+            out.put("mcMerged", mcOverlayStore.maxMtime(id));
+            Object size = entry.get("size");
+            out.put("size", size == null ? 0 : size);
+            if (mc != null && ("1".equals(mc.trim()) || "true".equalsIgnoreCase(mc.trim()))) {
+                // MC 页：版本 = 基表 与 本人 MC 视图 的最新修改时间；视图可现场生成，不阻塞
+                String me = ArrivalPlanArchiveFilter.plainName(actor);
+                long base = store.masterLastModifiedMs(id);
+                long view = mcMergeService.viewMtime(id, me);
+                out.put("mtime", Math.max(base, view));
+                out.put("viewsReady", true);
+                out.put("syncing", false);
+                return Result.success(out);
+            }
+            boolean seeAll = seeAllForMyView(actor, entry, personal);
+            boolean viewsReady = ownerViewService.isViewReady(id, actor, seeAll);
+            // 采购/汇总页监听的是「合并视图版本」：MC 保存只改增量文件，
+            // 总表 mtime 不变，必须把增量 mtime 也带出去，打开中的页面才会刷新。
+            out.put("mtime", mcMergeService.effectiveMtime(id));
+            out.put("viewsReady", viewsReady);
+            out.put("syncing", !viewsReady);
+            return Result.success(out);
+        } catch (Exception e) {
+            return Result.error("读取总表版本失败：" + e.getMessage());
+        }
+    }
+
+    /**
+     * 生成齐套率：按项目维度、按周，木桶取最短，写进总表新 sheet「齐套率」。
+     */
+    @PostMapping("/{id}/kit-rate")
+    public Result<Map<String, Object>> kitRate(@PathVariable("id") String id,
+                                               HttpServletRequest request) {
+        String actor = username(request);
+        Map<String, Object> entry = store.findRaw(id);
+        if (entry == null) {
+            return Result.error("存档不存在或已被删除");
+        }
+        if (!canManage(entry, actor)) {
+            return Result.error("只有上传人或管理员可以生成齐套率");
+        }
+        java.util.concurrent.locks.ReentrantLock queue = store.writeLock(id);
+        queue.lock();
+        try {
+            byte[] before = store.read(id).getData();
+            ArrivalPlanKitRateService.KitResult kr = kitRateService.build(id);
+            String backup = sheetCache.replaceArchive(id, kr.bytes);
+            ownerViewService.refreshAfterSaveNow(id, actor, true);
+            try {
+                submitLogStore.append(id, actor, "kitRate", "kitRate", kr.projects, 0, backup,
+                        java.util.Collections.singletonList(new LinkedHashMap<String, Object>() { {
+                            put("sheet", ArrivalPlanKitRateService.SHEET_NAME);
+                            put("message", "生成齐套率 sheet（" + kr.projects + " 个项目 × "
+                                    + kr.weeks.size() + " 周）");
+                        } }));
+            } catch (Exception ignore) {
+                // 记录失败不影响生成
+            }
+            Map<String, Object> out = new LinkedHashMap<String, Object>();
+            out.put("projects", kr.projects);
+            out.put("weeks", kr.weeks.size());
+            out.put("backup", backup);
+            return Result.success("齐套率已生成：新 sheet「" + ArrivalPlanKitRateService.SHEET_NAME
+                    + "」（" + kr.projects + " 个项目 × " + kr.weeks.size() + " 周）", out);
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            log.warn("生成齐套率失败 id={}: {}", id, e.getMessage(), e);
+            return Result.error("生成齐套率失败：" + e.getMessage());
+        } finally {
+            queue.unlock();
+        }
+    }
+
+    /**
      * 用某个历史备份覆盖回主文件（改错了回退）。
      *
      * <p><b>这是「能回退」真正生效的地方。</b>光有 versions/ 备份文件不够 ——
@@ -411,7 +566,16 @@ public class ArrivalPlanArchiveController {
             }
             // 复用 replaceArchive：它会先把「当前版本」备份下来（所以回退也能再回退），
             // 再覆盖主文件、清缓存、按上限裁剪旧备份。
+            byte[] before = store.read(id).getData();
             String newBackup = sheetCache.replaceArchive(id, restored);
+            ownerViewService.refreshAfterSaveNow(id, actor, true);
+            try {
+                submitLogStore.append(id, actor, "restore", "restore",
+                        0, 0, newBackup,
+                        com.pva.service.ArrivalPlanWorkbookDiff.diff(before, restored));
+            } catch (Exception ignore) {
+                // 记录失败不影响回退
+            }
             log.warn("到料计划回退版本 id={} actor={} 用备份={} 当前版已存为={}",
                     id, actor, fileName, newBackup);
             Map<String, Object> out = new LinkedHashMap<String, Object>();
@@ -532,15 +696,7 @@ public class ArrivalPlanArchiveController {
             return Result.error("只有上传人或管理员可以查看");
         }
         List<String> done = sheetCache.listOwnerViews(id);
-        Object ownersRaw = entry.get("owners");
-        List<String> owners = new ArrayList<String>();
-        if (ownersRaw instanceof List) {
-            for (Object o : (List<?>) ownersRaw) {
-                if (o != null) {
-                    owners.add(ArrivalPlanArchiveFilter.plainName(String.valueOf(o)));
-                }
-            }
-        }
+        List<String> owners = ArrivalPlanArchiveFilter.distributionOwners(entry);
         boolean hasAll = done.contains("_all");
         Map<String, Object> out = new LinkedHashMap<String, Object>();
         out.put("owners", owners);
@@ -577,6 +733,27 @@ public class ArrivalPlanArchiveController {
         String uploader = String.valueOf(entry.get("uploadedBy") == null ? "" : entry.get("uploadedBy"));
         return ArrivalPlanArchiveFilter.plainName(uploader)
                 .equalsIgnoreCase(ArrivalPlanArchiveFilter.plainName(actor));
+    }
+
+    /** MC 页导入：带 {@code mc} 查询参数且与登录人一致时，走增量导入（保留公式），不写总表。 */
+    private static boolean isMcImport(String mcTag, String actor) {
+        if (!StringUtils.hasText(mcTag) || !StringUtils.hasText(actor)) {
+            return false;
+        }
+        return ArrivalPlanArchiveFilter.plainName(mcTag)
+                .equalsIgnoreCase(ArrivalPlanArchiveFilter.plainName(actor));
+    }
+
+    private static Integer parsePasteRow(String raw) {
+        if (!StringUtils.hasText(raw)) {
+            return null;
+        }
+        try {
+            int n = Integer.parseInt(raw.trim());
+            return n > 0 ? n : null;
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 
     /** 个人页 {@code personal=1}：与 ONLYOFFICE 一致，即便管理员也只生成「本人行」视图。 */
@@ -650,7 +827,11 @@ public class ArrivalPlanArchiveController {
             boolean manage = canManage(entry, actor);
             // 采购名单里有他，或者他是上传人/管理员，才看得到这份存档
             if (!manage && !ArrivalPlanArchiveStore.canView(entry, actor, admin)) {
-                continue;
+                // MC 名单在释放配置里：勾了就算可见（MC 页按这个列出文件）
+                java.util.Set<String> granted = permissionStore.allowedSheets(id, actor, admin);
+                if (granted == null || granted.isEmpty()) {
+                    continue;
+                }
             }
             item.put("viewAll", admin);
             item.put("canManage", manage);
@@ -802,7 +983,9 @@ public class ArrivalPlanArchiveController {
             String fileName;
             if (seeAll) {
                 ArrivalPlanArchiveStore.ArchiveFile f = store.readForViewer(id, actor, true);
-                data = f.getData();
+                // 在线汇总看到的是「基表 + MC 增量」，下载也必须是同一份结果，
+                // 否则 MC 填完下载还是空表，会以为数据丢了。
+                data = mcMergeService.mergedOrRaw(id, f.getData());
                 fileName = f.getFileName();
             } else if (ArrivalPlanArchiveFilter.restrictArchiveToSummarySheet(admin, manage, false)) {
                 Object names = entry.get("sheetNames");
@@ -813,7 +996,8 @@ public class ArrivalPlanArchiveController {
                             "找不到「RD瓶颈（汇总)」Sheet");
                     return;
                 }
-                data = prepService.exportForOffline(store.read(id).getData(), actor, false, summary);
+                byte[] effective = mcMergeService.mergedOrRaw(id, store.read(id).getData());
+                data = prepService.exportForOffline(effective, actor, false, summary);
                 fileName = store.readForViewer(id, actor, false).getFileName();
             } else {
                 ArrivalPlanArchiveStore.ArchiveFile f = store.readForViewer(id, actor, false);
@@ -877,6 +1061,26 @@ public class ArrivalPlanArchiveController {
                 sheetCache.dropVersionsOnArchiveDelete(id);
             } catch (Exception ignore) {
                 log.warn("清理版本备份失败 id={}", id);
+            }
+            try {
+                submitLogStore.drop(id);
+            } catch (Exception ignore) {
+                log.warn("清理提交记录失败 id={}", id);
+            }
+            try {
+                sessionBaseStore.dropArchive(id);
+            } catch (Exception ignore) {
+                log.warn("清理打开基线失败 id={}", id);
+            }
+            try {
+                mcOverlayStore.dropArchive(id);
+            } catch (Exception ignore) {
+                log.warn("清理 MC 增量失败 id={}", id);
+            }
+            try {
+                mcMergeService.invalidateViews(id, null);
+            } catch (Exception ignore) {
+                log.warn("清理 MC 合并缓存失败 id={}", id);
             }
             log.info("到料计划存档删除 actor={} id={} name={}", actor, id, name);
             return Result.success("已删除：" + name, null);

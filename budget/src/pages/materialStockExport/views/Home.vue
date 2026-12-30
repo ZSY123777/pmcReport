@@ -210,6 +210,7 @@
         入口一：本页上传。入口二：Agent「WMS材料库存导出（新）」成功后自动导入。
         表头须与 FLUX「材料库存查询(新-PMC)」一致，否则报错且不入库。导入日=解析开始日。
       </p>
+      <FeishuUploadGate label="上传导入" block>
       <el-upload
         drag
         :auto-upload="false"
@@ -224,6 +225,7 @@
           <p class="msx-upload-sub">前端只传二进制</p>
         </div>
       </el-upload>
+      </FeishuUploadGate>
       <template #footer>
         <el-button size="small" @click="importVisible = false">取消</el-button>
         <el-button type="primary" size="small" :loading="importing" :disabled="!importFile" @click="doImport">
@@ -236,9 +238,11 @@
 
 <script>
 import { queryStock, listDates, getWatermark, importStockFile, exportStock, downloadBlob } from '../api/poi'
+import FeishuUploadGate from '../../pvaShared/FeishuUploadGate.vue'
 
 export default {
   name: 'MaterialStockExportHome',
+  components: { FeishuUploadGate },
   data() {
     return {
       embedMode: false,

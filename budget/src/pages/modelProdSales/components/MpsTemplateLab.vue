@@ -15,7 +15,9 @@
         <p>表格区样式以「版式」Sheet 为准。没有上传过时，下载的是内置模板。</p>
         <div class="mps-lab-ops">
           <button type="button" class="paper-btn paper-btn--soft" :disabled="busy" @click="downloadTemplate">下载模板</button>
-          <button type="button" class="paper-btn paper-btn--primary" :disabled="busy || !backendOnline" @click="pickTemplate">上传模板</button>
+          <FeishuUploadGate label="上传模板">
+            <button type="button" class="paper-btn paper-btn--primary" :disabled="busy || !backendOnline" @click="pickTemplate">上传模板</button>
+          </FeishuUploadGate>
           <button type="button" class="paper-btn paper-btn--ghost" :disabled="busy || !backendOnline" @click="applyLatest">套用到最新生成</button>
         </div>
         <input ref="templateInput" class="mps-lab-file" type="file" accept=".xlsx,.xlsm" @change="onTemplate">
@@ -32,7 +34,9 @@
         <h3>最终汇总拆分</h3>
         <p>上传一份汇总。按「RD/智禾 PC」拆成每人一份，标明归属，不覆盖第四步已有手改表，也不写进正式手改区。</p>
         <div class="mps-lab-ops">
-          <button type="button" class="paper-btn paper-btn--primary" :disabled="busy || !backendOnline" @click="pickRollup">上传汇总</button>
+          <FeishuUploadGate label="上传汇总">
+            <button type="button" class="paper-btn paper-btn--primary" :disabled="busy || !backendOnline" @click="pickRollup">上传汇总</button>
+          </FeishuUploadGate>
         </div>
         <input ref="rollupInput" class="mps-lab-file" type="file" accept=".xlsx,.xlsm" @change="onRollup">
         <ul v-if="rollups.length" class="mps-lab-list">
@@ -66,6 +70,7 @@ import {
   uploadModelProdSalesLabRollup,
   uploadModelProdSalesLabTemplate
 } from '../api/poi'
+import FeishuUploadGate from '../../pvaShared/FeishuUploadGate.vue'
 
 defineProps({
   backendOnline: { type: Boolean, default: true }

@@ -19,15 +19,17 @@
     <div class="fee-rule-toolbar">
       <el-button size="small" type="primary" :loading="feeRuleSaving" @click="$emit('save')">保存本预算年</el-button>
       <el-button size="small" :loading="feeRuleExporting" @click="$emit('export')">导出 Excel</el-button>
-      <el-upload
-        :auto-upload="false"
-        :show-file-list="false"
-        accept=".xlsx,.xls"
-        :disabled="feeRuleImporting"
-        @change="(f) => $emit('import-file', f)"
-      >
-        <el-button size="small" :loading="feeRuleImporting">导入 Excel（全表替换）</el-button>
-      </el-upload>
+      <FeishuUploadGate label="导入 Excel（全表替换）" type="default" size="small">
+        <el-upload
+          :auto-upload="false"
+          :show-file-list="false"
+          accept=".xlsx,.xls"
+          :disabled="feeRuleImporting"
+          @change="(f) => $emit('import-file', f)"
+        >
+          <el-button size="small" :loading="feeRuleImporting">导入 Excel（全表替换）</el-button>
+        </el-upload>
+      </FeishuUploadGate>
       <el-button size="small" text @click="$emit('refresh')">刷新</el-button>
       <el-button size="small" text @click="$emit('add-row')">加一行</el-button>
     </div>
@@ -74,8 +76,11 @@
 </template>
 
 <script>
+import FeishuUploadGate from '../../pvaShared/FeishuUploadGate.vue'
+
 export default {
   name: 'PvaFeeRulesDialog',
+  components: { FeishuUploadGate },
   props: {
     modelValue: { type: Boolean, default: false },
     feeRuleYear: { type: Number, default: 2026 },

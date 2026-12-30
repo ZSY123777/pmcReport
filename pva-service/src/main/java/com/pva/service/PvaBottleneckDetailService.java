@@ -17,7 +17,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.File;
-import java.io.InputStream;
 import java.math.BigDecimal;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -49,9 +48,8 @@ public class PvaBottleneckDetailService {
             tmp = PvaExcelBytes.createImportTempFile(name);
             PvaExcelBytes.copyUploadToTemp(file, tmp);
             Path tmpPath = tmp.toPath();
-            try (InputStream in = PvaExcelBytes.openExcelStream(tmpPath)) {
-                return new BottleneckDetailImporter(jdbcTemplate).importWorkbook(in, user);
-            }
+            byte[] bytes = java.nio.file.Files.readAllBytes(tmpPath);
+            return new BottleneckDetailImporter(jdbcTemplate).importWorkbook(bytes, user, name);
         } catch (IllegalArgumentException ex) {
             throw ex;
         } catch (Exception ex) {

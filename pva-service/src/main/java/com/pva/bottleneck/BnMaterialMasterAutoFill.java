@@ -15,8 +15,8 @@ import java.util.Set;
 
 /**
  * 瓶颈导入后自动补齐物料主数据：用户不上传「物料主数据」Sheet 时，
- * 用主数据总表 {@code SAP_MAINMATERIAL} 最新版本，按本人 BOM 料号补齐 {@code BN_MaterialMaster}。
- * 总表由「原始表上传/共享目录自动抓取」统一维护一份；各人只带自己 BOM 用到的料号。
+ * 用主数据总表 {@code SAP_MAINMATERIAL} 最新版本，按本人 BOM 料号及其同大替代组成员
+ * 补齐 {@code BN_MaterialMaster}。总表由「原始表上传/共享目录自动抓取」统一维护一份。
  */
 public final class BnMaterialMasterAutoFill {
 
@@ -56,7 +56,7 @@ public final class BnMaterialMasterAutoFill {
             log.info("物料主数据自动补齐跳过：SAP_MAINMATERIAL 无数据 user={}", user);
             return 0;
         }
-        Set<String> bomPns = bomPns(jdbc, user);
+        Set<String> bomPns = BnBomScopedGlobal.scopedPns(jdbc, user);
         if (bomPns.isEmpty()) {
             return 0;
         }
@@ -74,7 +74,7 @@ public final class BnMaterialMasterAutoFill {
         BnBulkInserter bulk = BnImportBatch.bulk(jdbc, "BN_MaterialMaster", COLUMNS, TYPES, batchId);
         Set<String> filled = new LinkedHashSet<String>();
         for (Map<String, Object> row : rows) {
-            String pn = pnKey(row.get("MaterialNo"));
+            String pn = BnProdPlanDemandScope.pnKey(pnKey(row.get("MaterialNo")));
             if (pn.isEmpty() || filled.contains(pn) || owned.contains(pn)) {
                 continue;
             }
@@ -123,12 +123,10 @@ public final class BnMaterialMasterAutoFill {
         return filled.size();
     }
 
-    /** 删除本人名下不在 BOM 里的旧行（历史全量上传遗留），返回删除行数。 */
+    /** 删除本人名下不在扩展范围（BOM + 同大替代组）里的旧行。 */
     private static int pruneNonBom(JdbcTemplate jdbc, String user) {
-        return jdbc.update(
-                "DELETE FROM dbo.BN_MaterialMaster WHERE UploadUser=? AND NOT EXISTS ("
-                        + "SELECT 1 FROM dbo.BN_BomList b WHERE b.UploadUser=? "
-                        + "AND LTRIM(RTRIM(b.MaterialNo))=LTRIM(RTRIM(dbo.BN_MaterialMaster.MaterialNo)))", user, user);
+        return BnBomScopedGlobal.deleteOutsideScope(jdbc, "BN_MaterialMaster", user,
+                BnBomScopedGlobal.scopedPns(jdbc, user));
     }
 
     private static String latestVersion(JdbcTemplate jdbc) {
@@ -141,28 +139,13 @@ public final class BnMaterialMasterAutoFill {
         }
     }
 
-    private static Set<String> bomPns(JdbcTemplate jdbc, String user) {
-        List<Map<String, Object>> rows = jdbc.queryForList(
-                "SELECT DISTINCT LTRIM(RTRIM(MaterialNo)) AS Pn FROM dbo.BN_BomList "
-                        + "WHERE UploadUser=? AND MaterialNo IS NOT NULL AND LTRIM(RTRIM(MaterialNo))<>''",
-                user);
-        Set<String> out = new LinkedHashSet<String>();
-        for (Map<String, Object> row : rows) {
-            String pn = pnKey(row.get("Pn"));
-            if (!pn.isEmpty()) {
-                out.add(pn);
-            }
-        }
-        return out;
-    }
-
     private static Set<String> ownedPns(JdbcTemplate jdbc, String user) {
         List<Map<String, Object>> rows = jdbc.queryForList(
                 "SELECT LTRIM(RTRIM(MaterialNo)) AS Pn FROM dbo.BN_MaterialMaster WHERE UploadUser=?",
                 user);
         Set<String> out = new LinkedHashSet<String>();
         for (Map<String, Object> row : rows) {
-            String pn = pnKey(row.get("Pn"));
+            String pn = BnProdPlanDemandScope.pnKey(pnKey(row.get("Pn")));
             if (!pn.isEmpty()) {
                 out.add(pn);
             }
@@ -170,19 +153,18 @@ public final class BnMaterialMasterAutoFill {
         return out;
     }
 
-    /** 总表中命中本人 BOM 的行（总表只存 1000 工厂，每料号一行）。 */
+    /** 总表中命中扩展范围（BOM + 同大替代组）的行（总表只存 1000 工厂，每料号一行）。 */
     private static List<Map<String, Object>> globalRows(JdbcTemplate jdbc, String version, String user) {
-        return jdbc.queryForList(
-                "SELECT m.CreateDate, m.MaterialNo, m.MaterialRevision, m.MaterialDesc, m.PurchaseGroupDesc, "
-                        + "m.MrpControllerName, m.Manufacturer, m.BaseUnit, m.ValuationArea, m.MinOrderQty, "
-                        + "m.MinPackQty, m.DeliveryLeadTime, m.GrProcessingTime, m.MaterialGroup1, "
-                        + "m.CategoryL1, m.CategoryL2, m.CategoryL3, m.MaterialAttrDesc, m.AssemblyScrapRate, "
-                        + "m.InHouseProd, m.PlantStatus, m.PriceControl "
-                        + "FROM dbo.SAP_MAINMATERIAL m WITH (NOLOCK) "
-                        + "WHERE m.VersionNo=? AND m.MaterialNo IS NOT NULL AND LTRIM(RTRIM(m.MaterialNo))<>'' "
-                        + "AND EXISTS (SELECT 1 FROM dbo.BN_BomList b WHERE b.UploadUser=? "
-                        + "AND LTRIM(RTRIM(b.MaterialNo))=LTRIM(RTRIM(m.MaterialNo)))",
-                version, user);
+        String sql = "SELECT m.CreateDate, m.MaterialNo, m.MaterialRevision, m.MaterialDesc, m.PurchaseGroupDesc, "
+                + "m.MrpControllerName, m.Manufacturer, m.BaseUnit, m.ValuationArea, m.MinOrderQty, "
+                + "m.MinPackQty, m.DeliveryLeadTime, m.GrProcessingTime, m.MaterialGroup1, "
+                + "m.CategoryL1, m.CategoryL2, m.CategoryL3, m.MaterialAttrDesc, m.AssemblyScrapRate, "
+                + "m.InHouseProd, m.PlantStatus, m.PriceControl "
+                + "FROM dbo.SAP_MAINMATERIAL m WITH (NOLOCK) "
+                + "WHERE m.VersionNo=? AND m.MaterialNo IS NOT NULL AND LTRIM(RTRIM(m.MaterialNo))<>'' "
+                + "AND {PN_SCOPE}";
+        return BnBomScopedGlobal.queryByPns(jdbc, sql, "m.MaterialNo",
+                BnBomScopedGlobal.scopedPns(jdbc, user), version);
     }
 
     private static String pnKey(Object value) {

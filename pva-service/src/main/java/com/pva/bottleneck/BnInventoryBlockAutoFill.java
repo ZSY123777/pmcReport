@@ -13,7 +13,7 @@ import java.util.Set;
 /**
  * 瓶颈导入后自动补齐库存禁用：用户不上传「库存禁用」Sheet 时，
  * 用全局统一表（{@link BnAltGroupScope#GLOBAL_UPLOAD_USER} 下的 BN_InventoryBlock）
- * 按本人 BOM 料号补齐到自己名下。
+ * 按本人 BOM 料号及其同大替代组成员补齐到自己名下。
  */
 public final class BnInventoryBlockAutoFill {
 
@@ -31,7 +31,7 @@ public final class BnInventoryBlockAutoFill {
     }
 
     public static int fillMissing(JdbcTemplate jdbc, String user, long batchId, boolean batchImport) {
-        Set<String> bomPns = bomPns(jdbc, user);
+        Set<String> bomPns = BnBomScopedGlobal.scopedPns(jdbc, user);
         if (bomPns.isEmpty()) {
             return 0;
         }
@@ -52,8 +52,8 @@ public final class BnInventoryBlockAutoFill {
         Set<String> filled = new LinkedHashSet<String>();
         int count = 0;
         for (Map<String, Object> row : rows) {
-            String pn = pnKey(row.get("MaterialNo"));
-            // 只带本人 BOM 里的料号；其余（含历史遗留）由 pruneNonBom 清掉
+            String pn = BnProdPlanDemandScope.pnKey(pnKey(row.get("MaterialNo")));
+            // 只带扩展范围（BOM + 同大替代组）里的料号；其余由 pruneNonBom 清掉
             if (pn.isEmpty() || owned.contains(pn) || !bomPns.contains(pn)) {
                 continue;
             }
@@ -90,27 +90,10 @@ public final class BnInventoryBlockAutoFill {
         return t;
     }
 
-    /** 删除本人名下不在 BOM 里的旧行（历史遗留），返回删除行数。 */
+    /** 删除本人名下不在扩展范围（BOM + 同大替代组）里的旧行。 */
     private static int pruneNonBom(JdbcTemplate jdbc, String user) {
-        return jdbc.update(
-                "DELETE FROM dbo.BN_InventoryBlock WHERE UploadUser=? AND NOT EXISTS ("
-                        + "SELECT 1 FROM dbo.BN_BomList b WHERE b.UploadUser=? "
-                        + "AND LTRIM(RTRIM(b.MaterialNo))=LTRIM(RTRIM(dbo.BN_InventoryBlock.MaterialNo)))", user, user);
-    }
-
-    private static Set<String> bomPns(JdbcTemplate jdbc, String user) {
-        List<Map<String, Object>> rows = jdbc.queryForList(
-                "SELECT DISTINCT LTRIM(RTRIM(MaterialNo)) AS Pn FROM dbo.BN_BomList "
-                        + "WHERE UploadUser=? AND MaterialNo IS NOT NULL AND LTRIM(RTRIM(MaterialNo))<>''",
-                user);
-        Set<String> out = new LinkedHashSet<String>();
-        for (Map<String, Object> row : rows) {
-            String pn = pnKey(row.get("Pn"));
-            if (!pn.isEmpty()) {
-                out.add(pn);
-            }
-        }
-        return out;
+        return BnBomScopedGlobal.deleteOutsideScope(jdbc, "BN_InventoryBlock", user,
+                BnBomScopedGlobal.scopedPns(jdbc, user));
     }
 
     private static Set<String> ownedPns(JdbcTemplate jdbc, String user) {
@@ -118,7 +101,7 @@ public final class BnInventoryBlockAutoFill {
                 "SELECT LTRIM(RTRIM(MaterialNo)) AS Pn FROM dbo.BN_InventoryBlock WHERE UploadUser=?", user);
         Set<String> out = new LinkedHashSet<String>();
         for (Map<String, Object> row : rows) {
-            String pn = pnKey(row.get("Pn"));
+            String pn = BnProdPlanDemandScope.pnKey(pnKey(row.get("Pn")));
             if (!pn.isEmpty()) {
                 out.add(pn);
             }

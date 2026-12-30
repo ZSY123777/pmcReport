@@ -36,7 +36,14 @@ public class BottleneckDetailImporter {
     }
 
     public Map<String, Object> importWorkbook(byte[] bytes, String uploadUser) throws Exception {
-        return importWorkbook(new ByteArrayInputStream(bytes), uploadUser);
+        return importWorkbook(bytes, uploadUser, null);
+    }
+
+    /** 导入成功后按人员保存原件，供导出时还原投产计划/BOM清单原公式。 */
+    public Map<String, Object> importWorkbook(byte[] bytes, String uploadUser, String originalName) throws Exception {
+        Map<String, Object> summary = importWorkbook(new ByteArrayInputStream(bytes), uploadUser);
+        BnProdPlanOriginalStore.save(uploadUser, bytes, originalName);
+        return summary;
     }
 
     public Map<String, Object> importWorkbook(InputStream in, String uploadUser) throws Exception {
@@ -64,6 +71,7 @@ public class BottleneckDetailImporter {
                         uploadUser, sheetName, rows, now);
             }
             BnSheetExtraStore.replaceFromWorkbook(jdbcTemplate, wb, uploadUser, batchId, batchImport);
+            // 公式在 importProdPlan 里按同一 RowNo 落库
             if (batchImport) {
                 BnImportBatch.activate(jdbcTemplate, uploadUser, batchId);
                 BnImportBatch.purgeStaleAsync(jdbcTemplate, uploadUser, batchId);
@@ -146,6 +154,7 @@ public class BottleneckDetailImporter {
     private int importProdPlan(Sheet sheet, String user, Timestamp now, FormulaEvaluator ev, long batchId) {
         int headerRow = findProdPlanHeaderRow(sheet);
         Row header = sheet.getRow(headerRow - 1);
+        BnProdPlanFormulaStore.ensureColumns(jdbcTemplate);
         BnProdPlanImportLayout.ColumnMap cols = BnProdPlanImportLayout.fromHeader(header, ev);
         List<PeriodCol> periods = readPeriodHeaders(header, cols.firstPeriodCol(), 80, ev,
                 skipPeriodCol(cols.remarkCol()), skipPeriodCol(cols.sheetTitleCol()));
@@ -153,8 +162,10 @@ public class BottleneckDetailImporter {
         BnBulkInserter bulk = BnImportBatch.bulk(jdbcTemplate, "BN_ProdPlan",
                 new String[]{"Factory", "ModelName", "ProcessStage", "PeriodLabel", "PeriodColNo",
                         "QtyValue", "RowNo", "UploadUser", "SheetTitle", "Remark", "ProjectAux",
-                        "PeriodRow1Caption", "PeriodRow2Caption", "PeriodRow3Caption"},
-                BnBulkInserter.mix(NV, NV, NV, NV, INT, DEC, INT, NV, NV, NV, NV, NV, NV, NV), batchId);
+                        "PeriodRow1Caption", "PeriodRow2Caption", "PeriodRow3Caption",
+                        "QtyFormula"},
+                BnBulkInserter.mix(NV, NV, NV, NV, INT, DEC, INT, NV, NV, NV, NV, NV, NV, NV,
+                        NV), batchId);
         int count = 0;
         int rowNo = 0;
         String prevModel = null;
@@ -205,13 +216,15 @@ public class BottleneckDetailImporter {
             boolean wrote = false;
             for (PeriodCol pc : periods) {
                 BigDecimal val = decimal(row, pc.col, ev);
-                if (val == null) {
+                String qtyFormula = BnProdPlanFormulaStore.formulaOf(row, pc.col);
+                if (val == null && qtyFormula == null) {
                     continue;
                 }
                 BnProdPlanPeriodCaption cap = periodCaptions.getOrDefault(pc.col, BnProdPlanPeriodCaption.EMPTY);
                 bulk.add(factory, model, process, pc.label, pc.col, val, rowNo, user,
                         emptyToNull(sheetTitle), emptyToNull(remark), emptyToNull(projectAuxFormula),
-                        emptyToNull(cap.row1), emptyToNull(cap.row2), emptyToNull(cap.row3));
+                        emptyToNull(cap.row1), emptyToNull(cap.row2), emptyToNull(cap.row3),
+                        qtyFormula);
                 writtenPeriodLabels.add(pc.label);
                 wrote = true;
                 count++;
@@ -221,7 +234,8 @@ public class BottleneckDetailImporter {
                 BnProdPlanPeriodCaption cap = periodCaptions.getOrDefault(pc.col, BnProdPlanPeriodCaption.EMPTY);
                 bulk.add(factory, model, process, pc.label, pc.col, null, rowNo, user,
                         emptyToNull(sheetTitle), emptyToNull(remark), emptyToNull(projectAuxFormula),
-                        emptyToNull(cap.row1), emptyToNull(cap.row2), emptyToNull(cap.row3));
+                        emptyToNull(cap.row1), emptyToNull(cap.row2), emptyToNull(cap.row3),
+                        null);
                 writtenPeriodLabels.add(pc.label);
                 count++;
             }
@@ -239,7 +253,8 @@ public class BottleneckDetailImporter {
                 BnProdPlanPeriodCaption cap = periodCaptions.getOrDefault(pc.col, BnProdPlanPeriodCaption.EMPTY);
                 bulk.add(padFactory, padModel, padProcess, pc.label, pc.col, null, 1, user,
                         emptyToNull(padSheetTitle), padRemark, padProjectAux,
-                        emptyToNull(cap.row1), emptyToNull(cap.row2), emptyToNull(cap.row3));
+                        emptyToNull(cap.row1), emptyToNull(cap.row2), emptyToNull(cap.row3),
+                        null);
                 count++;
             }
         }

@@ -358,19 +358,21 @@
         <el-form :model="importForm" :rules="importRules" ref="importFormRef" label-width="90px" class="import-form">
           <div class="form-section">
             <el-form-item label="Excel文件" prop="file" class="file-item">
-              <el-upload
-                ref="upload"
-                :auto-upload="false"
-                :limit="1"
-                :on-change="handleFileChange"
-                :on-remove="handleFileRemove"
-                :file-list="fileList"
-                accept=".xlsx,.xls"
-                class="upload-demo">
-                <el-button type="primary" size="medium">
-                  <el-icon><Upload /></el-icon> 选择文件
-                </el-button>
-              </el-upload>
+              <FeishuUploadGate label="选择文件">
+                <el-upload
+                  ref="upload"
+                  :auto-upload="false"
+                  :limit="1"
+                  :on-change="handleFileChange"
+                  :on-remove="handleFileRemove"
+                  :file-list="fileList"
+                  accept=".xlsx,.xls"
+                  class="upload-demo">
+                  <el-button type="primary" size="medium">
+                    <el-icon><Upload /></el-icon> 选择文件
+                  </el-button>
+                </el-upload>
+              </FeishuUploadGate>
               <div class="file-tip">
                 <el-icon><InfoFilled /></el-icon> 支持 .xlsx / .xls
   </div>
@@ -492,6 +494,7 @@ import { Setting, Download, Plus, Search, ArrowDown, ArrowRight, ArrowLeft, Rank
 import Sortable from 'sortablejs'
 import * as XLSX from 'xlsx'
 import MaterialCostColumnHeader from '../components/MaterialCostColumnHeader.vue'
+import FeishuUploadGate from '../../pvaShared/FeishuUploadGate.vue'
 import { importMaterialCost, getMaterialCostVersionList, deleteMaterialCostImport, getMaterialCostData, saveMaterialCostSettings, getMaterialCostSettings, downloadExcelFile } from '../api/poi'
 import { getAnalysisSummaryVersions } from '../api/pva'
 import {

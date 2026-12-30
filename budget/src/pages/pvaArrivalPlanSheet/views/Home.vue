@@ -29,14 +29,16 @@
           保存{{ dirtyCount ? ` (${dirtyCount})` : '' }}
         </el-button>
         <el-button size="small" :loading="exporting" @click="doExport">导出到Excel</el-button>
-        <el-upload
-          :show-file-list="false"
-          :before-upload="beforeImport"
-          accept=".xlsx,.xlsm,.xls"
-          style="display:inline-block"
-        >
-          <el-button size="small" :loading="importing">导入提交</el-button>
-        </el-upload>
+        <FeishuUploadGate label="导入提交" size="small">
+          <el-upload
+            :show-file-list="false"
+            :before-upload="beforeImport"
+            accept=".xlsx,.xlsm,.xls"
+            style="display:inline-block"
+          >
+            <el-button size="small" :loading="importing">导入提交</el-button>
+          </el-upload>
+        </FeishuUploadGate>
       </div>
     </div>
 
@@ -65,6 +67,7 @@
 
 <script>
 import ApsUniverSheet from '../components/ApsUniverSheet.vue'
+import FeishuUploadGate from '../../pvaShared/FeishuUploadGate.vue'
 import { getScope, getSheet, saveCells, insertRows, exportXlsx, importXlsx, readError } from '../api/arrivalPlan'
 import { ElLoading } from 'element-plus'
 import { computeInsertBeforeRowNo, resolveInsertSeedRowNo } from '../apsUniverData'
@@ -78,7 +81,7 @@ function stampNow () {
 
 export default {
   name: 'ArrivalPlanSheetHome',
-  components: { ApsUniverSheet },
+  components: { ApsUniverSheet, FeishuUploadGate },
   data () {
     return {
       loading: false,

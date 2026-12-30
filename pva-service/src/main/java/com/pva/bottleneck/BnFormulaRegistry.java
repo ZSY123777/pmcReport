@@ -112,4 +112,18 @@ public final class BnFormulaRegistry {
         }
         return formulaByCellKey.get(cellKey(sheet.getSheetName(), row1, col1));
     }
+
+    /** 删除整张 Sheet 的登记公式；用于导出时用用户原件覆盖同名 Sheet。 */
+    public void removeSheet(String sheetName) {
+        if (sheetName == null || sheetName.isEmpty()) {
+            return;
+        }
+        bySheetName.remove(sheetName);
+        for (List<Entry> list : bySheetIndex.values()) {
+            list.removeIf(e -> sheetName.equals(e.sheetName));
+        }
+        bySheetIndex.values().removeIf(List::isEmpty);
+        String prefix = sheetName + '\t';
+        formulaByCellKey.keySet().removeIf(k -> k.startsWith(prefix));
+    }
 }

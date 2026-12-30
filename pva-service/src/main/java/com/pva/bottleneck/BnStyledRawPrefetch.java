@@ -152,7 +152,7 @@ final class BnStyledRawPrefetch {
 
         CompletableFuture<Map<String, BigDecimal>> prodQtyFuture = BnExportPrefetch.supplyAsync(() ->
 
-                loadQtyMap(jdbc, "SELECT RowNo, PeriodLabel, QtyValue FROM dbo.BN_ProdPlan WHERE UploadUser=?", user));
+                loadQtyMap(jdbc, "SELECT RowNo, PeriodLabel, QtyValue, QtyFormula FROM dbo.BN_ProdPlan WHERE UploadUser=?", user));
 
         CompletableFuture<List<Map<String, Object>>> prodBaseFuture = BnExportPrefetch.supplyAsync(() ->
 

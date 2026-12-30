@@ -68,12 +68,22 @@ class BnPlanWeekRefByKeyTest {
         assertTrue(n == 1, "期望只有 1 个 " + token + "，实际 " + n + ": " + f);
     }
 
-    /** PCBA 段要容「F 列写 504-xxxx 或写 PCBA」两写。 */
+    /** 组头是 PCBA 子板时，按项目列原文去对投产计划，不能写成 U648="PCBA"。 */
     @Test
-    void pcbaAccepts504Prefix() {
-        String f = BnFormulaBuilder.planWeekRefByKey(ctx(), "\"机种A\"", "$O5", 17, 1);
-        assertTrue(f.contains("504-"), "应兼容 504-* 写法: " + f);
+    void pcbaVariantMatchesHeaderText() {
+        String f = BnFormulaBuilder.planWeekRefByKey(ctx(), "\"机种A\"", "$U648", 17, 1);
+        assertTrue(f.contains("$F$5:$F$40=$U648"), "应按组头项目原文匹配制程: " + f);
+        assertFalse(f.contains("\"PCBA\""), "不能把 PCBA 子板当成 PCBA: " + f);
+        assertTrue(balanced(f), f);
+    }
+
+    /** 组头仍是 PCBA 时，投产计划 F 列写 504-xxxx 也要能对上。 */
+    @Test
+    void classicPcbaHeaderStillAccepts504() {
+        String f = BnFormulaBuilder.planWeekRefByKey(ctx(), "\"机种A\"", "$U3", "PCBA", 17, 1);
+        assertTrue(f.contains("504-"), f);
         assertTrue(f.contains("\"PCBA\""), f);
+        assertTrue(balanced(f), f);
     }
 
     @Test

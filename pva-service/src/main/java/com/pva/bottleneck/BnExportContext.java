@@ -224,8 +224,29 @@ public final class BnExportContext {
     }
 
     public List<MaterialBlock> materialsForModel(String model) {
-        List<MaterialBlock> list = materialsByModel.get(model);
-        return list == null ? List.of() : list;
+        if (model == null) {
+            return List.of();
+        }
+        String wanted = model.trim();
+        List<MaterialBlock> exact = materialsByModel.get(wanted);
+        if (exact != null) {
+            return exact;
+        }
+        // BOM/投产计划的机种名可能差一个配置段（如 VM8 的 BOM 少了「Ara A1,」）。
+        // 后续用量查询 BnIntegrateValues.modelMatches 本来就按双向包含匹配，
+        // 这里若只认全等，会导致整张分机种 Sheet 在写数据前 blocks=0。
+        String bestKey = null;
+        int bestLen = -1;
+        for (String key : materialsByModel.keySet()) {
+            if (BnModelNameMatcher.matches(key, wanted) && key.length() > bestLen) {
+                bestKey = key;
+                bestLen = key.length();
+            }
+        }
+        if (bestKey == null) {
+            return List.of();
+        }
+        return materialsByModel.getOrDefault(bestKey, List.of());
     }
 
     /** ???????????????????PCBA/COC/CB????*/

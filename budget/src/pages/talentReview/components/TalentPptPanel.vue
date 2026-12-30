@@ -14,15 +14,17 @@
         class="tp-file-input"
         @change="onFileChange"
       />
-      <el-button
-        type="primary"
-        class="tp-upload-btn"
-        :loading="uploading"
-        :disabled="!writable"
-        @click="pickFile"
-      >
-        {{ uploading ? '上传中…' : '上传 PPT' }}
-      </el-button>
+      <FeishuUploadGate label="上传 PPT" :disabled="!writable">
+        <el-button
+          type="primary"
+          class="tp-upload-btn"
+          :loading="uploading"
+          :disabled="!writable"
+          @click="pickFile"
+        >
+          {{ uploading ? '上传中…' : '上传 PPT' }}
+        </el-button>
+      </FeishuUploadGate>
       <div class="tp-side-tip">
         <template v-if="writable">
           仅支持 .pptx（≤ {{ maxMb }}MB），上传后自动在线预览，最多保留 30 份。
@@ -123,11 +125,14 @@ import {
   deleteTalentPpt,
   downloadTalentPptFile
 } from '../api'
+import FeishuUploadGate from '../../pvaShared/FeishuUploadGate.vue'
+import { isFeishuInAppBrowser, feishuRedirectUploadToSystemBrowser } from '../../../utils/feishuInAppBrowser'
 
 const MAX_MB = 100
 
 export default {
   name: 'TalentPptPanel',
+  components: { FeishuUploadGate },
   props: {
     /** 预留：上游页面若整体只读，可强制关闭上传 */
     propWritable: { type: Boolean, default: true }
@@ -197,6 +202,10 @@ export default {
     },
     pickFile() {
       if (!this.writable) return
+      if (isFeishuInAppBrowser()) {
+        feishuRedirectUploadToSystemBrowser()
+        return
+      }
       this.$refs.fileInputRef?.click()
     },
     async onFileChange(ev) {

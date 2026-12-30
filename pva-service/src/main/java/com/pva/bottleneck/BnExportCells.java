@@ -121,6 +121,29 @@ final class BnExportCells {
         }
     }
 
+    /** 投产计划：先留下导入时的缓存值，再登记公式，导出后公式栏和格子值都在。 */
+    static void formulaKeepValue(Sheet sheet, int row1, int col1, String formula, CellStyle style) {
+        if (formula == null || formula.isEmpty()) {
+            return;
+        }
+        Cell cell = cell(sheet, row1, col1);
+        if (style != null) {
+            cell.setCellStyle(style);
+        }
+        if (formula.length() > EXCEL_FORMULA_MAX_LEN) {
+            org.slf4j.LoggerFactory.getLogger(BnExportCells.class).warn(
+                    "bn formula too long ({} chars) at {}!{}{} — Excel caps cell formulas at {} and will drop it",
+                    formula.length(), sheet.getSheetName(), BnExcelRef.colLetter(col1), row1,
+                    EXCEL_FORMULA_MAX_LEN);
+        }
+        BnFormulaRegistry registry = BnExportSession.registry();
+        if (registry != null) {
+            registry.add(sheet, row1, col1, formula, false);
+        } else {
+            BnExcelFormula.writeStored(sheet, row1, col1, BnExcelFormula.forStorage(formula));
+        }
+    }
+
 
 
     static void autoSizePeriodColumn(Sheet sheet, int col1, String dbLabel) {

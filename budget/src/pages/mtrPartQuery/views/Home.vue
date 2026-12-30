@@ -35,19 +35,21 @@
         </div>
 
         <div class="mtr-excel-line">
-          <el-upload
-            ref="uploadRef"
-            :auto-upload="false"
-            :show-file-list="false"
-            :limit="1"
-            accept=".xlsx,.xls"
-            :on-change="handleFileChange"
-            :on-exceed="handleExceed"
-          >
-            <button type="button" class="mtr-btn mtr-btn--soft" :disabled="importing">
-              {{ importing ? '处理中…' : '选择 Excel' }}
-            </button>
-          </el-upload>
+          <FeishuUploadGate label="选择 Excel" type="default">
+            <el-upload
+              ref="uploadRef"
+              :auto-upload="false"
+              :show-file-list="false"
+              :limit="1"
+              accept=".xlsx,.xls"
+              :on-change="handleFileChange"
+              :on-exceed="handleExceed"
+            >
+              <button type="button" class="mtr-btn mtr-btn--soft" :disabled="importing">
+                {{ importing ? '处理中…' : '选择 Excel' }}
+              </button>
+            </el-upload>
+          </FeishuUploadGate>
           <button type="button" class="mtr-link" @click="handleDownloadTemplate">模板</button>
         </div>
       </section>
@@ -87,9 +89,11 @@ import {
   parsePartNoLines,
   resolveFileNameFromDisposition
 } from '../utils/partNoParse'
+import FeishuUploadGate from '../../pvaShared/FeishuUploadGate.vue'
 
 export default {
   name: 'MtrPartQueryHome',
+  components: { FeishuUploadGate },
   data() {
     return {
       form: { partNos: '' },

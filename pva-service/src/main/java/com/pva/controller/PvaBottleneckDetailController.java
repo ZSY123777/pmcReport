@@ -5,6 +5,7 @@ import com.pva.bottleneck.BnInventoryBlockQueryService;
 import com.pva.bottleneck.BnInventoryBlockUploadService;
 import com.pva.bottleneck.BnQueryExcelExport;
 import com.pva.common.Result;
+import com.pva.config.PvaAuthInterceptor;
 import com.pva.service.PvaBottleneckDetailService;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -17,6 +18,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
+import javax.servlet.http.HttpServletRequest;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
@@ -45,37 +47,43 @@ public class PvaBottleneckDetailController {
 
     @GetMapping("/prod-plan")
     public Result<Map<String, Object>> prodPlan(
-            @RequestParam(value = "mc", required = false) String mc) {
-        return Result.success(service.prodPlan(mc));
+            @RequestParam(value = "mc", required = false) String mc,
+            HttpServletRequest request) {
+        return Result.success(service.prodPlan(resolveUser(mc, request)));
     }
 
     @PostMapping("/prod-plan/save")
     public Result<Void> saveProdPlan(
             @RequestParam(value = "mc", required = false) String mc,
-            @RequestBody Map<String, Object> body) {
-        service.saveProdPlan(mc, body);
+            @RequestBody Map<String, Object> body,
+            HttpServletRequest request) {
+        service.saveProdPlan(resolveUser(mc, request), body);
         return Result.success(null);
     }
 
     @GetMapping("/scope")
     public Result<Map<String, Object>> scope(
-            @RequestParam(value = "mc", required = false) String mc) {
-        return Result.success(service.scope(mc));
+            @RequestParam(value = "mc", required = false) String mc,
+            HttpServletRequest request) {
+        return Result.success(service.scope(resolveUser(mc, request)));
     }
 
     @PostMapping("/import")
     public Result<Map<String, Object>> importExcel(
             @RequestParam(value = "mc", required = false) String mc,
-            @RequestParam("file") MultipartFile file) throws Exception {
-        return Result.success("导入完成", service.importExcel(mc, file));
+            @RequestParam("file") MultipartFile file,
+            HttpServletRequest request) throws Exception {
+        return Result.success("导入完成", service.importExcel(resolveUser(mc, request), file));
     }
 
     /** 库存禁用上传（WMS禁用合并 sheet）：一人上传全量，全局替换。 */
     @PostMapping("/inventory-block/upload")
     public Result<Map<String, Object>> uploadInventoryBlock(
             @RequestParam(value = "mc", required = false) String mc,
-            @RequestParam("file") MultipartFile file) throws Exception {
-        return Result.success("导入完成", inventoryBlockUploadService.importWmsBlock(file, mc));
+            @RequestParam("file") MultipartFile file,
+            HttpServletRequest request) throws Exception {
+        return Result.success("导入完成",
+                inventoryBlockUploadService.importWmsBlock(file, resolveUser(mc, request)));
     }
 
     /** 库存禁用：全局行数与最近上传历史。 */
@@ -163,34 +171,40 @@ public class PvaBottleneckDetailController {
 
     @GetMapping("/export-warnings")
     public Result<List<String>> exportWarnings(
-            @RequestParam(value = "mc", required = false) String mc) {
-        return Result.success(service.exportWarnings(mc));
+            @RequestParam(value = "mc", required = false) String mc,
+            HttpServletRequest request) {
+        return Result.success(service.exportWarnings(resolveUser(mc, request)));
     }
 
     @GetMapping("/split-month/months")
     public Result<Map<String, Object>> splitMonthMonths(
-            @RequestParam(value = "mc", required = false) String mc) {
-        return Result.success(service.splitMonthMonths(mc));
+            @RequestParam(value = "mc", required = false) String mc,
+            HttpServletRequest request) {
+        return Result.success(service.splitMonthMonths(resolveUser(mc, request)));
     }
 
     @PostMapping("/split-month/apply")
     public Result<Map<String, Object>> applySplitMonth(
             @RequestParam(value = "mc", required = false) String mc,
-            @RequestParam("month") String month) {
-        return Result.success("拆月已提交后台执行", service.applySplitMonth(mc, month));
+            @RequestParam("month") String month,
+            HttpServletRequest request) {
+        return Result.success("拆月已提交后台执行",
+                service.applySplitMonth(resolveUser(mc, request), month));
     }
 
     @GetMapping("/split-month/job-status")
     public Result<Map<String, Object>> splitMonthJobStatus(
-            @RequestParam(value = "mc", required = false) String mc) {
-        return Result.success(service.splitMonthJobStatus(mc));
+            @RequestParam(value = "mc", required = false) String mc,
+            HttpServletRequest request) {
+        return Result.success(service.splitMonthJobStatus(resolveUser(mc, request)));
     }
 
     @GetMapping("/export")
     public ResponseEntity<byte[]> exportExcel(
-            @RequestParam(value = "mc", required = false) String mc) throws Exception {
+            @RequestParam(value = "mc", required = false) String mc,
+            HttpServletRequest request) throws Exception {
         long t0 = System.currentTimeMillis();
-        byte[] bytes = service.exportExcel(mc);
+        byte[] bytes = service.exportExcel(resolveUser(mc, request));
         long elapsedMs = System.currentTimeMillis() - t0;
         String exportName = "瓶颈汇总" + LocalDateTime.now().format(BN_EXPORT_STAMP) + ".xlsx";
         String filename = URLEncoder.encode(exportName, StandardCharsets.UTF_8.name())
@@ -216,5 +230,20 @@ public class PvaBottleneckDetailController {
                 .contentType(MediaType.parseMediaType(
                         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
                 .body(bytes);
+    }
+
+    /**
+     * 登录态用户名优先；开发环境关闭鉴权时没有该属性，才回退到前端 mc。
+     * 生产环境不能靠改 mc 参数读取别人的原件或库内数据。
+     */
+    private static String resolveUser(String mc, HttpServletRequest request) {
+        Object attr = request == null ? null : request.getAttribute(PvaAuthInterceptor.ATTR_USERNAME);
+        if (attr != null) {
+            String user = String.valueOf(attr).trim();
+            if (!user.isEmpty()) {
+                return user;
+            }
+        }
+        return mc == null ? "" : mc.trim();
     }
 }

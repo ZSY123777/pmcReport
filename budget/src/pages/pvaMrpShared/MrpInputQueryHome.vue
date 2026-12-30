@@ -222,6 +222,7 @@
             表头需含<strong>项目号</strong>、<strong>上阶制程</strong>、<strong>大制程</strong>、<strong>周期</strong>等
           </li>
         </ul>
+        <FeishuUploadGate label="上传" block>
         <el-upload
           class="mrp-upload-drop"
           drag
@@ -244,6 +245,7 @@
             </p>
           </template>
         </el-upload>
+        </FeishuUploadGate>
         <div v-if="uploadFile && profile.showPlanUpload" class="mrp-upload-dialog__meta">
           <div class="mrp-upload-meta-row">
             <span class="mrp-upload-meta-row__k">月版本</span>
@@ -330,6 +332,7 @@ import { ElMessage } from 'element-plus'
 import { INPUT_QUERY_COLUMNS } from './queryColumns'
 import { inputProfile } from './mrpPageProfiles'
 import { exportMrpExcel, exportMrpPlanSheetExcel, formatMrpClock, sumField, uniqueCount } from './mrpErpUtils'
+import FeishuUploadGate from '../pvaShared/FeishuUploadGate.vue'
 
 const STAT_KEY = {
   plan: 'mrp_production_plan',
@@ -353,7 +356,7 @@ function autoUploadPeriodKey(file) {
 
 export default {
   name: 'MrpInputQueryHome',
-  components: { MrpPageChrome, MrpDataTable, MrpPlanSheetGrid, MrpColumnSettings },
+  components: { MrpPageChrome, MrpDataTable, MrpPlanSheetGrid, MrpColumnSettings, FeishuUploadGate },
   props: {
     view: { type: String, required: true },
     title: { type: String, required: true },

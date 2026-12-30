@@ -638,6 +638,7 @@
     stage('① 正在获取编辑器配置…');
 
     var personalQ = (q.get('personal') || '').trim();
+    var mcQ = (q.get('mc') || '').trim();
     // 注意：这里的 v 会参与后端 documentKey 的计算，进而决定 DS 是否复用
     // 已解析的文档。**不能用 Date.now()** —— 那样每次打开 key 都变，
     // DS 会把同一份文件当成新文档重新下载+解析（打开慢的主因之一）。
@@ -649,6 +650,11 @@
     }
     if (personalQ === '1' || personalQ.toLowerCase() === 'true') {
       configUrl += '&personal=1';
+    }
+    // MC 填写页：进入「基表共享 + 本人增量」模式。只认显式 1/true，
+    // 不能把普通 API 里的 mc=登录名 透传过来，否则所有页面都会误进 MC 模式。
+    if (mcQ === '1' || mcQ.toLowerCase() === 'true') {
+      configUrl += '&mc=1';
     }
     api(configUrl)
       .then(function (data) {

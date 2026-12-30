@@ -31,6 +31,7 @@ public class BottleneckStyledExporter {
     }
 
     public byte[] export(String uploadUser) throws Exception {
+        BnProdPlanFormulaStore.ensureColumns(jdbcTemplate);
         CompletableFuture<java.util.Set<String>> splitWeeksFuture = BnExportPrefetch.supplyAsync(
                 () -> BnSplitMonthMeta.weekLabels(jdbcTemplate, uploadUser));
         CompletableFuture<BnStyledRawPrefetch> rawFuture =
@@ -61,7 +62,7 @@ public class BottleneckStyledExporter {
                     () -> BnIntegrateValues.load(jdbcTemplate, uploadUser, raw));
             long tRawWrite = System.currentTimeMillis();
             exportAltGroup(wb, styles, raw.altGroupRows);
-            exportProdPlan(wb, styles, raw);
+            exportProdPlan(wb, styles, raw, uploadUser);
             exportBomList(wb, styles, raw.bomRows);
             exportMaterialMaster(wb, styles, raw.materialRows);
             exportRdFromDemandSummary(wb, styles, raw, awaitRdPayload(demandRdFuture));
@@ -88,9 +89,12 @@ public class BottleneckStyledExporter {
             int weekCount = new BnIntegrateExporter(jdbcTemplate).export(wb, styles, integrateData);
             BnExportSession.recordIntegrateWriteMs(System.currentTimeMillis() - tIntegrateWrite);
             BnExportSession.recordFillMs(System.currentTimeMillis() - tFill);
+            // 用户导入的投产计划/BOM清单按原件保留公式；其余 Sheet 与计算仍按库生成
+            BnPreservedSheetCopier.copyPreservedSheets(wb, uploadUser);
+            BnProdPlanExtraSheetCopier.copyExtraSheets(wb, uploadUser);
             byte[] bytes = BnWorkbookFinish.finishExport(wb, weekCount, BnExportSession.registry());
             wb.dispose();
-            return bytes;
+            return BnExternalLinksPreserver.preserve(bytes, BnProdPlanOriginalStore.file(uploadUser));
         } finally {
             BnExportSession.publishFinishTimings();
             BnExportSession.close();
@@ -115,7 +119,7 @@ public class BottleneckStyledExporter {
         BnExportFreeze.belowHeaderRow(sheet, 1);
     }
 
-    private void exportProdPlan(SXSSFWorkbook wb, BnExportStyles styles, BnStyledRawPrefetch raw) {
+    private void exportProdPlan(SXSSFWorkbook wb, BnExportStyles styles, BnStyledRawPrefetch raw, String uploadUser) {
         Sheet sheet = wb.createSheet(BnSheetNames.PROD_PLAN);
         int headerRow = BnSheetLayout.ProdPlan.HEADER_ROW;
         BnSheetTheme.setRowHeight(sheet, headerRow, BnSheetTheme.ProdPlan.HEADER_HEIGHT);
@@ -143,7 +147,9 @@ public class BottleneckStyledExporter {
                 BnSheetTheme.setColWidth(sheet, pc.col, BnSheetTheme.ProdPlan.DEFAULT_PERIOD_WIDTH);
             }
         }
+        BnProdPlanFormulaStore.ensureColumns(jdbcTemplate);
         Map<String, BigDecimal> qtyMap = raw.prodQty;
+        Map<String, String> qtyFormulaMap = loadProdPlanQtyFormulas(uploadUser);
         List<Map<String, Object>> baseRows = raw.prodBaseRows;
         int dataStart = BnSheetLayout.ProdPlan.DATA_START_ROW;
         int r = dataStart;
@@ -193,8 +199,17 @@ public class BottleneckStyledExporter {
             BnExportCells.value(sheet, r, BnSheetLayout.ProdPlan.COL_PROCESS, base.get("ProcessStage"),
                     textStyle, qtyStyle);
             for (BnPeriodCol pc : periods) {
-                BnExportCells.value(sheet, r, pc.col, qtyMap.get(rowNo + "\t" + pc.label),
-                        textStyle, qtyStyle);
+                String key = rowNo + "\t" + pc.label;
+                BigDecimal qty = qtyMap.get(key);
+                String qtyFormula = qtyFormulaMap.get(key);
+                if (qtyFormula != null && !qtyFormula.isEmpty()) {
+                    if (qty != null) {
+                        BnExportCells.value(sheet, r, pc.col, qty, textStyle, qtyStyle);
+                    }
+                    BnExportCells.formulaKeepValue(sheet, r, pc.col, qtyFormula, formulaStyle);
+                } else {
+                    BnExportCells.value(sheet, r, pc.col, qty, textStyle, qtyStyle);
+                }
             }
             r++;
         }
@@ -205,6 +220,26 @@ public class BottleneckStyledExporter {
         BnExportAutoFilter.apply(sheet, headerRow, lastDataRow, 1, lastCol);
         BnExportFreeze.belowHeaderRow(sheet, headerRow);
         BnSummaryOutlineHelper.expandAllRows(sheet);
+    }
+
+    private Map<String, String> loadProdPlanQtyFormulas(String uploadUser) {
+        Map<String, String> map = new java.util.HashMap<>();
+        try {
+            List<Map<String, Object>> rows = BnUserDataScope.queryForList(jdbcTemplate,
+                    "SELECT RowNo, PeriodLabel, QtyFormula FROM dbo.BN_ProdPlan WHERE UploadUser=?", uploadUser);
+            for (Map<String, Object> row : rows) {
+                String formula = str(row.get("QtyFormula"));
+                if (formula.isEmpty()) {
+                    continue;
+                }
+                String label = String.valueOf(row.get("PeriodLabel"));
+                map.put(row.get("RowNo") + "\t" + label, formula);
+                map.put(row.get("RowNo") + "\t" + BnPeriodUtil.canonicalPeriodLabel(label), formula);
+            }
+        } catch (RuntimeException ignored) {
+            // 旧库尚未加公式列时按纯值导出
+        }
+        return map;
     }
 
     private void exportBomList(SXSSFWorkbook wb, BnExportStyles styles, List<Map<String, Object>> rows) {

@@ -27,7 +27,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReentrantLock;
 
 /**
- * 到料计划存档库：每次上传的 xlsx 原样落盘（样式、公式、合并全部保留），
+ * 到料计划存档库：每次上传的 xlsx 原样落盘（样式、公式、合并、行列折叠状态全部保留），
  * 不再新建飞书表格，因此**链接/表 ID 永远不变**，也不需要重新给应用授权。
  *
  * <p>索引写 {@code index.json}：id / 原名 / 大小 / 上传人 / 时间 / 内含采购名单。
@@ -104,7 +104,11 @@ public class ArrivalPlanArchiveStore {
         try {
             data = Files.readAllBytes(tmp);
             ArrivalPlanArchiveFilter.requireZip(data);
-            Files.move(tmp, baseDir().resolve(id + ".xlsx"), StandardCopyOption.REPLACE_EXISTING);
+            // 本簿公式保留；链接本地/其它工作簿的公式改成缓存值后再落盘
+            data = ArrivalPlanUploadFormulaNormalizer.normalize(data);
+            // 行/列的隐藏、折叠状态原样保留，本地和在线按同一套实际列位置粘贴。
+            Files.write(baseDir().resolve(id + ".xlsx"), data);
+            Files.deleteIfExists(tmp);
         } catch (IOException | RuntimeException e) {
             Files.deleteIfExists(tmp);
             throw e;
@@ -112,11 +116,28 @@ public class ArrivalPlanArchiveStore {
 
         List<String> owners = new ArrayList<String>();
         List<String> sheetNames = new ArrayList<String>();
+        List<String> summaryOwners = new ArrayList<String>();
         String parseWarn = "";
         try {
             ArrivalPlanArchiveFilter.Scan scan = ArrivalPlanArchiveFilter.scan(data);
             owners.addAll(scan.owners);
             sheetNames.addAll(scan.rowCountBySheet.keySet());
+            // 分发热名单只取「RD瓶颈（汇总)」采购列，避免其它 Sheet 的说明文字
+            // 被当成采购，生成几十份无用视图、拖慢上传。
+            String summary = ArrivalPlanArchiveFilter.pickSummarySheet(sheetNames);
+            Integer ownerCol = summary == null ? null : scan.ownerColBySheet.get(summary);
+            List<String> colVals = summary == null ? null : scan.cellsBySheet.get(summary);
+            if (ownerCol != null && ownerCol >= 0 && colVals != null) {
+                java.util.Set<String> seen = new java.util.LinkedHashSet<String>();
+                for (String o : colVals) {
+                    if (ArrivalPlanArchiveFilter.isLikelyPersonName(o)) {
+                        seen.add(ArrivalPlanArchiveFilter.plainName(o));
+                    }
+                }
+                summaryOwners.addAll(seen);
+            } else {
+                summaryOwners.addAll(owners);
+            }
         } catch (Exception e) {
             // 解析失败也要落盘：至少能原样下载，只是无法按采购分发
             parseWarn = e.getMessage();
@@ -126,10 +147,11 @@ public class ArrivalPlanArchiveStore {
         Map<String, Object> entry = new LinkedHashMap<String, Object>();
         entry.put("id", id);
         entry.put("fileName", sanitizeFileName(original));
-        entry.put("size", file.getSize());
+        entry.put("size", data.length);
         entry.put("uploadedAt", LocalDateTime.now().format(TS));
         entry.put("uploadedBy", StringUtils.hasText(uploader) ? uploader.trim() : "");
         entry.put("owners", owners);
+        entry.put("summaryOwners", summaryOwners);
         entry.put("sheetNames", sheetNames);
 
         List<Map<String, Object>> index = readIndex();
@@ -366,6 +388,8 @@ public class ArrivalPlanArchiveStore {
         item.put("uploadedBy", str(entry.get("uploadedBy")));
         item.put("owners",
                 entry.get("owners") == null ? new ArrayList<String>() : entry.get("owners"));
+        item.put("summaryOwners",
+                entry.get("summaryOwners") == null ? new ArrayList<String>() : entry.get("summaryOwners"));
         item.put("sheetNames",
                 entry.get("sheetNames") == null ? new ArrayList<String>() : entry.get("sheetNames"));
         return item;

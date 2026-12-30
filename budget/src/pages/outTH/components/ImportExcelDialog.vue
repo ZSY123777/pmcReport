@@ -12,14 +12,16 @@
 
     <div v-loading="parsing || confirming" class="imp-toolbar">
       <el-button :disabled="parsing || confirming" @click="onDownloadClick">{{ downloadButtonText }}</el-button>
-      <el-upload
-        :auto-upload="false"
-        :show-file-list="false"
-        accept=".xlsx,.xls"
-        :disabled="parsing || confirming"
-        :on-change="onPickFile">
-        <el-button type="primary" :loading="parsing || confirming">选择 Excel</el-button>
-      </el-upload>
+      <FeishuUploadGate label="选择 Excel">
+        <el-upload
+          :auto-upload="false"
+          :show-file-list="false"
+          accept=".xlsx,.xls"
+          :disabled="parsing || confirming"
+          :on-change="onPickFile">
+          <el-button type="primary" :loading="parsing || confirming">选择 Excel</el-button>
+        </el-upload>
+      </FeishuUploadGate>
       <span class="imp-file">{{ fileName || '未选择文件' }}</span>
     </div>
 
@@ -33,6 +35,7 @@
 import { ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import * as XLSX from 'xlsx'
+import FeishuUploadGate from '../../pvaShared/FeishuUploadGate.vue'
 import ExcelJS from 'exceljs'
 
 const props = defineProps({

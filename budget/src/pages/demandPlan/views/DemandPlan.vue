@@ -1417,8 +1417,12 @@
             class="page-manual-file-input"
             @change="onPageManualPptxFileChange"
           />
-          <el-button size="small" type="primary" plain @click="triggerPageManualCoverSelect">上传首图</el-button>
-          <el-button size="small" type="primary" plain @click="triggerPageManualPptSelect">上传 pptx</el-button>
+          <FeishuUploadGate label="上传首图" size="small" plain>
+            <el-button size="small" type="primary" plain @click="triggerPageManualCoverSelect">上传首图</el-button>
+          </FeishuUploadGate>
+          <FeishuUploadGate label="上传 pptx" size="small" plain>
+            <el-button size="small" type="primary" plain @click="triggerPageManualPptSelect">上传 pptx</el-button>
+          </FeishuUploadGate>
         </div>
         <div class="page-manual-main">
           <div v-if="pageManualCoverUrl" class="page-manual-cover-aside">
@@ -1990,17 +1994,19 @@
       width="760px"
       :close-on-click-modal="false">
       <div class="template-toolbar">
-        <el-upload
-          :auto-upload="false"
-          :limit="1"
-          accept=".xlsx,.xls"
-          :show-file-list="false"
-          :on-change="handleTemplateFileChange">
-          <el-button type="primary" :loading="templateUploading">
-            <el-icon><Upload /></el-icon>
-            {{ templateUploading ? '上传中...' : '选择并上传模板' }}
-          </el-button>
-        </el-upload>
+        <FeishuUploadGate label="选择并上传模板">
+          <el-upload
+            :auto-upload="false"
+            :limit="1"
+            accept=".xlsx,.xls"
+            :show-file-list="false"
+            :on-change="handleTemplateFileChange">
+            <el-button type="primary" :loading="templateUploading">
+              <el-icon><Upload /></el-icon>
+              {{ templateUploading ? '上传中...' : '选择并上传模板' }}
+            </el-button>
+          </el-upload>
+        </FeishuUploadGate>
         <el-button type="success" @click="exportTemplateFile">
           <el-icon><Download /></el-icon>
           导出模板
@@ -3109,6 +3115,7 @@ import { ref, reactive, computed, onMounted, onUnmounted, nextTick, watch } from
 import { ElMessage, ElLoading, ElMessageBox } from 'element-plus'
 import { InfoFilled, Plus, Delete, ArrowUp, ArrowDown, Upload, Close, Download, Search, Edit, Filter, DocumentCopy, DocumentAdd, Coin } from '@element-plus/icons-vue'
 import * as XLSX from 'xlsx'
+import FeishuUploadGate from '../../pvaShared/FeishuUploadGate.vue'
 import {
   getDemandPlanDataByRange,
   getDemandPlanChangeDialogData,

@@ -1,8 +1,8 @@
 package com.pva.bottleneck;
 
 /**
- * 机种 Sheet 风险列 Excel 公式（POI 二次灌公式等场景用）。
- * PVA 导出由 {@link BnIntegrateExporter} 用 Java 预写文字，不写公式。
+ * 机种 Sheet 风险列 Excel 公式。
+ * PVA 导出整组每行都写同一条公式，再合并，保证筛选按同一档风险整组留下。
  */
 final class BnModelRiskFormula {
 

@@ -14,8 +14,8 @@ import java.util.Set;
 
 /**
  * 瓶颈导入后自动补齐库存数据：用户不上传「库存数据」Sheet 时，
- * 用 SAP 库存总表 {@code SAP_INVENTORY} 最新版本，按本人 BOM 料号补齐 {@code BN_Inventory}。
- * 保留全部工厂（瓶颈 M2000/M1000/M5000 分厂列按工厂取数）。
+ * 用 SAP 库存总表 {@code SAP_INVENTORY} 最新版本，按本人 BOM 料号及其同大替代组成员
+ * 补齐 {@code BN_Inventory}。保留全部工厂（瓶颈 M2000/M1000/M5000 分厂列按工厂取数）。
  */
 public final class BnInventoryAutoFill {
 
@@ -53,7 +53,7 @@ public final class BnInventoryAutoFill {
             log.info("库存自动补齐跳过：SAP_INVENTORY 无数据 user={}", user);
             return 0;
         }
-        Set<String> bomPns = bomPns(jdbc, user);
+        Set<String> bomPns = BnBomScopedGlobal.scopedPns(jdbc, user);
         if (bomPns.isEmpty()) {
             return 0;
         }
@@ -71,7 +71,7 @@ public final class BnInventoryAutoFill {
         BnBulkInserter bulk = BnImportBatch.bulk(jdbc, "BN_Inventory", COLUMNS, TYPES, batchId);
         Set<String> filled = new LinkedHashSet<String>();
         for (Map<String, Object> row : rows) {
-            String pn = pnKey(row.get("MaterialNo"));
+            String pn = BnProdPlanDemandScope.pnKey(pnKey(row.get("MaterialNo")));
             if (pn.isEmpty() || owned.contains(pn)) {
                 continue;
             }
@@ -125,26 +125,10 @@ public final class BnInventoryAutoFill {
         }
     }
 
-    /** 删除本人名下不在 BOM 里的旧行（历史全量上传遗留），返回删除行数。 */
+    /** 删除本人名下不在扩展范围（BOM + 同大替代组）里的旧行。 */
     private static int pruneNonBom(JdbcTemplate jdbc, String user) {
-        return jdbc.update(
-                "DELETE FROM dbo.BN_Inventory WHERE UploadUser=? AND NOT EXISTS ("
-                        + "SELECT 1 FROM dbo.BN_BomList b WHERE b.UploadUser=? "
-                        + "AND LTRIM(RTRIM(b.MaterialNo))=LTRIM(RTRIM(dbo.BN_Inventory.MaterialNo)))", user, user);
-    }
-
-    private static Set<String> bomPns(JdbcTemplate jdbc, String user) {        List<Map<String, Object>> rows = jdbc.queryForList(
-                "SELECT DISTINCT LTRIM(RTRIM(MaterialNo)) AS Pn FROM dbo.BN_BomList "
-                        + "WHERE UploadUser=? AND MaterialNo IS NOT NULL AND LTRIM(RTRIM(MaterialNo))<>''",
-                user);
-        Set<String> out = new LinkedHashSet<String>();
-        for (Map<String, Object> row : rows) {
-            String pn = pnKey(row.get("Pn"));
-            if (!pn.isEmpty()) {
-                out.add(pn);
-            }
-        }
-        return out;
+        return BnBomScopedGlobal.deleteOutsideScope(jdbc, "BN_Inventory", user,
+                BnBomScopedGlobal.scopedPns(jdbc, user));
     }
 
     private static Set<String> ownedPns(JdbcTemplate jdbc, String user) {
@@ -153,7 +137,7 @@ public final class BnInventoryAutoFill {
                 user);
         Set<String> out = new LinkedHashSet<String>();
         for (Map<String, Object> row : rows) {
-            String pn = pnKey(row.get("Pn"));
+            String pn = BnProdPlanDemandScope.pnKey(pnKey(row.get("Pn")));
             if (!pn.isEmpty()) {
                 out.add(pn);
             }
@@ -161,18 +145,17 @@ public final class BnInventoryAutoFill {
         return out;
     }
 
-    /** 总表中命中本人 BOM 的行（含全部工厂、全部库位行）。 */
+    /** 总表中命中扩展范围（BOM + 同大替代组）的行（含全部工厂、全部库位行）。 */
     private static List<Map<String, Object>> globalRows(JdbcTemplate jdbc, String version, String user) {
-        return jdbc.queryForList(
-                "SELECT i.Plant, i.MaterialNo, i.MaterialRev, i.MaterialDesc, i.ModelName, i.StorageLocation, "
-                        + "i.StorageDesc, i.MesQcStock, i.StockQty, i.ReservedQty, i.StockTotal, i.ExternalOrder, "
-                        + "i.PrPoInReview, i.RdOpr, i.PoInExecution, i.UnitPrice, i.ShippedQty, i.InTransitQty, "
-                        + "i.SoOpen "
-                        + "FROM dbo.SAP_INVENTORY i WITH (NOLOCK) "
-                        + "WHERE i.VersionNo=? AND i.MaterialNo IS NOT NULL AND LTRIM(RTRIM(i.MaterialNo))<>'' "
-                        + "AND EXISTS (SELECT 1 FROM dbo.BN_BomList b WHERE b.UploadUser=? "
-                        + "AND LTRIM(RTRIM(b.MaterialNo))=LTRIM(RTRIM(i.MaterialNo)))",
-                version, user);
+        String sql = "SELECT i.Plant, i.MaterialNo, i.MaterialRev, i.MaterialDesc, i.ModelName, i.StorageLocation, "
+                + "i.StorageDesc, i.MesQcStock, i.StockQty, i.ReservedQty, i.StockTotal, i.ExternalOrder, "
+                + "i.PrPoInReview, i.RdOpr, i.PoInExecution, i.UnitPrice, i.ShippedQty, i.InTransitQty, "
+                + "i.SoOpen "
+                + "FROM dbo.SAP_INVENTORY i WITH (NOLOCK) "
+                + "WHERE i.VersionNo=? AND i.MaterialNo IS NOT NULL AND LTRIM(RTRIM(i.MaterialNo))<>'' "
+                + "AND {PN_SCOPE}";
+        return BnBomScopedGlobal.queryByPns(jdbc, sql, "i.MaterialNo",
+                BnBomScopedGlobal.scopedPns(jdbc, user), version);
     }
 
     /** 该行是否所有库存/需求列都为空（SAP 导出常见：料号在但完全无库存）。 */

@@ -9,6 +9,7 @@
       </header>
 
       <el-card class="upload-card" shadow="never">
+        <FeishuUploadGate label="上传 Excel" block>
         <el-upload
           ref="uploadRef"
           :auto-upload="false"
@@ -28,6 +29,7 @@
             </div>
           </template>
         </el-upload>
+        </FeishuUploadGate>
 
         <div v-if="selectedName" class="selected-file-row">
           <span class="selected-file-label">已选择：</span>
@@ -149,9 +151,11 @@ import {
   clearSplitMonthHistory,
   downloadSplitMonthFile
 } from '../api/poi'
+import FeishuUploadGate from '../../pvaShared/FeishuUploadGate.vue'
 
 export default {
   name: 'SplitMonthHome',
+  components: { FeishuUploadGate },
   setup() {
     const uploadRef = ref(null)
     const selectedFile = ref(null)

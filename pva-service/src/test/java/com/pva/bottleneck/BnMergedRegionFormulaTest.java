@@ -8,7 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 合并区内「非左上角」单元格带公式 → Excel 删除整条公式记录。
+ * 合并区内「非左上角」单元格通常不带公式；风险列是例外，整组要靠每行公式筛选。
  *
  * <p>现场症状：{@code 瓶颈汇总*.xlsx} 打开时提示
  * 「已删除的记录: /xl/worksheets/sheet12.xml 部分的 公式」（sheet13/14 同）。</p>
@@ -69,6 +69,25 @@ class BnMergedRegionFormulaTest {
         assertFalse(out.contains("<c r=\"C4\"><f>"), out);
         assertFalse(out.contains("<c r=\"B5\"><f>"), out);
         assertFalse(out.contains("<c r=\"C5\"><f>"), out);
+    }
+
+    /** 分机种风险列：整组写同一条公式再合并，合并区内公式必须保留，筛选才不会拆组。 */
+    @Test
+    void keepsRiskFormulaInMergedInnerCells() {
+        String risk = "IFERROR(IF(1,\"紧急停线风险\",\"潜在风险监控\"),\"\")";
+        String xml = "<worksheet><sheetData>"
+                + "<row r=\"4\"><c r=\"H4\"><f>" + risk + "</f></c></row>"
+                + "<row r=\"5\"><c r=\"H5\"><f>" + risk + "</f></c></row>"
+                + "<row r=\"6\"><c r=\"H6\"><f>" + risk + "</f></c></row>"
+                + "</sheetData>"
+                + "<mergeCells count=\"1\"><mergeCell ref=\"H4:H6\"/></mergeCells></worksheet>";
+        String out = new String(
+                BnOoxmlFormulaSanitizer.stripFormulasInsideMergedRegions(
+                        xml.getBytes(StandardCharsets.UTF_8)),
+                StandardCharsets.UTF_8);
+        assertTrue(out.contains("<c r=\"H4\"><f>"), out);
+        assertTrue(out.contains("<c r=\"H5\"><f>"), out);
+        assertTrue(out.contains("<c r=\"H6\"><f>"), out);
     }
 
     /** 没有合并区时原样返回，不做任何改动。 */

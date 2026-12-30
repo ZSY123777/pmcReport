@@ -7,6 +7,7 @@
         </div>
       </template>
 
+      <FeishuUploadGate label="选择 Excel 文件" block>
       <el-upload
         ref="uploadRef"
         :auto-upload="false"
@@ -24,6 +25,7 @@
           </div>
         </template>
       </el-upload>
+      </FeishuUploadGate>
 
       <div class="actions">
         <el-button type="success" :loading="processing" :disabled="!selectedFile" @click="processFile">
@@ -38,6 +40,7 @@
 import { ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import axios from 'axios'
+import FeishuUploadGate from '../../pvaShared/FeishuUploadGate.vue'
 
 const uploadRef = ref(null)
 const selectedFile = ref(null)

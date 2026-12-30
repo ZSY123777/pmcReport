@@ -19,16 +19,18 @@
               <el-button type="primary" link :disabled="templateImporting" @click="downloadSampleExcel">
                 下载示例
               </el-button>
-              <el-upload
-                :auto-upload="false"
-                :show-file-list="false"
-                accept=".xlsx,.xls"
-                :disabled="templateImporting"
-                :on-change="handleOrderNoTemplatePicked">
-                <el-button type="success" :loading="templateImporting">
-                  上传填写好的模板
-                </el-button>
-              </el-upload>
+              <FeishuUploadGate label="上传填写好的模板" type="success">
+                <el-upload
+                  :auto-upload="false"
+                  :show-file-list="false"
+                  accept=".xlsx,.xls"
+                  :disabled="templateImporting"
+                  :on-change="handleOrderNoTemplatePicked">
+                  <el-button type="success" :loading="templateImporting">
+                    上传填写好的模板
+                  </el-button>
+                </el-upload>
+              </FeishuUploadGate>
               <span class="file-hint">{{ importedFileName || '未选择文件' }}</span>
             </div>
             <div class="hint">共 {{ orderCount }} 个</div>
@@ -191,9 +193,11 @@ import {
   listWorkOrderJobHistory,
   submitWorkOrderJob
 } from '../api/workOrderResolveApi'
+import FeishuUploadGate from '../../pvaShared/FeishuUploadGate.vue'
 
 export default {
   name: 'WebFetchHome',
+  components: { FeishuUploadGate },
   data() {
     return {
       loading: false,

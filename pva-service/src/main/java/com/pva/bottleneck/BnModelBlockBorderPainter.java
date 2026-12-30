@@ -28,6 +28,10 @@ final class BnModelBlockBorderPainter {
                 paintPnUnmerged(sheet, blockFirst, blockEnd, theme);
                 continue;
             }
+            if (c == BnOutLayout.COL_SUPP && !mergePn) {
+                paintUnmergedIdentity(sheet, blockFirst, blockEnd, c, theme);
+                continue;
+            }
             if (c == BnOutLayout.COL_LT && !mergeLt) {
                 paintLtUnmerged(sheet, blockFirst, blockEnd, theme);
                 continue;
@@ -37,6 +41,7 @@ final class BnModelBlockBorderPainter {
         // 项目列及以右（周列/尾部）：保持写格时的完整网格，不在此重刷块框线。
         paintTailColumns(sheet, blockFirst, blockEnd, tailStart, theme);
         applyMergeTopAlign(sheet, blockFirst, theme, mergePn, mergeLt, tailStart);
+        applyRiskMergeTopAlign(sheet, blockFirst, theme);
     }
 
     private static void paintRiskColumns(Sheet sheet, int blockFirst, int blockEnd, BnOutSheetTheme theme,
@@ -55,10 +60,15 @@ final class BnModelBlockBorderPainter {
     private static void paintOneRiskCol(Sheet sheet, int row, int blockFirst, int col, BnOutSheetTheme theme,
                                         String risk, int edges) {
         Cell cell = ensureCell(sheet, row, col);
-        if (row != blockFirst) {
-            cell.setBlank();
-        }
         cell.setCellStyle(theme.remarkBorder(edges));
+    }
+
+    /** 合并后的风险列：左上角靠上靠左，与料号合并格一致。 */
+    private static void applyRiskMergeTopAlign(Sheet sheet, int blockFirst, BnOutSheetTheme theme) {
+        int edges = BnSummaryBorderSupport.EDGE_TOP | BnSummaryBorderSupport.EDGE_LEFT
+                | BnSummaryBorderSupport.EDGE_RIGHT;
+        ensureCell(sheet, blockFirst, BnOutLayout.COL_PROD_RISK).setCellStyle(theme.remarkBorder(edges));
+        ensureCell(sheet, blockFirst, BnOutLayout.COL_ORD_RISK).setCellStyle(theme.remarkBorder(edges));
     }
 
     private static void paintRemarkColumn(Sheet sheet, int blockFirst, int blockEnd, BnOutSheetTheme theme) {
@@ -82,6 +92,15 @@ final class BnModelBlockBorderPainter {
         for (int r = blockFirst; r <= blockEnd; r++) {
             int edges = BnSummaryBorderSupport.blockEdges(r, blockFirst, blockEnd);
             ensureCell(sheet, r, BnOutLayout.COL_PN).setCellStyle(theme.remarkBorder(edges));
+        }
+    }
+
+    /** 大替代组供应商列：跟料号一样分开写，组内无横线。 */
+    private static void paintUnmergedIdentity(Sheet sheet, int blockFirst, int blockEnd, int col,
+                                              BnOutSheetTheme theme) {
+        for (int r = blockFirst; r <= blockEnd; r++) {
+            int edges = BnSummaryBorderSupport.blockEdges(r, blockFirst, blockEnd);
+            ensureCell(sheet, r, col).setCellStyle(theme.remarkBorder(edges));
         }
     }
 
@@ -138,7 +157,7 @@ final class BnModelBlockBorderPainter {
     private static void applyMergeTopAlign(Sheet sheet, int blockFirst, BnOutSheetTheme theme,
                                            boolean mergePn, boolean mergeLt, int tailStart) {
         for (int c = BnOutLayout.COL_SHARED; c <= BnOutLayout.COL_ITEM; c++) {
-            if (c == BnOutLayout.COL_PN && !mergePn) {
+            if ((c == BnOutLayout.COL_PN || c == BnOutLayout.COL_SUPP) && !mergePn) {
                 continue;
             }
             if (c == BnOutLayout.COL_LT && !mergeLt) {

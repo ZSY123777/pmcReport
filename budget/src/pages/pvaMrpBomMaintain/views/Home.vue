@@ -139,7 +139,9 @@
         <template v-if="viewScope === 'self'">
           <el-button size="small" type="primary" :loading="saving" @click="submit">提交保存</el-button>
           <el-button size="small" @click="addRows">插入空行</el-button>
-          <el-button size="small" :loading="importing" @click="pickImportFile">导入 Excel</el-button>
+          <FeishuUploadGate label="导入 Excel" type="default" size="small">
+            <el-button size="small" :loading="importing" @click="pickImportFile">导入 Excel</el-button>
+          </FeishuUploadGate>
         </template>
         <el-button
           size="small"
@@ -197,6 +199,8 @@
 import { Search, Download } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import MrpPageChrome from '../../pvaMrpShared/MrpPageChrome.vue'
+import FeishuUploadGate from '../../pvaShared/FeishuUploadGate.vue'
+import { isFeishuInAppBrowser, feishuRedirectUploadToSystemBrowser } from '../../../utils/feishuInAppBrowser'
 import MpUniverSheet from '../../pvaMpShared/MpUniverSheet.vue'
 import MrpBomReadonlyGrid from '../../pvaMrpShared/MrpBomReadonlyGrid.vue'
 import '../../pvaMrpShared/mrpWorkbench.css'
@@ -212,7 +216,7 @@ const EXPORT_OMIT_KEYS = new Set(['versionNo', 'maintainUser', 'uploadTime', 'ro
 
 export default {
   name: 'MpBomMaintainHome',
-  components: { MrpPageChrome, MpUniverSheet, MrpBomReadonlyGrid },
+  components: { MrpPageChrome, MpUniverSheet, MrpBomReadonlyGrid, FeishuUploadGate },
   data() {
     return {
       SearchIcon: Search,
@@ -415,6 +419,10 @@ export default {
       }
     },
     pickImportFile() {
+      if (isFeishuInAppBrowser()) {
+        feishuRedirectUploadToSystemBrowser()
+        return
+      }
       this.lastError = ''
       const el = this.$refs.importInput
       if (!el) return

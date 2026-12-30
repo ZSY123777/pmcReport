@@ -74,7 +74,7 @@ public final class BnGlobalBnSync {
         for (Map<String, Object> row : staged) {
             String plant = nv(row.get("Plant"));
             String storage = nv(row.get("StorageLocation"));
-            bulk.add(plant, nv(row.get("MaterialNo")), nv(row.get("MaterialRev")), nv(row.get("MaterialDesc")),
+            bulk.add(plant, stripPn(row.get("MaterialNo")), nv(row.get("MaterialRev")), nv(row.get("MaterialDesc")),
                     nv(row.get("ModelName")), storage, nv(row.get("StorageDesc")),
                     dec(row.get("MesQcStock")), dec(row.get("StockQty")), dec(row.get("ReservedQty")),
                     dec(row.get("StockTotal")), dec(row.get("ExternalOrder")), dec(row.get("PrPoInReview")),
@@ -132,7 +132,7 @@ public final class BnGlobalBnSync {
         int count = 0;
         java.util.LinkedHashSet<String> seen = new java.util.LinkedHashSet<String>();
         for (Map<String, Object> row : rows) {
-            String pn = nv(row.get("MaterialNo"));
+            String pn = stripPn(row.get("MaterialNo"));
             if (pn == null || !seen.add(pn)) {
                 continue;
             }
@@ -219,6 +219,19 @@ public final class BnGlobalBnSync {
             return null;
         }
         String s = String.valueOf(value).trim();
+        return s.isEmpty() ? null : s;
+    }
+
+    /** 公盘 SAP 料号去掉 #A/#B 等后缀。 */
+    private static String stripPn(Object value) {
+        String s = nv(value);
+        if (s == null) {
+            return null;
+        }
+        int hash = s.indexOf('#');
+        if (hash >= 0) {
+            s = s.substring(0, hash).trim();
+        }
         return s.isEmpty() ? null : s;
     }
 

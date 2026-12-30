@@ -223,6 +223,7 @@
       @closed="onImportClosed"
     >
       <p class="rds-empty-tip">导入日期取解析开始日。同一天再次导入会新留一条，不覆盖已有记录。打不开或 0 行不会入库。</p>
+      <FeishuUploadGate label="上传导入" block>
       <el-upload
         drag
         :auto-upload="false"
@@ -236,6 +237,7 @@
           <p>将 xlsx 拖到此处，或点击选择</p>
         </div>
       </el-upload>
+      </FeishuUploadGate>
       <template #footer>
         <el-button size="small" @click="importVisible = false">取消</el-button>
         <el-button type="primary" size="small" :loading="importing" :disabled="!importFile" @click="doImport">
@@ -258,9 +260,11 @@ import {
   listWatchLogs,
   queryRows
 } from '../api/poi'
+import FeishuUploadGate from '../../pvaShared/FeishuUploadGate.vue'
 
 export default {
   name: 'RdDemandShareHome',
+  components: { FeishuUploadGate },
   data() {
     return {
       embedMode: false,

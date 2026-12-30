@@ -109,6 +109,7 @@
       title="导入Excel文件"
       width="500px"
       :close-on-click-modal="false">
+      <FeishuUploadGate label="导入 Excel" block>
       <el-upload
         ref="uploadRef"
         :auto-upload="false"
@@ -126,6 +127,7 @@
           </div>
         </template>
       </el-upload>
+      </FeishuUploadGate>
       
       <template #footer>
         <span class="dialog-footer">
@@ -144,13 +146,15 @@ import { ref, reactive, computed } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Upload, Download, UploadFilled } from '@element-plus/icons-vue'
 import { calculateBomCalc, downloadBomCalcFile } from '../api/poi'
+import FeishuUploadGate from '../../pvaShared/FeishuUploadGate.vue'
 
 export default {
   name: 'BomCalcHome',
   components: {
     Upload,
     Download,
-    UploadFilled
+    UploadFilled,
+    FeishuUploadGate
   },
   setup() {
     const importDialogVisible = ref(false)

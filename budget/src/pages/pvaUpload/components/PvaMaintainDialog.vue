@@ -32,18 +32,20 @@
             </div>
             <p class="card-hint">{{ slot.hint }}</p>
             <div class="card-file-row">
-              <el-upload
-                :ref="'upload-' + slot.key"
-                :auto-upload="false"
-                :show-file-list="true"
-                :limit="1"
-                accept=".xlsx,.xls"
-                :on-change="(file) => $emit('file-change', slot, file)"
-                :on-remove="() => $emit('file-remove', slot)"
-                :on-exceed="() => $emit('exceed')"
-              >
-                <el-button size="small">选择 Excel</el-button>
-              </el-upload>
+              <FeishuUploadGate label="选择 Excel" type="default" size="small">
+                <el-upload
+                  :ref="'upload-' + slot.key"
+                  :auto-upload="false"
+                  :show-file-list="true"
+                  :limit="1"
+                  accept=".xlsx,.xls"
+                  :on-change="(file) => $emit('file-change', slot, file)"
+                  :on-remove="() => $emit('file-remove', slot)"
+                  :on-exceed="() => $emit('exceed')"
+                >
+                  <el-button size="small">选择 Excel</el-button>
+                </el-upload>
+              </FeishuUploadGate>
               <el-button size="small" text type="primary" :loading="slot.templateLoading" @click="$emit('download-template', slot)">
                 模板
               </el-button>
@@ -76,8 +78,11 @@
 </template>
 
 <script>
+import FeishuUploadGate from '../../pvaShared/FeishuUploadGate.vue'
+
 export default {
   name: 'PvaMaintainDialog',
+  components: { FeishuUploadGate },
   props: {
     modelValue: { type: Boolean, default: false },
     versionNo: { type: String, default: '' },

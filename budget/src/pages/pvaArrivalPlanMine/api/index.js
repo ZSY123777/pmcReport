@@ -13,5 +13,6 @@ export {
   getLastSave,
   prepareMyExportView,
   getMyViewReady,
-  forceSaveOnlyOffice
+  forceSaveOnlyOffice,
+  getArchiveRevision
 } from '../../pvaArrivalPlanArchive/api/arrivalPlanArchive'

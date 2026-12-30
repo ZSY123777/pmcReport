@@ -142,11 +142,15 @@ export function forceSaveOnlyOffice (id, payload) {
  * <p>采购**不能新增行**：多出来的行会被后端拒绝，并在
  * {@code blockedInserts} 里带出 SHEET 名与料号，供页面弹窗提示。</p>
  */
-export function uploadArchiveImport (id, file) {
+export function uploadArchiveImport (id, file, opts = {}) {
   const fd = new FormData()
   fd.append('file', file)
+  const params = withMc()
+  if (opts.pasteRow) {
+    params.pasteRow = String(opts.pasteRow)
+  }
   return request.post(`/arrival-plan-archive/${id}/import`, fd, {
-    params: withMc(),
+    params,
     headers: { 'Content-Type': 'multipart/form-data' },
     timeout: 300000
   })
@@ -160,6 +164,35 @@ export function uploadArchiveImport (id, file) {
  */
 export function getLastSave (id) {
   return request.get(`/onlyoffice/${id}/last-save`, { params: withMc() })
+}
+
+/** 总表版本：采购保存后汇总页据此自动刷新。 */
+export function getArchiveRevision (id, personal, mc) {
+  const params = {}
+  if (personal) {
+    params.personal = '1'
+  }
+  if (mc) {
+    params.mc = '1'
+  }
+  return request.get(`/arrival-plan-archive/${id}/revision`, { params: withMc(params) })
+}
+
+export function getWarmupStatus (id) {
+  return request.get(`/arrival-plan-archive/${id}/warmup-status`, { params: withMc() })
+}
+
+/** 提交记录：谁在何时改了哪一行哪一格。 */
+export function getSubmitLogs (id) {
+  return request.get(`/arrival-plan-archive/${id}/submit-logs`, { params: withMc() })
+}
+
+/** 生成齐套率：按项目×周，木桶取最短，写进总表新 sheet「齐套率」。 */
+export function generateKitRate (id) {
+  return request.post(`/arrival-plan-archive/${id}/kit-rate`, {}, {
+    params: withMc(),
+    timeout: 300000
+  })
 }
 
 /**

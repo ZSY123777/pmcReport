@@ -69,19 +69,21 @@
           一键提交<template v-if="pendingChangeCount">（{{ pendingChangeCount }}）</template>
         </el-button>
         <template v-if="isPersonalPage && versionEditable">
-          <el-upload
-            :key="personalImportKey"
-            ref="personalUploadRef"
-            :show-file-list="false"
-            accept=".xlsx,.xls"
-            :auto-upload="false"
-            :limit="1"
-            :disabled="submitting || !versionNo"
-            :on-change="onPersonalImportPick"
-            :on-exceed="onPersonalImportExceed"
-          >
-            <el-button :disabled="submitting || !versionNo">选文件</el-button>
-          </el-upload>
+          <FeishuUploadGate label="选文件" type="default">
+            <el-upload
+              :key="personalImportKey"
+              ref="personalUploadRef"
+              :show-file-list="false"
+              accept=".xlsx,.xls"
+              :auto-upload="false"
+              :limit="1"
+              :disabled="submitting || !versionNo"
+              :on-change="onPersonalImportPick"
+              :on-exceed="onPersonalImportExceed"
+            >
+              <el-button :disabled="submitting || !versionNo">选文件</el-button>
+            </el-upload>
+          </FeishuUploadGate>
           <el-button
             type="warning"
             :loading="submitting"
@@ -95,19 +97,21 @@
           </span>
         </template>
         <template v-if="isSummaryPage && canFullUpload">
-          <el-upload
-            :key="uploadKey"
-            ref="uploadRef"
-            :auto-upload="false"
-            :show-file-list="false"
-            :limit="1"
-            accept=".xlsx,.xls"
-            :disabled="importing"
-            :on-change="onFileChange"
-            :on-exceed="onUploadExceed"
-          >
-            <el-button :disabled="importing">选文件</el-button>
-          </el-upload>
+          <FeishuUploadGate label="选文件" type="default">
+            <el-upload
+              :key="uploadKey"
+              ref="uploadRef"
+              :auto-upload="false"
+              :show-file-list="false"
+              :limit="1"
+              accept=".xlsx,.xls"
+              :disabled="importing"
+              :on-change="onFileChange"
+              :on-exceed="onUploadExceed"
+            >
+              <el-button :disabled="importing">选文件</el-button>
+            </el-upload>
+          </FeishuUploadGate>
           <el-button type="success" :loading="importing" :disabled="!selectedFile" @click="doImport">上传</el-button>
           <span v-if="selectedFileName" class="pp-selected-file" :title="selectedFileName">
             已选：{{ selectedFileName }}
@@ -535,6 +539,7 @@ import { PP_DIFF_META_FIELDS } from '../ppDiffMeta'
 
 const PP_COMPARE_BY_VERSION_KEY = 'ppProdDemandCompareByVersion'
 import { parseQtyNumber, qtyDisplay, qtyExact, qtyTitle } from '../ppQtyFormat'
+import FeishuUploadGate from '../../pvaShared/FeishuUploadGate.vue'
 import {
   formatYieldDisplay,
   formatYieldEdit,
@@ -638,6 +643,7 @@ function splitDiffColumns(fixedCols, periodCols) {
 
 export default {
   name: 'PvaProdDemandPlanHome',
+  components: { FeishuUploadGate },
   inject: {
     ppPageMode: { default: 'summary' },
     /** 仅个人独立入口 HomePersonalEntry 注入 true */

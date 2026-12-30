@@ -415,6 +415,13 @@ const allPages = {
     title: 'TOP7瓶颈到料计划',
     chunks: ['chunk-vendors', 'chunk-common', 'pvaArrivalPlanMine']
   },
+  pvaArrivalPlanMc: {
+    entry: 'src/pages/pvaArrivalPlanMc/main.js',
+    template: 'public/index.html',
+    filename: 'pvaArrivalPlanMc/index.html',
+    title: 'TOP7瓶颈明细MC填写',
+    chunks: ['chunk-vendors', 'chunk-common', 'pvaArrivalPlanMc']
+  },
   pvaArrivalPlanBitable: {
     entry: 'src/pages/pvaArrivalPlanBitable/main.js',
     template: 'public/index.html',
@@ -470,6 +477,20 @@ const allPages = {
     filename: 'pvaMrpStockOpo/index.html',
     title: '库存与在途',
     chunks: ['chunk-vendors', 'chunk-common', 'pvaMrpStockOpo']
+  },
+  pvaMrpInvUpload: {
+    entry: 'src/pages/pvaMrpInvUpload/main.js',
+    template: 'public/index.html',
+    filename: 'pvaMrpInvUpload/index.html',
+    title: '库存原始表上传',
+    chunks: ['chunk-vendors', 'chunk-common', 'pvaMrpInvUpload']
+  },
+  pvaMrpInventory: {
+    entry: 'src/pages/pvaMrpInventory/main.js',
+    template: 'public/index.html',
+    filename: 'pvaMrpInventory/index.html',
+    title: '库存查询',
+    chunks: ['chunk-vendors', 'chunk-common', 'pvaMrpInventory']
   },
   pvaMrpRouting: {
     entry: 'src/pages/pvaMrpRouting/main.js',
@@ -770,12 +791,15 @@ module.exports = defineConfig({
         { from: /^\/pvaArrivalPlanArchive/, to: '/pvaArrivalPlanArchive/index.html' },
         { from: /^\/pvaDataClean/, to: '/pvaDataClean/index.html' },
         { from: /^\/pvaArrivalPlanMine/, to: '/pvaArrivalPlanMine/index.html' },
+        { from: /^\/pvaArrivalPlanMc/, to: '/pvaArrivalPlanMc/index.html' },
         { from: /^\/pvaMpAltGroupLarge/, to: '/pvaMpAltGroupLarge/index.html' },
         { from: /^\/pvaMpDemandSummary/, to: '/pvaMpDemandSummary/index.html' },
         { from: /^\/pvaMpBomMaintain/, to: '/pvaMpBomMaintain/index.html' },
         { from: /^\/pvaMrpBomMaintain/, to: '/pvaMrpBomMaintain/index.html' },
         { from: /^\/pvaMrpPlanInput/, to: '/pvaMrpPlanInput/index.html' },
         { from: /^\/pvaMrpStockOpo/, to: '/pvaMrpStockOpo/index.html' },
+        { from: /^\/pvaMrpInvUpload/, to: '/pvaMrpInvUpload/index.html' },
+        { from: /^\/pvaMrpInventory/, to: '/pvaMrpInventory/index.html' },
         { from: /^\/pvaMrpRouting/, to: '/pvaMrpRouting/index.html' },
         { from: /^\/pvaMrpRun/, to: '/pvaMrpRun/index.html' },
         { from: /^\/pvaMrpResult/, to: '/pvaMrpResult/index.html' },

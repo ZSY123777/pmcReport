@@ -836,15 +836,7 @@ public final class BnIntegrateValues {
     }
 
     private static boolean modelMatches(String bomModel, String exportModel) {
-        if (bomModel == null || exportModel == null) {
-            return false;
-        }
-        String b = bomModel.trim();
-        String e = exportModel.trim();
-        if (b.isEmpty() || e.isEmpty()) {
-            return false;
-        }
-        return b.equals(e) || b.contains(e) || e.contains(b);
+        return BnModelNameMatcher.matches(bomModel, exportModel);
     }
 
     /**

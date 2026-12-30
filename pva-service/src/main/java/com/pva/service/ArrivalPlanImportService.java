@@ -68,6 +68,12 @@ public class ArrivalPlanImportService {
          */
         public List<Map<String, Object>> blockedModelEdits =
                 new ArrayList<Map<String, Object>>();
+        /**
+         * 本次真正写入总表的格子：{@code {sheet, rowNo, cell, header, partNo, owner, oldValue, newValue}}。
+         * 给汇总页「提交记录」展开用。
+         */
+        public List<Map<String, Object>> cellChanges =
+                new ArrayList<Map<String, Object>>();
     }
 
     /**
@@ -1207,6 +1213,7 @@ public class ArrivalPlanImportService {
                 mCell.setCellFormula(ef);
                 r.changedCells++;
                 n++;
+                recordCellChange(r, mRow, ctx, excelRow, c, fmt, "=" + mf, "=" + ef);
                 continue;
             }
 
@@ -1244,8 +1251,29 @@ public class ArrivalPlanImportService {
             writeValue(cell, nv);
             r.changedCells++;
             n++;
+            recordCellChange(r, mRow, ctx, excelRow, c, fmt, ov, nv);
         }
         return n;
+    }
+
+    /** 把一格改动记进提交明细；超过上限只计数，避免一次保存撑爆记录文件。 */
+    private static void recordCellChange(ImportResult r, Row mRow, SheetCtx ctx, int excelRow,
+                                         int col, DataFormatter fmt, String oldValue, String newValue) {
+        if (r == null || r.cellChanges.size() >= ArrivalPlanWorkbookDiff.MAX_CHANGES) {
+            return;
+        }
+        Sheet sheet = mRow == null ? null : mRow.getSheet();
+        int headerRow = ctx == null ? -1 : ctx.headerRow;
+        int ownerCol = sheet == null ? -1 : ArrivalPlanArchiveFilter.findOwnerCol(sheet, headerRow, fmt);
+        int partCol = ctx == null ? -1 : ctx.partCol;
+        ArrivalPlanWorkbookDiff.CellSnap ov = new ArrivalPlanWorkbookDiff.CellSnap();
+        ov.text = oldValue == null ? "" : oldValue;
+        ArrivalPlanWorkbookDiff.CellSnap nv = new ArrivalPlanWorkbookDiff.CellSnap();
+        nv.text = newValue == null ? "" : newValue;
+        r.cellChanges.add(ArrivalPlanWorkbookDiff.changeOf(
+                ctx == null ? (sheet == null ? "" : sheet.getSheetName()) : ctx.name,
+                sheet, headerRow, ownerCol, partCol,
+                excelRow <= 0 ? 0 : excelRow - 1, col, ov, nv, fmt));
     }
 
     /**

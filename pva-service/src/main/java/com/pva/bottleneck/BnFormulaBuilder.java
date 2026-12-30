@@ -432,7 +432,7 @@ public final class BnFormulaBuilder {
      * <p>投产计划删掉某一周后，剩下的日期仍按文字/日期对上，不会整行错位；
      * 对不上（这周已经删了）则为 0。</p>
      *
-     * <p>制程匹配要容两写：投产计划 F 列可能是 {@code PCBA} 也可能是 {@code 504-xxxx}。</p>
+     * <p>制程按组头「项目」原文匹配投产计划 F 列，例如 {@code PCBA 母版}/{@code PCBA 子板}。</p>
      *
      * @param modelExpr   机种（字面值或单元格地址）
      * @param procExpr    制程（组头行「项目」列单元格）
@@ -440,6 +440,11 @@ public final class BnFormulaBuilder {
      */
     public static String planWeekRefByKey(BnExportContext ctx, String modelExpr, String procExpr,
                                           int fallbackRow, int weekIndex) {
+        return planWeekRefByKey(ctx, modelExpr, procExpr, null, fallbackRow, weekIndex);
+    }
+
+    public static String planWeekRefByKey(BnExportContext ctx, String modelExpr, String procExpr,
+                                          String procText, int fallbackRow, int weekIndex) {
         int outCol = BnOutLayout.COL_WEEK_START + weekIndex - 1;
         String hdr = BnExcelRef.addrRowLock(outCol, BnOutLayout.ROW_HDR);
         String sh = shPlan(ctx);
@@ -452,10 +457,13 @@ public final class BnFormulaBuilder {
         String c2Let = BnExcelRef.colLetter(c2);
         String modelR = BnExcelRef.colRange(sh, BnSourceCols.PLAN_MODEL, from, to);
         String procR = BnExcelRef.colRange(sh, BnSourceCols.PLAN_PROC, from, to);
-        String pcbaLit = BnExcelRef.lit(BnOutLayout.ITEM_PCBA);
-        String procHit = "((" + procExpr + "=" + pcbaLit + ")*((" + procR + "=" + pcbaLit
-                + ")+(LEFT(" + procR + ",4)=\"504-\")>0)"
-                + "+(" + procExpr + "<>" + pcbaLit + ")*(" + procR + "=" + procExpr + "))";
+        // 组头「项目」写什么，就对投产计划 F 列同名制程：PCBA 子板对 PCBA 子板，不再拿 PCBA 去套
+        String procHit = "(" + procR + "=" + procExpr + ")";
+        if (BnOutLayout.isPcbaProcess(procText)) {
+            String pcbaLit = BnExcelRef.lit(BnOutLayout.ITEM_PCBA);
+            procHit = "((" + procR + "=" + procExpr + ")+(" + procR + "=" + pcbaLit
+                    + ")+(LEFT(" + procR + ",4)=\"504-\")>0)";
+        }
         String rowHit = "MATCH(1,INDEX((ISNUMBER(SEARCH(" + modelExpr + "," + modelR + ")))*("
                 + procHit + ">0),0),0)";
         String dates = sh + "!$" + c1Let + "$" + dateRow + ":$" + c2Let + "$" + dateRow;

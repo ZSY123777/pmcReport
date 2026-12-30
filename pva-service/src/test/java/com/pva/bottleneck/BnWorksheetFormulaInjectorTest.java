@@ -81,6 +81,35 @@ class BnWorksheetFormulaInjectorTest {
     }
 
     @Test
+    void stringCachedFormulaUsesStrValueNotInlineString() {
+        String xml = "<worksheet><sheetData><row r=\"18\">"
+                + "<c r=\"C18\" s=\"148\" t=\"inlineStr\"><is><t>Module</t></is></c>"
+                + "</row></sheetData></worksheet>";
+        List<BnFormulaRegistry.Entry> formulas = List.of(
+                new BnFormulaRegistry.Entry(null, 18, 3, "IF(TRUE,\"Module\",\"\")", false));
+        String result = new String(BnWorksheetFormulaInjector.inject(
+                xml.getBytes(StandardCharsets.UTF_8), formulas), StandardCharsets.UTF_8);
+        assertTrue(result.contains("t=\"str\""), result);
+        assertTrue(result.contains("<v>Module</v>"), result);
+        assertFalse(result.contains("<is>"), result);
+        assertFalse(result.contains("</f><is>"), result);
+    }
+
+    @Test
+    void stringCachedFormulaKeepsExistingStrValue() {
+        String xml = "<worksheet><sheetData><row r=\"18\">"
+                + "<c r=\"C18\" s=\"148\" t=\"str\"><v>Module</v></c>"
+                + "</row></sheetData></worksheet>";
+        List<BnFormulaRegistry.Entry> formulas = List.of(
+                new BnFormulaRegistry.Entry(null, 18, 3, "IF(TRUE,\"Module\",\"\")", false));
+        String result = new String(BnWorksheetFormulaInjector.inject(
+                xml.getBytes(StandardCharsets.UTF_8), formulas), StandardCharsets.UTF_8);
+        assertTrue(result.contains("t=\"str\""), result);
+        assertTrue(result.contains("<v>Module</v>"), result);
+        assertFalse(result.contains("<is>"), result);
+    }
+
+    @Test
     void injectArrayFormulaUsesRefAttribute() {
         String xml = "<worksheet><sheetData><row r=\"4\"><c r=\"AV4\" s=\"1\"/></row></sheetData></worksheet>";
         List<BnFormulaRegistry.Entry> formulas = List.of(

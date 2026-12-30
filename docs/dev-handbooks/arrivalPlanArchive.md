@@ -40,12 +40,50 @@
 |---|---|---|
 | GET | `/arrival-plan-archive/scope` | 能否上传、是否管理员 |
 | GET | `/arrival-plan-archive/list` | 列表（已按 Sheet 授权过滤，含 `visibleSheets` / `canManage`） |
-| POST | `/arrival-plan-archive/upload` | 上传 xlsx |
+| POST | `/arrival-plan-archive/upload` | 上传 xlsx。本簿公式保留；链接本地或其它工作簿的公式改成缓存值。视图全部同步完才算完成 |
 | GET | `/arrival-plan-archive/{id}/sheet?name=xxx` | **HTML 原格式预览**（未授权的 Sheet 返回 403） |
 | GET | `/arrival-plan-archive/{id}/file?download=true` | 下载原始 xlsx |
 | GET | `/arrival-plan-archive/{id}/permissions` | 读取释放配置（上传人/管理员） |
 | POST | `/arrival-plan-archive/{id}/permissions` | 保存释放配置：`{ grants: { "张三": ["SheetA"] } }` |
+| GET | `/arrival-plan-archive/{id}/revision` | 总表版本；汇总页/个人页据此自动刷新；`mc=1` 时返回 MC 视图版本 |
+| GET | `/arrival-plan-archive/{id}/submit-logs` | 提交记录：谁、何时、哪一行哪一格从什么改成什么（上传人/管理员） |
+| POST | `/arrival-plan-archive/{id}/kit-rate` | 生成齐套率：按项目×周，木桶取最短，写进总表新 sheet「齐套率」（上传人/管理员） |
 | DELETE | `/arrival-plan-archive/{id}` | 删除存档（同时清理权限） |
+
+## TOP7瓶颈明细MC填写（pvaArrivalPlanMc）
+
+页面 `/pvaArrivalPlanMc/`，MC 专用入口。结构是「基表 + 每人一份增量」：
+
+| 层 | 内容 | 谁能写 |
+|---|---|---|
+| 基表 | 上传总表的「RD瓶颈（汇总)」基础包，只读 | 没人直接改 |
+| 增量 | 每 MC 一份 `mc-overlay/{存档}/{人}.xlsx`：贴的行（`__MC行` sheet）+ 导入的 sheet | 只有本人 |
+| 合并视图 | 基表 + 按名单叠加全部增量（`mc-merge/` 缓存） | 系统自动 |
+| 采购视图 | 从合并视图按采购列裁行（OwnerViewService 入口统一走 mergedOrRaw） | 系统自动 |
+
+- 冲突不可能发生：两人同时保存各写各的增量文件；合并视图重建只叠加小增量，秒级。
+- MC 保存基线 = `mc-view/{存档}/{人}.xlsx`（打开时下发的视图）；基表区（行 ≤ 基表末行）任何改动 → 整次拒绝。
+- 管理员/上传人在汇总页保存 = **固化**：基于合并视图按格合并，结果成为新总表，增量清空。
+- 采购保存只把「相对合并视图的格子改动」写回总表基表，MC 行不固化。
+- 上传总表时：本簿公式保留；链接本地/其它工作簿的公式转成缓存值。
+- 接口：`GET /onlyoffice/{id}/config|download|callback` 均支持 `mc=1`；`revision?mc=1` 返回 max(基表 mtime, 本人视图 mtime)。
+
+## 齐套率算法
+
+汇总表两种布局都支持：
+
+- **列式（新表）**：两组周列，第一组=分配前/用量（分母），第二组=分配后（分子）。
+- **行式（旧表）**：一组周列，行类型列标「分配前 / 分配后」成对出现，按料号组求和。
+
+单料单周齐套率 =（需求 + min(0, 分配后)）/ 需求，分配后 ≥ 0 即 100%；
+项目取组内最短料（木桶）；输出 sheet「齐套率」：项目 | 整体齐套率 | 各周。
+
+## 保存顺序
+
+1. 采购在个人页改完并保存，只合并本人行进总表。
+2. 汇总页若正开着，发现总表版本变了先藏起表格，等汇总视图同步完再显示最新内容。
+3. 管理员可以改整表，但保存时只把「相对打开时基线改过的格子」写回当前总表，避免用打开时的旧整表把采购刚保存的格子盖掉。
+4. 汇总页展开文件可看提交记录。
 
 ## 权限模型
 

@@ -67,6 +67,8 @@ class ArrivalPlanImportServiceTest {
 
         assertEquals(1, r.changedCells, "只应写入 1 格");
         assertEquals(0, r.insertedRows, "没有新增行");
+        assertEquals(1, r.cellChanges.size(), "提交记录应留下这一格");
+        assertEquals("张三改过了", String.valueOf(r.cellChanges.get(0).get("newValue")));
         try (Workbook wb = new XSSFWorkbook(new ByteArrayInputStream(r.bytes))) {
             Sheet s = wb.getSheet("测试表");
             assertEquals("张三改过了", s.getRow(1).getCell(3).getStringCellValue());
@@ -301,6 +303,8 @@ class ArrivalPlanImportServiceTest {
     void exportThenImport_roundTrip() throws Exception {
         byte[] master = master();
         ArrivalPlanEditorPrepService prep = new ArrivalPlanEditorPrepService();
+        org.springframework.test.util.ReflectionTestUtils.setField(
+                prep, "fastViewService", new ArrivalPlanFastViewService());
         byte[] exported = prep.exportForOffline(master, "Eva 张三", false, "测试表");
         try (Workbook wb = new XSSFWorkbook(new ByteArrayInputStream(exported))) {
             Sheet s = wb.getSheet("测试表");

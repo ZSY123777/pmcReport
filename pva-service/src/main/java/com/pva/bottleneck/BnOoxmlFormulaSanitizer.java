@@ -239,6 +239,14 @@ final class BnOoxmlFormulaSanitizer {
 
     /** 公式已在 {@link BnWorksheetFormulaInjector} 内 {@link #formatFormulaBodyForXmlStorage}，勿再全表 LET 变换。 */
     static byte[] patchInjectedFormulaWorksheetXml(byte[] xml) {
+        return patchInjectedFormulaWorksheetXml(xml, false);
+    }
+
+    /**
+     * @param keepMergedFormulas 用户原件保留的 Sheet（投产计划/BOM清单）为 true：
+     *                           原件公式照留，包括合并区内公式，不做合并区剥公式兜底。
+     */
+    static byte[] patchInjectedFormulaWorksheetXml(byte[] xml, boolean keepMergedFormulas) {
         if (xml == null || xml.length == 0) {
             return xml;
         }
@@ -247,7 +255,10 @@ final class BnOoxmlFormulaSanitizer {
         byte[] dim = BnWorksheetDimensionFixer.fix(cols);
         // 1) 合并单元格内不能有 t="array" 数组公式，否则 Excel 删除整条公式记录
         byte[] noArray = downgradeArrayFormulasInsideMerges(dim);
-        // 2) 合并区内「非左上角」也不能有公式（同上会被删除）—— 兜底，正常逻辑只写锚点行
+        if (keepMergedFormulas) {
+            return noArray;
+        }
+        // 2) 合并区内非左上角公式兜底剥掉；分机种风险公式例外，整组保留才能筛选
         return stripFormulasInsideMergedRegions(noArray);
     }
 
@@ -308,11 +319,10 @@ final class BnOoxmlFormulaSanitizer {
     }
 
     /**
-     * 兜底：合并区内<b>非左上角</b>的单元格不能有公式，否则 Excel 打开时
-     * 会把整条公式当损坏记录删掉（「已删除的记录: 公式」，出现在 sheet12/13/14）。
+     * 兜底：合并区内<b>非左上角</b>的公式一般要剥掉，只保留样式，避免 Excel 修复公式记录。
      *
-     * <p>这里把落在合并区内部的 {@code <c>} 节点里的 {@code <f>} 去掉，只保留样式，
-     * 避免因写法变化再次产生损坏文件。</p>
+     * <p>例外：分机种风险列要整组每行写同一条公式再合并，筛选才能按同一档整组留下；
+     * 这类公式保留（见 {@link #isRiskFormula}）。</p>
      */
     static byte[] stripFormulasInsideMergedRegions(byte[] xml) {
         if (xml == null || xml.length == 0) {
@@ -334,6 +344,10 @@ final class BnOoxmlFormulaSanitizer {
             String addr = m.group(1) + m.group(2);
             String body = m.group(4);
             if (body == null || !body.contains("<f") || !inside.contains(addr)) {
+                continue;
+            }
+            // 分机种风险列要整组写同一条公式再合并，筛选才能整组留下；这类公式保留。
+            if (isRiskFormula(body)) {
                 continue;
             }
             out.append(s, last, m.start());
@@ -384,6 +398,12 @@ final class BnOoxmlFormulaSanitizer {
 
     private static final java.util.regex.Pattern FORMULA_TAG = java.util.regex.Pattern.compile(
             "<f[^>]*/>|<f[^>]*>.*?</f>", java.util.regex.Pattern.DOTALL);
+
+    /** 投产/订单风险公式：合并区内每行都保留，Excel 实测可正常重算并筛选。 */
+    private static boolean isRiskFormula(String body) {
+        return body.contains("紧急停线风险") || body.contains("潜在风险监控")
+                || (body.contains("高风险") && body.contains("中风险") && body.contains("低风险"));
+    }
 
     private static int colIndexOf(String letters) {
         int c = 0;

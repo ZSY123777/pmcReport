@@ -2,6 +2,7 @@ package com.pva.service;
 
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
@@ -59,6 +60,10 @@ public class ArrivalPlanOwnerViewService {
 
     @Autowired
     private XlsxStyleCompactor styleCompactor;
+
+    @Lazy
+    @Autowired
+    private ArrivalPlanMcMergeService mcMerge;
 
     /** 瘦身后的主表缓存：key = archiveId，value = 瘦身字节 + 源长度。 */
     private final ConcurrentHashMap<String, CompactedSlot> compacted =
@@ -301,10 +306,7 @@ public class ArrivalPlanOwnerViewService {
         if (entry == null) {
             return 0;
         }
-        Object raw = entry.get("owners");
-        if (!(raw instanceof List)) {
-            return 0;
-        }
+        List<String> owners = ArrivalPlanArchiveFilter.distributionOwners(entry);
         // 先建基础包：失败就退化成逐人 POI（慢但正确）
         try {
             String sheetName = ArrivalPlanArchiveFilter.pickSummarySheetFromEntry(entry);
@@ -315,11 +317,7 @@ public class ArrivalPlanOwnerViewService {
             log.warn("预热基础包失败 id={}: {}", archiveId, e.getMessage());
         }
         int ok = 0;
-        for (Object o : (List<?>) raw) {
-            String who = o == null ? "" : String.valueOf(o).trim();
-            if (!ArrivalPlanArchiveFilter.isLikelyPersonName(who)) {
-                continue;
-            }
+        for (String who : owners) {
             try {
                 ensureOnlineView(archiveId, who, false);
                 ok++;
@@ -377,10 +375,15 @@ public class ArrivalPlanOwnerViewService {
         return ensureOnlineViewEx(archiveId, viewer, seeAll).data;
     }
 
+    /** 有效版本：基表或任一 MC 增量变了，视图缓存都算过期。 */
+    private long effectiveMtime(String archiveId) {
+        return mcMerge == null ? masterMtimeSafe(archiveId) : mcMerge.effectiveMtime(archiveId);
+    }
+
     public OnlineViewResult ensureOnlineViewEx(String archiveId, String viewer, boolean seeAll)
             throws IOException {
         String ownerKey = seeAll ? "_all" : ArrivalPlanArchiveFilter.plainName(viewer);
-        long masterMtime = store.masterLastModifiedMs(archiveId);
+        long masterMtime = effectiveMtime(archiveId);
         if (sheetCache.isOwnerViewFresh(archiveId, ownerKey, masterMtime)) {
             byte[] hit = sheetCache.getOwnerView(archiveId, ownerKey);
             if (hit != null) {
@@ -388,7 +391,7 @@ public class ArrivalPlanOwnerViewService {
             }
         }
         synchronized (lockFor(archiveId, ownerKey)) {
-            masterMtime = store.masterLastModifiedMs(archiveId);
+            masterMtime = effectiveMtime(archiveId);
             if (sheetCache.isOwnerViewFresh(archiveId, ownerKey, masterMtime)) {
                 byte[] hit = sheetCache.getOwnerView(archiveId, ownerKey);
                 if (hit != null) {
@@ -396,13 +399,15 @@ public class ArrivalPlanOwnerViewService {
                 }
             }
             ArrivalPlanArchiveStore.ArchiveFile raw = store.read(archiveId);
-            masterMtime = raw.getMasterLastModifiedMs() > 0
-                    ? raw.getMasterLastModifiedMs() : masterMtime;
+            // MC 增量叠加：采购/管理员看到的都基于「基表 + MC 行」的合并视图
+            byte[] effective = mcMerge == null ? raw.getData()
+                    : mcMerge.mergedOrRaw(archiveId, raw.getData());
+            masterMtime = effectiveMtime(archiveId);
             if (seeAll) {
                 // 管理员/上传人拿全表：整本 + 样式瘦身（不动任何行/内容）。
                 // 编辑器要的是「能编辑的整表」，这里不做单表裁剪。
-                byte[] allView = compactedRaw(archiveId, raw.getData());
-                long nowAll = masterMtimeSafe(archiveId);
+                byte[] allView = compactedRaw(archiveId, effective);
+                long nowAll = effectiveMtime(archiveId);
                 if (masterMtime > 0 && nowAll > 0 && nowAll != masterMtime) {
                     log.info("生成期间总表已变化，放弃写入全量缓存 id={}", archiveId);
                     return new OnlineViewResult(allView, false);
@@ -412,10 +417,10 @@ public class ArrivalPlanOwnerViewService {
             }
             Map<String, Object> entry = store.findRaw(archiveId);
             ArrivalPlanArchiveFilter.Scan scan =
-                    scanOrReuse(archiveId, raw.getData(), masterMtime);
+                    scanOrReuse(archiveId, effective, masterMtime);
             long t0 = System.currentTimeMillis();
-            byte[] view = buildProcurementDistributed(archiveId, raw.getData(), viewer, entry, scan);
-            long now = masterMtimeSafe(archiveId);
+            byte[] view = buildProcurementDistributed(archiveId, effective, viewer, entry, scan);
+            long now = effectiveMtime(archiveId);
             if (masterMtime > 0 && now > 0 && now != masterMtime) {
                 log.info("生成期间总表已变化，放弃写入 id={} viewer={}", archiveId, ownerKey);
                 return new OnlineViewResult(view, false);
@@ -478,9 +483,31 @@ public class ArrivalPlanOwnerViewService {
         } else {
             ensureOnlineView(archiveId, viewer, false);
             ensureOnlineView(archiveId, viewer, true);
+            // 别人的行没变，个人表不用重做；时间戳跟上，页面才能判定「已同步完」。
+            sheetCache.stampOtherOwnerMetas(archiveId, store.masterLastModifiedMs(archiveId),
+                    ArrivalPlanArchiveFilter.plainName(viewer));
             log.info("本人保存到料计划，已更新个人视图和汇总视图 id={} viewer={}",
                     archiveId, ArrivalPlanArchiveFilter.plainName(viewer));
         }
+    }
+
+    /**
+     * MC 填写保存后：合并视图变了，必须重做全量汇总视图和全部采购视图。
+     *
+     * <p>不能走 {@link #refreshAfterSaveNow(String, String, boolean)} 的
+     * {@code seeAll=false} 分支：那条只适合采购改自己的行（别人的行不变，
+     * 只需改时间戳）。MC 新增的行可能分给任意采购，所以每个采购视图
+     * 都要基于最新的「基表 + 全部 MC 增量」重新生成。</p>
+     */
+    public void refreshAfterMcSave(String archiveId, String mc) throws IOException {
+        if (archiveId == null || archiveId.isEmpty()) {
+            return;
+        }
+        invalidateCompacted(archiveId);
+        ensureOnlineView(archiveId, mc, true);
+        int n = warmAllProcurementDistributed(archiveId);
+        log.info("MC 填写保存，已重做汇总视图和全部采购视图 id={} mc={} 人数={}",
+                archiveId, mc, n);
     }
 
     public void warmAsync(String archiveId, String viewer, boolean seeAll) {
@@ -500,7 +527,8 @@ public class ArrivalPlanOwnerViewService {
     public boolean isViewReady(String archiveId, String viewer, boolean seeAll) {
         String ownerKey = seeAll ? "_all" : ArrivalPlanArchiveFilter.plainName(viewer);
         try {
-            long mtime = store.masterLastModifiedMs(archiveId);
+            long mtime = mcMerge == null
+                    ? store.masterLastModifiedMs(archiveId) : mcMerge.effectiveMtime(archiveId);
             return sheetCache.isOwnerViewFresh(archiveId, ownerKey, mtime);
         } catch (Exception e) {
             return false;

@@ -11,11 +11,13 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * 瓶颈生成时从公共 BN 表按本人 BOM 料号取数（不按 MC 个人筛）：
+ * 瓶颈生成时从公共 BN 表取数（不按 MC 个人筛）：
  * 物料主数据 ← {@code @主数据统一} 的 BN_MaterialMaster、
  * 库存数据 ← {@code @库存统一} 的 BN_Inventory、
  * 库存禁用 ← {@code @库存禁用统一} 的 BN_InventoryBlock。
- * 公共表为空时回退本人历史行，兼容迁移期。单测无 DataSource 时仍读本人桩数据。
+ *
+ * <p>取数范围 = 本人 BOM 料号 + 这些料号所在大替代组的全部成员。
+ * 公共表为空时回退本人历史行，兼容迁移期。单测无 DataSource 时仍读本人桩数据。</p>
  */
 public final class BnBomScopedGlobal {
 
@@ -38,6 +40,9 @@ public final class BnBomScopedGlobal {
                     + "OriginalFactoryName,MfrPn,MaterialMpn,IsBlocked FROM dbo.BN_InventoryBlock "
                     + "WHERE UploadUser=? ORDER BY Id";
 
+    /** 单次 IN 查询的料号数，避开 SQL Server 2100 参数上限。 */
+    private static final int PN_CHUNK = 500;
+
     private BnBomScopedGlobal() {
     }
 
@@ -46,11 +51,9 @@ public final class BnBomScopedGlobal {
             return BnUserDataScope.queryForList(jdbc, MAT_SELECT, user);
         }
         BnGlobalBnSync.ensureMaterialMasterSynced(jdbc);
-        List<Map<String, Object>> global = queryGlobalByBom(jdbc, MAT_SELECT.replace(
-                "FROM dbo.BN_MaterialMaster WHERE UploadUser=? ORDER BY Id",
-                "FROM dbo.BN_MaterialMaster WHERE UploadUser=? AND " + bomExists(jdbc, "BN_MaterialMaster.MaterialNo")
-                        + " ORDER BY Id"),
-                BnMaterialMasterScope.MATERIAL_MASTER_UPLOAD_USER, user);
+        Set<String> scope = scopedPns(jdbc, user);
+        List<Map<String, Object>> global = queryGlobalByPns(jdbc, MAT_SELECT,
+                BnMaterialMasterScope.MATERIAL_MASTER_UPLOAD_USER, scope);
         if (!global.isEmpty() || globalCount(jdbc, "BN_MaterialMaster",
                 BnMaterialMasterScope.MATERIAL_MASTER_UPLOAD_USER) > 0) {
             return global;
@@ -63,11 +66,9 @@ public final class BnBomScopedGlobal {
             return BnUserDataScope.queryForList(jdbc, INV_SELECT, user);
         }
         BnGlobalBnSync.ensureInventorySynced(jdbc);
-        List<Map<String, Object>> global = queryGlobalByBom(jdbc, INV_SELECT.replace(
-                "FROM dbo.BN_Inventory WHERE UploadUser=? ORDER BY Id",
-                "FROM dbo.BN_Inventory WHERE UploadUser=? AND " + bomExists(jdbc, "BN_Inventory.MaterialNo")
-                        + " ORDER BY Id"),
-                BnInventoryScope.INVENTORY_UPLOAD_USER, user);
+        Set<String> scope = scopedPns(jdbc, user);
+        List<Map<String, Object>> global = queryGlobalByPns(jdbc, INV_SELECT,
+                BnInventoryScope.INVENTORY_UPLOAD_USER, scope);
         if (!global.isEmpty() || globalCount(jdbc, "BN_Inventory", BnInventoryScope.INVENTORY_UPLOAD_USER) > 0) {
             enrichInventory(jdbc, user, global);
             return global;
@@ -85,9 +86,9 @@ public final class BnBomScopedGlobal {
             global = latestGlobalRows(jdbc, BLOCK_SELECT, BnInventoryBlockScope.INVENTORY_BLOCK_UPLOAD_USER);
         }
         if (global.isEmpty()) {
-            return filterByBom(jdbc, user, BnUserDataScope.queryForList(jdbc, BLOCK_SELECT, user));
+            return filterByScope(jdbc, user, BnUserDataScope.queryForList(jdbc, BLOCK_SELECT, user));
         }
-        return filterByBom(jdbc, user, global);
+        return filterByScope(jdbc, user, global);
     }
 
     public static int materialMasterCount(JdbcTemplate jdbc, String user) {
@@ -106,15 +107,43 @@ public final class BnBomScopedGlobal {
         return jdbc == null || jdbc.getDataSource() == null;
     }
 
-    private static List<Map<String, Object>> queryGlobalByBom(JdbcTemplate jdbc, String sql,
-                                                             String globalUser, String bomUser) {
-        if (BnImportBatch.isEnabled(jdbc)) {
-            String scoped = sql.replaceFirst("WHERE UploadUser=\\?",
-                    "WHERE UploadUser=? AND ImportBatchId = COALESCE((SELECT ActiveBatchId FROM dbo.BN_ImportActive "
-                            + "WHERE UploadUser=?), 0)");
-            return jdbc.queryForList(scoped, globalUser, globalUser, bomUser, bomUser);
+    /**
+     * 按扩展料号集合查公共表。
+     *
+     * <p>料号列保持原样参与 {@code IN}，让 SQL Server 走索引；不要在列上包
+     * UPPER/REPLACE 函数，否则 16 万行主数据会逐行扫描。</p>
+     */
+    private static List<Map<String, Object>> queryGlobalByPns(JdbcTemplate jdbc, String baseSql,
+                                                              String globalUser, Set<String> pns) {
+        if (pns == null || pns.isEmpty()) {
+            return new ArrayList<Map<String, Object>>();
         }
-        return jdbc.queryForList(sql, globalUser, bomUser);
+        List<String> all = new ArrayList<String>(pns);
+        List<Map<String, Object>> out = new ArrayList<Map<String, Object>>();
+        boolean batch = BnImportBatch.isEnabled(jdbc);
+        for (int from = 0; from < all.size(); from += PN_CHUNK) {
+            List<String> chunk = all.subList(from, Math.min(from + PN_CHUNK, all.size()));
+            StringBuilder marks = new StringBuilder();
+            for (int i = 0; i < chunk.size(); i++) {
+                if (i > 0) {
+                    marks.append(',');
+                }
+                marks.append('?');
+            }
+            String sql = baseSql.replace("WHERE UploadUser=? ORDER BY Id",
+                    "WHERE UploadUser=? AND MaterialNo IN (" + marks + ") ORDER BY Id");
+            List<Object> args = new ArrayList<Object>();
+            args.add(globalUser);
+            if (batch) {
+                sql = sql.replaceFirst("WHERE UploadUser=\\?",
+                        "WHERE UploadUser=? AND ImportBatchId = COALESCE("
+                                + "(SELECT ActiveBatchId FROM dbo.BN_ImportActive WHERE UploadUser=?), 0)");
+                args.add(globalUser);
+            }
+            args.addAll(chunk);
+            out.addAll(jdbc.queryForList(sql, args.toArray()));
+        }
+        return out;
     }
 
     /** 全局账号尚未写入 BN_ImportActive 时，按该账号最新批次读，避免误回退到个人旧全量。 */
@@ -185,21 +214,22 @@ public final class BnBomScopedGlobal {
         return out;
     }
 
-    private static List<Map<String, Object>> filterByBom(JdbcTemplate jdbc, String user,
-                                                         List<Map<String, Object>> rows) {
-        Set<String> bom = bomPns(jdbc, user);
-        if (bom.isEmpty()) {
+    private static List<Map<String, Object>> filterByScope(JdbcTemplate jdbc, String user,
+                                                           List<Map<String, Object>> rows) {
+        Set<String> scope = scopedPns(jdbc, user);
+        if (scope.isEmpty()) {
             return new ArrayList<Map<String, Object>>();
         }
         List<Map<String, Object>> out = new ArrayList<Map<String, Object>>();
         for (Map<String, Object> row : rows) {
-            if (bom.contains(BnProdPlanDemandScope.pnKey(pnKey(row.get("MaterialNo"))))) {
+            if (scope.contains(BnProdPlanDemandScope.pnKey(pnKey(row.get("MaterialNo"))))) {
                 out.add(row);
             }
         }
         return out;
     }
 
+    /** 本人 BOM 料号（只含直接 BOM，不含替代组扩展）。 */
     static Set<String> bomPns(JdbcTemplate jdbc, String user) {
         String sql = "SELECT DISTINCT LTRIM(RTRIM(MaterialNo)) AS Pn FROM dbo.BN_BomList "
                 + "WHERE UploadUser=? AND MaterialNo IS NOT NULL AND LTRIM(RTRIM(MaterialNo))<>''";
@@ -214,14 +244,110 @@ public final class BnBomScopedGlobal {
         return out;
     }
 
-    private static String bomExists(JdbcTemplate jdbc, String materialExpr) {
-        String batch = BnImportBatch.isEnabled(jdbc)
-                ? " AND b.ImportBatchId = COALESCE((SELECT ActiveBatchId FROM dbo.BN_ImportActive "
-                + "WHERE UploadUser=?), 0)"
-                : "";
-        return "EXISTS (SELECT 1 FROM dbo.BN_BomList b WHERE b.UploadUser=? " + batch
-                + " AND UPPER(LTRIM(RTRIM(b.MaterialNo)))=UPPER(LTRIM(RTRIM(" + materialExpr + "))))";
+    /**
+     * 取数范围：BOM 直接料号 + 这些料号所在大替代组的全部成员。
+     * 大替代组以全库统一 {@code @RD清洗统一} 为准。
+     */
+    static Set<String> scopedPns(JdbcTemplate jdbc, String user) {
+        Set<String> bom = bomPns(jdbc, user);
+        if (bom.isEmpty()) {
+            return bom;
+        }
+        List<Map<String, Object>> rows;
+        try {
+            rows = BnAltGroupScope.queryForList(jdbc,
+                    "SELECT BomMaterialNo, AltGroup FROM dbo.BN_AltGroup WHERE UploadUser=? "
+                            + "AND BomMaterialNo IS NOT NULL AND AltGroup IS NOT NULL "
+                            + "AND LTRIM(RTRIM(AltGroup))<>''");
+        } catch (RuntimeException ex) {
+            return bom;
+        }
+        Map<String, Set<String>> membersByGroup = new LinkedHashMap<String, Set<String>>();
+        Set<String> hitGroups = new LinkedHashSet<String>();
+        for (Map<String, Object> row : rows) {
+            String pn = BnProdPlanDemandScope.pnKey(pnKey(row.get("BomMaterialNo")));
+            String group = BnProdPlanDemandScope.pnKey(pnKey(row.get("AltGroup")));
+            if (pn.isEmpty() || group.isEmpty()) {
+                continue;
+            }
+            Set<String> members = membersByGroup.get(group);
+            if (members == null) {
+                members = new LinkedHashSet<String>();
+                membersByGroup.put(group, members);
+            }
+            members.add(pn);
+            if (bom.contains(pn)) {
+                hitGroups.add(group);
+            }
+        }
+        Set<String> out = new LinkedHashSet<String>(bom);
+        for (String group : hitGroups) {
+            Set<String> members = membersByGroup.get(group);
+            if (members != null) {
+                out.addAll(members);
+            }
+        }
+        return out;
     }
+
+    /** 按扩展料号集合查询，SQL 中用 {@code {PN_SCOPE}} 占位。 */
+    static List<Map<String, Object>> queryByPns(JdbcTemplate jdbc, String sql, String pnColumn,
+                                                Set<String> pns, Object... leadingArgs) {
+        if (pns == null || pns.isEmpty()) {
+            return new ArrayList<Map<String, Object>>();
+        }
+        List<String> all = new ArrayList<String>(pns);
+        List<Map<String, Object>> out = new ArrayList<Map<String, Object>>();
+        for (int from = 0; from < all.size(); from += PN_CHUNK) {
+            List<String> chunk = all.subList(from, Math.min(from + PN_CHUNK, all.size()));
+            StringBuilder marks = new StringBuilder();
+            for (int i = 0; i < chunk.size(); i++) {
+                if (i > 0) {
+                    marks.append(',');
+                }
+                marks.append('?');
+            }
+            String actual = sql.replace("{PN_SCOPE}", pnColumn + " IN (" + marks + ")");
+            List<Object> args = new ArrayList<Object>();
+            for (Object arg : leadingArgs) {
+                args.add(arg);
+            }
+            args.addAll(chunk);
+            out.addAll(jdbc.queryForList(actual, args.toArray()));
+        }
+        return out;
+    }
+
+    /** 删除本人名下不在扩展范围里的行，返回删除行数。 */
+    static int deleteOutsideScope(JdbcTemplate jdbc, String table, String user, Set<String> scope) {
+        List<Map<String, Object>> rows = BnUserDataScope.queryForList(jdbc,
+                "SELECT Id, MaterialNo FROM dbo." + table + " WHERE UploadUser=?", user);
+        List<Long> ids = new ArrayList<Long>();
+        for (Map<String, Object> row : rows) {
+            String pn = BnProdPlanDemandScope.pnKey(pnKey(row.get("MaterialNo")));
+            if (!scope.contains(pn) && row.get("Id") instanceof Number) {
+                ids.add(Long.valueOf(((Number) row.get("Id")).longValue()));
+            }
+        }
+        int deleted = 0;
+        for (int from = 0; from < ids.size(); from += PN_CHUNK) {
+            List<Long> chunk = ids.subList(from, Math.min(from + PN_CHUNK, ids.size()));
+            StringBuilder marks = new StringBuilder();
+            for (int i = 0; i < chunk.size(); i++) {
+                if (i > 0) {
+                    marks.append(',');
+                }
+                marks.append('?');
+            }
+            List<Object> args = new ArrayList<Object>();
+            args.add(user);
+            args.addAll(chunk);
+            deleted += jdbc.update("DELETE FROM dbo." + table + " WHERE UploadUser=? AND Id IN ("
+                    + marks + ")", args.toArray());
+        }
+        return deleted;
+    }
+
 
     private static BigDecimal dec(Object value) {
         if (value == null) {

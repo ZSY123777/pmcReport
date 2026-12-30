@@ -156,7 +156,10 @@ final class BnZipXlsxFinisher {
                     ? BnWorksheetFormulaFixer.fixInjected(patched)
                     : patched;
             // 登记公式注入时已 formatFormulaBodyForXmlStorage；勿再全表 LET 变换（易损坏分机种 sheet）
-            byte[] patchedXml = BnOoxmlFormulaSanitizer.patchInjectedFormulaWorksheetXml(fixed);
+            String sheetName = job.formulas.isEmpty() ? "" : job.formulas.get(0).sheetName;
+            boolean keepMerged = BnSheetNames.PROD_PLAN.equals(sheetName)
+                    || BnSheetNames.BOM_LIST.equals(sheetName);
+            byte[] patchedXml = BnOoxmlFormulaSanitizer.patchInjectedFormulaWorksheetXml(fixed, keepMerged);
             // 条件格式补 dxfId：POI（SXSSF）不会写，不补则风险文字有、底色无
             out.put(en.getKey(), BnConditionalDxfPatcher.patchWorksheet(patchedXml, riskDxfBase));
         });
