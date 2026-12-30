@@ -7,7 +7,8 @@ import Home from '../deliveryRate/Home.vue'
 
 const app = createApp(Home, {
   kind: 'smt',
-  pageTitle: 'SMT交付达成率'
+  pageTitle: 'SMT交付达成率',
+  useOnlyOffice: true
 })
 
 app.use(ElementPlus, { locale: zhCn })

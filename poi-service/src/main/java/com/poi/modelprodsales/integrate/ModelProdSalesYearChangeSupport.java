@@ -42,6 +42,8 @@ import java.util.zip.ZipOutputStream;
 /**
  * 页面改年度：按产销配置年窗重排列。
  * 格子原来是数的仍写数，原来是公式的按新列改引用。对不上的列不猜。
+ * 改列前先把已经报错的格子写成数值。改列时公式一旦变成 #REF! 也先写成原来的计算结果，再继续后面的格子。
+ * 不用 IFERROR 把报错收成 0 或 0%。
  * 写出后注入当前刷新宏，最后把公式计算设成自动。
  * 不改表头对齐、生成产销这些旧入口。
  */
@@ -84,6 +86,7 @@ public final class ModelProdSalesYearChangeSupport {
         com.poi.bottleneck.BottleneckExcelUtils.removeXssfCalculationChainSafely(workbook);
         prepareSheets(workbook);
         flattenSpecialFormulas(workbook);
+        convertExistingErrors(workbook);
         ModelProdSalesYearWindowSupport.Snapshot snap = yearWindow();
         List<Plan> plans = new ArrayList<Plan>();
         Map<String, int[]> maps = new HashMap<String, int[]>();
@@ -105,6 +108,7 @@ public final class ModelProdSalesYearChangeSupport {
         for (Plan plan : plans) {
             rewrite(plan, maps);
             fillBlankTotals(plan);
+            convertBrokenToValues(plan);
             assertYearWindow(plan, snap);
         }
         return plans.size();
@@ -695,7 +699,7 @@ public final class ModelProdSalesYearChangeSupport {
                 if (snap == null) {
                     continue;
                 }
-                writeSnap(row, n, snap, sheet.getSheetName(), maps);
+                writeSnap(row, n, snap, sheet.getSheetName(), maps, plan);
             }
         }
         for (int n = 0; n < newWidth; n++) {
@@ -885,7 +889,8 @@ public final class ModelProdSalesYearChangeSupport {
         }
     }
 
-    private static void writeSnap(Row row, int col, Snap snap, String sheetName, Map<String, int[]> maps) {
+    private static void writeSnap(Row row, int col, Snap snap, String sheetName,
+                                  Map<String, int[]> maps, Plan plan) {
         Cell cell;
         if (snap.formula != null) {
             cell = row.getCell(col);
@@ -893,7 +898,12 @@ public final class ModelProdSalesYearChangeSupport {
                 cell = row.createCell(col, CellType.FORMULA);
             }
             String shifted = rewriteFormula(snap.formula, sheetName, maps);
-            ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(cell, shifted);
+            rememberCache(plan, row.getRowNum(), col, snap);
+            if ((formulaBroken(shifted) || iferrorMasksError(shifted)) && !keepTotalSum(plan, col, shifted)) {
+                writeCachedNumber(cell, snap);
+            } else {
+                ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(cell, shifted);
+            }
         } else if (snap.type == CellType.NUMERIC) {
             cell = row.getCell(col);
             if (cell == null) {
@@ -915,9 +925,9 @@ public final class ModelProdSalesYearChangeSupport {
         } else if (snap.type == CellType.ERROR) {
             cell = row.getCell(col);
             if (cell == null) {
-                cell = row.createCell(col, CellType.ERROR);
+                cell = row.createCell(col, CellType.NUMERIC);
             }
-            cell.setCellErrorValue(snap.error);
+            writeCachedNumber(cell, snap);
         } else {
             cell = row.getCell(col);
             if (cell == null) {
@@ -927,6 +937,202 @@ public final class ModelProdSalesYearChangeSupport {
         if (snap.style != null) {
             cell.setCellStyle(snap.style);
         }
+    }
+
+    private static void rememberCache(Plan plan, int row, int col, Snap snap) {
+        if (plan == null || snap == null) {
+            return;
+        }
+        if (plan.caches == null) {
+            plan.caches = new HashMap<Long, Snap>();
+        }
+        plan.caches.put(cacheKey(row, col), snap);
+    }
+
+    private static long cacheKey(int row, int col) {
+        return (((long) row) << 16) | (col & 0xffff);
+    }
+
+    /** 改列前：已经报错的格子先写成数值，后面改公式时不再引用错误。 */
+    private static void convertExistingErrors(Workbook workbook) {
+        if (workbook == null) {
+            return;
+        }
+        for (int i = 0; i < workbook.getNumberOfSheets(); i++) {
+            Sheet sheet = workbook.getSheetAt(i);
+            if (sheet == null || !shouldChange(sheet.getSheetName())) {
+                continue;
+            }
+            int lastRow = Math.min(sheet.getLastRowNum(), SCAN_ROW_CAP + 120);
+            for (int r = 0; r <= lastRow; r++) {
+                Row row = sheet.getRow(r);
+                if (row == null) {
+                    continue;
+                }
+                short last = row.getLastCellNum();
+                int scan = Math.min(last < 0 ? 0 : last, SCAN_COL_CAP);
+                for (int c = 0; c < scan; c++) {
+                    Cell cell = row.getCell(c);
+                    if (cell == null) {
+                        continue;
+                    }
+                    if (cellCurrentlyBroken(cell)) {
+                        writeCachedNumber(cell, Snap.of(cell));
+                    }
+                }
+            }
+        }
+    }
+
+    private static boolean cellCurrentlyBroken(Cell cell) {
+        if (cell == null) {
+            return false;
+        }
+        if (cell.getCellType() == CellType.ERROR) {
+            return true;
+        }
+        if (cell.getCellType() != CellType.FORMULA) {
+            return false;
+        }
+        String formula = null;
+        try {
+            formula = ModelProdSalesExcelFormula.getCellFormulaPreservingNewlines(cell);
+        } catch (RuntimeException ignored) {
+            formula = null;
+        }
+        if (formulaBroken(formula) || iferrorMasksError(formula)) {
+            return true;
+        }
+        try {
+            return cell.getCachedFormulaResultType() == CellType.ERROR;
+        } catch (RuntimeException ignored) {
+            return false;
+        }
+    }
+
+    /** IFERROR 把 #REF! 这类错误收成 0 或 0% 时，仍按报错格处理。 */
+    private static boolean iferrorMasksError(String formula) {
+        if (formula == null || formula.isEmpty()) {
+            return false;
+        }
+        String upper = formula.toUpperCase(java.util.Locale.ROOT);
+        return upper.contains("IFERROR(") && formulaBroken(formula);
+    }
+
+    private static boolean keepTotalSum(Plan plan, int col, String formula) {
+        if (plan == null || col != plan.totalCol || formula == null) {
+            return false;
+        }
+        return formula.toUpperCase(java.util.Locale.ROOT).contains("SUM(");
+    }
+
+    /** 补 Total 之后若仍有报错格，再写成原来的计算结果，没有缓存就写 0。 */
+    private static void convertBrokenToValues(Plan plan) {
+        Sheet sheet = plan.sheet;
+        int lastRow = Math.max(plan.lastRow, Math.min(sheet.getLastRowNum(), plan.headerRow + SCAN_ROW_CAP));
+        int lastCol = Math.min(Math.max(plan.titles.size(), 1), SCAN_COL_CAP);
+        for (int r = 0; r <= lastRow; r++) {
+            if (plan.headerRows.contains(Integer.valueOf(r))) {
+                continue;
+            }
+            Row row = sheet.getRow(r);
+            if (row == null) {
+                continue;
+            }
+            short last = row.getLastCellNum();
+            int scan = Math.min(last < 0 ? 0 : last, lastCol);
+            for (int c = 0; c < scan; c++) {
+                Cell cell = row.getCell(c);
+                if (cell == null) {
+                    continue;
+                }
+                Snap cache = plan.caches == null ? null : plan.caches.get(cacheKey(r, c));
+                if (cell.getCellType() == CellType.ERROR) {
+                    writeCachedNumber(cell, cache);
+                    continue;
+                }
+                if (cell.getCellType() != CellType.FORMULA) {
+                    continue;
+                }
+                String formula = null;
+                try {
+                    formula = ModelProdSalesExcelFormula.getCellFormulaPreservingNewlines(cell);
+                } catch (RuntimeException ignored) {
+                    formula = null;
+                }
+                if (!formulaBroken(formula) && !iferrorMasksError(formula)) {
+                    continue;
+                }
+                writeCachedNumber(cell, cache);
+            }
+        }
+    }
+
+    private static boolean formulaBroken(String formula) {
+        if (formula == null || formula.isEmpty()) {
+            return false;
+        }
+        String upper = formula.toUpperCase(java.util.Locale.ROOT);
+        return upper.contains("#REF!")
+                || upper.contains("#VALUE!")
+                || upper.contains("#N/A")
+                || upper.contains("#DIV/0!")
+                || upper.contains("#NAME?")
+                || upper.contains("#NULL!")
+                || upper.contains("#NUM!");
+    }
+
+    private static void writeCachedNumber(Cell cell, Snap cache) {
+        CellStyle style = cell.getCellStyle();
+        wipeCell(cell);
+        Double parsed = cache == null ? null : parseCachedNumber(cache);
+        if (parsed != null) {
+            cell.setCellValue(parsed.doubleValue());
+        } else if (cache != null && cache.hasCachedBool) {
+            cell.setCellValue(cache.bool);
+        } else if (cache != null && cache.hasCachedString && cache.text != null && !cache.text.isEmpty()
+                && !looksLikeErrorText(cache.text)) {
+            cell.setCellValue(cache.text);
+        } else {
+            cell.setCellValue(0d);
+        }
+        if (style != null) {
+            cell.setCellStyle(style);
+        }
+    }
+
+    private static Double parseCachedNumber(Snap cache) {
+        if (cache == null) {
+            return null;
+        }
+        if (cache.hasCachedNumber) {
+            return Double.valueOf(cache.number);
+        }
+        if (!cache.hasCachedString || cache.text == null) {
+            return null;
+        }
+        String text = cache.text.trim();
+        if (text.isEmpty() || looksLikeErrorText(text)) {
+            return null;
+        }
+        boolean percent = text.endsWith("%");
+        if (percent) {
+            text = text.substring(0, text.length() - 1).trim();
+        }
+        try {
+            double value = Double.parseDouble(text);
+            return Double.valueOf(percent ? value / 100d : value);
+        } catch (NumberFormatException ignored) {
+            return null;
+        }
+    }
+
+    private static boolean looksLikeErrorText(String text) {
+        if (text == null) {
+            return false;
+        }
+        String upper = text.trim().toUpperCase(java.util.Locale.ROOT);
+        return upper.startsWith("#");
     }
 
     static String rewriteFormula(String formula, String currentSheet, Map<String, int[]> maps) {
@@ -1058,7 +1264,8 @@ public final class ModelProdSalesYearChangeSupport {
         String monthLast = ModelProdSalesExcelUtils.colLetterFromIndex(
                 plan.monthCols.get(plan.monthCols.size() - 1).intValue());
         int catCol = categoryCol(plan);
-        for (int r = plan.headerRow + 1; r <= plan.lastRow; r++) {
+        int lastRow = Math.max(plan.lastRow, Math.min(sheet.getLastRowNum(), plan.headerRow + SCAN_ROW_CAP));
+        for (int r = 0; r <= lastRow; r++) {
             if (plan.headerRows.contains(Integer.valueOf(r))) {
                 continue;
             }
@@ -1115,7 +1322,8 @@ public final class ModelProdSalesYearChangeSupport {
                 }
             } else if (total.getCellType() == CellType.FORMULA) {
                 String formula = ModelProdSalesExcelFormula.getCellFormulaPreservingNewlines(total);
-                if (formula != null && formula.toUpperCase(java.util.Locale.ROOT).contains("SUM(")) {
+                String upper = formula == null ? "" : formula.toUpperCase(java.util.Locale.ROOT);
+                if (upper.contains("SUM(") || upper.contains("#REF!")) {
                     ModelProdSalesExcelFormula.setCellFormulaPreservingNewlines(
                             total, ModelProdSalesExcelFormula.sumRowRange(monthFirst, monthLast, excelRow));
                 }
@@ -1199,6 +1407,7 @@ public final class ModelProdSalesYearChangeSupport {
         private Map<String, int[]> weekColsByMonth;
         private int totalCol;
         private boolean fillWeekMonthSum;
+        private Map<Long, Snap> caches;
     }
 
     private static final class Snap {
@@ -1210,9 +1419,13 @@ public final class ModelProdSalesYearChangeSupport {
         private final String formula;
         private final boolean bool;
         private final byte error;
+        private final boolean hasCachedNumber;
+        private final boolean hasCachedBool;
+        private final boolean hasCachedString;
 
         private Snap(int col, CellType type, CellStyle style, double number, String text,
-                     String formula, boolean bool, byte error) {
+                     String formula, boolean bool, byte error,
+                     boolean hasCachedNumber, boolean hasCachedBool, boolean hasCachedString) {
             this.col = col;
             this.type = type;
             this.style = style;
@@ -1221,6 +1434,9 @@ public final class ModelProdSalesYearChangeSupport {
             this.formula = formula;
             this.bool = bool;
             this.error = error;
+            this.hasCachedNumber = hasCachedNumber;
+            this.hasCachedBool = hasCachedBool;
+            this.hasCachedString = hasCachedString;
         }
 
         private static Snap of(Cell cell) {
@@ -1230,6 +1446,9 @@ public final class ModelProdSalesYearChangeSupport {
             String text = "";
             boolean bool = false;
             byte error = 0;
+            boolean hasCachedNumber = false;
+            boolean hasCachedBool = false;
+            boolean hasCachedString = false;
             if (type == CellType.FORMULA) {
                 try {
                     formula = ModelProdSalesExcelFormula.getCellFormulaPreservingNewlines(cell);
@@ -1243,8 +1462,26 @@ public final class ModelProdSalesYearChangeSupport {
                         formula = null;
                     }
                 }
+                try {
+                    CellType cached = cell.getCachedFormulaResultType();
+                    boolean remembered = ModelProdSalesExcelFormula.hasRememberedNumeric(cell)
+                            || hasStoredCache(cell);
+                    if (cached == CellType.NUMERIC && remembered) {
+                        number = cell.getNumericCellValue();
+                        hasCachedNumber = true;
+                    } else if (cached == CellType.BOOLEAN) {
+                        bool = cell.getBooleanCellValue();
+                        hasCachedBool = true;
+                    } else if (cached == CellType.STRING) {
+                        text = cell.getStringCellValue();
+                        hasCachedString = text != null && !text.isEmpty();
+                    }
+                } catch (RuntimeException ignored) {
+                    // 没有缓存就在转数值时写 0
+                }
             } else if (type == CellType.NUMERIC) {
                 number = cell.getNumericCellValue();
+                hasCachedNumber = true;
             } else if (type == CellType.STRING) {
                 text = cell.getStringCellValue();
             } else if (type == CellType.BOOLEAN) {
@@ -1252,7 +1489,16 @@ public final class ModelProdSalesYearChangeSupport {
             } else if (type == CellType.ERROR) {
                 error = cell.getErrorCellValue();
             }
-            return new Snap(cell.getColumnIndex(), type, cell.getCellStyle(), number, text, formula, bool, error);
+            return new Snap(cell.getColumnIndex(), type, cell.getCellStyle(), number, text, formula, bool, error,
+                    hasCachedNumber, hasCachedBool, hasCachedString);
+        }
+
+        private static boolean hasStoredCache(Cell cell) {
+            if (!(cell instanceof XSSFCell)) {
+                return false;
+            }
+            CTCell ct = ((XSSFCell) cell).getCTCell();
+            return ct != null && ct.isSetV() && ct.getV() != null && !ct.getV().trim().isEmpty();
         }
     }
 }

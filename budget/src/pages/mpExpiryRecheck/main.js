@@ -7,7 +7,8 @@ import Home from '../deliveryRate/Home.vue'
 
 const app = createApp(Home, {
   kind: 'expiry',
-  pageTitle: '过期重检'
+  pageTitle: '过期重检',
+  useOnlyOffice: true
 })
 
 app.use(ElementPlus, { locale: zhCn })

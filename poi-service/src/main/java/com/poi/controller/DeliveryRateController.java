@@ -97,6 +97,53 @@ public class DeliveryRateController {
         }
     }
 
+    @GetMapping("/versions/{id}/workbook")
+    public void downloadWorkbook(@PathVariable("id") long id,
+                                 @RequestParam("kind") String kind,
+                                 @RequestParam(value = "sheet", required = false) String sheet,
+                                 HttpServletResponse response) {
+        try {
+            byte[] bytes = deliveryRateService.workbookForOnlyOffice(id, kind, sheet);
+            String fileName = deliveryRateService.workbookFileNameForOnlyOffice(id, kind);
+            writeWorkbook(response, fileName, bytes);
+        } catch (IllegalArgumentException e) {
+            writeDownloadError(response, HttpServletResponse.SC_BAD_REQUEST, e.getMessage());
+        } catch (Exception e) {
+            writeDownloadError(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "打开失败");
+        }
+    }
+
+    @GetMapping("/versions/{id}/sheets")
+    public Result<Map<String, Object>> sheets(@PathVariable("id") long id,
+                                              @RequestParam("kind") String kind) {
+        try {
+            return Result.success(deliveryRateService.sheetInfoForOnlyOffice(id, kind));
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        }
+    }
+
+    @PostMapping("/versions/workbook")
+    public Result<Map<String, Object>> saveWorkbook(@RequestParam("kind") String kind,
+                                                    @RequestParam("file") MultipartFile file,
+                                                    @RequestParam(value = "remark", required = false) String remark,
+                                                    @RequestParam(value = "fileName", required = false) String fileName,
+                                                    HttpServletRequest request) {
+        try {
+            byte[] bytes = file == null ? null : file.getBytes();
+            String name = fileName;
+            if ((name == null || name.trim().isEmpty()) && file != null) {
+                name = file.getOriginalFilename();
+            }
+            Map<String, Object> data = deliveryRateService.saveWorkbook(kind, remark, name, bytes, username(request));
+            return Result.success("已另存为新版本", data);
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            return Result.error("保存失败");
+        }
+    }
+
     @GetMapping("/versions/{id}/original")
     public void downloadOriginal(@PathVariable("id") long id,
                                  @RequestParam("kind") String kind,
@@ -194,6 +241,20 @@ public class DeliveryRateController {
         } catch (Exception e) {
             writeDownloadError(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "下载失败");
         }
+    }
+
+    private static void writeWorkbook(HttpServletResponse response, String fileName, byte[] bytes) throws Exception {
+        String encoded = URLEncoder.encode(fileName, StandardCharsets.UTF_8).replace("+", "%20");
+        String asciiFallback = fileName.replaceAll("[^\\x00-\\x7F]", "_");
+        if (asciiFallback.isEmpty()) {
+            asciiFallback = "delivery.xlsx";
+        }
+        response.setContentType("application/octet-stream");
+        response.setHeader("Content-Disposition",
+                "attachment; filename=\"" + asciiFallback + "\"; filename*=UTF-8''" + encoded);
+        response.setContentLength(bytes.length);
+        response.getOutputStream().write(bytes);
+        response.getOutputStream().flush();
     }
 
     private static void writeDownloadError(HttpServletResponse response, int status, String message) {

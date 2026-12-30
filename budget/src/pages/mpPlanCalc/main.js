@@ -7,7 +7,8 @@ import Home from '../deliveryRate/Home.vue'
 
 const app = createApp(Home, {
   kind: 'plancalc',
-  pageTitle: '物料计划'
+  pageTitle: '物料计划',
+  useOnlyOffice: true
 })
 
 app.use(ElementPlus, { locale: zhCn })

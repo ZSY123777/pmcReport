@@ -38,7 +38,7 @@ import java.util.concurrent.Executors;
  * Excel 在线编辑：上传整本 xlsx，用服务器上的 ONLYOFFICE 打开。
  *
  * <p>下载和保存回调走 {@code pva.onlyoffice.callback-base-url}。本地开发时这条地址
- * 是 {@code http://10.162.122.141/pva-dev}，nginx 转到 SSH 隧道 19080，再到本机 8082。
+ * 是 {@code http://10.162.122.141/pva-dev-19081}，nginx 转到 SSH 隧道 19081，再到本机 8082。
  * 不按采购裁行，回传的文件整本覆盖存档。</p>
  */
 @Slf4j
@@ -131,6 +131,29 @@ public class OoExcelController {
             return Result.error(e.getMessage());
         } catch (Exception e) {
             log.warn("项目信息在线表上传失败 actor={}: {}", actor, e.getMessage());
+            return Result.error("打开失败：" + e.getMessage());
+        }
+    }
+
+    /** SMT / PCB 交付达成率：临时交给 ONLYOFFICE 打开，不进「Excel 在线编辑」列表。 */
+    @PostMapping("/delivery/upload")
+    public Result<Map<String, Object>> uploadDelivery(@RequestParam("file") MultipartFile file,
+                                                      HttpServletRequest request) {
+        String actor = username(request);
+        if (!StringUtils.hasText(actor)) {
+            return Result.error("请先登录");
+        }
+        try {
+            if (file == null || file.isEmpty()) {
+                return Result.error("文件不能为空");
+            }
+            Map<String, Object> item = store.saveHiddenBytes(
+                    file.getBytes(), file.getOriginalFilename(), actor, "delivery-rate");
+            return Result.success("已打开", item);
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            log.warn("交付达成率在线表上传失败 actor={}: {}", actor, e.getMessage());
             return Result.error("打开失败：" + e.getMessage());
         }
     }

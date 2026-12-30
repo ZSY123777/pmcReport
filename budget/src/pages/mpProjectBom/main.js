@@ -7,7 +7,8 @@ import Home from '../deliveryRate/Home.vue'
 
 const app = createApp(Home, {
   kind: 'projbom',
-  pageTitle: '项目BOM清单'
+  pageTitle: '项目BOM清单',
+  useOnlyOffice: true
 })
 
 app.use(ElementPlus, { locale: zhCn })

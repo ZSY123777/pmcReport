@@ -85,10 +85,11 @@ pva:
   #
   # 链路：
   #   浏览器(你电脑) → DS(10.162.122.141:19000)
-  #                  → DS 拉文件/保存回调 http://10.162.122.141/pva-dev/pva-api
-  #                  → nginx(80) 去掉 /pva-dev 前缀 → 127.0.0.1:19080/pva-api
-  #                  → 服务器 19080（SSH 反向隧道，MobaXterm）
+  #                  → DS 拉文件/保存回调 http://10.162.122.141/pva-dev-19081/pva-api
+  #                  → nginx(80) 去掉 /pva-dev-19081 前缀 → 127.0.0.1:19081/pva-api
+  #                  → 服务器 19081（SSH 反向隧道，MobaXterm）
   #                  → 你电脑 127.0.0.1:8082（本地 pva-service）
+  #                  旧入口 /pva-dev → 19080 保持不动，给原来那条隧道用。
   #
   # ⚠️ 为什么用 10.162.122.141 而不是 172.17.0.1：
   #    172.17.0.1 是 docker0 网关，宿主机能访问，但**容器内不一定能通**
@@ -96,27 +97,27 @@ pva:
   #    因为 nginx 监听 0.0.0.0:80，容器一定能访问。
   #
   # 启动前必须先建立隧道（MobaXterm → Tunneling → Remote port forwarding）：
-  #   Remote server 10.162.122.141 : 19080
+  #   Remote server 10.162.122.141 : 19081
   #   Local server  127.0.0.1       : 8082
   #   SSH server    10.162.122.141  用户 l
-  # 服务器上需有 nginx snippet（把 /pva-dev/ 前缀剥掉后转给隧道）：
-  #   location ^~ /pva-dev/ {
-  #       rewrite ^/pva-dev/(.*)$ /$1 break;
-  #       proxy_pass http://127.0.0.1:19080;
+  # 服务器上需另有 nginx snippet（不要改旧的 /pva-dev → 19080）：
+  #   location ^~ /pva-dev-19081/ {
+  #       rewrite ^/pva-dev-19081/(.*)$ /$1 break;
+  #       proxy_pass http://127.0.0.1:19081;
   #       ...
   #   }
   #
   # 配置好后自检（服务器上执行，期望 200）：
-  #   curl -s -o /dev/null -w "%{http_code}\n" http://172.17.0.1/pva-dev/pva-api/health
+  #   curl -s -o /dev/null -w "%{http_code}\n" http://172.17.0.1/pva-dev-19081/pva-api/health
   #
-  # 为什么用 /pva-dev 而不是直连 19080：
+  # 为什么用 /pva-dev-19081 而不是直连 19081：
   #   隧道默认只绑 127.0.0.1，容器访问不到；走 nginx 80 是唯一不需要
   #   改 sshd GatewayPorts 的办法（改 sshd 会影响服务器其他 SSH 隧道）。
   # ─────────────────────────────────────────────────────────────
   onlyoffice:
     enabled: ${ONLYOFFICE_ENABLED:true}
     server-url: ${ONLYOFFICE_SERVER_URL:http://10.162.122.141:19000}
-    callback-base-url: ${ONLYOFFICE_CALLBACK_BASE:http://10.162.122.141/pva-dev}
+    callback-base-url: ${ONLYOFFICE_CALLBACK_BASE:http://10.162.122.141/pva-dev-19081}
     secret: ${ONLYOFFICE_SECRET:pva-onlyoffice-2026-11-dev-secret}
     # DS 自己的 JWT（容器环境变量 JWT_ENABLED / JWT_SECRET）。
     # 10.0.0.1 离线包默认 JWT_ENABLED=false，故这里也是 false；

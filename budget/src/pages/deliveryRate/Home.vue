@@ -9,7 +9,7 @@
           class="dr-version paper-input"
           placeholder="选择版本"
           filterable
-          @change="loadVersion"
+          @change="onPickVersion"
         >
           <el-option
             v-for="item in versions"
@@ -69,12 +69,35 @@
           :disabled="downloadingTemplate"
           @click="downloadTemplate"
         >{{ downloadingTemplate ? '下载中…' : '下载模板' }}</button>
+        <el-select
+          v-if="useOnlyOffice && currentId"
+          v-model="defaultSheet"
+          class="dr-sheet-pick paper-input"
+          placeholder="默认展示的表"
+          clearable
+          filterable
+          @change="onDefaultSheetChange"
+        >
+          <el-option
+            v-for="name in sheetNames"
+            :key="name"
+            :label="name"
+            :value="name"
+          />
+        </el-select>
         <el-input
-          v-if="showRemark"
+          v-if="showRemark && !ooEditing"
           v-model="remark"
           class="dr-remark paper-input"
           clearable
           placeholder="备注可选"
+        />
+        <el-input
+          v-if="useOnlyOffice && ooEditing"
+          v-model="editorRemark"
+          class="dr-remark paper-input"
+          clearable
+          placeholder="新版本备注"
         />
         <el-upload
           :auto-upload="false"
@@ -95,11 +118,32 @@
           @click="downloadOriginal"
         >{{ downloading ? '下载中…' : '下载' }}</button>
         <button
-          v-if="showEditor && headers.length"
+          v-if="showEditor && headers.length && !useOnlyOffice"
           type="button"
           class="dr-btn dr-btn--ghost"
           @click="openEditor"
         >编辑</button>
+        <button
+          v-if="useOnlyOffice && showEditor && currentId && !ooEditing"
+          type="button"
+          class="dr-btn dr-btn--ghost"
+          :disabled="ooOpening || !!ooError"
+          @click="openOnlyOfficeEditor"
+        >编辑</button>
+        <button
+          v-if="useOnlyOffice && ooEditing"
+          type="button"
+          class="dr-btn dr-btn--ghost"
+          :disabled="saving"
+          @click="cancelOnlyOfficeEditor"
+        >取消</button>
+        <button
+          v-if="useOnlyOffice && ooEditing"
+          type="button"
+          class="dr-btn dr-btn--primary"
+          :disabled="saving"
+          @click="saveOnlyOfficeEditor"
+        >{{ saving ? '保存中…' : '另存为新版本' }}</button>
         <button
           v-if="checkDupInColumn && headers.length"
           type="button"
@@ -116,7 +160,19 @@
       </div>
     </header>
 
-    <section v-if="headers.length && compactTable" class="dr-normal-table">
+    <section v-if="useOnlyOffice && currentId" class="dr-oo">
+      <p v-if="ooError" class="dr-oo-error">{{ ooError }}</p>
+      <p v-else-if="ooOpening || !ooSrc" class="dr-oo-wait">正在打开表格…</p>
+      <iframe
+        v-if="ooSrc"
+        :key="ooSrc"
+        ref="ooFrame"
+        class="dr-oo-frame"
+        :src="ooSrc"
+        title="在线表格"
+      />
+    </section>
+    <section v-else-if="headers.length && compactTable" class="dr-normal-table">
       <el-table
         :data="normalTableRows"
         border
@@ -164,7 +220,7 @@
         />
       </div>
     </section>
-    <section v-else-if="headers.length" class="dr-sheet">
+    <section v-else-if="headers.length && !useOnlyOffice" class="dr-sheet">
       <table>
         <colgroup>
           <col style="width: 56px" />
@@ -400,6 +456,7 @@
     </el-dialog>
 
     <el-dialog
+      v-if="!useOnlyOffice"
       v-model="editorOpen"
       title="线上 Excel"
       width="96%"
@@ -443,6 +500,18 @@ import {
   listDeliveryVersions,
   saveDeliveryGrid
 } from './api'
+import { relayoutOnlyOfficeIframe } from '../pvaShared/onlyOfficeRelayout'
+import {
+  deleteOoFile,
+  fetchDeliverySheets,
+  fetchDeliveryWorkbook,
+  getOnlyOfficeScope,
+  onlyOfficeFrameUrl,
+  readDefaultSheet,
+  saveDeliveryWorkbook,
+  uploadDeliveryWorkbook,
+  writeDefaultSheet
+} from './onlyOffice'
 
 export default {
   name: 'DeliveryRateHome',
@@ -461,7 +530,8 @@ export default {
     showEditor: { type: Boolean, default: true },
     showRemark: { type: Boolean, default: true },
     compactTable: { type: Boolean, default: false },
-    sapModelQuery: { type: Boolean, default: false }
+    sapModelQuery: { type: Boolean, default: false },
+    useOnlyOffice: { type: Boolean, default: false }
   },
   data() {
     return {
@@ -509,7 +579,17 @@ export default {
       versionPageSize: 100,
       sapModelScope: 'personal',
       sapModelView: 'current',
-      sapModelSourceRows: []
+      sapModelSourceRows: [],
+      ooSrc: '',
+      ooFileId: '',
+      ooOpening: false,
+      ooError: '',
+      ooEditing: false,
+      ooEnabled: true,
+      sheetNames: [],
+      defaultSheet: '',
+      activeSheet: '',
+      _ooRelayoutState: { lastDpr: undefined }
     }
   },
   computed: {
@@ -648,16 +728,41 @@ export default {
     }
   },
   mounted() {
+    if (this.useOnlyOffice) {
+      this.defaultSheet = readDefaultSheet(this.kind, getUsername())
+    }
     this.refreshVersions()
     this._closeFilter = () => {
       this.filterOpen = false
     }
     window.addEventListener('click', this._closeFilter)
+    if (this.useOnlyOffice) {
+      this._onOoMsg = (event) => {
+        if (event.origin !== window.location.origin) return
+        const data = event.data
+        if (!data || typeof data !== 'object') return
+        if (data.type === 'pva-editor-ready') {
+          this.onOnlyOfficeReady()
+        } else if (data.type === 'pva-user-save' && this.ooEditing) {
+          this.saveOnlyOfficeEditor()
+        }
+      }
+      window.addEventListener('message', this._onOoMsg)
+      this._onOoResize = () => {
+        clearTimeout(this._ooRelayoutTimer)
+        this._ooRelayoutTimer = setTimeout(() => this.relayoutOnlyOffice(), 180)
+      }
+      window.addEventListener('resize', this._onOoResize)
+    }
   },
   beforeUnmount() {
     window.removeEventListener('click', this._closeFilter)
     window.removeEventListener('mousemove', this._onResizeMove)
     window.removeEventListener('mouseup', this._onResizeUp)
+    if (this._onOoMsg) window.removeEventListener('message', this._onOoMsg)
+    if (this._onOoResize) window.removeEventListener('resize', this._onOoResize)
+    clearTimeout(this._ooRelayoutTimer)
+    this.closeOnlyOfficeFile()
   },
   methods: {
     async focusVersion(data) {
@@ -708,12 +813,16 @@ export default {
           this.rows = []
           this.meta = {}
           this.tablePage = 1
+          this.closeOnlyOfficeFile()
         }
       } catch (e) {
         ElMessage.error(e.message || '版本列表加载失败')
       } finally {
         this.loading = false
       }
+    },
+    async onPickVersion(id) {
+      await this.loadVersion(id)
     },
     async loadVersion(id) {
       if (!id) return
@@ -739,6 +848,10 @@ export default {
           this.widths = data.colWidths.slice()
         } else {
           this.widths = this.measureWidths()
+        }
+        if (this.useOnlyOffice) {
+          this.ooEditing = false
+          await this.openOnlyOffice('view')
         }
       } catch (e) {
         ElMessage.error(e.message || '版本加载失败')
@@ -922,6 +1035,7 @@ export default {
       try {
         await deleteDeliveryVersion(this.kind, this.currentId)
         this.currentId = null
+        this.closeOnlyOfficeFile()
         await this.refreshVersions()
         ElMessage.success('已删除')
       } catch (e) {
@@ -951,6 +1065,136 @@ export default {
     openEditor() {
       this.editorRemark = ''
       this.editorOpen = true
+    },
+    ooWindow() {
+      const frame = this.$refs.ooFrame
+      try {
+        return frame && frame.contentWindow
+      } catch (e) {
+        return null
+      }
+    },
+    relayoutOnlyOffice() {
+      relayoutOnlyOfficeIframe(this.$el, '.dr-oo-frame', this._ooRelayoutState)
+    },
+    closeOnlyOfficeFile() {
+      const id = this.ooFileId
+      this.ooSrc = ''
+      this.ooFileId = ''
+      this.ooOpening = false
+      this.ooEditing = false
+      if (id) deleteOoFile(id)
+    },
+    async openOnlyOffice(mode) {
+      if (!this.useOnlyOffice || !this.currentId) return
+      this.ooOpening = true
+      this.ooError = ''
+      const previous = this.ooFileId
+      this.ooSrc = ''
+      try {
+        const scope = await getOnlyOfficeScope()
+        this.ooEnabled = !!(scope && scope.onlyoffice)
+        if (!this.ooEnabled) {
+          this.ooError = 'ONLYOFFICE 未启用，上传、切版本、下载、删除仍可用。'
+          return
+        }
+        const sheetInfo = await fetchDeliverySheets(this.kind, this.currentId)
+        this.sheetNames = Array.isArray(sheetInfo && sheetInfo.sheets) ? sheetInfo.sheets : []
+        this.activeSheet = (sheetInfo && sheetInfo.activeSheet) || ''
+        const want = String(this.defaultSheet || '').trim()
+        if (want && this.sheetNames.length && this.sheetNames.indexOf(want) < 0) {
+          ElMessage.warning(`当前版本没有「${want}」，已按工作簿原来的表打开`)
+        }
+        const blob = await fetchDeliveryWorkbook(
+          this.kind,
+          this.currentId,
+          want && this.sheetNames.indexOf(want) >= 0 ? want : ''
+        )
+        const fileName = (this.meta && this.meta.fileName) || 'delivery.xlsx'
+        const lower = String(fileName).toLowerCase()
+        const openName = lower.endsWith('.xls') && !lower.endsWith('.xlsx') && !lower.endsWith('.xlsm')
+          ? `${fileName.replace(/\.xls$/i, '')}.xlsx`
+          : (fileName || 'delivery.xlsx')
+        const file = new File([blob], openName, {
+          type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        })
+        const item = await uploadDeliveryWorkbook(file)
+        if (!item || !item.id) throw new Error('在线表没有打开')
+        this.ooFileId = item.id
+        this.ooEditing = mode === 'edit'
+        this.ooSrc = onlyOfficeFrameUrl(item.id, this.ooEditing ? 'edit' : 'view')
+        if (previous && previous !== item.id) deleteOoFile(previous)
+      } catch (e) {
+        this.ooError = e.message || '在线表打开失败'
+        this.ooSrc = ''
+      } finally {
+        this.ooOpening = false
+      }
+    },
+    onOnlyOfficeReady() {
+      this.relayoutOnlyOffice()
+      this.applyDefaultSheet()
+    },
+    applyDefaultSheet() {
+      const want = String(this.defaultSheet || '').trim()
+      if (!want) return
+      if (this.sheetNames.length && this.sheetNames.indexOf(want) < 0) {
+        ElMessage.warning(`当前版本没有「${want}」，已按工作簿原来的表打开`)
+        return
+      }
+      const win = this.ooWindow()
+      if (!win || typeof win.pvaActivateSheet !== 'function') return
+      win.pvaActivateSheet(want, (result) => {
+        if (result && result.missing) {
+          ElMessage.warning(`当前版本没有「${want}」，已按工作簿原来的表打开`)
+        }
+      })
+    },
+    async onDefaultSheetChange(value) {
+      const name = String(value || '').trim()
+      this.defaultSheet = name
+      writeDefaultSheet(this.kind, getUsername(), name)
+      if (!this.currentId) return
+      await this.openOnlyOffice(this.ooEditing ? 'edit' : 'view')
+    },
+    applySheetName(name) {
+      const win = this.ooWindow()
+      if (!win || typeof win.pvaActivateSheet !== 'function') return
+      win.pvaActivateSheet(name)
+    },
+    async openOnlyOfficeEditor() {
+      this.editorRemark = ''
+      await this.openOnlyOffice('edit')
+    },
+    async cancelOnlyOfficeEditor() {
+      this.editorRemark = ''
+      this.ooEditing = false
+      await this.openOnlyOffice('view')
+    },
+    async saveOnlyOfficeEditor() {
+      if (!this.useOnlyOffice || !this.ooEditing || this.saving) return
+      const win = this.ooWindow()
+      if (!win || typeof win.pvaExportWorkbook !== 'function') {
+        ElMessage.error('编辑器还不能导出当前表，请取消后重新打开再试')
+        return
+      }
+      this.saving = true
+      try {
+        const blob = await win.pvaExportWorkbook()
+        const fileName = (this.meta && this.meta.fileName) || '线上编辑.xlsx'
+        const file = new File([blob], fileName, {
+          type: blob.type || 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        })
+        const data = await saveDeliveryWorkbook(this.kind, file, this.editorRemark, fileName)
+        this.ooEditing = false
+        this.editorRemark = ''
+        ElMessage.success(`已另存为 v${data.versionNo}`)
+        await this.focusVersion(data)
+      } catch (e) {
+        ElMessage.error(e.message || '保存失败')
+      } finally {
+        this.saving = false
+      }
     },
     async saveEditor() {
       const grid = this.$refs.sheetRef && this.$refs.sheetRef.readGrid()
@@ -1233,6 +1477,40 @@ export default {
 
 .dr-version {
   width: 260px;
+}
+
+.dr-sheet-pick {
+  width: 180px;
+}
+
+.dr-oo {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  background: var(--paper-surface);
+  border: 1px solid var(--paper-border);
+  border-radius: 14px;
+  box-shadow: var(--paper-shadow);
+  overflow: hidden;
+}
+
+.dr-oo-frame {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  display: block;
+}
+
+.dr-oo-error,
+.dr-oo-wait {
+  margin: 0;
+  padding: 28px 16px;
+  text-align: center;
+  color: var(--paper-text-secondary);
+}
+
+.dr-oo-error {
+  color: #9a4a3a;
 }
 
 .dr-remark {
@@ -1650,7 +1928,8 @@ th:focus-within .dr-th,
   }
 
   .dr-version,
-  .dr-remark {
+  .dr-remark,
+  .dr-sheet-pick {
     width: 100%;
   }
 }

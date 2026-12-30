@@ -7,7 +7,8 @@ import Home from '../deliveryRate/Home.vue'
 
 const app = createApp(Home, {
   kind: 'outsource',
-  pageTitle: '外协调料'
+  pageTitle: '外协调料',
+  useOnlyOffice: true
 })
 
 app.use(ElementPlus, { locale: zhCn })

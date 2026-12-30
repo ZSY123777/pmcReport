@@ -7,7 +7,8 @@ import Home from '../deliveryRate/Home.vue'
 
 const app = createApp(Home, {
   kind: 'inventory',
-  pageTitle: '盘点结果'
+  pageTitle: '盘点结果',
+  useOnlyOffice: true
 })
 
 app.use(ElementPlus, { locale: zhCn })

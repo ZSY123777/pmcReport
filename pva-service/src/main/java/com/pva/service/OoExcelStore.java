@@ -72,7 +72,7 @@ public class OoExcelStore {
             if (entry == null || !isSafeId(str(entry.get("id")))) {
                 continue;
             }
-            if ("mps-suite".equals(str(entry.get("kind")))) {
+            if (hiddenKind(str(entry.get("kind")))) {
                 continue;
             }
             result.add(toItem(entry));
@@ -288,9 +288,58 @@ public class OoExcelStore {
         }
     }
 
+    /** 项目信息、交付达成率的临时打开文件，不进「Excel 在线编辑」列表。 */
+    public synchronized Map<String, Object> saveHiddenBytes(byte[] data, String fileName, String uploader, String kind)
+            throws IOException {
+        return saveBytes(data, fileName, uploader, kind);
+    }
+
     private void trim(List<Map<String, Object>> index) {
         dropOldest(index, "mps-suite", 20, true);
-        dropOldest(index, "mps-suite", MAX_KEEP, false);
+        dropOldest(index, "delivery-rate", 20, true);
+        dropOldestListed(index, MAX_KEEP);
+    }
+
+    private static boolean hiddenKind(String kind) {
+        return "mps-suite".equals(kind) || "delivery-rate".equals(kind);
+    }
+
+    /** 只裁「Excel 在线编辑」列表里的文件，临时打开文件另计。 */
+    private void dropOldestListed(List<Map<String, Object>> index, int max) {
+        int count = 0;
+        for (Map<String, Object> row : index) {
+            if (row != null && !hiddenKind(str(row.get("kind")))) {
+                count++;
+            }
+        }
+        while (count > max) {
+            boolean removed = false;
+            for (int i = index.size() - 1; i >= 0; i--) {
+                Map<String, Object> row = index.get(i);
+                if (row == null) {
+                    index.remove(i);
+                    continue;
+                }
+                if (hiddenKind(str(row.get("kind")))) {
+                    continue;
+                }
+                index.remove(i);
+                count--;
+                removed = true;
+                String id = str(row.get("id"));
+                if (isSafeId(id)) {
+                    try {
+                        Files.deleteIfExists(filePath(id));
+                    } catch (IOException e) {
+                        log.warn("清理旧 Excel 失败 id={}: {}", id, e.getMessage());
+                    }
+                }
+                break;
+            }
+            if (!removed) {
+                break;
+            }
+        }
     }
 
     /** matchKind 为真时只裁这种 kind；为假时裁除此之外的。 */

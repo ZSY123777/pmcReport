@@ -1185,7 +1185,6 @@ onMounted(() => {
     window.addEventListener(FV_AUTH_ALIGNED_EVENT, onAuthAligned)
   }
   unsubscribeAuthSync = subscribeAuthSync(onAuthSyncFromOtherTab)
-  classicOpen.value = true
   loadUsernames(true)
   loadFeishuLoginStatus()
   void tryRestoreSession()

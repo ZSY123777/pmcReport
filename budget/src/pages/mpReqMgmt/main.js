@@ -7,7 +7,8 @@ import Home from '../deliveryRate/Home.vue'
 
 const app = createApp(Home, {
   kind: 'reqmgmt',
-  pageTitle: '需求管理'
+  pageTitle: '需求管理',
+  useOnlyOffice: true
 })
 
 app.use(ElementPlus, { locale: zhCn })

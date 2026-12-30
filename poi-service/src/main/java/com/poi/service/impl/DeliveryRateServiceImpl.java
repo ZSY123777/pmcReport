@@ -8,6 +8,7 @@ import com.poi.mapper.DeliveryRateVersionMapper;
 import com.poi.sapmodel.SapModelMacroLinks;
 import com.poi.sapmodel.SapModelTemplateMacroInject;
 import com.poi.service.DeliveryRateService;
+import com.poi.service.DeliveryRateWorkbookSupport;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellStyle;
 import org.apache.poi.ss.usermodel.CellType;
@@ -181,6 +182,64 @@ public class DeliveryRateServiceImpl implements DeliveryRateService {
             throw new IllegalArgumentException("这个版本没有保存原文件");
         }
         return row;
+    }
+
+    @Override
+    public byte[] workbookForOnlyOffice(long id, String kind) {
+        return workbookForOnlyOffice(id, kind, null);
+    }
+
+    @Override
+    public byte[] workbookForOnlyOffice(long id, String kind, String sheetName) {
+        return onlyOfficeWorkbook(id, kind, sheetName).bytes;
+    }
+
+    @Override
+    public String workbookFileNameForOnlyOffice(long id, String kind) {
+        return onlyOfficeWorkbook(id, kind).fileName;
+    }
+
+    @Override
+    public Map<String, Object> sheetInfoForOnlyOffice(long id, String kind) {
+        return DeliveryRateWorkbookSupport.sheetInfo(onlyOfficeWorkbook(id, kind).bytes);
+    }
+
+    @Override
+    public Map<String, Object> saveWorkbook(String kind, String remark, String fileName, byte[] bytes, String username) {
+        String normalized = requireKind(kind);
+        DeliveryRateWorkbookSupport.requireOnlyOfficeWorkbookKind(normalized);
+        if (bytes == null || bytes.length == 0) {
+            throw new IllegalArgumentException("没有读到保存后的表格");
+        }
+        DeliveryRateWorkbookSupport.OpenWorkbook open = DeliveryRateWorkbookSupport.toOpenable(bytes, fileName);
+        Parsed parsed;
+        try {
+            parsed = parseFirstSheet(open.bytes);
+        } catch (IllegalArgumentException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new IllegalArgumentException("打不开这个 Excel：" + e.getMessage());
+        }
+        String name = fileName == null || fileName.trim().isEmpty() ? open.fileName : fileName.trim();
+        return insert(normalized, name, remark, parsed, username, open.bytes);
+    }
+
+    private DeliveryRateWorkbookSupport.OpenWorkbook onlyOfficeWorkbook(long id, String kind) {
+        return onlyOfficeWorkbook(id, kind, null);
+    }
+
+    private DeliveryRateWorkbookSupport.OpenWorkbook onlyOfficeWorkbook(long id, String kind, String sheetName) {
+        String normalized = requireKind(kind);
+        DeliveryRateWorkbookSupport.requireOnlyOfficeWorkbookKind(normalized);
+        DeliveryRateVersion original = mapper.selectOriginal(id);
+        if (original == null || !normalized.equals(original.getKind())) {
+            throw new IllegalArgumentException("版本不存在");
+        }
+        DeliveryRateVersion detail = mapper.selectDetail(id);
+        if (detail == null || !normalized.equals(detail.getKind())) {
+            throw new IllegalArgumentException("版本不存在");
+        }
+        return DeliveryRateWorkbookSupport.openWorkbook(original, detail, sheetName);
     }
 
     @Override

@@ -7,7 +7,8 @@ import Home from '../deliveryRate/Home.vue'
 
 const app = createApp(Home, {
   kind: 'orderdlv',
-  pageTitle: '下单与交期跟踪'
+  pageTitle: '下单与交期跟踪',
+  useOnlyOffice: true
 })
 
 app.use(ElementPlus, { locale: zhCn })

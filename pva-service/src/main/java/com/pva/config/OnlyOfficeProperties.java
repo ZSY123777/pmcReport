@@ -74,7 +74,7 @@ public class OnlyOfficeProperties {
 
     /**
      * 本地和正式的回访地址不能混用。
-     * 本地必须是 /pva-dev（隧道 19080 → 本机 8082）。
+     * 本地必须带 /pva-dev（本机走 /pva-dev-19081 → 隧道 19081 → 8082；旧入口 /pva-dev → 19080 仍保留）。
      * 正式必须是服务器 nginx（/pva-api → 服务器 8082），不能带 /pva-dev。
      */
     @PostConstruct
@@ -87,10 +87,10 @@ public class OnlyOfficeProperties {
         }
         if (dev) {
             if (!cb.contains("/pva-dev")) {
-                log.error("本地 ONLYOFFICE 回调写成了正式地址 {}，已改回隧道 /pva-dev → 本机 8082", cb);
-                cb = "http://10.162.122.141/pva-dev";
+                log.error("本地 ONLYOFFICE 回调写成了正式地址 {}，已改回隧道 /pva-dev-19081 → 本机 8082", cb);
+                cb = "http://10.162.122.141/pva-dev-19081";
             }
-            log.info("ONLYOFFICE 本地：编辑器 {} ，拉文件 {} （nginx /pva-dev → 隧道 19080 → 本机 8082）",
+            log.info("ONLYOFFICE 本地：编辑器 {} ，拉文件 {} （nginx /pva-dev-19081 → 隧道 19081 → 本机 8082）",
                     serverUrl, cb);
         } else {
             if (cb.contains("/pva-dev") || cb.contains(":19080")) {

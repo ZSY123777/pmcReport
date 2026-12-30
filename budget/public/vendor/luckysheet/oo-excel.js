@@ -269,6 +269,60 @@
     });
   }
 
+  function activateSheet (name, onDone) {
+    var want = name == null ? '' : String(name).replace(/^\s+|\s+$/g, '');
+    if (!want) {
+      if (typeof onDone === 'function') onDone({ ok: true, missing: false });
+      return;
+    }
+    var started = withEditorConnector(function (connector) {
+      window.Asc = window.Asc || {};
+      Asc.scope = Asc.scope || {};
+      Asc.scope.drWantSheet = want;
+      Asc.scope.drSheetMissing = false;
+      try {
+        connector.callCommand(function () {
+          var target = Asc.scope.drWantSheet || '';
+          var found = null;
+          try {
+            if (Api.GetSheet) found = Api.GetSheet(target);
+          } catch (e) { found = null; }
+          if (!found) {
+            try {
+              var sheets = Api.GetSheets ? Api.GetSheets() : [];
+              for (var i = 0; i < sheets.length; i++) {
+                var sheet = sheets[i];
+                var title = '';
+                try { title = sheet && sheet.GetName ? String(sheet.GetName() || '') : ''; } catch (e2) { title = ''; }
+                if (title === target) {
+                  found = sheet;
+                  break;
+                }
+              }
+            } catch (e3) { found = null; }
+          }
+          if (!found) {
+            Asc.scope.drSheetMissing = true;
+            return;
+          }
+          try {
+            if (found.SetActive) found.SetActive();
+          } catch (e4) { /* 忽略 */ }
+        }, function () {
+          var missing = !!(Asc.scope && Asc.scope.drSheetMissing);
+          if (typeof onDone === 'function') onDone({ ok: !missing, missing: missing });
+          try { connector.disconnect(); } catch (ignore) {}
+        });
+      } catch (e) {
+        if (typeof onDone === 'function') onDone({ ok: false, missing: false });
+        try { connector.disconnect(); } catch (ignore) {}
+      }
+    }, function () {
+      if (typeof onDone === 'function') onDone({ ok: false, missing: false });
+    });
+    if (!started && typeof onDone === 'function') onDone({ ok: false, missing: false });
+  }
+
   function openEditor (cfg) {
     disposeEditor();
     fitEditorSize();
@@ -416,6 +470,7 @@
   window.pvaFitEditorSize = fitEditorSize;
   window.pvaCheckSuiteRequired = checkSuiteRequired;
   window.pvaExportWorkbook = exportWorkbook;
+  window.pvaActivateSheet = activateSheet;
   window.pvaRecreateEditor = function () {
     if (savedConfig) openEditor(savedConfig);
   };
