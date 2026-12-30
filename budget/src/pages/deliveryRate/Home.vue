@@ -9,6 +9,8 @@
           class="dr-version paper-input"
           placeholder="选择版本"
           filterable
+          :title="versionTimeHint"
+          popper-class="dr-version-popper"
           @change="onPickVersion"
         >
           <el-option
@@ -16,7 +18,12 @@
             :key="item.id"
             :label="versionLabel(item)"
             :value="item.id"
-          />
+          >
+            <div class="dr-version-option">
+              <span class="dr-version-name">{{ versionBaseLabel(item) }}</span>
+              <span v-if="useOnlyOffice && item.createdAt" class="dr-version-time">{{ item.createdAt }}</span>
+            </div>
+          </el-option>
         </el-select>
         <template v-if="compactTable">
           <el-button
@@ -713,6 +720,12 @@ export default {
         .filter((value) => !query || String(value).toLowerCase().includes(query))
         .sort((a, b) => String(a).localeCompare(String(b), 'zh'))
         .slice(0, 300)
+    },
+    versionTimeHint() {
+      if (!this.useOnlyOffice) return ''
+      const item = (this.versions || []).find((row) => row && row.id === this.currentId)
+      const time = item && item.createdAt ? String(item.createdAt).trim() : ''
+      return time ? `上传时间 ${time}` : ''
     }
   },
   watch: {
@@ -780,10 +793,16 @@ export default {
       this.currentId = found.id
       await this.loadVersion(found.id)
     },
-    versionLabel(item) {
+    versionBaseLabel(item) {
       const name = item.fileName ? ` ${item.fileName}` : ''
       const note = item.remark ? ` · ${item.remark}` : ''
       return `v${item.versionNo}${name}${note}`
+    },
+    versionLabel(item) {
+      const base = this.versionBaseLabel(item)
+      if (!this.useOnlyOffice) return base
+      const time = item && item.createdAt ? String(item.createdAt).trim() : ''
+      return time ? `${base} · ${time}` : base
     },
     async refreshVersions(selectId) {
       this.loading = true
@@ -1479,6 +1498,25 @@ export default {
   width: 260px;
 }
 
+.dr-version-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.dr-version-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dr-version-time {
+  flex-shrink: 0;
+  color: #8a8175;
+  font-size: 12px;
+}
+
 .dr-sheet-pick {
   width: 180px;
 }
@@ -1970,5 +2008,28 @@ body.dr-resizing-row * {
   margin-top: 12px;
   display: flex;
   justify-content: flex-start;
+}
+
+.dr-version-popper {
+  min-width: 420px !important;
+}
+
+.dr-version-popper .dr-version-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.dr-version-popper .dr-version-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dr-version-popper .dr-version-time {
+  flex-shrink: 0;
+  color: #8a8175;
+  font-size: 12px;
 }
 </style>
